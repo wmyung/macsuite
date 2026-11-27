@@ -316,6 +316,55 @@ final class TailIMEService: ObservableObject {
         loadKeychainIdentityAsync(activateForPrompt: true)
     }
 
+    /// Explicit user-confirmed recovery when an older macOS Keychain ACL blocks silent reads:
+    /// replaces the locked MacSuite Keychain item with a machine-bound `0600` local key so
+    /// Tailscale remote IME sync immediately resumes without ever triggering Keychain prompts again.
+    func resetToLocalIdentityKey() {
+        guard !keychainLoading else { return }
+        let isKo = L10n.shared.language == .ko
+        let alert = NSAlert()
+        alert.messageText = isKo
+            ? "키체인 없이 새 로컬 신원 키로 복구할까요?"
+            : "Recover with a Fresh Local Identity Key?"
+        alert.informativeText = isKo
+            ? "잠겨 있는 기존 MacSuite 키체인 항목 대신 이 Mac 전용 보안 파일(0600)에 새 신원 키를 생성합니다.\n\n기존에 페어링한 원격 기기와 한 번만 다시 페어링하면 되며, 이후 앱 업데이트 시 '키체인 접근 허용 필요' 오류가 다시 발생하지 않습니다."
+            : "Creates a fresh Curve25519 identity key in a machine-bound owner-only (0600) local file instead of the locked macOS Keychain item.\n\nYou will only need to re-pair remote Tailscale peers once, and future updates will never prompt for Keychain access again."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: isKo ? "새 로컬 키로 복구" : "Create Local Key")
+        alert.addButton(withTitle: isKo ? "취소" : "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        keychainLoading = true
+        refreshPublishedState()
+        keychainQueue.async { [weak self] in
+            let result = CryptoIdentity.resetToFreshLocalIdentity(service: CryptoIdentity.macSuiteKeychainService)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.keychainLoading = false
+                switch result {
+                case .loaded(let loaded), .created(let loaded):
+                    self.identity = loaded
+                    self.identityPersistent = true
+                    self.keychainErrorStatus = nil
+                    self.legacyIdentityMismatch = false
+                    self.remoteCoordinator.updateIdentity(loaded, persistent: true)
+                    self.refreshTailscaleAsync(probePaired: false)
+                    self.statusBannerMessage = isKo
+                        ? "새 로컬 신원 키를 생성했습니다 (\(loaded.deviceID.prefix(8))). 상대 기기와 한 번만 다시 페어링하면 키체인 팝업 없이 원격 한영 전환이 작동합니다."
+                        : "Created a fresh local identity key (\(loaded.deviceID.prefix(8))). Re-pair your remote peers once to resume Tailscale sync without Keychain prompts."
+                case .keychainLocked(let status), .saveFailed(let status):
+                    self.identityPersistent = false
+                    self.keychainErrorStatus = status
+                    self.statusBannerMessage = isKo
+                        ? "로컬 신원 키 저장에 실패했습니다 (OSStatus \(status))."
+                        : "Failed to save local identity key (OSStatus \(status))."
+                }
+                self.refreshPublishedState()
+            }
+        }
+    }
+
     /// Non-destructive copy of an existing standalone TailIME Keychain key into MacSuite
     /// (never mutates standalone TailIME's Keychain item). Protects active MacSuite-only
     /// pairings: automatic transition skips overwriting when peers already authenticated
@@ -941,15 +990,15 @@ final class TailIMEService: ObservableObject {
 
     private func loadKeychainIdentityAsync(activateForPrompt: Bool) {
         guard !keychainLoading else {
-            if activateForPrompt { NSApp.activate() }
+            if activateForPrompt { NSApp.activate(ignoringOtherApps: true) }
             return
         }
         keychainLoading = true
-        if activateForPrompt { NSApp.activate() }
+        if activateForPrompt { NSApp.activate(ignoringOtherApps: true) }
         refreshPublishedState()
 
         keychainQueue.async { [weak self] in
-            let result = CryptoIdentity.loadOrCreateDetailed(service: CryptoIdentity.macSuiteKeychainService)
+            let result = CryptoIdentity.loadOrCreateMacSuiteIdentity(service: CryptoIdentity.macSuiteKeychainService)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.keychainLoading = false
@@ -959,10 +1008,20 @@ final class TailIMEService: ObservableObject {
                     self.identityPersistent = true
                     self.keychainErrorStatus = nil
                     self.remoteCoordinator.updateIdentity(loaded, persistent: true)
+                    if activateForPrompt {
+                        self.statusBannerMessage = L10n.shared.language == .ko
+                            ? "신원 키 잠금을 해제하고 로컬 보안 파일로 이전했습니다 (\(loaded.deviceID.prefix(8))). 이후 업데이트 시 키체인 팝업이 다시 뜨지 않습니다."
+                            : "Unlocked and migrated your identity key to local storage (\(loaded.deviceID.prefix(8))). Future updates will not prompt for Keychain."
+                    }
                 case .keychainLocked(let status), .saveFailed(let status):
                     self.identityPersistent = false
                     self.keychainErrorStatus = status
                     self.remoteCoordinator.updateIdentity(self.identity, persistent: false)
+                    if activateForPrompt {
+                        self.statusBannerMessage = L10n.shared.language == .ko
+                            ? "키체인 접근이 거부되었습니다 (OSStatus \(status)). '키체인 없이 새 로컬 키로 즉시 복구'를 누르면 바로 원격 전환을 사용할 수 있습니다."
+                            : "Keychain access was denied (OSStatus \(status)). Click 'Recover with Fresh Local Key' to resume remote sync immediately."
+                    }
                 }
                 self.refreshPublishedState()
             }

@@ -119,6 +119,7 @@ struct AITokenBarPopoverView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
@@ -167,7 +168,7 @@ struct AITokenBarPopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: 350)
+        .frame(width: 368)
         .onAppear {
             usage.syncWithPreferences()
             usage.pageDidAppear(preview: false)

@@ -915,7 +915,9 @@ final class AgentUsageService: ObservableObject {
                     self.queue.async {
                         guard self.readerSession == session, self.enabled.contains(.claude) else { return }
                         self.readClaudePlan()
-                        guard self.readerClaudeProfile == profile, self.claudeIdentity == summary.identity else { return }
+                        let identityCompatible = (self.claudeIdentity == summary.identity)
+                            || (summary.identity == nil)
+                        guard self.readerClaudeProfile == profile, identityCompatible else { return }
                         self.claudeAccountLimits = summary.limits
                         self.readClaudeApp(now: Date())
                         self.checkLimits()

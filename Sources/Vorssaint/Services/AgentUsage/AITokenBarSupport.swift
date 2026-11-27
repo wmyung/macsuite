@@ -204,30 +204,44 @@ enum AITokenBarSupport {
         }
     }
 
-    /// Renders CodexBar-style provider code + percentage + stacked dual-bar quota gauges
-    /// directly into a dynamic-appearance `NSImage` for `NSStatusItem`.
-    /// When no quota windows are available yet, renders a crisp token-count / loading pill instead
-    /// of an uninformative bare icon, and resolves `NSColor.labelColor` on every draw so Light/Dark
-    /// menu bar switches repaint immediately.
+    /// Renders compact, notch-safe CodexBar-style provider code + percentage + stacked dual-bar quota gauges
+    /// into a dynamic-appearance `NSImage` for `NSStatusItem`.
+    /// Each provider segment is ~48pt wide (~102pt total for Claude + Codex) so macOS never clips it behind
+    /// the MacBook camera notch, and `NSImage(size:flipped:drawingHandler:)` resolves `NSColor.labelColor`
+    /// dynamically on every draw so light and dark wallpapers across multiple displays stay crisp.
     static func renderBarsImage(summaries: [AITokenBarProviderSummary],
                                 display: NotchAgentLimitDisplay,
                                 isDarkMenuBar: Bool = true,
                                 fallbackText: String? = nil) -> NSImage {
         _ = isDarkMenuBar
-        let shown = Array(summaries.filter { $0.bindingWindow != nil || $0.sessionWindow != nil || $0.weeklyWindow != nil }.prefix(3))
+        let shown = Array(summaries.filter { $0.bindingWindow != nil || $0.sessionWindow != nil || $0.weeklyWindow != nil }.prefix(2))
         let height: CGFloat = 18
         if shown.isEmpty {
-            let label = (fallbackText?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            let tokenSummary = summaries.first(where: { $0.todayTokens > 0 })
+            let label: String? = {
+                if let tokenSummary {
+                    return "\(tokenSummary.shortCode) \(compactTokenCount(tokenSummary.todayTokens))"
+                }
+                return (fallbackText?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            }()
             if let label {
-                let font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+                let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
                 let textWidth = ceil((label as NSString).size(withAttributes: [.font: font]).width)
-                let size = NSSize(width: max(36, textWidth + 6), height: height)
+                let size = NSSize(width: max(40, textWidth + 10), height: height)
                 let image = NSImage(size: size, flipped: false) { _ in
+                    let textColor = NSColor.labelColor
+                    let pill = NSRect(x: 0.5, y: 1.5, width: size.width - 1, height: height - 3)
+                    textColor.withAlphaComponent(0.10).setFill()
+                    NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
+                    textColor.withAlphaComponent(0.28).setStroke()
+                    let border = NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4)
+                    border.lineWidth = 0.75
+                    border.stroke()
                     let attrs: [NSAttributedString.Key: Any] = [
                         .font: font,
-                        .foregroundColor: NSColor.labelColor,
+                        .foregroundColor: textColor,
                     ]
-                    (label as NSString).draw(at: NSPoint(x: 3, y: 2.5), withAttributes: attrs)
+                    (label as NSString).draw(at: NSPoint(x: 5, y: 2.2), withAttributes: attrs)
                     return true
                 }
                 image.isTemplate = false
@@ -239,21 +253,23 @@ enum AITokenBarSupport {
             return symbol
         }
 
-        let segmentWidth: CGFloat = 68
-        let segmentGap: CGFloat = 8
+        // Compact 48pt per provider (~102pt for 2 providers) so it fits cleanly beside the MacBook notch.
+        let segmentWidth: CGFloat = 48
+        let segmentGap: CGFloat = 6
         let totalWidth = CGFloat(shown.count) * segmentWidth + CGFloat(max(0, shown.count - 1)) * segmentGap
         let size = NSSize(width: totalWidth, height: height)
 
         let image = NSImage(size: size, flipped: false) { _ in
             let textColor = NSColor.labelColor
-            let trackColor = textColor.withAlphaComponent(0.24)
+            let trackFill = textColor.withAlphaComponent(0.22)
+            let trackBorder = textColor.withAlphaComponent(0.32)
             let codeAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold),
+                .font: NSFont.monospacedSystemFont(ofSize: 8.5, weight: .bold),
                 .foregroundColor: textColor,
             ]
             let pctAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
-                .foregroundColor: textColor.withAlphaComponent(0.92),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold),
+                .foregroundColor: textColor.withAlphaComponent(0.95),
             ]
 
             for (idx, item) in shown.enumerated() {
@@ -261,11 +277,13 @@ enum AITokenBarSupport {
                 let primaryWin = item.bindingWindow ?? item.sessionWindow ?? item.weeklyWindow
                 let pctVal = primaryWin.map { item.displayedPercent(for: $0, display: display) } ?? 0
 
-                NSString(string: item.shortCode).draw(at: NSPoint(x: x0, y: 3), withAttributes: codeAttrs)
-                NSString(string: "\(pctVal)%").draw(at: NSPoint(x: x0 + 15, y: 3), withAttributes: pctAttrs)
+                // Top line: compact code + percentage (`CL 87%`)
+                NSString(string: item.shortCode).draw(at: NSPoint(x: x0, y: 8.5), withAttributes: codeAttrs)
+                let pctStr = "\(pctVal)%" as NSString
+                let pctW = pctStr.size(withAttributes: pctAttrs).width
+                pctStr.draw(at: NSPoint(x: x0 + segmentWidth - pctW, y: 8.5), withAttributes: pctAttrs)
 
-                let barX = x0 + 44
-                let barW: CGFloat = 22
+                // Bottom half: high-contrast stacked session (5h) & weekly (7d) gauge bars spanning the full 48pt segment
                 let topFraction: Double = {
                     if let s = item.sessionWindow ?? item.bindingWindow {
                         return display == .remaining ? s.remainingFraction : s.usedFraction
@@ -288,26 +306,26 @@ enum AITokenBarSupport {
                     }
                 }
 
-                // Top bar (5h Session)
-                let topRect = NSRect(x: barX, y: bottomFraction == nil ? 6.5 : 10, width: barW, height: bottomFraction == nil ? 5 : 4)
-                trackColor.setFill()
-                NSBezierPath(roundedRect: topRect, xRadius: 2, yRadius: 2).fill()
-
-                let topFillW = max(2, barW * CGFloat(min(1, max(0, topFraction))))
+                let topRect = NSRect(x: x0, y: bottomFraction == nil ? 2.5 : 5.0, width: segmentWidth, height: bottomFraction == nil ? 4.5 : 3.2)
+                trackFill.setFill()
+                NSBezierPath(roundedRect: topRect, xRadius: 1.6, yRadius: 1.6).fill()
+                let topFillW = max(3, segmentWidth * CGFloat(min(1, max(0, topFraction))))
                 fillColor(for: item.sessionWindow ?? item.bindingWindow).setFill()
                 NSBezierPath(roundedRect: NSRect(x: topRect.minX, y: topRect.minY, width: topFillW, height: topRect.height),
-                             xRadius: 2, yRadius: 2).fill()
+                             xRadius: 1.6, yRadius: 1.6).fill()
+                trackBorder.setStroke()
+                let topOutline = NSBezierPath(roundedRect: topRect.insetBy(dx: 0.25, dy: 0.25), xRadius: 1.5, yRadius: 1.5)
+                topOutline.lineWidth = 0.5
+                topOutline.stroke()
 
-                // Bottom bar (7d Weekly)
                 if let bottomFraction {
-                    let botRect = NSRect(x: barX, y: 4, width: barW, height: 3.5)
-                    trackColor.setFill()
-                    NSBezierPath(roundedRect: botRect, xRadius: 1.75, yRadius: 1.75).fill()
-
-                    let botFillW = max(2, barW * CGFloat(min(1, max(0, bottomFraction))))
+                    let botRect = NSRect(x: x0, y: 1.0, width: segmentWidth, height: 2.8)
+                    trackFill.setFill()
+                    NSBezierPath(roundedRect: botRect, xRadius: 1.4, yRadius: 1.4).fill()
+                    let botFillW = max(3, segmentWidth * CGFloat(min(1, max(0, bottomFraction))))
                     fillColor(for: item.weeklyWindow).setFill()
                     NSBezierPath(roundedRect: NSRect(x: botRect.minX, y: botRect.minY, width: botFillW, height: botRect.height),
-                                 xRadius: 1.75, yRadius: 1.75).fill()
+                                 xRadius: 1.4, yRadius: 1.4).fill()
                 }
             }
             return true

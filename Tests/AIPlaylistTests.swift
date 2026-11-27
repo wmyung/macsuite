@@ -92,5 +92,32 @@ enum AIPlaylistTests {
         MacSuiteAudioCoordinator.shared.claimPlayback(for: .worldRadio)
         suite.expect(aiStopped && !radioStopped && MacSuiteAudioCoordinator.shared.isActiveOwner(.worldRadio),
                      "claiming World Radio audio automatically pauses AI Playlist and transfers ownership")
+
+        // 5. v1.4.0 Rolling local .m4a cache LRU eviction & yt-dlp error classification
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let cacheEntries = [
+            AIPlaylistSupport.CachedAudioEntry(videoID: "vid00000001", fileURL: URL(fileURLWithPath: "/tmp/vid00000001.m4a"), sizeBytes: 40_000_000, modifiedAt: baseDate),
+            AIPlaylistSupport.CachedAudioEntry(videoID: "vid00000002", fileURL: URL(fileURLWithPath: "/tmp/vid00000002.m4a"), sizeBytes: 40_000_000, modifiedAt: baseDate.addingTimeInterval(10)),
+            AIPlaylistSupport.CachedAudioEntry(videoID: "vid00000003", fileURL: URL(fileURLWithPath: "/tmp/vid00000003.m4a"), sizeBytes: 40_000_000, modifiedAt: baseDate.addingTimeInterval(20)),
+            AIPlaylistSupport.CachedAudioEntry(videoID: "vid00000004", fileURL: URL(fileURLWithPath: "/tmp/vid00000004.m4a"), sizeBytes: 40_000_000, modifiedAt: baseDate.addingTimeInterval(30)),
+        ]
+        // Protect oldest entry (vid00000001 = active) and cap at 2 files / 100 MB -> must evict vid00000002 & vid00000003 only
+        let evicted = AIPlaylistSupport.cacheEvictionCandidates(
+            entries: cacheEntries,
+            protectedVideoIDs: ["vid00000001"],
+            maxFiles: 2,
+            maxBytes: 100_000_000
+        )
+        suite.expect(evicted.map(\.lastPathComponent) == ["vid00000002.m4a", "vid00000003.m4a"],
+                     "LRU cache evicts oldest unprotected files while never evicting active/prefetch tracks")
+
+        suite.expect(AIPlaylistSupport.classifyYTDLPError("ERROR: unable to download video data: HTTP Error 403: Forbidden") == .outdatedOrChallenge,
+                     "classifies HTTP 403 extraction block as outdatedOrChallenge")
+        suite.expect(AIPlaylistSupport.classifyYTDLPError("WARNING: No supported JavaScript runtime could be found") == .outdatedOrChallenge,
+                     "classifies missing JS runtime challenge error as outdatedOrChallenge")
+        suite.expect(AIPlaylistSupport.classifyYTDLPError("ERROR: Private video. Sign in if you've been granted access") == .unavailable,
+                     "classifies private/removed videos as unavailable")
+        suite.expect(AIPlaylistSupport.classifyYTDLPError("ERROR: <urlopen error timed out>") == .networkOrBlocked,
+                     "classifies network timeouts cleanly")
     }
 }

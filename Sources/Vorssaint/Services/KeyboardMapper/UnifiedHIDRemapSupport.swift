@@ -157,14 +157,67 @@ enum HIDRemapKey: String, Codable, CaseIterable, Identifiable, Hashable {
 
 /// Identifies a physical keyboard target (or nil for Global Default across all physical keyboards).
 struct KeyboardDeviceDescriptor: Codable, Equatable, Hashable, Identifiable {
+    /// Scoped wildcard targeting ONLY Apple internal/built-in keyboards (never external keyboards).
+    static let builtInOnly = KeyboardDeviceDescriptor(
+        vendorID: nil,
+        productID: nil,
+        isBuiltIn: true,
+        productName: "Built-in Keyboard",
+        isClassWildcard: true
+    )
+    /// Scoped wildcard targeting ONLY external (Bluetooth / USB) keyboards (never built-in keyboards).
+    static let externalOnly = KeyboardDeviceDescriptor(
+        vendorID: nil,
+        productID: nil,
+        isBuiltIn: false,
+        productName: "External Keyboard",
+        isClassWildcard: true
+    )
+
+    static func isAppleVendor(_ vendorID: Int) -> Bool {
+        // 0x05AC (1452) = Apple USB/SPI, 0x004C (76) = Apple Bluetooth SIG (DualTransport Magic Keyboard).
+        vendorID == 0x05AC || vendorID == 0x004C
+    }
+
     var id: String {
         if isBuiltIn { return "builtin:\(vendorID ?? 0):\(productID ?? 0)" }
+        if isExternalWildcard { return "external:all" }
         return "usb:\(vendorID ?? 0):\(productID ?? 0):\(productName)"
     }
     let vendorID: Int?
     let productID: Int?
     let isBuiltIn: Bool
     let productName: String
+    let isClassWildcard: Bool
+
+    init(vendorID: Int?, productID: Int?, isBuiltIn: Bool, productName: String, isClassWildcard: Bool = false) {
+        self.vendorID = vendorID
+        self.productID = productID
+        self.isBuiltIn = isBuiltIn
+        self.productName = productName
+        self.isClassWildcard = isClassWildcard
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case vendorID, productID, isBuiltIn, productName, isClassWildcard
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        vendorID = try c.decodeIfPresent(Int.self, forKey: .vendorID)
+        productID = try c.decodeIfPresent(Int.self, forKey: .productID)
+        isBuiltIn = try c.decode(Bool.self, forKey: .isBuiltIn)
+        productName = try c.decode(String.self, forKey: .productName)
+        isClassWildcard = try c.decodeIfPresent(Bool.self, forKey: .isClassWildcard) ?? false
+    }
+
+    var isBuiltInWildcard: Bool {
+        (isClassWildcard && isBuiltIn) || (isBuiltIn && vendorID == nil && productID == nil)
+    }
+
+    var isExternalWildcard: Bool {
+        isClassWildcard && !isBuiltIn
+    }
 
     private static func isPlaceholderProductName(_ name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,21 +232,42 @@ struct KeyboardDeviceDescriptor: Codable, Equatable, Hashable, Identifiable {
         return trimmed.hasPrefix("Keyboard (") && trimmed.hasSuffix(")")
     }
 
-    func matches(vendorID: Int?, productID: Int?, isBuiltIn: Bool, productName: String) -> Bool {
+    /// Match specificity score (`0` = no match, `1` = built-in/external wildcard,
+    /// `2` = Apple DualTransport Bluetooth<->USB same ProductID, `3` = exact VID:PID or exact product name).
+    func matchSpecificity(vendorID: Int?, productID: Int?, isBuiltIn: Bool, productName: String) -> Int {
+        if isBuiltInWildcard {
+            return isBuiltIn ? 1 : 0
+        }
+        if isExternalWildcard {
+            return !isBuiltIn ? 1 : 0
+        }
         let nameCompatible = Self.isPlaceholderProductName(self.productName)
             || Self.isPlaceholderProductName(productName)
             || self.productName.caseInsensitiveCompare(productName) == .orderedSame
         if self.isBuiltIn && isBuiltIn {
             if let sv = self.vendorID, let sp = self.productID, let dv = vendorID, let dp = productID {
-                return sv == dv && sp == dp && nameCompatible
+                if sv == dv && sp == dp && nameCompatible { return 3 }
+                return 0
             }
-            return nameCompatible
+            return nameCompatible ? 1 : 0
         }
         if let sv = self.vendorID, let sp = self.productID, let dv = vendorID, let dp = productID {
-            return sv == dv && sp == dp && nameCompatible
+            if sv == dv && sp == dp && nameCompatible { return 3 }
+            // Apple DualTransport keyboards (e.g. Magic Keyboard 0x004C:0x029F BT <-> 0x05AC:0x029F USB)
+            if Self.isAppleVendor(sv) && Self.isAppleVendor(dv) && sp == dp && sp > 0 && nameCompatible {
+                return 2
+            }
+            return 0
         }
-        return !Self.isPlaceholderProductName(self.productName)
-            && self.productName.caseInsensitiveCompare(productName) == .orderedSame
+        if !Self.isPlaceholderProductName(self.productName)
+            && self.productName.caseInsensitiveCompare(productName) == .orderedSame {
+            return 3
+        }
+        return 0
+    }
+
+    func matches(vendorID: Int?, productID: Int?, isBuiltIn: Bool, productName: String) -> Bool {
+        matchSpecificity(vendorID: vendorID, productID: productID, isBuiltIn: isBuiltIn, productName: productName) > 0
     }
 }
 
@@ -283,19 +357,29 @@ enum UnifiedHIDRemapSupport {
             owners[src] = "Global"
         }
 
-        // 4. Device-specific overrides (highest priority; allows cancelling a global rule if `from == to`)
-        for rule in rules where rule.enabled {
-            guard let ruleDev = rule.device,
-                  ruleDev.matches(vendorID: device.vendorID,
-                                  productID: device.productID,
-                                  isBuiltIn: device.isBuiltIn,
-                                  productName: device.productName) else {
-                continue
-            }
+        // 4. Device-specific overrides ordered from broadest (1 = built-in/external wildcard)
+        //    to most specific (2 = Apple DualTransport same PID, 3 = exact VID:PID or name),
+        //    so an exact Magic Keyboard rule always beats a wildcard or global rule.
+        let matchedDeviceRules: [(specificity: Int, index: Int, rule: HIDKeyRemapRule)] = rules.enumerated().compactMap { idx, rule in
+            guard rule.enabled, let ruleDev = rule.device else { return nil }
+            let spec = ruleDev.matchSpecificity(
+                vendorID: device.vendorID,
+                productID: device.productID,
+                isBuiltIn: device.isBuiltIn,
+                productName: device.productName
+            )
+            return spec > 0 ? (spec, idx, rule) : nil
+        }.sorted { lhs, rhs in
+            if lhs.specificity != rhs.specificity { return lhs.specificity < rhs.specificity }
+            return lhs.index < rhs.index
+        }
+
+        for item in matchedDeviceRules {
+            let rule = item.rule
             let src = rule.from.hidUsage
             let dst = rule.to.hidUsage
             if src == dst {
-                // Explicit identity mapping removes any inherited global remap for this keyboard!
+                // Explicit identity mapping removes any inherited global/wildcard remap for this keyboard!
                 desired.removeValue(forKey: src)
             } else {
                 desired[src] = dst

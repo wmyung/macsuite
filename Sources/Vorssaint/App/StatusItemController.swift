@@ -165,9 +165,46 @@ final class StatusItemController {
     /// a crowded bar can be a worse place than the one it came from, so this
     /// is only for an icon that stayed away after keeping its spot.
     func resetStatusItemPlacementIdentity() {
+        if MenuBarOrganizerService.shared.isRunning {
+            MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+        }
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         StatusItemPlacementSupport.bumpPlacementGeneration(in: .standard)
         installStatusItem()
+    }
+
+    /// Removes remembered menu bar placement for the AI Token Bar and recreates it cleanly
+    /// (rescues an item that macOS parked behind a MacBook notch or Menu Bar Organizer separator).
+    func resetAITokenBarPlacement() {
+        if MenuBarOrganizerService.shared.isRunning {
+            MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+        }
+        removeAITokenBarStatusItem()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.aiTokenBarAutosaveName)")
+        defaults.removeObject(forKey: "NSStatusItem Visible \(Self.aiTokenBarAutosaveName)")
+        defaults.removeObject(forKey: "NSStatusItem VisibleCC \(Self.aiTokenBarAutosaveName)")
+        syncAITokenBarItem()
+    }
+
+    /// Returns true when the AI Token Bar status item exists but macOS placed it off-screen or
+    /// inside a camera-notch occluded band (`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`).
+    func isAITokenBarOccluded() -> Bool {
+        guard let item = aiTokenBarStatusItem, item.isVisible,
+              let frame = item.button?.window?.frame else { return false }
+        let screens = NSScreen.screens
+        guard StatusItemAnchorSupport.isTrustworthyStatusFrame(frame, screenFrames: screens.map(\.frame)) else {
+            return true
+        }
+        if let screen = screens.first(where: { $0.frame.intersects(frame) }),
+           let rightArea = screen.auxiliaryTopRightArea,
+           rightArea.width > 0 {
+            // If the status item falls strictly to the left of the right-of-notch menu area (behind the notch), flag occluded.
+            if frame.minX < rightArea.minX - 2 {
+                return true
+            }
+        }
+        return false
     }
 
     private func bind() {
@@ -1008,6 +1045,9 @@ final class StatusItemController {
     }
 
     private func installAITokenBarStatusItem() -> NSStatusItem {
+        if MenuBarOrganizerService.shared.isRunning && !MenuBarOrganizerService.shared.isExpanded {
+            MenuBarOrganizerService.shared.expand(includeAlwaysHidden: true)
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = Self.aiTokenBarAutosaveName
         item.behavior = []

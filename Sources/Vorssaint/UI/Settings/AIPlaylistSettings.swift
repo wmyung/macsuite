@@ -110,27 +110,31 @@ struct AIPlaylistSettings: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(minWidth: 250, maxWidth: 330)
             }
 
             // Live availability indicator strip
-            HStack(spacing: 10) {
-                availabilityPill("Codex", ready: service.availability.codexInstalled)
-                availabilityPill("Claude", ready: service.availability.claudeInstalled)
-                availabilityPill(isKo ? "Apple 로컬 AI" : "Apple AI", ready: service.availability.appleOnDeviceAvailable)
-                availabilityPill(
-                    service.availability.ollamaRunning ? "Ollama (\(service.availability.ollamaModels.count))" : "Ollama",
-                    ready: service.availability.ollamaRunning
-                )
-                Spacer()
-                Button {
-                    service.refreshEngineAvailability()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    availabilityPills(isKo: isKo)
+                    Spacer(minLength: 4)
+                    refreshEnginesButton(isKo: isKo)
                 }
-                .buttonStyle(.borderless)
-                .help(isKo ? "AI 엔진 상태 새로고침" : "Refresh engine availability")
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        availabilityPill("Codex", ready: service.availability.codexInstalled)
+                        availabilityPill("Claude", ready: service.availability.claudeInstalled)
+                        Spacer()
+                        refreshEnginesButton(isKo: isKo)
+                    }
+                    HStack(spacing: 8) {
+                        availabilityPill(isKo ? "Apple 로컬 AI" : "Apple AI", ready: service.availability.appleOnDeviceAvailable)
+                        availabilityPill(
+                            service.availability.ollamaRunning ? "Ollama (\(service.availability.ollamaModels.count))" : "Ollama",
+                            ready: service.availability.ollamaRunning
+                        )
+                    }
+                }
             }
 
             if engineChoice == .ollama {
@@ -175,6 +179,28 @@ struct AIPlaylistSettings: View {
         }
     }
 
+    @ViewBuilder
+    private func availabilityPills(isKo: Bool) -> some View {
+        availabilityPill("Codex", ready: service.availability.codexInstalled)
+        availabilityPill("Claude", ready: service.availability.claudeInstalled)
+        availabilityPill(isKo ? "Apple 로컬 AI" : "Apple AI", ready: service.availability.appleOnDeviceAvailable)
+        availabilityPill(
+            service.availability.ollamaRunning ? "Ollama (\(service.availability.ollamaModels.count))" : "Ollama",
+            ready: service.availability.ollamaRunning
+        )
+    }
+
+    private func refreshEnginesButton(isKo: Bool) -> some View {
+        Button {
+            service.refreshEngineAvailability()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .help(isKo ? "AI 엔진 상태 새로고침" : "Refresh engine availability")
+    }
+
     private func availabilityPill(_ label: String, ready: Bool) -> some View {
         HStack(spacing: 4) {
             Circle()
@@ -183,6 +209,7 @@ struct AIPlaylistSettings: View {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(ready ? .primary : .secondary)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
@@ -200,6 +227,7 @@ struct AIPlaylistSettings: View {
                     ProgressView().controlSize(.small)
                     Text(isKo ? "\(engineLabel) 엔진으로 맞춤 선곡 목록 생성 중…" : "Curating tracks with \(engineLabel)…")
                         .font(.caption.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
                 ProgressView().progressViewStyle(.linear)
@@ -215,10 +243,12 @@ struct AIPlaylistSettings: View {
                          ? "\(engineLabel) 선곡 완료 · 유튜브 트랙 매칭 중 (\(resolved) / \(total))"
                          : "\(engineLabel) curated · resolving YouTube tracks (\(resolved) / \(total))")
                         .font(.caption.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Text("\(Int((frac * 100).rounded()))%")
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(Color.accentColor)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 ProgressView(value: frac).progressViewStyle(.linear)
             }
@@ -413,10 +443,47 @@ struct AIPlaylistSettings: View {
                     .frame(width: 110)
                 }
 
+                if isLoading && !service.loadingHint.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(service.loadingHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 if case let .failed(err) = service.playbackState {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if service.needsYTDLPUpdate {
+                            Button {
+                                service.updateYTDLPAndRetry()
+                            } label: {
+                                if service.isUpdatingYTDLP {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.mini)
+                                        Text(isKo ? "yt-dlp 업데이트 중…" : "Updating yt-dlp…")
+                                    }
+                                } else {
+                                    Text(isKo ? "yt-dlp 엔진 업데이트 후 다시 재생" : "Update yt-dlp & Retry")
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(service.isUpdatingYTDLP)
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
         }

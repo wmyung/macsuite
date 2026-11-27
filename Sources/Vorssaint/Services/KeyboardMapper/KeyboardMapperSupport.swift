@@ -101,6 +101,40 @@ struct InPlaceKeyEdit: Equatable {
     let flags: CGEventFlags
 }
 
+/// Quick 1-click scope for `Fn (Globe) <-> Left Command` so external Magic Keyboards stay safe.
+enum FnCommandSwapScope: String, CaseIterable, Identifiable {
+    case off
+    case builtInOnly
+    case allKeyboards
+
+    var id: String { rawValue }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .off: return korean ? "꺼짐" : "Off"
+        case .builtInOnly: return korean ? "내장 키보드만 (권장)" : "Built-in Only (Recommended)"
+        case .allKeyboards: return korean ? "모든 키보드" : "All Keyboards"
+        }
+    }
+}
+
+/// Quick 1-click bottom-row modifier presets for external keyboards (e.g., Bluetooth Magic Keyboard / Windows keyboards).
+enum ExternalModifierPreset: String, CaseIterable, Identifiable {
+    case standard
+    case controlToCommandCycle
+    case swapControlCommand
+
+    var id: String { rawValue }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .standard: return korean ? "기본 유지" : "Default"
+        case .controlToCommandCycle: return korean ? "⌃→⌘ · ⌥→⌃ · ⌘→⌥ (매직키보드 추천)" : "⌃→⌘ · ⌥→⌃ · ⌘→⌥ (Magic KB)"
+        case .swapControlCommand: return korean ? "⌃ ↔ ⌘ 맞바꾸기" : "Swap ⌃ ↔ ⌘"
+        }
+    }
+}
+
 /// Pure rule-matching and in-place key translation helpers for KeyboardMapperService.
 enum KeyboardMapperSupport {
     static let defaultHomeEndExcludedBundleIDs: Set<String> = [
@@ -112,7 +146,7 @@ enum KeyboardMapperSupport {
         "org.alacritty",
     ]
 
-    /// Returns `true` when a shortcut rule can safely be registered via Carbon `RegisterEventHotKey`.
+    /// Returns `true` when a shortcut rule is exact-modifier and eligible for direct Carbon ownership.
     /// `.sendShortcut` rules MUST stay on the `CGEventTap` (which checks `syntheticEventMarker`) so
     /// remapped shortcuts such as A->B + B->A or self-mappings can never trigger an infinite Carbon loop.
     static func canUseCarbonHotKey(rule: KeyboardShortcutRule) -> Bool {
@@ -126,6 +160,43 @@ enum KeyboardMapperSupport {
             return false
         }
         return true
+    }
+
+    /// Returns `true` when a shortcut rule can register its base modifier combo in Carbon `RegisterEventHotKey`
+    /// as a rock-solid fallback across ALL keyboards (including under Secure Input when CGEventTap is paused).
+    /// When `.cghidEventTap` is active, it intercepts and consumes events BEFORE Carbon sees them;
+    /// when `.cgSessionEventTap` is used, only exact Carbon rules pass through so optional-any extras still work.
+    static func canUseCarbonBaseFallback(rule: KeyboardShortcutRule) -> Bool {
+        guard rule.enabled,
+              let sc = rule.shortcut,
+              sc.modifiers.hasPrimaryModifier else {
+            return false
+        }
+        if case .sendShortcut = rule.action {
+            return false
+        }
+        return true
+    }
+
+    /// Deduplicates rules eligible for Carbon base-combo registration so exact rules always beat
+    /// `optionalAnyModifiers` rules on the same `(keyCode, modifiers)` combo.
+    static func carbonBaseFallbackRules(from rules: [KeyboardShortcutRule]) -> [KeyboardShortcutRule] {
+        var bestByCombo: [String: KeyboardShortcutRule] = [:]
+        var order: [String] = []
+        for rule in rules where canUseCarbonBaseFallback(rule: rule) {
+            guard let sc = rule.shortcut else { continue }
+            let comboKey = "\(sc.keyCode):\(sc.modifiers.rawValue)"
+            if let existing = bestByCombo[comboKey] {
+                // Exact modifier rule wins over optional-any rule for the exact base combo.
+                if existing.optionalAnyModifiers && !rule.optionalAnyModifiers {
+                    bestByCombo[comboKey] = rule
+                }
+            } else {
+                bestByCombo[comboKey] = rule
+                order.append(comboKey)
+            }
+        }
+        return order.compactMap { bestByCombo[$0] }
     }
 
     /// Finds the highest-specificity matching shortcut rule:

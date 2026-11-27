@@ -1142,6 +1142,7 @@ enum DefaultsKey {
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
     static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"
+    static let v140MouseFeatureMigrated = "v140MouseFeatureMigrated"
 
     /// Features hub availability layer, one key per AppFeature raw value.
     /// Registered true: unavailable features vanish from every surface and
@@ -2542,6 +2543,18 @@ enum Defaults {
               defaults.object(forKey: DefaultsKey.linearScrollEnabled) as? Bool == true
         else { return }
         defaults.set(true, forKey: AppFeature.linearScroll.availabilityKey)
+    }
+
+    /// One-time v1.4.0 migration making Mouse Button & Bluetooth Controller Shortcuts
+    /// available on existing installs where the older Essential preset had left it hidden,
+    /// while respecting any later manual uninstall by the user.
+    static func migrateV140MouseAvailability(in defaults: UserDefaults) {
+        guard !defaults.bool(forKey: DefaultsKey.v140MouseFeatureMigrated) else { return }
+        defaults.set(true, forKey: DefaultsKey.v140MouseFeatureMigrated)
+        if defaults.bool(forKey: DefaultsKey.hasOnboarded),
+           !defaults.bool(forKey: AppFeature.mouseButtonShortcuts.availabilityKey) {
+            defaults.set(true, forKey: AppFeature.mouseButtonShortcuts.availabilityKey)
+        }
     }
 
 

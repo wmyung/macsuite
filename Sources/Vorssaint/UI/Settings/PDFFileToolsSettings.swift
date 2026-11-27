@@ -94,6 +94,7 @@ struct PDFFileToolsSettings: View {
                 Text(strings.ffmpegNotice)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)

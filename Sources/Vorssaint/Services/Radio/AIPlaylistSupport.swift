@@ -293,6 +293,96 @@ enum AIPlaylistSupport {
         }
     }
 
+    // MARK: - Rolling Local Audio Cache Support
+
+    static let maxCachedAudioFiles = 15
+    static let maxCachedAudioBytes: Int64 = 150 * 1024 * 1024
+    static let playableAudioExtensions: Set<String> = ["m4a", "mp4", "aac", "mp3", "wav", "caf"]
+
+    struct CachedAudioEntry: Equatable {
+        let videoID: String
+        let fileURL: URL
+        let sizeBytes: Int64
+        let modifiedAt: Date
+    }
+
+    enum YTDLPAudioErrorKind: Equatable {
+        case none
+        case outdatedOrChallenge
+        case networkOrBlocked
+        case unavailable
+    }
+
+    /// Returns which cached audio files should be evicted (oldest-first) to stay within
+    /// `maxFiles` and `maxBytes`, while never evicting `protectedVideoIDs`.
+    static func cacheEvictionCandidates(
+        entries: [CachedAudioEntry],
+        protectedVideoIDs: Set<String>,
+        maxFiles: Int = maxCachedAudioFiles,
+        maxBytes: Int64 = maxCachedAudioBytes
+    ) -> [URL] {
+        let sorted = entries.sorted { $0.modifiedAt < $1.modifiedAt }
+        var remainingCount = sorted.count
+        var remainingBytes = sorted.reduce(Int64(0)) { $0 + max(0, $1.sizeBytes) }
+        guard remainingCount > maxFiles || remainingBytes > maxBytes else { return [] }
+
+        var toDelete: [URL] = []
+        for entry in sorted {
+            guard remainingCount > maxFiles || remainingBytes > maxBytes else { break }
+            if protectedVideoIDs.contains(entry.videoID) { continue }
+            toDelete.append(entry.fileURL)
+            remainingCount -= 1
+            remainingBytes -= max(0, entry.sizeBytes)
+        }
+        return toDelete
+    }
+
+    /// Classifies `yt-dlp` stderr output so the UI can distinguish outdated engine/challenge
+    /// errors (offering 1-click yt-dlp update) from unavailable videos or transient network issues.
+    static func classifyYTDLPError(_ stderr: String) -> YTDLPAudioErrorKind {
+        let lower = stderr.lowercased()
+        guard !lower.isEmpty else { return .none }
+        let challengeMarkers = [
+            "http error 403",
+            "403: forbidden",
+            "sign in to confirm",
+            "js runtime",
+            "no supported javascript runtime",
+            "nsig extraction failed",
+            "sabr",
+            "unable to extract",
+            "please update yt-dlp",
+            "po token",
+        ]
+        if challengeMarkers.contains(where: { lower.contains($0) }) {
+            return .outdatedOrChallenge
+        }
+        let unavailableMarkers = [
+            "video unavailable",
+            "private video",
+            "members-only",
+            "age-restricted",
+            "copyright claim",
+            "this video is not available",
+            "has been removed",
+        ]
+        if unavailableMarkers.contains(where: { lower.contains($0) }) {
+            return .unavailable
+        }
+        let networkMarkers = [
+            "timed out",
+            "urlopen error",
+            "connection reset",
+            "temporary failure in name resolution",
+            "ssl:",
+            "network is unreachable",
+        ]
+        if networkMarkers.contains(where: { lower.contains($0) }) {
+            return .networkOrBlocked
+        }
+        return .none
+    }
+
     static func encodeSavedPlaylists(_ lists: [AIPlaylistSavedList]) -> Data? {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

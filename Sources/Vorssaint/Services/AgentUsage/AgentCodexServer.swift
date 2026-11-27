@@ -138,10 +138,11 @@ enum AgentCodexServer {
         (result["account"] as? [String: Any])?["type"] as? String == "chatgpt" ? nil : .needsSignIn
     }
 
-    /// Nil for a Codex that does not report resets at all; one that reports
-    /// none leaves the count at zero.
+    /// Nil only when neither reset credits nor rate-limit windows are reported.
     static func summary(_ result: [String: Any], now: Date) -> AgentCodexResetSummary? {
-        guard result.keys.contains("rateLimitResetCredits") else { return nil }
+        let parsedLimits = limits(result, observed: now)
+        let hasCreditsKey = result.keys.contains("rateLimitResetCredits")
+        guard hasCreditsKey || parsedLimits != nil else { return nil }
         let credits = result["rateLimitResetCredits"] as? [String: Any]
         let listed = (credits?["credits"] as? [[String: Any]] ?? []).compactMap { credit -> AgentCodexReset? in
             guard let id = credit["id"] as? String, !id.isEmpty,
@@ -152,7 +153,7 @@ enum AgentCodexServer {
         }
         let resets = listed.sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
         let count = max(resets.count, AgentLogParser.int(credits?["availableCount"]))
-        return AgentCodexResetSummary(available: count, resets: resets, limits: limits(result, observed: now),
+        return AgentCodexResetSummary(available: count, resets: resets, limits: parsedLimits,
                                       checkedAt: now)
     }
 

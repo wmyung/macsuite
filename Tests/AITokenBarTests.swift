@@ -140,5 +140,9 @@ enum AITokenBarTests {
         )
         suite.expect(fallbackImg.size.width >= 30 && fallbackImg.size.height == 18,
                      "renderBarsImage draws visible fallback label when limits are still loading")
+
+        // 5. v1.4.0 notch-safe compact dual-bar width (<= 115pt for 2 providers so notch never clips it)
+        suite.expect(barImg.size.width <= 115 && barImg.size.width >= 82,
+                     "renderBarsImage keeps 2-provider dual-bar width notch-safe (got \(barImg.size.width)pt)")
     }
 }

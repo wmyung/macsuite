@@ -27,11 +27,28 @@ final class KeyboardMapperService: ObservableObject {
     @Published private(set) var shortcutRules: [KeyboardShortcutRule] = []
     @Published private(set) var hidRules: [HIDKeyRemapRule] = []
     @Published private(set) var isTapRunning = false
+    @Published private(set) var tapIsHIDLevel = false
     @Published private(set) var carbonRegisteredCount = 0
     @Published private(set) var lastStatusNote: String?
+    @Published var isDiagnosticTesting = false {
+        didSet {
+            stateLock.lock()
+            snapshot.diagnosticTesting = isDiagnosticTesting
+            stateLock.unlock()
+            if !isDiagnosticTesting {
+                lastDiagnosticEvent = nil
+            }
+            syncWithPreferences()
+        }
+    }
+    @Published private(set) var lastDiagnosticEvent: String?
 
     private let defaults = UserDefaults.standard
     private let stateLock = NSLock()
+    private var lastDispatchedAction: MacSuiteInputAction?
+    private var lastDispatchedSource: String?
+    private var lastDispatchedRuleID: UUID?
+    private var lastDispatchedUptime: TimeInterval = 0
 
     // Immutable snapshot read by the dedicated CGEventTap thread under `stateLock`.
     private struct TapSnapshot {
@@ -41,6 +58,8 @@ final class KeyboardMapperService: ObservableObject {
         var shiftBackspaceForwardDeleteEnabled = false
         var frontmostBundleID: String?
         var isKoreanInputSource = false
+        var diagnosticTesting = false
+        var tapIsHID = false
     }
     private var snapshot = TapSnapshot()
 
@@ -58,7 +77,7 @@ final class KeyboardMapperService: ObservableObject {
     // Carbon RegisterEventHotKey state (main thread only).
     private var carbonEventHandler: EventHandlerRef?
     private var carbonHotKeyRefs: [UInt32: EventHotKeyRef] = [:]
-    private var carbonActionsByID: [UInt32: MacSuiteInputAction] = [:]
+    private var carbonActionsByID: [UInt32: (ruleID: UUID, action: MacSuiteInputAction)] = [:]
 
     private var watchdogTimer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -103,26 +122,28 @@ final class KeyboardMapperService: ObservableObject {
         // Sync per-keyboard HID remapping through the unified coordinator.
         UnifiedHIDRemapManager.shared.reconcile(enabled: hidEnabled, rules: hidRules)
 
-        // 1. Register exact modifier-bearing non-key-synthesizing rules with Carbon RegisterEventHotKey.
+        // 1. Register base combos of ALL modifier-bearing non-key-synthesizing rules with Carbon RegisterEventHotKey
+        //    so shortcuts stay 100% reliable across all keyboards (including external Bluetooth Magic Keyboards
+        //    and under Secure Input when CGEventTap pauses).
         let enabledRules = mapperEnabled ? shortcutRules.filter(\.enabled) : []
         let carbonClaimedIDs = syncCarbonHotKeys(rules: enabledRules)
 
-        // 2. Compile ALL enabled rules (marking Carbon-claimed ones as `handledByCarbon: true`)
-        // so the CGEventTap evaluates unified specificity order across both engines and passes
-        // higher-specificity Carbon shortcuts straight through instead of letting `optional: any` swallow them.
+        // 2. Compile ALL enabled rules (marking Carbon-registered base combos with `handledByCarbon: true`)
+        //    so the background .cghidEventTap evaluates unified specificity order BEFORE WindowServer/Carbon
+        //    (preventing double-fires), and .cgSessionEventTap fallback passes exact Carbon combos through.
         let allCompiled = enabledRules.compactMap { rule in
             CompiledShortcutRule(rule: rule, handledByCarbon: carbonClaimedIDs.contains(rule.id))
         }
-        let hasTapOnlyRules = allCompiled.contains(where: { !$0.handledByCarbon })
 
         stateLock.lock()
         snapshot.tapRules = allCompiled
         snapshot.homeEndEnabled = homeEnd
         snapshot.koreanWonToBacktickEnabled = wonBacktick
         snapshot.shiftBackspaceForwardDeleteEnabled = shiftBS
+        snapshot.diagnosticTesting = isDiagnosticTesting
         stateLock.unlock()
 
-        let wantsTap = mapperEnabled && (hasTapOnlyRules || homeEnd || wonBacktick || shiftBS)
+        let wantsTap = (mapperEnabled && (!allCompiled.isEmpty || homeEnd || wonBacktick || shiftBS)) || isDiagnosticTesting
         let canOwnTap = SessionActivitySupport.tapShouldRun(
             featureWanted: wantsTap,
             accessibilityGranted: AXIsProcessTrusted(),
@@ -214,17 +235,77 @@ final class KeyboardMapperService: ObservableObject {
         setGlobalHIDPair(from: .backslash, to: .forwardDelete, enabled: on)
     }
 
-    var isFnLeftCommandSwapEnabled: Bool {
-        defaults.bool(forKey: DefaultsKey.keyboardMapperHIDEnabled)
-            && hidRules.contains(where: { $0.device == nil && $0.from == .fnGlobe && $0.to == .leftCommand && $0.enabled })
+    var fnCommandSwapScope: FnCommandSwapScope {
+        guard defaults.bool(forKey: DefaultsKey.keyboardMapperHIDEnabled) else { return .off }
+        let hasGlobal = hidRules.contains(where: { $0.device == nil && $0.from == .fnGlobe && $0.to == .leftCommand && $0.enabled })
             && hidRules.contains(where: { $0.device == nil && $0.from == .leftCommand && $0.to == .fnGlobe && $0.enabled })
+        if hasGlobal { return .allKeyboards }
+        let hasBuiltIn = hidRules.contains(where: { $0.device?.isBuiltInWildcard == true && $0.from == .fnGlobe && $0.to == .leftCommand && $0.enabled })
+            && hidRules.contains(where: { $0.device?.isBuiltInWildcard == true && $0.from == .leftCommand && $0.to == .fnGlobe && $0.enabled })
+        return hasBuiltIn ? .builtInOnly : .off
+    }
+
+    func setFnCommandSwapScope(_ scope: FnCommandSwapScope) {
+        hidRules.removeAll {
+            ($0.device == nil || $0.device?.isBuiltInWildcard == true)
+                && (($0.from == .fnGlobe && $0.to == .leftCommand) || ($0.from == .leftCommand && $0.to == .fnGlobe))
+        }
+        switch scope {
+        case .off:
+            break
+        case .builtInOnly:
+            hidRules.append(HIDKeyRemapRule(device: .builtInOnly, from: .fnGlobe, to: .leftCommand, enabled: true))
+            hidRules.append(HIDKeyRemapRule(device: .builtInOnly, from: .leftCommand, to: .fnGlobe, enabled: true))
+            defaults.set(true, forKey: DefaultsKey.keyboardMapperHIDEnabled)
+        case .allKeyboards:
+            hidRules.append(HIDKeyRemapRule(device: nil, from: .fnGlobe, to: .leftCommand, enabled: true))
+            hidRules.append(HIDKeyRemapRule(device: nil, from: .leftCommand, to: .fnGlobe, enabled: true))
+            defaults.set(true, forKey: DefaultsKey.keyboardMapperHIDEnabled)
+        }
+        saveHIDRules()
+        syncWithPreferences()
+    }
+
+    var isFnLeftCommandSwapEnabled: Bool {
+        fnCommandSwapScope != .off
     }
 
     func setFnLeftCommandSwap(_ on: Bool) {
-        hidRules.removeAll { $0.device == nil && (($0.from == .fnGlobe && $0.to == .leftCommand) || ($0.from == .leftCommand && $0.to == .fnGlobe)) }
-        if on {
-            hidRules.append(HIDKeyRemapRule(device: nil, from: .fnGlobe, to: .leftCommand, enabled: true))
-            hidRules.append(HIDKeyRemapRule(device: nil, from: .leftCommand, to: .fnGlobe, enabled: true))
+        setFnCommandSwapScope(on ? .builtInOnly : .off)
+    }
+
+    var externalModifierPreset: ExternalModifierPreset {
+        guard defaults.bool(forKey: DefaultsKey.keyboardMapperHIDEnabled) else { return .standard }
+        let extRules = hidRules.filter { $0.enabled && $0.device?.isExternalWildcard == true }
+        let ctrlToCmd = extRules.contains { $0.from == .leftControl && $0.to == .leftCommand }
+        let optToCtrl = extRules.contains { $0.from == .leftOption && $0.to == .leftControl }
+        let cmdToOpt = extRules.contains { $0.from == .leftCommand && $0.to == .leftOption }
+        if ctrlToCmd && optToCtrl && cmdToOpt {
+            return .controlToCommandCycle
+        }
+        let cmdToCtrl = extRules.contains { $0.from == .leftCommand && $0.to == .leftControl }
+        if ctrlToCmd && cmdToCtrl {
+            return .swapControlCommand
+        }
+        return .standard
+    }
+
+    func setExternalModifierPreset(_ preset: ExternalModifierPreset) {
+        hidRules.removeAll {
+            $0.device?.isExternalWildcard == true
+                && ($0.from == .leftControl || $0.from == .leftOption || $0.from == .leftCommand)
+        }
+        switch preset {
+        case .standard:
+            break
+        case .controlToCommandCycle:
+            hidRules.append(HIDKeyRemapRule(device: .externalOnly, from: .leftControl, to: .leftCommand, enabled: true))
+            hidRules.append(HIDKeyRemapRule(device: .externalOnly, from: .leftOption, to: .leftControl, enabled: true))
+            hidRules.append(HIDKeyRemapRule(device: .externalOnly, from: .leftCommand, to: .leftOption, enabled: true))
+            defaults.set(true, forKey: DefaultsKey.keyboardMapperHIDEnabled)
+        case .swapControlCommand:
+            hidRules.append(HIDKeyRemapRule(device: .externalOnly, from: .leftControl, to: .leftCommand, enabled: true))
+            hidRules.append(HIDKeyRemapRule(device: .externalOnly, from: .leftCommand, to: .leftControl, enabled: true))
             defaults.set(true, forKey: DefaultsKey.keyboardMapperHIDEnabled)
         }
         saveHIDRules()
@@ -450,24 +531,26 @@ final class KeyboardMapperService: ObservableObject {
                     return OSStatus(eventNotHandledErr)
                 }
                 let svc = Unmanaged<KeyboardMapperService>.fromOpaque(userData).takeUnretainedValue()
-                guard let action = svc.carbonActionsByID[hkID.id] else {
+                guard let entry = svc.carbonActionsByID[hkID.id] else {
                     return OSStatus(eventNotHandledErr)
                 }
                 DispatchQueue.main.async {
                     if !ShortcutCapture.isCapturing {
-                        MacSuiteInputActionExecutor.execute(action)
+                        svc.dispatchMatchedAction(entry.action, ruleID: entry.ruleID, source: "Carbon")
                     }
                 }
                 return noErr
             }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &carbonEventHandler)
         }
 
-        // Register exact modifier-bearing launcher/action rules via Carbon.
-        // `optional: any` rules and `.sendShortcut` rules stay on CGEventTap to prevent synthetic loops.
+        // Register base combos of ALL modifier-bearing non-.sendShortcut rules via Carbon
+        // (deduplicated so exact rules beat optional-any rules on the same base combo).
+        // When .cghidEventTap is running, tap intercepts BEFORE Carbon; under Secure Input or
+        // when tap is paused, Carbon seamlessly fires the base combo across ALL keyboards!
+        let carbonRules = KeyboardMapperSupport.carbonBaseFallbackRules(from: rules)
         var nextID: UInt32 = 1
-        for rule in rules {
-            guard KeyboardMapperSupport.canUseCarbonHotKey(rule: rule),
-                  let sc = rule.shortcut else { continue }
+        for rule in carbonRules {
+            guard let sc = rule.shortcut else { continue }
             let id = nextID
             nextID &+= 1
             let hkID = EventHotKeyID(signature: Self.carbonHotKeySignature, id: id)
@@ -475,12 +558,32 @@ final class KeyboardMapperService: ObservableObject {
             let status = RegisterEventHotKey(sc.carbonKeyCode, sc.carbonModifiers, hkID, GetEventDispatcherTarget(), 0, &ref)
             if status == noErr, let ref {
                 carbonHotKeyRefs[id] = ref
-                carbonActionsByID[id] = rule.action
+                carbonActionsByID[id] = (ruleID: rule.id, action: rule.action)
                 claimedIDs.insert(rule.id)
             }
         }
         carbonRegisteredCount = claimedIDs.count
         return claimedIDs
+    }
+
+    private func dispatchMatchedAction(_ action: MacSuiteInputAction, ruleID: UUID, source: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        // Deduplicate ONLY cross-path double firing (e.g., CGEventTap + Carbon firing for the exact
+        // same physical shortcut press). Rapid deliberate repeats on the same path or distinct rules always execute.
+        if lastDispatchedRuleID == ruleID,
+           lastDispatchedAction == action,
+           lastDispatchedSource != source,
+           (now - lastDispatchedUptime) < 0.08 {
+            return
+        }
+        lastDispatchedRuleID = ruleID
+        lastDispatchedAction = action
+        lastDispatchedSource = source
+        lastDispatchedUptime = now
+        if isDiagnosticTesting {
+            lastDiagnosticEvent = "[\(source)] ✓ \(action.displayLabel(language: L10n.shared.language))"
+        }
+        MacSuiteInputActionExecutor.execute(action)
     }
 
     private func unregisterAllCarbonHotKeys() {
@@ -530,6 +633,7 @@ final class KeyboardMapperService: ObservableObject {
         }
         DispatchQueue.main.async {
             self.isTapRunning = false
+            self.tapIsHIDLevel = false
         }
     }
 
@@ -551,18 +655,36 @@ final class KeyboardMapperService: ObservableObject {
 
         let mask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
             | (CGEventMask(1) << CGEventType.keyUp.rawValue)
-        guard let newTap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
+        let tapCallback: CGEventTapCallBack = { _, type, event, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let svc = Unmanaged<KeyboardMapperService>.fromOpaque(userInfo).takeUnretainedValue()
+            return svc.handleEventOnTapThread(type: type, event: event)
+        }
+        let userPtr = Unmanaged.passUnretained(self).toOpaque()
+        var usedHIDTap = true
+        let createdTap: CFMachPort?
+        if let hidTap = CGEvent.tapCreate(
+            tap: .cghidEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: mask,
-            callback: { _, type, event, userInfo in
-                guard let userInfo else { return Unmanaged.passUnretained(event) }
-                let svc = Unmanaged<KeyboardMapperService>.fromOpaque(userInfo).takeUnretainedValue()
-                return svc.handleEventOnTapThread(type: type, event: event)
-            },
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else {
+            callback: tapCallback,
+            userInfo: userPtr
+        ) {
+            createdTap = hidTap
+            usedHIDTap = true
+        } else {
+            usedHIDTap = false
+            createdTap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: tapCallback,
+                userInfo: userPtr
+            )
+        }
+        guard let newTap = createdTap else {
             cleanupTapThreadState(didRunLoop: false)
             return
         }
@@ -578,9 +700,16 @@ final class KeyboardMapperService: ObservableObject {
         tapPort = newTap
         tapLifecycleLock.unlock()
 
+        stateLock.lock()
+        snapshot.tapIsHID = usedHIDTap
+        stateLock.unlock()
+
         CFRunLoopAddSource(rl, src, .commonModes)
         CGEvent.tapEnable(tap: newTap, enable: true)
-        DispatchQueue.main.async { self.isTapRunning = true }
+        DispatchQueue.main.async {
+            self.isTapRunning = true
+            self.tapIsHIDLevel = usedHIDTap
+        }
 
         CFRunLoopRun()
 
@@ -670,17 +799,31 @@ final class KeyboardMapperService: ObservableObject {
                modifiers: modifiers,
                rules: snap.tapRules
            ) {
-            // If the highest-specificity match is owned by Carbon RegisterEventHotKey,
-            // pass the event through untouched so Carbon fires it cleanly.
-            if matched.handledByCarbon {
+            // On .cgSessionEventTap fallback, WindowServer already dispatches exact Carbon combos before session tap,
+            // so pass exact Carbon-owned base combos through untouched to prevent double firing.
+            // On .cghidEventTap (primary), we run BEFORE WindowServer/Carbon, so consuming here guarantees
+            // exact once-only execution across ALL keyboards (while Carbon covers Secure Input automatically).
+            if !snap.tapIsHID && matched.handledByCarbon && modifiers == matched.modifiers {
                 return Unmanaged.passUnretained(event)
             }
             consumedKeyCodes.insert(keyCode)
             let action = matched.action
+            let ruleID = matched.id
+            let sourceLabel = snap.tapIsHID ? "HID Tap" : "Session Tap"
             DispatchQueue.main.async {
-                MacSuiteInputActionExecutor.execute(action)
+                self.dispatchMatchedAction(action, ruleID: ruleID, source: sourceLabel)
             }
             return nil
+        }
+
+        if !isRepeat && snap.diagnosticTesting {
+            let fnHeld = rawFlags.contains(.maskSecondaryFn)
+            let caps = modifiers.keyCaps.joined() + (fnHeld ? "🌐" : "")
+            let keyLabel = GlobalShortcut(keyCode: keyCode, modifiers: modifiers).displayString
+            let tapName = snap.tapIsHID ? "HID Tap" : "Session Tap"
+            DispatchQueue.main.async {
+                self.lastDiagnosticEvent = "[\(tapName)] keyCode=\(keyCode) (\(keyLabel)\(caps.isEmpty ? "" : " · \(caps)"))"
+            }
         }
 
         // 2. In-place key edits (Home/End, Korean ₩ -> backtick, Shift+Backspace -> Forward Delete)

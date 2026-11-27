@@ -1118,5 +1118,118 @@ enum TailIMETests {
             try check(!fallbackJSON.contains(String(HIDKeyUsage.f19)), "Fallback excludes remapped F19 target")
             try check(fallbackJSON.contains(String(UInt64(0x7000000E0))), "Fallback preserves unrelated user mapping")
         }
+
+        test(suite, "v1.4.0 CryptoIdentity machine-bound 0600 local store eliminates Keychain prompts & preserves migration") {
+            let existingKey = Curve25519.KeyAgreement.PrivateKey()
+            let existingID = CryptoIdentity(privateKey: existingKey).deviceID
+            var localData: Data? = existingKey.rawRepresentation
+            var keychainReadCount = 0
+
+            // 1. When local 0600 file exists, Keychain is NEVER touched!
+            let fromLocal = CryptoIdentity.loadOrCreateMacSuiteIdentityWithStore(
+                readLocal: { localData.map { .found($0) } ?? .notFound },
+                writeLocal: { localData = $0; return true },
+                readKeychain: { keychainReadCount += 1; return .accessDenied(errSecAuthFailed) },
+                addKeychain: { _ in errSecAuthFailed },
+                updateKeychain: { _ in errSecAuthFailed }
+            )
+            try check(fromLocal.identity?.deviceID == existingID && keychainReadCount == 0,
+                      "Loads directly from local file with ZERO Keychain calls")
+
+            // 2. First migration from Keychain copies key to local file preserving deviceID
+            localData = nil
+            let migrated = CryptoIdentity.loadOrCreateMacSuiteIdentityWithStore(
+                readLocal: { localData.map { .found($0) } ?? .notFound },
+                writeLocal: { localData = $0; return true },
+                readKeychain: { keychainReadCount += 1; return .found(existingKey.rawRepresentation) },
+                addKeychain: { _ in errSecDuplicateItem },
+                updateKeychain: { _ in errSecSuccess }
+            )
+            try check(migrated.identity?.deviceID == existingID && localData == existingKey.rawRepresentation,
+                      "Migrates unlocked Keychain key transparently into local 0600 file")
+
+            // 3. Brand-new install (no local file, Keychain notFound) writes directly to local file without Keychain
+            localData = nil
+            var keychainAddCount = 0
+            let brandNew = CryptoIdentity.loadOrCreateMacSuiteIdentityWithStore(
+                readLocal: { .notFound },
+                writeLocal: { localData = $0; return true },
+                readKeychain: { .notFound },
+                addKeychain: { _ in keychainAddCount += 1; return errSecSuccess },
+                updateKeychain: { _ in errSecSuccess }
+            )
+            try check(brandNew.isPersistent && localData?.count == 32 && keychainAddCount == 0,
+                      "Brand-new identity saves directly to local 0600 file without creating brittle Keychain ACL")
+
+            // 4. Locked Keychain item with no local file NEVER overwrites (preserves pairings for user choice)
+            let locked = CryptoIdentity.loadOrCreateMacSuiteIdentityWithStore(
+                readLocal: { .notFound },
+                writeLocal: { _ in true },
+                readKeychain: { .accessDenied(errSecAuthFailed) },
+                addKeychain: { _ in errSecSuccess },
+                updateKeychain: { _ in errSecSuccess }
+            )
+            try check(!locked.isPersistent && locked.errorStatus == errSecAuthFailed,
+                      "Locked Keychain item surfaces .keychainLocked without silent key rotation")
+
+            // 4b. Damaged/unsafe local file with no Keychain backup NEVER silently rotates key!
+            var wroteOnCorrupt = false
+            let damaged = CryptoIdentity.loadOrCreateMacSuiteIdentityWithStore(
+                readLocal: { .corruptOrUnsafe },
+                writeLocal: { _ in wroteOnCorrupt = true; return true },
+                readKeychain: { .notFound },
+                addKeychain: { _ in errSecSuccess },
+                updateKeychain: { _ in errSecSuccess }
+            )
+            try check(!damaged.isPersistent && damaged.errorStatus == errSecDecode && !wroteOnCorrupt,
+                      "Damaged/unsafe local file NEVER silently overwrites with a new key when Keychain has no backup")
+
+            // 4c. Damaged local file WITH valid Keychain backup rescues original key and rewrites clean 0600 file
+            var rescuedData: Data?
+            let rescued = CryptoIdentity.loadOrCreateMacSuiteIdentityWithStore(
+                readLocal: { .corruptOrUnsafe },
+                writeLocal: { rescuedData = $0; return true },
+                readKeychain: { .found(existingKey.rawRepresentation) },
+                addKeychain: { _ in errSecDuplicateItem },
+                updateKeychain: { _ in errSecSuccess }
+            )
+            try check(rescued.identity?.deviceID == existingID && rescuedData == existingKey.rawRepresentation,
+                      "Damaged local file rescues existing Keychain identity instead of rotating")
+
+            // 5. Real filesystem 0600 atomic write + backup exclusion + machine UUID binding + symlink/perm rejection
+            let tmpDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("macsuite-tailime-id-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            let keyFile = tmpDir.appendingPathComponent("tailime-identity.key")
+            let hashA = String(repeating: "a", count: 64)
+            let hashB = String(repeating: "b", count: 64)
+
+            try check(CryptoIdentity.writeLocalIdentityFile(existingKey.rawRepresentation, to: keyFile, platformUUIDHash: hashA),
+                      "Atomic 0600 write succeeds")
+            let attrs = try FileManager.default.attributesOfItem(atPath: keyFile.path)
+            let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1
+            try checkEqual(perms, 0o600, "Identity file has exact 0600 owner-only permissions")
+            let vals = try keyFile.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            try check(vals.isExcludedFromBackup == true, "Identity file is excluded from Time Machine/iCloud backups")
+            try checkEqual(CryptoIdentity.readLocalIdentityFile(at: keyFile, expectedPlatformUUIDHash: hashA),
+                           .found(existingKey.rawRepresentation),
+                           "Reads back identical key for matching IOPlatformUUID hash")
+            try checkEqual(CryptoIdentity.readLocalIdentityFile(at: keyFile, expectedPlatformUUIDHash: hashB),
+                           .corruptOrUnsafe,
+                           "Rejects identity file copied from another Mac (mismatched IOPlatformUUID)")
+
+            // Loosened permissions (0644) must be rejected
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: keyFile.path)
+            try checkEqual(CryptoIdentity.readLocalIdentityFile(at: keyFile, expectedPlatformUUIDHash: hashA),
+                           .corruptOrUnsafe,
+                           "Rejects identity file with loosened group/other permissions")
+
+            // Symlink at target path must be rejected on read (O_NOFOLLOW)
+            let linkFile = tmpDir.appendingPathComponent("symlink.key")
+            try FileManager.default.createSymbolicLink(at: linkFile, withDestinationURL: keyFile)
+            try checkEqual(CryptoIdentity.readLocalIdentityFile(at: linkFile, expectedPlatformUUIDHash: hashA),
+                           .corruptOrUnsafe,
+                           "Rejects symlinked identity file via O_NOFOLLOW")
+        }
     }
 }

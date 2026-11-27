@@ -54,6 +54,7 @@ struct MouseButtonShortcutsSection: View {
                         Text(text.emptyCaption)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(MouseButtonShortcutSupport.sortedButtons(mappings), id: \.self) { button in
                         mappingRow(button, shortcut: mappings[button])
@@ -62,10 +63,11 @@ struct MouseButtonShortcutsSection: View {
                         mappingRow(pendingButton, shortcut: nil)
                     }
                     captureRow
-                    UniversalMouseControllerView()
                 }
                 .padding(.leading, settingsRowTextInset)
             }
+            UniversalMouseControllerView()
+                .padding(.leading, settingsRowTextInset)
             Divider()
             SettingsRow(symbol: "rectangle.3.group", title: text.spacesEnableLabel,
                         caption: text.spacesEnableCaption) {

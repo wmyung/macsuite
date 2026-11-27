@@ -70,6 +70,9 @@ struct MouseSettings: View {
                 if !legendFeatures.isEmpty {
                     legendCard
                 }
+                if AppFeature.mouseButtonShortcuts.isAvailable {
+                    MouseButtonShortcutsSection()
+                }
                 if AppFeature.scrollInverter.isAvailable || AppFeature.scrollHorizontal.isAvailable {
                     scrollCard
                         .settingsSectionAnchor(.scrollDirection, cornerRadius: 16)
@@ -102,9 +105,6 @@ struct MouseSettings: View {
                     navigationCard
                         .settingsSectionAnchor(.mouseNavigation, cornerRadius: 16)
                 }
-                if AppFeature.mouseButtonShortcuts.isAvailable {
-                    MouseButtonShortcutsSection()
-                }
                 if AppFeature.mouseClickDebounce.isAvailable {
                     clickDebounceCard
                         .settingsSectionAnchor(.mouseClickDebounce, cornerRadius: 16)
@@ -133,8 +133,8 @@ struct MouseSettings: View {
 
     /// The mouse features on this page, in page order, for the legend.
     private var legendFeatures: [AppFeature] {
-        [.scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration,
-         .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce, .middleClick]
+        [.mouseButtonShortcuts, .scrollInverter, .scrollHorizontal, .scrollZoom, .focusFollowsMouse, .smoothScroll, .linearScroll, .scrollSpeed, .mouseAcceleration,
+         .mouseNavigation, .mouseClickDebounce, .middleClick]
             .filter(\.isAvailable)
     }
 

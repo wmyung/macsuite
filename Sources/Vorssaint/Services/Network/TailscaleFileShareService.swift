@@ -3,6 +3,7 @@
 
 import AppKit
 import CoreImage
+import CryptoKit
 import Darwin
 import Foundation
 import Network
@@ -199,9 +200,14 @@ final class TailscaleFileShareService: ObservableObject {
     @Published private(set) var lastFailedRequest: (url: URL, ttl: TailscaleShareTTL, oneTimeOnly: Bool)?
     @Published private(set) var activeMount: TailscaleShareMountRecord?
     @Published private(set) var cloudflaredPath: String?
+    @Published private(set) var isInstallingCloudflared = false
 
     private let serverQueue = DispatchQueue(label: "com.wmyung.macsuite.tailscale-share.server", qos: .userInitiated)
     private let cliQueue = DispatchQueue(label: "com.wmyung.macsuite.tailscale-share.cli", qos: .userInitiated)
+    private let installLock = NSLock()
+    private var installWaiters: [(String?) -> Void] = []
+    private var installInProgress = false
+    private var backgroundInstallAttempted = false
     private let stateLock = NSLock()
     private var shareTable: [String: TailscaleSharedFileItem] = [:]
     private var shareGeneration: UInt64 = 0
@@ -236,19 +242,176 @@ final class TailscaleFileShareService: ObservableObject {
         }
     }
 
-    static func resolveCloudflaredPath() -> String? {
+    static var managedCloudflaredURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support", isDirectory: true)
         let bundleID = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite"
-        let managed = appSupport
+        return appSupport
             .appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("bin/cloudflared").path
+            .appendingPathComponent("bin/cloudflared")
+    }
+
+    static func resolveCloudflaredPath() -> String? {
         let candidates = [
-            managed,
+            managedCloudflaredURL.path,
             "/opt/homebrew/bin/cloudflared",
             "/usr/local/bin/cloudflared",
         ]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Triggers a one-time silent background install of the pinned, SHA-256-verified official
+    /// `cloudflared` arm64 binary when Temporary File Share is enabled and no binary exists yet.
+    func ensureCloudflaredAvailableInBackground() {
+        guard AppFeature.tailscaleFileShare.isAvailable else { return }
+        if let existing = Self.resolveCloudflaredPath() {
+            DispatchQueue.main.async { self.cloudflaredPath = existing }
+            return
+        }
+        installLock.lock()
+        let alreadyTried = backgroundInstallAttempted
+        backgroundInstallAttempted = true
+        installLock.unlock()
+        guard !alreadyTried else { return }
+        installCloudflaredAsync(completion: nil)
+    }
+
+    /// Single-flight installer for official `cloudflared` (`darwin-arm64`) with pinned SHA-256 verification,
+    /// tar-slip member checks, atomic rename, and post-verification quarantine cleanup.
+    func installCloudflaredAsync(completion: ((String?) -> Void)? = nil) {
+        if let existing = Self.resolveCloudflaredPath() {
+            DispatchQueue.main.async {
+                self.cloudflaredPath = existing
+                completion?(existing)
+            }
+            return
+        }
+
+        installLock.lock()
+        if let completion { installWaiters.append(completion) }
+        if installInProgress {
+            installLock.unlock()
+            return
+        }
+        installInProgress = true
+        installLock.unlock()
+
+        DispatchQueue.main.async {
+            self.isInstallingCloudflared = true
+            if self.isBusy {
+                self.busyStatusText = L10n.shared.language == .ko
+                    ? "Cloudflare 공유 엔진(cloudflared) 자동 설치 중…"
+                    : "Installing Cloudflare Quick Tunnel engine…"
+            }
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let installedPath = Self.downloadAndVerifyCloudflared()
+            guard let self else { return }
+            self.installLock.lock()
+            let waiters = self.installWaiters
+            self.installWaiters.removeAll()
+            self.installInProgress = false
+            self.installLock.unlock()
+
+            DispatchQueue.main.async {
+                self.isInstallingCloudflared = false
+                if let installedPath {
+                    self.cloudflaredPath = installedPath
+                }
+                for w in waiters { w(installedPath) }
+            }
+        }
+    }
+
+    private func installCloudflaredSync() -> String? {
+        if let existing = Self.resolveCloudflaredPath() {
+            return existing
+        }
+        let sem = DispatchSemaphore(value: 0)
+        var resolved: String?
+        installCloudflaredAsync { path in
+            resolved = path
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 90.0)
+        return resolved ?? Self.resolveCloudflaredPath()
+    }
+
+    private static func downloadAndVerifyCloudflared() -> String? {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("macsuite-cf-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        guard (try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)) != nil else { return nil }
+
+        let archiveURL = tempDir.appendingPathComponent("cloudflared.tgz")
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 75
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let dlSem = DispatchSemaphore(value: 0)
+        var dlOK = false
+        session.downloadTask(with: TailscaleFileShareSupport.pinnedCloudflaredArm64URL) { localTemp, resp, err in
+            defer { dlSem.signal() }
+            guard err == nil,
+                  let http = resp as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let localTemp else { return }
+            do {
+                if fm.fileExists(atPath: archiveURL.path) { try fm.removeItem(at: archiveURL) }
+                try fm.moveItem(at: localTemp, to: archiveURL)
+                dlOK = true
+            } catch {}
+        }.resume()
+        guard dlSem.wait(timeout: .now() + 80.0) == .success, dlOK else { return nil }
+
+        // Verify pinned SHA-256 digest before inspecting or extracting archive.
+        guard let archiveData = try? Data(contentsOf: archiveURL, options: .mappedIfSafe) else { return nil }
+        let digest = SHA256.hash(data: archiveData).map { String(format: "%02x", $0) }.joined()
+        guard digest.caseInsensitiveCompare(TailscaleFileShareSupport.pinnedCloudflaredArm64SHA256) == .orderedSame else {
+            return nil
+        }
+
+        // Validate tar members strictly (reject `..` or absolute paths) before extraction.
+        let listRes = runProcessOutput(executable: "/usr/bin/tar", arguments: ["-tzf", archiveURL.path], timeout: 15.0)
+        guard listRes.status == 0, let listData = listRes.stdout else { return nil }
+        let members = String(decoding: listData, as: UTF8.self)
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        guard !members.isEmpty, members.allSatisfy(TailscaleFileShareSupport.isSafeTarMemberPath) else { return nil }
+
+        let extractDir = tempDir.appendingPathComponent("extracted", isDirectory: true)
+        guard (try? fm.createDirectory(at: extractDir, withIntermediateDirectories: true)) != nil else { return nil }
+        guard runProcess(executable: "/usr/bin/tar", arguments: ["-xzf", archiveURL.path, "-C", extractDir.path], timeout: 25.0) else {
+            return nil
+        }
+
+        let extractedBin = extractDir.appendingPathComponent("cloudflared")
+        guard fm.fileExists(atPath: extractedBin.path) else { return nil }
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: extractedBin.path)
+
+        let targetURL = managedCloudflaredURL
+        let binDir = targetURL.deletingLastPathComponent()
+        guard (try? fm.createDirectory(at: binDir, withIntermediateDirectories: true)) != nil else { return nil }
+
+        let stagedURL = binDir.appendingPathComponent(".cloudflared-\(UUID().uuidString)")
+        do {
+            try fm.copyItem(at: extractedBin, to: stagedURL)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagedURL.path)
+            _ = runProcess(executable: "/usr/bin/xattr", arguments: ["-d", "com.apple.quarantine", stagedURL.path], timeout: 3.0)
+            if rename(stagedURL.path, targetURL.path) != 0 {
+                try? fm.removeItem(at: stagedURL)
+                return nil
+            }
+        } catch {
+            try? fm.removeItem(at: stagedURL)
+            return nil
+        }
+
+        guard fm.isExecutableFile(atPath: targetURL.path) else { return nil }
+        return targetURL.path
     }
 
     /// Reads the process start epoch seconds via `proc_pidinfo(PROC_PIDTBSDINFO)` to defeat PID reuse.
@@ -694,10 +857,21 @@ final class TailscaleFileShareService: ObservableObject {
         }
         stopCloudflareTunnelOnCLIQueue()
 
-        guard let cfBin = Self.resolveCloudflaredPath() else {
-            return .failure(isKo
-                            ? "cloudflared가 설치되어 있지 않습니다. 터미널에서 `brew install cloudflared`를 실행하거나 ‘로컬 Wi-Fi (LAN)’ 모드를 사용해 주세요."
-                            : "cloudflared is not installed. Run `brew install cloudflared` or switch to Local Wi-Fi (LAN) mode.")
+        let cfBin: String
+        if let existing = Self.resolveCloudflaredPath() {
+            cfBin = existing
+        } else {
+            DispatchQueue.main.async {
+                self.busyStatusText = isKo
+                    ? "Cloudflare 공유 엔진(cloudflared) 자동 설치 중…"
+                    : "Installing Cloudflare Quick Tunnel engine…"
+            }
+            guard let installed = installCloudflaredSync() else {
+                return .failure(isKo
+                                ? "Cloudflare 엔진(cloudflared) 자동 설치에 실패했습니다. 인터넷 연결을 확인하거나 ‘로컬 Wi-Fi (LAN)’ 모드를 사용해 주세요."
+                                : "Automatic cloudflared installation failed. Check your internet connection or switch to Local Wi-Fi (LAN) mode.")
+            }
+            cfBin = installed
         }
         DispatchQueue.main.async { self.cloudflaredPath = cfBin }
 
@@ -827,29 +1001,81 @@ final class TailscaleFileShareService: ObservableObject {
             return nil
         }
 
-        // Wait briefly for edge DNS/TLS propagation (probe root; our server answers 404 once reachable).
-        let probeDeadline = Date().addingTimeInterval(4.0)
-        let probeConfig = URLSessionConfiguration.ephemeral
-        probeConfig.timeoutIntervalForRequest = 2.0
-        let probeSession = URLSession(configuration: probeConfig)
-        defer { probeSession.invalidateAndCancel() }
-        while Date() < probeDeadline && proc.isRunning {
-            let pSem = DispatchSemaphore(value: 0)
-            var reached = false
-            var req = URLRequest(url: tunnelURL)
-            req.httpMethod = "HEAD"
-            probeSession.dataTask(with: req) { _, resp, _ in
-                if resp is HTTPURLResponse { reached = true }
-                pSem.signal()
-            }.resume()
-            _ = pSem.wait(timeout: .now() + 2.2)
-            if reached { break }
-            Thread.sleep(forTimeInterval: 0.35)
+        // Wait for authoritative Cloudflare DNS propagation via DoH (1.1.1.1 -> dns.google) BEFORE
+        // touching macOS system DNS or returning the URL. Probing via URLSession(tunnelURL) too early
+        // poisons macOS mDNSResponder with an NXDOMAIN negative cache for minutes!
+        if let host = tunnelURL.host?.lowercased() {
+            let isKo = L10n.shared.language == .ko
+            let dnsStarted = Date()
+            let maxWait: TimeInterval = 28.0
+            let dohConfig = URLSessionConfiguration.ephemeral
+            dohConfig.timeoutIntervalForRequest = 3.0
+            let dohSession = URLSession(configuration: dohConfig)
+            defer { dohSession.invalidateAndCancel() }
+
+            var dnsReady = false
+            var dohReachableCount = 0
+            var attemptIndex = 0
+            while Date().timeIntervalSince(dnsStarted) < maxWait && proc.isRunning {
+                attemptIndex += 1
+                let elapsed = Int(Date().timeIntervalSince(dnsStarted).rounded())
+                DispatchQueue.main.async {
+                    self.busyStatusText = isKo
+                        ? "Cloudflare 주소 전파 확인 중… (\(elapsed)초)"
+                        : "Waiting for Cloudflare DNS propagation… (\(elapsed)s)"
+                }
+                let (ips, reachable) = Self.queryDoHAddresses(host: host, session: dohSession)
+                if reachable { dohReachableCount += 1 }
+                if !ips.isEmpty {
+                    dnsReady = true
+                    break
+                }
+                // If both DoH resolvers appear firewall-blocked on every attempt, wait ~18s silently
+                // (without poisoning mDNSResponder) before proceeding.
+                if dohReachableCount == 0 && attemptIndex >= 4 && Date().timeIntervalSince(dnsStarted) >= 18.0 {
+                    break
+                }
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+            if dnsReady && proc.isRunning {
+                // Brief settle so edge TLS route & recursive resolvers pick up the fresh DNS record.
+                Thread.sleep(forTimeInterval: 1.0)
+            }
         }
 
         guard proc.isRunning else { return nil }
         cloudflaredBaseURL = tunnelURL
         return tunnelURL
+    }
+
+    private static func queryDoHAddresses(host: String, session: URLSession) -> (ips: [String], anyEndpointReachable: Bool) {
+        let encodedHost = host.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? host
+        let endpoints: [(urlString: String, accept: String)] = [
+            ("https://1.1.1.1/dns-query?name=\(encodedHost)&type=A", "application/dns-json"),
+            ("https://dns.google/resolve?name=\(encodedHost)&type=A", "application/json"),
+        ]
+        var anyReachable = false
+        for ep in endpoints {
+            guard let url = URL(string: ep.urlString) else { continue }
+            var req = URLRequest(url: url)
+            req.setValue(ep.accept, forHTTPHeaderField: "Accept")
+            let sem = DispatchSemaphore(value: 0)
+            var resultIPs: [String] = []
+            var ok = false
+            session.dataTask(with: req) { data, resp, err in
+                defer { sem.signal() }
+                if err == nil, let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), let data {
+                    ok = true
+                    resultIPs = TailscaleFileShareSupport.parseDoHAnswerIPs(from: data)
+                }
+            }.resume()
+            _ = sem.wait(timeout: .now() + 3.2)
+            if ok { anyReachable = true }
+            if !resultIPs.isEmpty {
+                return (resultIPs, true)
+            }
+        }
+        return ([], anyReachable)
     }
 
     private func stopCloudflareTunnelOnCLIQueue() {
@@ -1220,9 +1446,9 @@ final class TailscaleFileShareService: ObservableObject {
             sendSimpleResponse(connection: connection, status: "400 Bad Request", body: "Bad Request\n")
             return
         }
-        guard req.method == "GET" || req.method == "HEAD" else {
+        guard req.method == "GET" || req.method == "HEAD" || req.method == "POST" else {
             sendSimpleResponse(connection: connection, status: "405 Method Not Allowed",
-                               extraHeaders: ["Allow": "GET, HEAD"], body: "Method Not Allowed\n")
+                               extraHeaders: ["Allow": "GET, HEAD, POST"], body: "Method Not Allowed\n")
             return
         }
         if TailscaleFileShareSupport.isLinkPreviewBot(userAgent: req.headers["user-agent"]) {
@@ -1231,6 +1457,44 @@ final class TailscaleFileShareService: ObservableObject {
         }
         guard let token = TailscaleFileShareSupport.extractToken(fromRequestPath: req.path) else {
             sendSimpleResponse(connection: connection, status: "404 Not Found", body: "Not Found\n")
+            return
+        }
+
+        // Serve a friendly zero-dependency HTML download page when a human browser opens the link
+        // (WITHOUT burning one-time downloads or incrementing counters until the actual download starts!).
+        if TailscaleFileShareSupport.shouldServeBrowserLandingPage(request: req) {
+            let previewLookup: (item: TailscaleSharedFileItem?, expired: Bool) = {
+                stateLock.lock()
+                defer { stateLock.unlock() }
+                guard let matchedKey = shareTable.keys.first(where: { TailscaleFileShareSupport.constantTimeEquals($0, token) }),
+                      let item = shareTable[matchedKey] else {
+                    return (nil, false)
+                }
+                if isLANListener ? (item.scope != .lan) : (item.scope == .lan) {
+                    return (nil, false)
+                }
+                if item.isExpired || (item.oneTimeOnly && item.consumed) {
+                    return (nil, true)
+                }
+                return (item, false)
+            }()
+            if previewLookup.expired {
+                sendSimpleResponse(connection: connection, status: "410 Gone", body: "This temporary link has expired.\n")
+                return
+            }
+            guard let item = previewLookup.item else {
+                sendSimpleResponse(connection: connection, status: "404 Not Found", body: "Not Found\n")
+                return
+            }
+            let isKo = L10n.shared.language == .ko || (req.headers["accept-language"]?.lowercased().contains("ko") == true)
+            let html = TailscaleFileShareSupport.renderDownloadLandingHTML(
+                fileName: item.displayName,
+                formattedSize: item.formattedSize,
+                remainingSummary: item.remainingSummary(korean: isKo),
+                oneTimeOnly: item.oneTimeOnly,
+                korean: isKo
+            )
+            sendHTMLResponse(connection: connection, status: "200 OK", html: html)
             return
         }
 
@@ -1354,10 +1618,9 @@ final class TailscaleFileShareService: ObservableObject {
 
         if isHead || bytesToSend == 0 {
             try? handle.close()
-            connection.send(content: headerData, completion: .contentProcessed { [weak self] _ in
-                connection.cancel()
+            sendFinalAndClose(connection: connection, data: headerData) { [weak self] in
                 self?.completeInFlight(token: item.id, claimedDownload: lookup.claimedDownload)
-            })
+            }
             return
         }
 
@@ -1394,8 +1657,9 @@ final class TailscaleFileShareService: ObservableObject {
                              claimedDownload: Bool) {
         guard remaining > 0 else {
             try? handle.close()
-            connection.cancel()
-            completeInFlight(token: token, claimedDownload: claimedDownload)
+            sendFinalAndClose(connection: connection, data: nil) { [weak self] in
+                self?.completeInFlight(token: token, claimedDownload: claimedDownload)
+            }
             return
         }
         let chunkSize = Int(min(remaining, 64 * 1024))
@@ -1410,11 +1674,19 @@ final class TailscaleFileShareService: ObservableObject {
         }
         guard !chunk.isEmpty else {
             try? handle.close()
-            connection.cancel()
-            completeInFlight(token: token, claimedDownload: claimedDownload)
+            sendFinalAndClose(connection: connection, data: nil) { [weak self] in
+                self?.completeInFlight(token: token, claimedDownload: claimedDownload)
+            }
             return
         }
         let nextRemaining = remaining - UInt64(chunk.count)
+        if nextRemaining == 0 {
+            try? handle.close()
+            sendFinalAndClose(connection: connection, data: chunk) { [weak self] in
+                self?.completeInFlight(token: token, claimedDownload: claimedDownload)
+            }
+            return
+        }
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             guard let self, error == nil else {
                 try? handle.close()
@@ -1430,6 +1702,42 @@ final class TailscaleFileShareService: ObservableObject {
                 claimedDownload: claimedDownload
             )
         })
+    }
+
+    /// Sends the final TCP payload with a graceful FIN (`isComplete: true`) and waits briefly
+    /// before tearing down the connection so reverse proxies (`cloudflared` / Tailscale) never
+    /// receive a premature TCP RST (`502 Bad Gateway`).
+    private func sendFinalAndClose(connection: NWConnection,
+                                   data: Data?,
+                                   onFinish: (() -> Void)? = nil) {
+        connection.send(
+            content: data,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { [weak self] _ in
+                onFinish?()
+                self?.serverQueue.asyncAfter(deadline: .now() + 0.5) {
+                    connection.cancel()
+                }
+            }
+        )
+    }
+
+    private func sendHTMLResponse(connection: NWConnection, status: String, html: String) {
+        let bodyData = Data(html.utf8)
+        let lines = [
+            "HTTP/1.1 \(status)",
+            "Content-Type: text/html; charset=utf-8",
+            "Content-Length: \(bodyData.count)",
+            "X-Content-Type-Options: nosniff",
+            "Cache-Control: no-store, private",
+            "Referrer-Policy: no-referrer",
+            "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'",
+            "Connection: close",
+        ]
+        var payload = Data((lines + ["", ""]).joined(separator: "\r\n").utf8)
+        payload.append(bodyData)
+        sendFinalAndClose(connection: connection, data: payload)
     }
 
     private func completeInFlight(token: String, claimedDownload: Bool) {
@@ -1484,9 +1792,7 @@ final class TailscaleFileShareService: ObservableObject {
         }
         var payload = Data((lines + ["", ""]).joined(separator: "\r\n").utf8)
         payload.append(bodyData)
-        connection.send(content: payload, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        sendFinalAndClose(connection: connection, data: payload)
     }
 
     // MARK: - Expiry Timer & State Helpers

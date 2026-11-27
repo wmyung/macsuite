@@ -329,7 +329,7 @@ final class RemoteCoordinator {
                 }
                 if !identityPersistent {
                     if !pairedCandidates.isEmpty && settings.showRemoteHUD {
-                        onRemoteSwitchedHUD?("키체인 접근 허용 필요", nil, nil, true)
+                        onRemoteSwitchedHUD?("신원 키 복구 필요 (MacSuite 메뉴바 확인)", nil, nil, true)
                     }
                     return
                 }
@@ -366,7 +366,7 @@ final class RemoteCoordinator {
                 tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: holdGen)
             }
             if settings.showRemoteHUD {
-                onRemoteSwitchedHUD?("키체인 접근 허용 필요", nil, nil, true)
+                onRemoteSwitchedHUD?("신원 키 복구 필요 (MacSuite 메뉴바 확인)", nil, nil, true)
             }
             return
         }

@@ -801,6 +801,7 @@ enum SettingsDirectory {
                                                  keyboardMapper.shiftBackspaceDeleteLabel,
                                                  keyboardMapper.backslashDeleteLabel,
                                                  keyboardMapper.fnCmdSwapLabel,
+                                                 keyboardMapper.externalModifierLabel,
                                                  keyboardMapper.rightCmdKoreanLabel,
                                                  keyboardMapper.capsLockQuickLabel,
                                                  keyboardMapper.addShortcutSection,

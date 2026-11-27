@@ -288,5 +288,48 @@ enum KeyboardMapperTests {
         )
         suite.expect(winShiftCmdW?.id == exactLaunchRule.id && winShiftCmdW?.handledByCarbon == true,
                      "exact Carbon-handled rule beats optional:any tap rule so tap passes it through to Carbon")
+
+        // 7. v1.4.0 External Magic Keyboard protection: Apple DualTransport (0x05AC USB <-> 0x004C BT),
+        //    built-in vs external specificity ordering, Carbon base fallback for optionalAnyModifiers,
+        //    and Karabiner external device identity suppression
+        let magicBT = KeyboardDeviceDescriptor(vendorID: 0x004C, productID: 0x029F, isBuiltIn: false, productName: "Magic Keyboard")
+        let magicUSB = KeyboardDeviceDescriptor(vendorID: 0x05AC, productID: 0x029F, isBuiltIn: false, productName: "Magic Keyboard")
+        suite.expect(magicBT.matches(vendorID: magicUSB.vendorID, productID: magicUSB.productID, isBuiltIn: false, productName: "Magic Keyboard"),
+                     "Apple DualTransport Magic Keyboard matches across USB (0x05AC) and Bluetooth (0x004C)")
+        suite.expect(KeyboardDeviceDescriptor.builtInOnly.matches(vendorID: builtIn.vendorID, productID: builtIn.productID, isBuiltIn: true, productName: builtIn.productName)
+                     && !KeyboardDeviceDescriptor.builtInOnly.matches(vendorID: magicBT.vendorID, productID: magicBT.productID, isBuiltIn: false, productName: magicBT.productName),
+                     "builtInOnly descriptor matches built-in keyboard and never leaks to external Magic Keyboard")
+        suite.expect(KeyboardDeviceDescriptor.externalOnly.matches(vendorID: magicBT.vendorID, productID: magicBT.productID, isBuiltIn: false, productName: magicBT.productName)
+                     && !KeyboardDeviceDescriptor.externalOnly.matches(vendorID: builtIn.vendorID, productID: builtIn.productID, isBuiltIn: true, productName: builtIn.productName),
+                     "externalOnly descriptor matches external keyboards and never alters built-in keyboard")
+        let nonWildcardNilIDs = KeyboardDeviceDescriptor(vendorID: nil, productID: nil, isBuiltIn: false, productName: "External Keyboard")
+        suite.expect(!nonWildcardNilIDs.matches(vendorID: magicBT.vendorID, productID: magicBT.productID, isBuiltIn: false, productName: magicBT.productName),
+                     "non-wildcard external descriptor with nil VID/PID never accidentally matches arbitrary external keyboards")
+
+        let scopedRules = [
+            HIDKeyRemapRule(device: nil, from: .fnGlobe, to: .leftCommand),
+            HIDKeyRemapRule(device: .externalOnly, from: .fnGlobe, to: .fnGlobe),
+            HIDKeyRemapRule(device: .externalOnly, from: .leftControl, to: .leftCommand),
+            HIDKeyRemapRule(device: .builtInOnly, from: .leftCommand, to: .fnGlobe),
+        ]
+        let magicTable = UnifiedHIDRemapSupport.effectiveTable(for: magicBT, rules: scopedRules)
+        let scopedBuiltInTable = UnifiedHIDRemapSupport.effectiveTable(for: builtIn, rules: scopedRules)
+        suite.expect(magicTable.desiredMappings[HIDRemapKey.fnGlobe.hidUsage] == nil
+                     && magicTable.desiredMappings[HIDRemapKey.leftControl.hidUsage] == HIDRemapKey.leftCommand.hidUsage
+                     && magicTable.desiredMappings[HIDRemapKey.leftCommand.hidUsage] == nil,
+                     "externalOnly identity override suppresses global fn->leftCommand on Magic Keyboard while applying external remap")
+        suite.expect(scopedBuiltInTable.desiredMappings[HIDRemapKey.fnGlobe.hidUsage] == HIDRemapKey.leftCommand.hidUsage
+                     && scopedBuiltInTable.desiredMappings[HIDRemapKey.leftCommand.hidUsage] == HIDRemapKey.fnGlobe.hidUsage
+                     && scopedBuiltInTable.desiredMappings[HIDRemapKey.leftControl.hidUsage] == nil,
+                     "builtInOnly rule swaps Fn/Cmd on MacBook keyboard without picking up external-only rules")
+
+        let fnSwapPresetItems = preset.hidItems.filter { $0.hidRule?.from == .fnGlobe || $0.hidRule?.from == .leftCommand }
+        suite.expect(!fnSwapPresetItems.isEmpty && fnSwapPresetItems.allSatisfy { $0.hidRule?.device == .builtInOnly },
+                     "built-in Recommended Preset scopes Fn <-> Left Cmd strictly to builtInOnly")
+
+        suite.expect(KeyboardMapperSupport.canUseCarbonBaseFallback(rule: wildcardCmdW)
+                     && KeyboardMapperSupport.canUseCarbonBaseFallback(rule: exactLaunchRule)
+                     && !KeyboardMapperSupport.canUseCarbonBaseFallback(rule: sendShortcutRule),
+                     "Carbon base fallback registers optional:any non-.sendShortcut rules for Secure Input / non-AX resilience")
     }
 }

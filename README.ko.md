@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.3.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.3.0)
+[![Download](https://img.shields.io/badge/Release-v1.4.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.4.0)
 
 ---
 
@@ -19,20 +19,20 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.3.0`)
+## 설치파일 바로 다운로드 (`v1.4.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.3.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.3.0/MacSuite-1.3.0.dmg)** | `25.4 MB` | `abf46a811bd5c6f6cbfadb0a2eda346e5907167311eced5e19290dcb51dfaa34` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.3.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.3.0/MacSuite-1.3.0-arm64.zip)** | `25.3 MB` | `d09876a20ea0c527886b7681147c40f2c5719137daa5ebc29b8ade07b8779ed3` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.3.0/SHA256SUMS.txt)** | `176 B` | [v1.3.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.3.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.4.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0.dmg)** | `25.6 MB` | `36781b3d4420a3de8b0d34fba0324c088f9c9cf496644c2363af59c8144c6b5b` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.4.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0-arm64.zip)** | `25.5 MB` | `1c740ee489357fcb46ca65125477799a5562aa029a29c0c1b1d8a5dd147fda4e` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.4.0/SHA256SUMS.txt)** | `176 B` | [v1.4.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.4.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.3.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.3.0/MacSuite-1.3.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.4.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
-3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·키체인·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
+3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
 > **로컬 서명 오픈소스 빌드 안내:**
 > 배포 바이너리는 로컬 오픈소스 인증서(`MacSuite Local Signing`)로 서명되어 있으며 Apple 공증(notarization)은 적용되지 않았습니다. 최초 실행 시 macOS Gatekeeper 경고가 뜨면 `MacSuite.app`을 **`우클릭 → 열기`** 하거나 터미널에서 격리 속성을 한 번 해제해 주세요:
@@ -69,7 +69,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.3.0`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.4.0`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

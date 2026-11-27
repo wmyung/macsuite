@@ -62,6 +62,39 @@ struct MacSuiteQuickStrip: View {
                     .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
+                if AppFeature.tailIME.isAvailable && tailIME.keychainErrorStatus != nil && !tailIME.standaloneTailIMEConflict {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "key.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                            Text(l10n.language == .ko
+                                 ? "TailIME 원격 키 잠김 — 1회 복구 필요"
+                                 : "TailIME remote key locked — recovery needed")
+                                .font(.system(size: 10, weight: .semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(spacing: 6) {
+                            Button(l10n.language == .ko ? "키체인 1회 허용" : "Unlock Keychain") {
+                                tailIME.retryKeychainUnlock()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                            .disabled(tailIME.keychainLoading)
+                            Button(l10n.language == .ko ? "새 로컬 키 복구" : "New Local Key") {
+                                tailIME.resetToLocalIdentityKey()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(tailIME.keychainLoading)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 if AppFeature.tailIME.isAvailable && tailIME.legacyIdentityMismatch && !tailIME.standaloneTailIMEConflict {
                     HStack(spacing: 6) {
                         Image(systemName: "key.fill")

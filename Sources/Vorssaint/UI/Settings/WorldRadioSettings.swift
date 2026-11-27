@@ -149,46 +149,41 @@ struct WorldRadioSettings: View {
                          : "Spin freely without changing your current station · Scroll/pinch to zoom · Click any city dot to tune in")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     // Live Now Playing transport bar
                     nowPlayingBar(isKo: isKo)
 
                     Divider()
 
-                    HStack(spacing: 12) {
-                        Toggle(strings.autoplayLabel, isOn: $autoplay)
-                            .font(.caption)
-                        Toggle(isKo ? "돌릴 때 자동 튜닝" : "Auto-tune on spin", isOn: $autoTuneOnSpin)
-                            .font(.caption)
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Text(strings.sleepTimerLabel)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Toggle(strings.autoplayLabel, isOn: $autoplay)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Menu {
-                                Button(strings.sleepOff) { service.setSleepTimer(minutes: nil) }
-                                Button("15m") { service.setSleepTimer(minutes: 15) }
-                                Button("30m") { service.setSleepTimer(minutes: 30) }
-                                Button("60m") { service.setSleepTimer(minutes: 60) }
-                            } label: {
-                                Text(sleepTimerSummary(isKo: isKo))
-                                    .font(.caption.monospacedDigit())
+                            Toggle(isKo ? "돌릴 때 자동 튜닝" : "Auto-tune on spin", isOn: $autoTuneOnSpin)
+                                .font(.caption)
+                            Spacer(minLength: 6)
+                            sleepTimerAndRefreshControls(isKo: isKo)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) {
+                                Toggle(strings.autoplayLabel, isOn: $autoplay)
+                                    .font(.caption)
+                                Toggle(isKo ? "돌릴 때 자동 튜닝" : "Auto-tune on spin", isOn: $autoTuneOnSpin)
+                                    .font(.caption)
                             }
-                            .menuStyle(.borderedButton)
-                            .controlSize(.small)
-                            .frame(width: 90)
+                            HStack(spacing: 8) {
+                                sleepTimerAndRefreshControls(isKo: isKo)
+                                Spacer()
+                            }
                         }
-                        Button(strings.refreshButton) {
-                            service.ensureDirectoryLoaded(forceRefresh: true)
-                        }
-                        .controlSize(.small)
-                        .disabled(service.isLoadingDirectory)
                     }
 
                     if let dirErr = service.directoryError {
                         Text(dirErr)
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -234,6 +229,34 @@ struct WorldRadioSettings: View {
 
     private func focusGlobe(on place: WorldRadioPlace, zoom: Double? = nil) {
         globeController.flyTo(lat: place.lat, lon: place.lon, zoom: zoom)
+    }
+
+    @ViewBuilder
+    private func sleepTimerAndRefreshControls(isKo: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(strings.sleepTimerLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+            Menu {
+                Button(strings.sleepOff) { service.setSleepTimer(minutes: nil) }
+                Button("15m") { service.setSleepTimer(minutes: 15) }
+                Button("30m") { service.setSleepTimer(minutes: 30) }
+                Button("60m") { service.setSleepTimer(minutes: 60) }
+            } label: {
+                Text(sleepTimerSummary(isKo: isKo))
+                    .font(.caption.monospacedDigit())
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+            .frame(minWidth: 96)
+        }
+        Button(strings.refreshButton) {
+            service.ensureDirectoryLoaded(forceRefresh: true)
+        }
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(service.isLoadingDirectory)
     }
 
     // MARK: - Now Playing Bar

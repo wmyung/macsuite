@@ -99,7 +99,7 @@ final class CodexProfileLimitsService: ObservableObject {
             }
         }
         syncTimer()
-        if visible { refresh() }
+        if visible || AITokenBarSupport.isEnabled(in: defaults) { refresh() }
     }
 
     /// A Settings preview shows what is known without asking.
@@ -129,7 +129,8 @@ final class CodexProfileLimitsService: ObservableObject {
     /// Queues the homes that are due, or, when the person asks, `id` or every
     /// home. One already waiting or under way is not asked twice.
     func refresh(id: String? = nil, force: Bool = false, now: Date = Date()) {
-        guard isEnabled, visible || force else { return }
+        let tokenBarActive = AITokenBarSupport.isEnabled(in: defaults) && SessionActivity.shared.isActive
+        guard isEnabled, visible || tokenBarActive || force else { return }
         for index in states.indices where id == nil || states[index].id == id {
             let state = states[index]
             if state.checking {
@@ -203,17 +204,27 @@ final class CodexProfileLimitsService: ObservableObject {
         for index in states.indices where states[index].checking { states[index].checking = false }
     }
 
+    private var timerInterval: TimeInterval?
+
     private func syncTimer() {
-        guard visible, isEnabled, !states.isEmpty else {
+        let tokenBarActive = AITokenBarSupport.isEnabled(in: defaults)
+        guard (visible || tokenBarActive), isEnabled, !states.isEmpty else {
             timer?.invalidate()
             timer = nil
+            timerInterval = nil
             return
         }
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.refresh() }
-        timer.tolerance = 5
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        let interval: TimeInterval = visible ? 30 : 180
+        if timer != nil && timerInterval == interval { return }
+        timer?.invalidate()
+        let nextTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self, SessionActivity.shared.isActive else { return }
+            self.refresh()
+        }
+        nextTimer.tolerance = visible ? 5 : 30
+        RunLoop.main.add(nextTimer, forMode: .common)
+        self.timer = nextTimer
+        self.timerInterval = interval
     }
 
     private static func reader(apps: [URL]) -> Reader {

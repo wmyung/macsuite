@@ -202,6 +202,7 @@ enum SettingsBackupSupport {
         DefaultsKey.restoredScreenCaptureShortcutsMigrated,
         DefaultsKey.orphanedCaptureShortcutMigrated,
         DefaultsKey.notchAgentsOptInMigrated,
+        DefaultsKey.v140MouseFeatureMigrated,
         DefaultsKey.settingsWindowWidth,
         DefaultsKey.settingsWindowHeight,
         DefaultsKey.settingsWindowX,

@@ -65,9 +65,18 @@ private final class UnifiedHIDCrashGuard {
     }
 }
 
+struct KeyboardHIDDiagnostic: Identifiable, Equatable {
+    var id: String { descriptor.id }
+    let descriptor: KeyboardDeviceDescriptor
+    let transport: String
+    let appliedMappingsCount: Int
+    let systemModifierPairsCount: Int
+    let activeSummary: String
+}
+
 /// Coordinates per-keyboard and global `IOHIDServiceClient` key remappings across MacSuite
-/// (Custom Key Mapper + TailIME + SuperKey), handling hotplug, sleep/wake re-apply,
-/// Karabiner conflict avoidance, and clean crash/uninstall restoration.
+/// (Custom Key Mapper + TailIME + SuperKey), handling event-driven IOKit attach/wake re-apply
+/// (without triggering Input Monitoring prompts), Karabiner conflict avoidance, and clean crash/uninstall restoration.
 final class UnifiedHIDRemapManager: ObservableObject {
     static let shared = UnifiedHIDRemapManager()
     static let cleanupArgument = "--unified-hid-cleanup"
@@ -76,16 +85,21 @@ final class UnifiedHIDRemapManager: ObservableObject {
     private static let bootSessionKey = "MacSuite.UnifiedHIDBootSession.v1"
 
     @Published private(set) var connectedKeyboards: [KeyboardDeviceDescriptor] = []
+    @Published private(set) var deviceDiagnostics: [KeyboardHIDDiagnostic] = []
     @Published private(set) var appliedKeyboardCount = 0
     @Published private(set) var skippedBecauseKarabiner = false
     @Published private(set) var statusMessage = ""
     @Published private(set) var conflicts: [String] = []
+    @Published private(set) var systemModifierWarnings: [String] = []
 
     private let defaults = UserDefaults.standard
     private let workQueue = DispatchQueue(label: "com.wmyung.macsuite.unified-hid", qos: .userInitiated)
     private var wakeObserver: NSObjectProtocol?
-    private var hidManager: IOHIDManager?
+    private var ioNotifyPort: IONotificationPortRef?
+    private var ioAddedIterator: io_iterator_t = 0
+    private var ioRemovedIterator: io_iterator_t = 0
     private var hotplugDebounceWork: DispatchWorkItem?
+    private var hotplugFollowupWork: DispatchWorkItem?
     private var crashGuard: UnifiedHIDCrashGuard?
     private var activeRules: [HIDKeyRemapRule] = []
     private var activeEnabled = false
@@ -97,11 +111,33 @@ final class UnifiedHIDRemapManager: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self, self.activeEnabled else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            guard let self else { return }
+            self.scheduleReconcileRetries()
+        }
+    }
+
+    private func scheduleReconcileRetries() {
+        hotplugDebounceWork?.cancel()
+        hotplugFollowupWork?.cancel()
+        let first = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.refreshConnectedKeyboards()
+            if self.activeEnabled {
                 self.reconcile(enabled: self.activeEnabled, rules: self.activeRules)
             }
         }
+        let second = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.refreshConnectedKeyboards()
+            if self.activeEnabled {
+                self.reconcile(enabled: self.activeEnabled, rules: self.activeRules)
+            }
+        }
+        hotplugDebounceWork = first
+        hotplugFollowupWork = second
+        // Bluetooth Magic Keyboards often attach their IOHIDEventService 1.5-2.5s after wake/connect.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: first)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: second)
     }
 
     deinit {
@@ -126,11 +162,43 @@ final class UnifiedHIDRemapManager: ObservableObject {
 
     func refreshConnectedKeyboards() {
         workQueue.async { [weak self] in
-            let found = Self.enumeratePhysicalKeyboards().map(\.descriptor)
+            let isKo = L10n.shared.language == .ko
+            let services = Self.enumeratePhysicalKeyboards()
             var seen = Set<String>()
-            let unique = found.filter { seen.insert($0.id).inserted }
+            var unique: [KeyboardDeviceDescriptor] = []
+            var diags: [KeyboardHIDDiagnostic] = []
+            var warnings: [String] = []
+            for kb in services {
+                if seen.insert(kb.descriptor.id).inserted {
+                    unique.append(kb.descriptor)
+                    let currentRaw = (IOHIDServiceClientCopyProperty(kb.service, "UserKeyMapping" as CFString) as? [[String: NSNumber]]) ?? []
+                    let summary = currentRaw.compactMap { entry -> String? in
+                        guard let s = entry[UnifiedHIDRemapSupport.srcKey]?.uint64Value,
+                              let d = entry[UnifiedHIDRemapSupport.dstKey]?.uint64Value else { return nil }
+                        let f = HIDRemapKey.fromUsage(s)?.displayName(korean: isKo) ?? "0x\(String(s, radix: 16))"
+                        let t = HIDRemapKey.fromUsage(d)?.displayName(korean: isKo) ?? "0x\(String(d, radix: 16))"
+                        return "\(f)→\(t)"
+                    }.joined(separator: ", ")
+                    diags.append(KeyboardHIDDiagnostic(
+                        descriptor: kb.descriptor,
+                        transport: kb.transport,
+                        appliedMappingsCount: currentRaw.count,
+                        systemModifierPairsCount: kb.systemModifierPairsCount,
+                        activeSummary: summary
+                    ))
+                    if kb.systemModifierPairsCount > 0 {
+                        warnings.append(isKo
+                            ? "\(kb.descriptor.productName)에 macOS 시스템 설정 보조키 변경(\(kb.systemModifierPairsCount)개)이 활성화되어 있습니다."
+                            : "\(kb.descriptor.productName) has \(kb.systemModifierPairsCount) macOS System Settings modifier remap(s).")
+                    }
+                }
+            }
             DispatchQueue.main.async {
                 self?.connectedKeyboards = unique
+                self?.deviceDiagnostics = diags
+                if self?.activeEnabled == false {
+                    self?.systemModifierWarnings = warnings
+                }
             }
         }
     }
@@ -208,6 +276,8 @@ final class UnifiedHIDRemapManager: ObservableObject {
         let service: IOHIDServiceClient
         let registryID: String
         let descriptor: KeyboardDeviceDescriptor
+        let transport: String
+        let systemModifierPairsCount: Int
     }
 
     private static func enumeratePhysicalKeyboards() -> [PhysicalKeyboardService] {
@@ -228,12 +298,15 @@ final class UnifiedHIDRemapManager: ObservableObject {
                 let productID = (IOHIDServiceClientCopyProperty(service, "ProductID" as CFString) as? NSNumber)?.intValue
                 let builtIn = (IOHIDServiceClientCopyProperty(service, "Built-In" as CFString) as? NSNumber)?.boolValue ?? false
                 let transport = (IOHIDServiceClientCopyProperty(service, "Transport" as CFString) as? String) ?? ""
-                let isBuiltIn = builtIn || transport.caseInsensitiveCompare("SPI") == .orderedSame
+                let isBuiltIn = builtIn
+                    || transport.caseInsensitiveCompare("SPI") == .orderedSame
+                    || transport.caseInsensitiveCompare("FIFO") == .orderedSame
                     || product.localizedCaseInsensitiveContains("Apple Internal")
                 let displayName = product.isEmpty
                     ? (isBuiltIn ? "Built-in Keyboard" : "External Keyboard")
                     : product
                 let regID = String(describing: IOHIDServiceClientGetRegistryID(service))
+                let sysPairs = (IOHIDServiceClientCopyProperty(service, "HIDKeyboardModifierMappingPairs" as CFString) as? [Any])?.count ?? 0
                 result.append(PhysicalKeyboardService(
                     service: service,
                     registryID: regID,
@@ -242,7 +315,9 @@ final class UnifiedHIDRemapManager: ObservableObject {
                         productID: productID,
                         isBuiltIn: isBuiltIn,
                         productName: displayName
-                    )
+                    ),
+                    transport: transport.isEmpty ? (isBuiltIn ? "Internal" : "HID") : transport,
+                    systemModifierPairsCount: sysPairs
                 ))
             }
             return result
@@ -309,11 +384,26 @@ final class UnifiedHIDRemapManager: ObservableObject {
         var undoRecords = loadUndoRecords()
         var appliedCount = 0
         var allConflicts: [String] = []
+        var sysWarnings: [String] = []
+        var diagnostics: [KeyboardHIDDiagnostic] = []
         var firstBaseline: [(src: UInt64, dst: UInt64)] = []
 
         for kb in keyboards {
             let reconciled = UnifiedHIDRemapSupport.effectiveTable(for: kb.descriptor, rules: activeList)
             allConflicts.append(contentsOf: reconciled.conflicts)
+            if kb.systemModifierPairsCount > 0 {
+                let warn = isKo
+                    ? "\(kb.descriptor.productName)에 macOS 시스템 설정 보조키 변경(\(kb.systemModifierPairsCount)개)이 설정되어 있어 이중 변경될 수 있습니다."
+                    : "\(kb.descriptor.productName) has \(kb.systemModifierPairsCount) macOS System Settings modifier remap(s) that may stack with MacSuite."
+                if !sysWarnings.contains(warn) { sysWarnings.append(warn) }
+            }
+            if !kb.descriptor.isBuiltIn,
+               reconciled.desiredMappings[HIDRemapKey.leftCommand.hidUsage] == HIDRemapKey.fnGlobe.hidUsage {
+                let warn = isKo
+                    ? "주의: 외장 키보드(\(kb.descriptor.productName))에서 왼쪽 ⌘가 Fn으로 변경되어 ⌘ 단축키가 동작하지 않을 수 있습니다. '내장 키보드만' 범위를 권장합니다."
+                    : "Warning: External keyboard (\(kb.descriptor.productName)) maps Left ⌘ to Fn, which may disable ⌘ shortcuts. Use 'Built-in Only' scope."
+                if !sysWarnings.contains(warn) { sysWarnings.append(warn) }
+            }
             var safeDesired = reconciled.desiredMappings
             for (ownedSrc, ownerName) in externallyOwnedSources where safeDesired[ownedSrc] != nil {
                 safeDesired.removeValue(forKey: ownedSrc)
@@ -345,54 +435,68 @@ final class UnifiedHIDRemapManager: ObservableObject {
                 desired: safeDesired
             )
 
-            // Transactional undo persistence: write union of previous + new undo entries BEFORE touching hardware
-            // so a crash or SetProperty failure mid-transition never loses the ability to revert previous mappings.
+            // Idempotency check: skip SetProperty if hardware already holds the exact desired table.
+            let sortedCurrent = currentPairs.sorted { ($0.src, $0.dst) < ($1.src, $1.dst) }
+            let sortedUpdated = delta.updated.sorted { ($0.src, $0.dst) < ($1.src, $1.dst) }
+            let alreadyIdentical = sortedCurrent.count == sortedUpdated.count
+                && zip(sortedCurrent, sortedUpdated).allSatisfy { $0.0 == $0.1 }
+
+            let confirmed: Bool
+            let wrote: Bool
             var transactionalEntries = prevEntries
             for entry in delta.newUndo where !transactionalEntries.contains(entry) {
                 transactionalEntries.append(entry)
             }
-            if !transactionalEntries.isEmpty {
-                undoRecords[kb.registryID] = HIDDeviceUndoRecord(
-                    registryID: kb.registryID,
-                    productName: kb.descriptor.productName,
-                    device: kb.descriptor,
-                    entries: transactionalEntries
-                )
-                saveUndoRecords(undoRecords)
-            }
 
-            let serialized: [[String: NSNumber]] = delta.updated.map {
-                [
-                    UnifiedHIDRemapSupport.srcKey: NSNumber(value: $0.src),
-                    UnifiedHIDRemapSupport.dstKey: NSNumber(value: $0.dst),
-                ]
-            }
-            let wrote = IOHIDServiceClientSetProperty(kb.service, "UserKeyMapping" as CFString, serialized as CFArray)
-            let readbackObj = IOHIDServiceClientCopyProperty(kb.service, "UserKeyMapping" as CFString)
-            let readbackValid: Bool
-            let readbackPairs: [(src: UInt64, dst: UInt64)]
-            if let arr = readbackObj as? [[String: NSNumber]] {
-                readbackValid = true
-                readbackPairs = arr.compactMap { entry in
-                    guard let s = entry[UnifiedHIDRemapSupport.srcKey]?.uint64Value,
-                          let d = entry[UnifiedHIDRemapSupport.dstKey]?.uint64Value else { return nil }
-                    return (s, d)
-                }
-            } else if readbackObj == nil {
-                readbackValid = delta.updated.isEmpty
-                readbackPairs = []
+            if alreadyIdentical {
+                wrote = true
+                confirmed = true
             } else {
-                readbackValid = false
-                readbackPairs = []
+                // Transactional undo persistence: write union of previous + new undo entries BEFORE touching hardware
+                // so a crash or SetProperty failure mid-transition never loses the ability to revert previous mappings.
+                if !transactionalEntries.isEmpty {
+                    undoRecords[kb.registryID] = HIDDeviceUndoRecord(
+                        registryID: kb.registryID,
+                        productName: kb.descriptor.productName,
+                        device: kb.descriptor,
+                        entries: transactionalEntries
+                    )
+                    saveUndoRecords(undoRecords)
+                }
+
+                let serialized: [[String: NSNumber]] = delta.updated.map {
+                    [
+                        UnifiedHIDRemapSupport.srcKey: NSNumber(value: $0.src),
+                        UnifiedHIDRemapSupport.dstKey: NSNumber(value: $0.dst),
+                    ]
+                }
+                wrote = IOHIDServiceClientSetProperty(kb.service, "UserKeyMapping" as CFString, serialized as CFArray)
+                let readbackObj = IOHIDServiceClientCopyProperty(kb.service, "UserKeyMapping" as CFString)
+                let readbackValid: Bool
+                let readbackPairs: [(src: UInt64, dst: UInt64)]
+                if let arr = readbackObj as? [[String: NSNumber]] {
+                    readbackValid = true
+                    readbackPairs = arr.compactMap { entry in
+                        guard let s = entry[UnifiedHIDRemapSupport.srcKey]?.uint64Value,
+                              let d = entry[UnifiedHIDRemapSupport.dstKey]?.uint64Value else { return nil }
+                        return (s, d)
+                    }
+                } else if readbackObj == nil {
+                    readbackValid = delta.updated.isEmpty
+                    readbackPairs = []
+                } else {
+                    readbackValid = false
+                    readbackPairs = []
+                }
+                let allUpdatedPresent = delta.updated.allSatisfy { pair in
+                    readbackPairs.contains(where: { $0.src == pair.src && $0.dst == pair.dst })
+                }
+                let removedOldGone = prevEntries.allSatisfy { prev in
+                    delta.updated.contains(where: { $0.src == prev.src && $0.dst == prev.dst })
+                        || !readbackPairs.contains(where: { $0.src == prev.src && $0.dst == prev.dst })
+                }
+                confirmed = wrote && readbackValid && allUpdatedPresent && removedOldGone
             }
-            let allUpdatedPresent = delta.updated.allSatisfy { pair in
-                readbackPairs.contains(where: { $0.src == pair.src && $0.dst == pair.dst })
-            }
-            let removedOldGone = prevEntries.allSatisfy { prev in
-                delta.updated.contains(where: { $0.src == prev.src && $0.dst == prev.dst })
-                    || !readbackPairs.contains(where: { $0.src == prev.src && $0.dst == prev.dst })
-            }
-            let confirmed = wrote && readbackValid && allUpdatedPresent && removedOldGone
 
             if confirmed {
                 if delta.newUndo.isEmpty {
@@ -432,6 +536,20 @@ final class UnifiedHIDRemapManager: ObservableObject {
                 }
             }
             saveUndoRecords(undoRecords)
+
+            let pairSummary = safeDesired.keys.sorted().map { src -> String in
+                let dst = safeDesired[src] ?? src
+                let fromLbl = HIDRemapKey.fromUsage(src)?.displayName(korean: isKo) ?? "0x\(String(src, radix: 16))"
+                let toLbl = HIDRemapKey.fromUsage(dst)?.displayName(korean: isKo) ?? "0x\(String(dst, radix: 16))"
+                return "\(fromLbl)→\(toLbl)"
+            }.joined(separator: ", ")
+            diagnostics.append(KeyboardHIDDiagnostic(
+                descriptor: kb.descriptor,
+                transport: kb.transport,
+                appliedMappingsCount: safeDesired.count,
+                systemModifierPairsCount: kb.systemModifierPairsCount,
+                activeSummary: pairSummary
+            ))
         }
 
         // Start replacement crash guard BEFORE retiring the previous one.
@@ -456,9 +574,11 @@ final class UnifiedHIDRemapManager: ObservableObject {
 
         DispatchQueue.main.async {
             self.connectedKeyboards = uniqueDescriptors
+            self.deviceDiagnostics = diagnostics
             self.appliedKeyboardCount = appliedCount
             self.skippedBecauseKarabiner = false
             self.conflicts = allConflicts
+            self.systemModifierWarnings = sysWarnings
             self.statusMessage = appliedCount > 0
                 ? (isKo ? "물리 키보드 \(appliedCount)대에 적용됨" : "Applied to \(appliedCount) physical keyboard(s)")
                 : (isKo ? "적용된 물리 키보드 없음" : "No matching physical keyboard")
@@ -567,47 +687,63 @@ final class UnifiedHIDRemapManager: ObservableObject {
         return (allCleared, guardHandle)
     }
 
-    // MARK: - Hotplug Monitor (IOHIDManager)
+    // MARK: - Event-Driven Hotplug Monitor (IOServiceAddMatchingNotification — zero Input Monitoring prompt)
+
+    private static func drainIOIterator(_ iterator: io_iterator_t) {
+        while true {
+            let service = IOIteratorNext(iterator)
+            if service == 0 { break }
+            IOObjectRelease(service)
+        }
+    }
 
     private func startHotplugMonitorIfNeeded() {
-        guard hidManager == nil else { return }
-        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        let match: [String: Any] = [
-            kIOHIDDeviceUsagePageKey as String: kHIDPage_GenericDesktop,
-            kIOHIDDeviceUsageKey as String: kHIDUsage_GD_Keyboard,
-        ]
-        IOHIDManagerSetDeviceMatching(manager, match as CFDictionary)
+        guard ioNotifyPort == nil else { return }
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
+
         let ctx = Unmanaged.passUnretained(self).toOpaque()
-        let callback: IOHIDDeviceCallback = { context, _, _, _ in
-            guard let context else { return }
-            let mgr = Unmanaged<UnifiedHIDRemapManager>.fromOpaque(context).takeUnretainedValue()
-            DispatchQueue.main.async {
-                mgr.hotplugDebounceWork?.cancel()
-                let work = DispatchWorkItem { [weak mgr] in
-                    guard let mgr else { return }
-                    mgr.refreshConnectedKeyboards()
-                    if mgr.activeEnabled {
-                        mgr.reconcile(enabled: mgr.activeEnabled, rules: mgr.activeRules)
-                    }
-                }
-                mgr.hotplugDebounceWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
-            }
+        let onChange: IOServiceMatchingCallback = { refcon, iterator in
+            UnifiedHIDRemapManager.drainIOIterator(iterator)
+            guard let refcon else { return }
+            let mgr = Unmanaged<UnifiedHIDRemapManager>.fromOpaque(refcon).takeUnretainedValue()
+            mgr.scheduleReconcileRetries()
         }
-        IOHIDManagerRegisterDeviceMatchingCallback(manager, callback, ctx)
-        IOHIDManagerRegisterDeviceRemovalCallback(manager, callback, ctx)
-        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-        IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        hidManager = manager
+
+        var addedIter: io_iterator_t = 0
+        if let matchAdd = IOServiceMatching("IOHIDEventService"),
+           IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, matchAdd, onChange, ctx, &addedIter) == KERN_SUCCESS {
+            Self.drainIOIterator(addedIter)
+            ioAddedIterator = addedIter
+        }
+
+        var removedIter: io_iterator_t = 0
+        if let matchRem = IOServiceMatching("IOHIDEventService"),
+           IOServiceAddMatchingNotification(port, kIOTerminatedNotification, matchRem, onChange, ctx, &removedIter) == KERN_SUCCESS {
+            Self.drainIOIterator(removedIter)
+            ioRemovedIterator = removedIter
+        }
+
+        ioNotifyPort = port
     }
 
     private func stopHotplugMonitor() {
         hotplugDebounceWork?.cancel()
         hotplugDebounceWork = nil
-        guard let manager = hidManager else { return }
-        hidManager = nil
-        IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-        IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        hotplugFollowupWork?.cancel()
+        hotplugFollowupWork = nil
+        if ioAddedIterator != 0 {
+            IOObjectRelease(ioAddedIterator)
+            ioAddedIterator = 0
+        }
+        if ioRemovedIterator != 0 {
+            IOObjectRelease(ioRemovedIterator)
+            ioRemovedIterator = 0
+        }
+        if let port = ioNotifyPort {
+            IONotificationPortDestroy(port)
+            ioNotifyPort = nil
+        }
     }
 
     // MARK: - Undo Persistence

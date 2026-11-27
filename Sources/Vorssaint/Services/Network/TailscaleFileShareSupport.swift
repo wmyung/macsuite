@@ -507,4 +507,153 @@ enum TailscaleFileShareSupport {
         guard let ua = userAgent?.lowercased(), !ua.isEmpty else { return false }
         return linkPreviewBotNeedles.contains { ua.contains($0) }
     }
+
+    // MARK: - Pinned Cloudflare Quick Tunnel Binary, DoH Readiness & Browser Download Page
+
+    static let pinnedCloudflaredVersion = "2026.11.2"
+    static let pinnedCloudflaredArm64URL = URL(
+        string: "https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-darwin-arm64.tgz"
+    )!
+    static let pinnedCloudflaredArm64SHA256 = "f6d58eeec91ad1ec5fd1f7e4a587303772929b2625be5d24068033851c36ff55"
+
+    /// Validates a `tar -tzf` entry path to prevent Zip/Tar-Slip (`..` traversal, absolute paths, NUL bytes).
+    static func isSafeTarMemberPath(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("/"),
+              !trimmed.contains("\0") else { return false }
+        let parts = trimmed.split(separator: "/").map(String.init)
+        return !parts.contains("..")
+    }
+
+    /// Parses A/AAAA answer IP addresses from Cloudflare (`1.1.1.1`) or Google (`dns.google`) DoH JSON.
+    static func parseDoHAnswerIPs(from data: Data) -> [String] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let answers = root["Answer"] as? [[String: Any]] else {
+            return []
+        }
+        return answers.compactMap { ans -> String? in
+            let typeNum = (ans["type"] as? NSNumber)?.intValue ?? 0
+            guard typeNum == 1 || typeNum == 28,
+                  let ip = ans["data"] as? String,
+                  !ip.isEmpty else { return nil }
+            return ip
+        }
+    }
+
+    /// Returns true when the request query explicitly asks for direct binary download (`?dl=1` / `&dl=1`).
+    static func isDirectDownloadQuery(path: String) -> Bool {
+        guard let qIdx = path.firstIndex(of: "?") else { return false }
+        let query = path[path.index(after: qIdx)...]
+        for pair in query.split(separator: "&") {
+            if pair == "dl=1" || pair == "download=1" {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns true when a human web browser opens the share URL (not `curl`/download manager,
+    /// not a `Range:` resume, not `?dl=1`, and not a link-preview bot), so we can present a clean
+    /// browser-friendly download card that starts the download smoothly and protects 1-time links.
+    static func shouldServeBrowserLandingPage(request: TailscaleParsedHTTPRequest) -> Bool {
+        guard request.method == "GET",
+              !isDirectDownloadQuery(path: request.path),
+              request.headers["range"] == nil,
+              !isLinkPreviewBot(userAgent: request.headers["user-agent"]) else {
+            return false
+        }
+        let accept = (request.headers["accept"] ?? "").lowercased()
+        return accept.contains("text/html")
+    }
+
+    static func htmlEscaped(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
+    }
+
+    /// Renders a zero-dependency, mobile/desktop responsive HTML download card.
+    /// - Regular links auto-trigger `?dl=1` shortly after load AND provide a prominent Download button.
+    /// - One-time links use an explicit `POST` form submit so bots and browser prefetchers never burn the link.
+    static func renderDownloadLandingHTML(fileName: String,
+                                          formattedSize: String,
+                                          remainingSummary: String,
+                                          oneTimeOnly: Bool,
+                                          korean: Bool) -> String {
+        let safeName = htmlEscaped(sanitizeDisplayFileName(fileName))
+        let safeSize = htmlEscaped(formattedSize)
+        let safeRemain = htmlEscaped(remainingSummary)
+
+        let title = korean ? "MacSuite 파일 다운로드" : "MacSuite File Download"
+        let badge = oneTimeOnly
+            ? (korean ? "1회 다운로드 링크" : "One-time download link")
+            : safeRemain
+        let hint = oneTimeOnly
+            ? (korean
+                ? "이 링크는 1회만 다운로드할 수 있습니다. 아래 버튼을 누르면 바로 저장됩니다."
+                : "This link can only be downloaded once. Click the button below to save the file.")
+            : (korean
+                ? "잠시 후 다운로드가 자동으로 시작됩니다. 시작되지 않으면 아래 버튼을 눌러 주세요."
+                : "Your download will start automatically. If it doesn't, click the button below.")
+        let btnText = korean ? "파일 다운로드" : "Download File"
+
+        let actionHTML: String
+        let autoScript: String
+        if oneTimeOnly {
+            // Empty action submits to the exact current browser URL (preserves Tailscale's /macsuite-share prefix).
+            actionHTML = """
+            <form method="POST" action="">
+              <button type="submit" class="btn">\(btnText)</button>
+            </form>
+            """
+            autoScript = ""
+        } else {
+            // Relative query href preserves the exact current browser path across Tailscale Serve/Funnel, Cloudflare, and LAN.
+            actionHTML = """
+            <a id="dl" class="btn" href="?dl=1">\(btnText)</a>
+            """
+            autoScript = """
+            <script>setTimeout(function(){window.location.href="?dl=1";},250);</script>
+            """
+        }
+
+        return """
+        <!doctype html>
+        <html lang="\(korean ? "ko" : "en")">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>\(safeName) - \(title)</title>
+        <style>
+        :root{color-scheme:light dark}
+        body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo",sans-serif;background:#f5f5f7;color:#1d1d1f;padding:20px;box-sizing:border-box}
+        @media(prefers-color-scheme:dark){body{background:#111216;color:#f5f5f7}.card{background:#1c1d22;border-color:#2e3038}.meta{color:#a1a1aa}.badge{background:rgba(10,132,255,.18);color:#64a8ff}}
+        .card{width:100%;max-width:440px;background:#fff;border:1px solid #e5e5ea;border-radius:18px;padding:28px 24px;box-shadow:0 12px 32px rgba(0,0,0,.08);text-align:center}
+        .brand{font-size:12px;font-weight:600;letter-spacing:.04em;color:#8e8e93;margin-bottom:14px}
+        .name{font-size:19px;font-weight:700;word-break:break-word;margin:0 0 8px}
+        .meta{font-size:13px;color:#6e6e73;margin:0 0 14px}
+        .badge{display:inline-block;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:rgba(0,113,227,.1);color:#0071e3;margin-bottom:18px}
+        .hint{font-size:13px;line-height:1.5;color:#6e6e73;margin:0 0 22px}
+        .btn{display:inline-block;width:100%;box-sizing:border-box;padding:13px 18px;border:none;border-radius:12px;background:#0071e3;color:#fff;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer}
+        .btn:hover{background:#0077ed}
+        </style>
+        </head>
+        <body>
+        <main class="card">
+          <div class="brand">MacSuite Temporary File Share</div>
+          <h1 class="name">\(safeName)</h1>
+          <p class="meta">\(safeSize)</p>
+          <div class="badge">\(badge)</div>
+          <p class="hint">\(hint)</p>
+          \(actionHTML)
+        </main>
+        \(autoScript)
+        </body>
+        </html>
+        """
+    }
 }

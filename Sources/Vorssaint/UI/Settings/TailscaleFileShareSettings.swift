@@ -118,26 +118,37 @@ struct TailscaleFileShareCardView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 240)
+                .frame(minWidth: 230, maxWidth: 300)
             }
 
             if shareScope == .cloudflareQuick && fileShare.cloudflaredPath == nil {
                 HStack(spacing: 8) {
-                    Image(systemName: "info.circle.fill").foregroundStyle(.orange)
-                    Text(isKo
-                         ? "cloudflared 미설치: 터미널에서 `brew install cloudflared`를 실행하면 Tailscale 없이 누구나 다운로드 가능한 공개 HTTPS 링크를 만들 수 있습니다."
-                         : "cloudflared not found: run `brew install cloudflared` to create public HTTPS links without Tailscale.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(isKo ? "명령 복사" : "Copy brew") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("brew install cloudflared", forType: .string)
+                    if fileShare.isInstallingCloudflared {
+                        ProgressView().controlSize(.small)
+                        Text(isKo
+                             ? "Cloudflare 공유 엔진(cloudflared)을 자동으로 설치하고 있습니다…"
+                             : "Automatically installing Cloudflare Quick Tunnel engine (cloudflared)…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
+                        Text(isKo
+                             ? "Cloudflare 엔진(cloudflared)을 한 번만 자동 설치하면 Tailscale 없이 누구나 브라우저로 파일을 바로 내려받을 수 있습니다. (파일을 드래그해도 자동 설치됩니다)"
+                             : "Install the official SHA-256-verified cloudflared engine in one click (or drop any file to auto-install) to share public browser download links without Tailscale.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button(isKo ? "지금 설치" : "Install Now") {
+                            fileShare.installCloudflaredAsync()
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
                     }
-                    .controlSize(.mini)
                 }
-                .padding(8)
-                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(10)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             SettingsRow(symbol: "timer", title: shareStrings.ttlLabel) {
@@ -148,7 +159,7 @@ struct TailscaleFileShareCardView: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 230)
+                .frame(minWidth: 200, maxWidth: 260)
             }
 
             SettingsRow(symbol: "flame", title: shareStrings.oneTimeLabel,
@@ -163,6 +174,7 @@ struct TailscaleFileShareCardView: View {
                     Text(fileShare.busyStatusText ?? (isKo ? "임시 공유 주소 생성 중…" : "Creating temporary share link…"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -235,25 +247,29 @@ struct TailscaleFileShareCardView: View {
                     ForEach(fileShare.activeShares) { item in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 6) {
-                                Image(systemName: item.scope == .funnel ? "globe" : "lock.shield")
-                                    .foregroundStyle(item.scope == .funnel ? Color.accentColor : Color.green)
+                                Image(systemName: item.scope == .tailnet ? "lock.shield" : "globe")
+                                    .foregroundStyle(item.scope == .tailnet ? Color.green : Color.accentColor)
                                 Text(item.displayName)
                                     .font(.callout.weight(.medium))
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                                 Text(item.formattedSize)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: true, vertical: false)
                                 if item.oneTimeOnly {
                                     Text(isKo ? "1회용" : "1-time")
                                         .font(.caption2.weight(.medium))
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
                                         .background(Color.orange.opacity(0.18), in: Capsule())
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
-                                Spacer()
+                                Spacer(minLength: 4)
                                 Text(item.remainingSummary(korean: isKo))
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(item.expiresAt == nil ? Color.accentColor : .secondary)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
 
                             Text(item.shareURL.absoluteString)

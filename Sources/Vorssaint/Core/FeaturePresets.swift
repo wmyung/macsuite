@@ -32,7 +32,7 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .essential:
             return [.mixer, .keepAwake,
-                    .tailIME, .keyboardMapper, .batteryLimit, .musicBlock, .menuBarOrganizer,
+                    .tailIME, .keyboardMapper, .mouseButtonShortcuts, .batteryLimit, .musicBlock, .menuBarOrganizer,
                     .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator,
                     .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
                     .monitorCPU, .monitorGPU, .monitorMemory,

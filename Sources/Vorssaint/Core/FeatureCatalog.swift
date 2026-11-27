@@ -426,7 +426,7 @@ extension AppFeature {
         switch self {
         case .keepAwake, .brightness, .radialMenu, .quickToggles, .cleaner,
              .uninstaller, .homebrew, .appUpdates, .mixer, .cameraPreview,
-             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ:
+             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ:
             return []
         default:
             return permissions.filter { $0 == .accessibility || $0 == .screenRecording }

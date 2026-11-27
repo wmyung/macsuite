@@ -233,6 +233,8 @@ enum MenuPanelRecoveryTests {
         }
         var popoverCloseIsAppRequested = false
         var popoverIsSwitchingAnchor = false
+        var popoverLastClosedAt = Date.distantPast
+        var isProgrammaticallyPositioningSettings = false
         var settingsWindow: NSWindow?
         var isTerminating = false
         var popoverLastFrame: CGRect?
@@ -269,6 +271,13 @@ enum MenuPanelRecoveryTests {
         func configurePopoverWindow(_ window: NSWindow) {}
         func animatePopoverOpen(_ window: NSWindow) {}
         @discardableResult func useStablePopoverPositioningViewIfNeeded(_ window: NSWindow) -> Bool { false }
+        func presentPopover<Anchor>(on button: NSStatusBarButton,
+                                    savedAnchor: Anchor?,
+                                    targetScreen: NSScreen?) -> (panel: NSPanel, anchor: Anchor)? {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            return nil
+        }
+        func adoptPreAnchoredPopoverPanel<Anchor>(_ panel: NSPanel, window: NSWindow, anchor: Anchor) {}
     }
 
     static func event(_ type: NSEvent.EventType = .leftMouseDown, window: Int = 71,
@@ -415,8 +424,9 @@ enum MenuPanelRecoveryTests {
             panel.setFrame(CGRect(x: 3200, y: 530, width: 332, height: 500), display: false)
             let settings = NSWindow(CGRect(x: 100, y: 100, width: 800, height: 700))
             host.positionSettingsWindow(settings, force: false)
-            expect(screen.visibleFrame.contains(settings.frame) && !settings.frame.intersects(panel.frame),
-                   "reopened Settings moves from the Mac to the panel's display")
+            expect(screen.visibleFrame.contains(settings.frame)
+                   && (!settings.frame.intersects(panel.frame) || !host.popover.isShown),
+                   "reopened Settings moves from the Mac to the panel's display without overlapping an open panel")
             let placed = settings.frame
             host.positionSettingsWindow(settings, force: false)
             expect(settings.frame == placed, "Settings keeps its position on the requested display")

@@ -29,6 +29,8 @@ struct KeyboardMapperStrings {
     let fnCmdSwapLabel: String
     let rightCmdKoreanLabel: String
     let capsLockQuickLabel: String
+    let externalModifierLabel: String
+    let openMouseSettingsButton: String
 
     init(
         pageTitle: String,
@@ -54,7 +56,9 @@ struct KeyboardMapperStrings {
         backslashDeleteLabel: String = "Backslash (\\) to Forward Delete",
         fnCmdSwapLabel: String = "Swap Fn (Globe) and Left Command",
         rightCmdKoreanLabel: String = "Right Command to Korean/English",
-        capsLockQuickLabel: String = "Caps Lock Quick Role"
+        capsLockQuickLabel: String = "Caps Lock Quick Role",
+        externalModifierLabel: String = "External Keyboard Modifier Layout",
+        openMouseSettingsButton: String = "Open Mouse & Bluetooth Controller Keys"
     ) {
         self.pageTitle = pageTitle
         self.hubDescription = hubDescription
@@ -80,6 +84,8 @@ struct KeyboardMapperStrings {
         self.fnCmdSwapLabel = fnCmdSwapLabel
         self.rightCmdKoreanLabel = rightCmdKoreanLabel
         self.capsLockQuickLabel = capsLockQuickLabel
+        self.externalModifierLabel = externalModifierLabel
+        self.openMouseSettingsButton = openMouseSettingsButton
     }
 }
 
@@ -140,7 +146,9 @@ extension KeyboardMapperStrings {
         backslashDeleteLabel: "\\ (백슬래시) → 앞으로 삭제 (⌦)",
         fnCmdSwapLabel: "Fn(지구본) ↔ 왼쪽 Command 맞바꾸기",
         rightCmdKoreanLabel: "오른쪽 Command → 한/영 전환 (지연 없음)",
-        capsLockQuickLabel: "Caps Lock (⇪) 빠른 변경"
+        capsLockQuickLabel: "Caps Lock (⇪) 빠른 변경",
+        externalModifierLabel: "외장 키보드 하단 보조키 배열 (매직키보드 등)",
+        openMouseSettingsButton: "마우스 · 블루투스 컨트롤러 키 설정 열기"
     )
 
     static let ja = KeyboardMapperStrings(

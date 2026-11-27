@@ -56,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var cancellables = Set<AnyCancellable>()
     private var settingsWindow: NSWindow?
     private var settingsKeepsAppRegular = false
+    private var isProgrammaticallyPositioningSettings = false
+    private var popoverLastClosedAt = Date.distantPast
     private var onboardingWindow: NSWindow?
     private var updateHighlightsWindow: NSWindow?
     private var updateHighlightsIsReview = false
@@ -86,8 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         installSigtermHandler()
         startBundleDeletionWatchdog()
         TailscaleFileShareService.cleanupOrphanedMountAtLaunch()
+        AIPlaylistService.cleanupStaleAudioCacheOnLaunch()
         DisplayModeService.shared.recoverPendingRotationAtLaunch()
         UnifiedHIDRemapManager.recoverPendingAtLaunch()
+        Defaults.migrateV140MouseAvailability(in: .standard)
         Self.boundAccessibilityWaits()
         // Pay the first AppKit process lookup before an input callback needs
         // it. Each click still resolves the current process independently.
@@ -187,6 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             MaxCapacityProbe.shared.refreshIfStale()
         }
         UpdateService.shared.startAutomaticChecks()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            TailscaleFileShareService.shared.ensureCloudflaredAvailableInBackground()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
 
@@ -448,7 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
-        AIPlaylistService.shared.stop()
+        AIPlaylistService.shared.stopAndClearCache()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.
         AudioInputDeviceManager.shared.stop()
@@ -601,6 +608,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             closePopover(reason: .statusItem)
             return
         }
+        // Prevent transient close/reopen flicker within 220ms of an outside click close.
+        if Date().timeIntervalSince(popoverLastClosedAt) < 0.22 {
+            return
+        }
         showPopover(anchor: button)
     }
 
@@ -616,6 +627,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func isOverStatusItem(_ point: NSPoint) -> Bool {
         statusController?.containsStatusItem(at: point) == true
+    }
+
+    func resetAITokenBarPlacement() {
+        statusController?.resetAITokenBarPlacement()
+    }
+
+    func isAITokenBarOccluded() -> Bool {
+        statusController?.isAITokenBarOccluded() ?? false
     }
 
     private func toggleAITokenBarPopover(anchoredTo button: NSStatusBarButton) {
@@ -1177,14 +1196,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         // The panel measures itself against this while the popover lays out, so
         // it has to be known before the content is asked for its size.
-        PanelInteractionState.shared.anchorScreen = savedAnchor?.screen ?? statusScreen(for: button)
+        let targetScreen = savedAnchor?.screen ?? statusScreen(for: button)
+        PanelInteractionState.shared.anchorScreen = targetScreen
         statusController.setMicBadgeHeld(true)
         if !animate {
             popover.animates = false
         }
         MenuPanelFocus.shared.setPopoverVisible(true)
+
         let showStartedAt = ProcessInfo.processInfo.systemUptime
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        var preAnchored = presentPopover(on: button, savedAnchor: savedAnchor, targetScreen: targetScreen)
         let showDuration = ProcessInfo.processInfo.systemUptime - showStartedAt
         MenuPanelFocus.shared.setPopoverVisible(popover.isShown)
         if !animate {
@@ -1198,6 +1219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             popoverCloseIsAppRequested = false
             popoverCloseReason = nil
         } else {
+            preAnchored?.panel.close()
+            preAnchored = nil
             statusController.setMicBadgeHeld(false)
         }
         if activate {
@@ -1222,12 +1245,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return
         }
         if let window = popover.contentViewController?.view.window {
-            beginPopoverDriftCorrection(window: window,
-                                        anchor: savedAnchor ?? resolvePanelAnchor(for: button, window: window))
+            if let preAnchored {
+                adoptPreAnchoredPopoverPanel(preAnchored.panel, window: window, anchor: preAnchored.anchor)
+            } else {
+                beginPopoverDriftCorrection(window: window,
+                                            anchor: savedAnchor ?? resolvePanelAnchor(for: button, window: window))
+            }
             beginPanelPresentationWatch(window: window, startedAt: showStartedAt,
                                         showDuration: showDuration)
         }
         installPopoverDismissMonitor()
+    }
+
+    /// Zero-jump pre-anchoring: if the physical click disagrees with the button's
+    /// reported screen/x-coordinate (common on macOS 26, notched displays, and
+    /// multi-monitor replicated menu bars), anchors directly to a transparent 1x1
+    /// panel at the exact clicked menu bar position BEFORE calling `popover.show`
+    /// so Frame 1 opens directly under the user's cursor with zero jumping.
+    private func presentPopover(on button: NSStatusBarButton,
+                                savedAnchor: PanelAnchor?,
+                                targetScreen: NSScreen?) -> (panel: NSPanel, anchor: PanelAnchor)? {
+        if savedAnchor == nil,
+           let click = freshStatusClick,
+           let clickedScreen = targetScreen,
+           NSMouseInRect(click, clickedScreen.frame, false) {
+            let buttonFrame = button.window?.frame
+            let buttonOnSameScreen = buttonFrame.map { clickedScreen.frame.intersects($0) } ?? false
+            let reportedMidX = statusButtonMidX(button)
+            let horizontalDrift = reportedMidX.map { abs(click.x - $0) } ?? .greatestFiniteMagnitude
+            let frameSound = buttonFrame.map {
+                StatusItemAnchorSupport.isTrustworthyStatusFrame($0, screenFrames: [clickedScreen.frame])
+            } ?? false
+            if !buttonOnSameScreen || !frameSound || horizontalDrift > 16 {
+                let visible = clickedScreen.visibleFrame
+                let tipX = min(max(click.x, visible.minX + 12), visible.maxX - 12)
+                let anchorRect = CGRect(x: tipX - 0.5, y: visible.maxY, width: 1, height: 1)
+                let panel = OverlayPanel(contentRect: anchorRect,
+                                         styleMask: [.borderless, .nonactivatingPanel],
+                                         backing: .buffered,
+                                         defer: false)
+                panel.isReleasedWhenClosed = false
+                panel.isOpaque = false
+                panel.backgroundColor = .clear
+                panel.hasShadow = false
+                panel.ignoresMouseEvents = true
+                panel.hidesOnDeactivate = false
+                panel.level = .statusBar
+                panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+                let positioningView = NSView(frame: CGRect(origin: .zero, size: anchorRect.size))
+                panel.contentView = positioningView
+                panel.orderFrontRegardless()
+                let anchor = PanelAnchor(
+                    midX: tipX,
+                    tipX: tipX,
+                    top: visible.maxY,
+                    screen: clickedScreen,
+                    trusted: true,
+                    overridesSoundFrame: true,
+                    button: button
+                )
+                popover.show(relativeTo: positioningView.bounds, of: positioningView, preferredEdge: .minY)
+                return (panel, anchor)
+            }
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        return nil
+    }
+
+    private func adoptPreAnchoredPopoverPanel(_ panel: NSPanel, window: NSWindow, anchor: PanelAnchor) {
+        beginPopoverDriftCorrection(window: window, anchor: anchor, preserving: panel)
     }
 
     private func installPopoverDismissMonitor() {
@@ -1582,6 +1668,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         PanelInteractionState.shared.isPresentingPopoverModal = false
         popoverIsClosing = false
         popoverCloseIsAppRequested = false
+        if !popoverIsSwitchingAnchor && !popoverIsReopening {
+            popoverLastClosedAt = Date()
+        }
         let closeReason = popoverCloseReason
         popoverCloseReason = nil
         // A completion may present another panel or run a nested menu loop.
@@ -2034,6 +2123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.isRestorable = false
             window.hidesOnDeactivate = false
             window.canHide = false
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.delegate = self
             settingsWindow = window
         }
@@ -2052,8 +2142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 if !onAnyScreen {
                     positionSettingsWindow(window, force: true, hasSavedOrigin: false, on: targetScreen)
                 }
-                // If the menu bar popover overlaps the Settings window, close the popover cleanly
-                // rather than shoving the Settings window around the screen.
+                // Close any overlapping menu popover cleanly instead of ever moving Settings.
                 if popover.isShown,
                    let popoverFrame = popover.contentViewController?.view.window?.frame,
                    window.frame.intersects(popoverFrame) {
@@ -2100,29 +2189,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             width: max(window.frame.width, minFrame.width),
             height: max(window.frame.height, minFrame.height)
         )
-        var frame = SettingsWindowSupport.restoredFrame(
+        let frame = SettingsWindowSupport.restoredFrame(
             savedOrigin: savedOrigin,
             size: targetSize,
             attachedVisibleFrames: attachedVisible,
             fallbackVisible: visible
         )
 
-        // Only avoid the popover on first-ever placement (no saved origin).
-        // If the user already placed Settings somewhere, close overlapping popover instead of moving Settings.
+        // NEVER shove the Settings window around to dodge the menu bar popover:
+        // always keep Settings at its saved user origin (or centered on the clicked display on first launch)
+        // and cleanly close the popover if they overlap.
         if let popoverFrame = popoverWindow?.frame,
            frame.intersects(popoverFrame) {
-            if savedOrigin == nil, visible.intersects(popoverFrame) {
-                let placement = SettingsWindowSupport.panelPlacement(
-                    preferredFrame: frame, panelFrame: popoverFrame, visibleFrame: visible)
-                frame = placement.frame
-                if placement.closesPanel {
-                    closePopover()
-                }
-            } else {
-                closePopover()
-            }
+            closePopover()
         }
+        isProgrammaticallyPositioningSettings = true
         window.setFrame(frame.integral, display: false)
+        isProgrammaticallyPositioningSettings = false
     }
 
     /// Only the first launch of a newer version gets this bounded check. Normal
@@ -2193,10 +2276,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// and, if not, says so instead of looking like the button did nothing.
     func reshowStatusItem() {
         // The button is an explicit "I want the icon back": neither hiding
-        // option may immediately re-hide what the user just asked to see
-        // (and then trip the "still hidden" alert).
+        // option nor MacSuite's own Menu Bar Organizer may keep the icon off-screen!
         UserDefaults.standard.set(false, forKey: DefaultsKey.menuBarHideIconWithMetrics)
         UserDefaults.standard.set(false, forKey: DefaultsKey.notchHidesMenuBarIcon)
+        if MenuBarOrganizerService.shared.isRunning {
+            MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+        }
         guard !isReshowingStatusItem else { return }
         isReshowingStatusItem = true
         statusController?.recreateStatusItem()
@@ -2278,16 +2363,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
             self.isReshowingStatusItem = false
             self.logStatusItemPlacement("still hidden")
+            let isKo = L10n.shared.language == .ko
             let s = L10n.shared.s
             var body = s.menuBarIconStillHiddenBody
-            if let manager = Self.runningMenuBarManagerName() {
+            let ownOrganizerRunning = MenuBarOrganizerService.shared.isRunning
+            if ownOrganizerRunning {
+                body = isKo
+                    ? "MacSuite 내장 '메뉴바 정리기'가 켜져 있어 새 아이콘이 구분선 왼쪽 숨김 영역으로 밀려났을 수 있습니다. 메뉴바 정리기를 잠시 끄거나 아이콘을 ⌘+드래그로 구분선 오른쪽으로 옮겨 주세요."
+                    : "MacSuite's built-in Menu Bar Organizer is currently active and may be keeping the icon on the hidden side of its divider. Pause Menu Bar Organizer or ⌘-drag the MacSuite icon to the right of the divider."
+            } else if let manager = Self.runningMenuBarManagerName() {
                 body += "\n\n" + String(format: s.menuBarIconManagerHintFormat, manager, manager)
             }
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = s.menuBarIconStillHiddenTitle
             alert.informativeText = body
-            alert.runModal()
+            if ownOrganizerRunning {
+                alert.addButton(withTitle: isKo ? "메뉴바 정리기 끄고 다시 표시" : "Disable Organizer & Retry")
+                alert.addButton(withTitle: isKo ? "시스템 설정 › 메뉴 막대 열기" : "Open Menu Bar Settings")
+                alert.addButton(withTitle: isKo ? "닫기" : "Close")
+                let resp = alert.runModal()
+                if resp == .alertFirstButtonReturn {
+                    UserDefaults.standard.set(false, forKey: DefaultsKey.menuBarOrganizerEnabled)
+                    MenuBarOrganizerService.shared.stop()
+                    self.statusController?.resetStatusItemPlacementIdentity()
+                } else if resp == .alertSecondButtonReturn {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } else {
+                alert.addButton(withTitle: isKo ? "시스템 설정 › 메뉴 막대 열기" : "Open Menu Bar Settings")
+                alert.addButton(withTitle: isKo ? "닫기" : "Close")
+                if alert.runModal() == .alertFirstButtonReturn,
+                   let url = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
         }
     }
 
@@ -2776,7 +2888,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func windowDidMove(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        guard !isProgrammaticallyPositioningSettings,
+              let window = notification.object as? NSWindow, window === settingsWindow else { return }
         saveSettingsWindowSize(window)
     }
 

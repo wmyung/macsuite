@@ -186,5 +186,68 @@ enum TailscaleFileShareTests {
         )
         suite.expect(lanURL?.scheme == "http" && lanURL?.host == "192.168.1.42" && lanURL?.port == 54321,
                      "builds direct local Wi-Fi/LAN HTTP share URL")
+
+        // 8. v1.4.0 cloudflared auto-install tar-slip validation, DoH DNS parsing, and browser HTML landing page
+        suite.expect(TailscaleFileShareSupport.isSafeTarMemberPath("cloudflared")
+                     && TailscaleFileShareSupport.isSafeTarMemberPath("./cloudflared")
+                     && !TailscaleFileShareSupport.isSafeTarMemberPath("../cloudflared")
+                     && !TailscaleFileShareSupport.isSafeTarMemberPath("/usr/local/bin/cloudflared")
+                     && !TailscaleFileShareSupport.isSafeTarMemberPath("a/../cloudflared"),
+                     "tar-slip guard blocks path traversal and absolute paths while accepting normal archive paths")
+
+        let dohJSON = """
+        {"Status":0,"Answer":[{"name":"test.trycloudflare.com.","type":1,"TTL":60,"data":"104.16.1.2"},{"name":"test.trycloudflare.com.","type":5,"TTL":60,"data":"cname.example.com."}]}
+        """.data(using: .utf8)!
+        suite.expect(TailscaleFileShareSupport.parseDoHAnswerIPs(from: dohJSON) == ["104.16.1.2"],
+                     "DoH JSON parser extracts A/AAAA IP answers and ignores CNAME records")
+        suite.expect(TailscaleFileShareSupport.parseDoHAnswerIPs(from: Data("{\"Status\":3}".utf8)).isEmpty,
+                     "DoH JSON parser returns empty array on NXDOMAIN (Status != 0)")
+
+        suite.expect(TailscaleFileShareSupport.isDirectDownloadQuery(path: "/macsuite-share/\(tok)/a.pdf?dl=1")
+                     && !TailscaleFileShareSupport.isDirectDownloadQuery(path: "/macsuite-share/\(tok)/a.pdf"),
+                     "detects ?dl=1 direct download query flag")
+        suite.expect(TailscaleFileShareSupport.shouldServeBrowserLandingPage(
+            request: TailscaleParsedHTTPRequest(
+                method: "GET",
+                path: "/macsuite-share/\(tok)/a.pdf",
+                headers: ["accept": "text/html,application/xhtml+xml", "user-agent": "Mozilla/5.0"]
+            )
+        ), "serves browser landing page for ordinary GET text/html browser navigation")
+        suite.expect(!TailscaleFileShareSupport.shouldServeBrowserLandingPage(
+            request: TailscaleParsedHTTPRequest(
+                method: "GET",
+                path: "/macsuite-share/\(tok)/a.pdf?dl=1",
+                headers: ["accept": "text/html", "user-agent": "Mozilla/5.0"]
+            )
+        ) && !TailscaleFileShareSupport.shouldServeBrowserLandingPage(
+            request: TailscaleParsedHTTPRequest(
+                method: "GET",
+                path: "/macsuite-share/\(tok)/a.pdf",
+                headers: ["accept": "*/*", "user-agent": "curl/8.7.1"]
+            )
+        ), "streams raw file bytes for ?dl=1 and curl/CLI requests")
+
+        let regularHTML = TailscaleFileShareSupport.renderDownloadLandingHTML(
+            fileName: "<script>alert(1)</script>.pdf",
+            formattedSize: "1.2 MB",
+            remainingSummary: "1h",
+            oneTimeOnly: false,
+            korean: true
+        )
+        let oneTimeHTML = TailscaleFileShareSupport.renderDownloadLandingHTML(
+            fileName: "secret.zip",
+            formattedSize: "4.0 MB",
+            remainingSummary: "1h",
+            oneTimeOnly: true,
+            korean: true
+        )
+        suite.expect(!regularHTML.contains("<script>alert(1)")
+                     && regularHTML.contains("&lt;script&gt;alert(1)")
+                     && TailscaleFileShareSupport.htmlEscaped("<b>\"a&b\"</b>") == "&lt;b&gt;&quot;a&amp;b&quot;&lt;/b&gt;"
+                     && regularHTML.contains("href=\"?dl=1\"")
+                     && !regularHTML.contains("href=\"/"),
+                     "browser landing page escapes XSS and uses relative ?dl=1 URL (works behind Tailscale /macsuite-share prefix)")
+        suite.expect(oneTimeHTML.contains("method=\"POST\" action=\"\"") && !oneTimeHTML.contains("window.location.href"),
+                     "one-time landing page uses relative POST action=\"\" so browser/chat prefetches never burn the link and Tailscale prefix stays intact")
     }
 }

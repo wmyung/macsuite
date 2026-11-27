@@ -75,6 +75,10 @@ struct TailIMESettings: View {
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
+                if service.keychainErrorStatus != nil && !service.standaloneTailIMEConflict {
+                    keychainRecoveryBanner
+                }
+
                 if service.superKeyConflict {
                     conflictBanner(strings.superKeyConflictWarning)
                 }
@@ -83,6 +87,7 @@ struct TailIMESettings: View {
                     Text(statusMsg)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.accentColor.opacity(0.08),
@@ -154,6 +159,65 @@ struct TailIMESettings: View {
                 }
             }
         }
+    }
+
+    private var keychainRecoveryBanner: some View {
+        let isKo = l10n.language == .ko
+        let statusCode = service.keychainErrorStatus ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "key.fill")
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isKo
+                         ? "Tailscale 원격 한영 전환용 신원 키가 잠겨 있습니다 (OSStatus \(statusCode))"
+                         : "TailIME remote sync identity key is locked (OSStatus \(statusCode))")
+                        .font(.callout.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(isKo
+                         ? "기존 키체인에서 1회 잠금 해제하면 이 Mac 전용 보안 파일(0600)로 자동 이전되어 기존 페어링을 유지하면서 이후 업데이트에서도 다시 묻지 않습니다. 키체인 창이 뜨지 않거나 계속 막히면 새 로컬 키로 즉시 복구하세요."
+                         : "Unlock once from Keychain to migrate into a machine-bound local file (0600) preserving existing pairings forever. If Keychain stays blocked, recover immediately with a fresh local key.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Button(isKo ? "기존 키체인 1회 잠금 해제 (페어링 유지)" : "Unlock Keychain Once (Keep Pairings)") {
+                        service.retryKeychainUnlock()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(service.keychainLoading)
+
+                    Button(isKo ? "키체인 없이 새 로컬 키로 즉시 복구" : "Recover with Fresh Local Key") {
+                        service.resetToLocalIdentityKey()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(service.keychainLoading)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Button(isKo ? "기존 키체인 1회 잠금 해제 (페어링 유지)" : "Unlock Keychain Once (Keep Pairings)") {
+                        service.retryKeychainUnlock()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(service.keychainLoading)
+
+                    Button(isKo ? "키체인 없이 새 로컬 키로 즉시 복구" : "Recover with Fresh Local Key") {
+                        service.resetToLocalIdentityKey()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(service.keychainLoading)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func conflictBanner(_ message: String) -> some View {
@@ -432,22 +496,50 @@ struct TailIMESettings: View {
 
     private var remoteTailscaleCard: some View {
         SettingsCard(title: strings.remoteSection) {
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("ID: \(service.deviceID.prefix(12))")
                         .font(.system(.caption, design: .monospaced))
                     Text("UDP: \(service.boundUDPAddresses.isEmpty ? "-" : service.boundUDPAddresses.joined(separator: ", "))")
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                Button(strings.refreshPeersButton) { service.refreshTailscale(probePaired: true) }
-                Button(strings.copyPairingTokenButton) { _ = service.exportPairingToken() }
-                Button(strings.importPairingTokenButton) { showImportSheet = true }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Button(strings.refreshPeersButton) { service.refreshTailscale(probePaired: true) }
+                            .controlSize(.small)
+                        Button(strings.copyPairingTokenButton) { _ = service.exportPairingToken() }
+                            .controlSize(.small)
+                        Button(strings.importPairingTokenButton) { showImportSheet = true }
+                            .controlSize(.small)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Button(strings.refreshPeersButton) { service.refreshTailscale(probePaired: true) }
+                                .controlSize(.small)
+                            Button(strings.copyPairingTokenButton) { _ = service.exportPairingToken() }
+                                .controlSize(.small)
+                        }
+                        Button(strings.importPairingTokenButton) { showImportSheet = true }
+                            .controlSize(.small)
+                    }
+                }
             }
 
             if service.keychainErrorStatus != nil {
-                Button(strings.retryKeychainButton) { service.retryKeychainUnlock() }
+                HStack(spacing: 8) {
+                    Button(strings.retryKeychainButton) { service.retryKeychainUnlock() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(service.keychainLoading)
+                    Button(l10n.language == .ko ? "새 로컬 키로 즉시 복구" : "Recover with Local Key") {
+                        service.resetToLocalIdentityKey()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(service.keychainLoading)
+                }
             }
 
             Divider()
@@ -511,15 +603,25 @@ struct TailIMESettings: View {
 
     private var diagnosticsCard: some View {
         SettingsCard(title: strings.diagnosticsSection) {
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("HID Tap: \(service.hidTapActive ? "ON" : "OFF") · Session Tap: \(service.sessionTapActive ? "ON" : "OFF") · Secure Input: \(service.secureInputAppName ?? "OFF")")
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button(strings.restoreKeyboardMappingsButton) { service.forceRestoreAllHIDMappings() }
-                    .controlSize(.small)
-                Button(strings.wakeInputSwitcherButton) { service.wakeTextInputSwitcher() }
-                    .controlSize(.small)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Button(strings.restoreKeyboardMappingsButton) { service.forceRestoreAllHIDMappings() }
+                            .controlSize(.small)
+                        Button(strings.wakeInputSwitcherButton) { service.wakeTextInputSwitcher() }
+                            .controlSize(.small)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button(strings.restoreKeyboardMappingsButton) { service.forceRestoreAllHIDMappings() }
+                            .controlSize(.small)
+                        Button(strings.wakeInputSwitcherButton) { service.wakeTextInputSwitcher() }
+                            .controlSize(.small)
+                    }
+                }
             }
             if !service.diagnosticLog.isEmpty {
                 ScrollView {

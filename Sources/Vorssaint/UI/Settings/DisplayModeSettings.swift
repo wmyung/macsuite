@@ -34,6 +34,7 @@ struct DisplayModeSettings: View {
                     Text(err)
                         .font(.caption)
                         .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 SettingsCard {
@@ -74,6 +75,7 @@ struct DisplayModeSettings: View {
                     Text(String(format: strings.revertBannerFormat, pending.secondsRemaining))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button(strings.revertNowButton) { service.revertPendingModeNow() }
@@ -147,7 +149,7 @@ struct DisplayModeSettings: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 196)
+                    .frame(width: 216)
                     .disabled(!display.canRotate)
 
                     Button {

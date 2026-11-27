@@ -133,16 +133,18 @@ enum KarabinerImportSupport {
     /// (zero personal paths — uses `~/Desktop` and standard macOS app names/bundle IDs).
     static func builtInRecommendedPreset(karabinerRunning: Bool = false,
                                          isInstalledApp: (String, String) -> Bool = { _, _ in true }) -> KarabinerImportPreview {
+        // Scope Fn <-> Left Command strictly to Built-in Keyboard so external Magic Keyboards
+        // never have their Left Command turned into Fn (breaking all Cmd shortcuts on external keyboards).
         let hidItems: [KarabinerImportHIDItem] = [
             KarabinerImportHIDItem(
-                scopeLabel: "Global",
-                hidRule: HIDKeyRemapRule(device: nil, from: .fnGlobe, to: .leftCommand, enabled: true),
+                scopeLabel: "Built-in Keyboard",
+                hidRule: HIDKeyRemapRule(device: .builtInOnly, from: .fnGlobe, to: .leftCommand, enabled: true),
                 status: .ready,
                 selected: true
             ),
             KarabinerImportHIDItem(
-                scopeLabel: "Global",
-                hidRule: HIDKeyRemapRule(device: nil, from: .leftCommand, to: .fnGlobe, enabled: true),
+                scopeLabel: "Built-in Keyboard",
+                hidRule: HIDKeyRemapRule(device: .builtInOnly, from: .leftCommand, to: .fnGlobe, enabled: true),
                 status: .ready,
                 selected: true
             ),
@@ -233,9 +235,12 @@ enum KarabinerImportSupport {
         var seenShortcutCombos: [String: String] = [:]
 
         // 1. Global simple_modifications
+        var globalHasFnRemap = false
         if let simples = profile["simple_modifications"] as? [[String: Any]] {
             for mod in simples {
-                hidItems.append(parseSimpleModification(mod, device: nil, scopeLabel: "Global"))
+                let parsed = parseSimpleModification(mod, device: nil, scopeLabel: "Global")
+                if parsed.hidRule?.from == .fnGlobe { globalHasFnRemap = true }
+                hidItems.append(parsed)
             }
         }
 
@@ -248,6 +253,17 @@ enum KarabinerImportSupport {
                 let vendorID = (ids?["vendor_id"] as? NSNumber)?.intValue
                 let productID = (ids?["product_id"] as? NSNumber)?.intValue
                 let isBuiltIn = (ids?["is_built_in_keyboard"] as? Bool) ?? false
+                if !isBuiltIn && (vendorID == nil || productID == nil) {
+                    for _ in simples {
+                        hidItems.append(KarabinerImportHIDItem(
+                            scopeLabel: "External (no VID/PID)",
+                            hidRule: nil,
+                            status: .unsupported("장치 VID/PID 식별자가 없는 규칙 (다른 외장 키보드 오적용 방지를 위해 건너뜀)"),
+                            selected: false
+                        ))
+                    }
+                    continue
+                }
                 let label: String = {
                     if isBuiltIn { return "Built-in Keyboard" }
                     if let v = vendorID, let p = productID {
@@ -255,14 +271,32 @@ enum KarabinerImportSupport {
                     }
                     return "External Keyboard"
                 }()
-                let descriptor = KeyboardDeviceDescriptor(
-                    vendorID: vendorID,
-                    productID: productID,
-                    isBuiltIn: isBuiltIn,
-                    productName: label
-                )
+                let descriptor = isBuiltIn && vendorID == nil && productID == nil
+                    ? KeyboardDeviceDescriptor.builtInOnly
+                    : KeyboardDeviceDescriptor(
+                        vendorID: vendorID,
+                        productID: productID,
+                        isBuiltIn: isBuiltIn,
+                        productName: label
+                    )
+                var deviceRemapsFn = false
+                var deviceRemapsLeftCmd = false
                 for mod in simples {
-                    hidItems.append(parseSimpleModification(mod, device: descriptor, scopeLabel: label))
+                    let item = parseSimpleModification(mod, device: descriptor, scopeLabel: label)
+                    if item.hidRule?.from == .fnGlobe { deviceRemapsFn = true }
+                    if item.hidRule?.from == .leftCommand { deviceRemapsLeftCmd = true }
+                    hidItems.append(item)
+                }
+                // In Karabiner, per-device simple_modifications replace global rules for that keyboard.
+                // If an external keyboard overrides left_command without remapping fn, emit an explicit
+                // fn -> fn identity rule so global fn -> left_command does not leak onto that external keyboard.
+                if globalHasFnRemap && !isBuiltIn && deviceRemapsLeftCmd && !deviceRemapsFn {
+                    hidItems.append(KarabinerImportHIDItem(
+                        scopeLabel: label,
+                        hidRule: HIDKeyRemapRule(device: descriptor, from: .fnGlobe, to: .fnGlobe, enabled: true),
+                        status: .ready,
+                        selected: true
+                    ))
                 }
             }
         }

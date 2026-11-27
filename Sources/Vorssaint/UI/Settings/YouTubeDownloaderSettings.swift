@@ -38,6 +38,7 @@ struct YouTubeDownloaderSettings: View {
                 Text(strings.noticeCaption)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
@@ -79,7 +80,7 @@ struct YouTubeDownloaderSettings: View {
             if let parsed = YouTubeDownloaderSupport.validatedURL(from: urlText) {
                 let isKo = l10n.language == .ko
                 if YouTubeDownloaderSupport.isPlaylistURL(parsed) {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "list.bullet.rectangle.portrait.fill")
                             .foregroundStyle(Color.accentColor)
                         Text(isKo
@@ -87,9 +88,10 @@ struct YouTubeDownloaderSettings: View {
                              : "Playlist link detected. Every video in the playlist will be downloaded into a numbered subfolder.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } else if YouTubeDownloaderSupport.hasPlaylistParameter(parsed) {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "info.circle.fill")
                             .foregroundStyle(allowPlaylist ? Color.accentColor : Color.secondary)
                         Text(allowPlaylist
@@ -97,6 +99,7 @@ struct YouTubeDownloaderSettings: View {
                              : (isKo ? "재생목록이 포함된 영상 링크입니다. 전체 목록을 받으려면 아래 '재생목록 전체 다운로드'를 켜세요." : "This watch link includes a playlist. Turn on 'Download full playlist' below to save every video."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -109,7 +112,8 @@ struct YouTubeDownloaderSettings: View {
                     Text(strings.modeAudio).tag(YouTubeDownloadMode.audio.rawValue)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 220)
+                .labelsHidden()
+                .frame(width: 230)
             }
 
             if mode == .video {
@@ -119,7 +123,8 @@ struct YouTubeDownloaderSettings: View {
                             Text(q.displayLabel).tag(q.rawValue)
                         }
                     }
-                    .frame(width: 140)
+                    .labelsHidden()
+                    .frame(minWidth: 150, maxWidth: 210)
                 }
             } else {
                 SettingsRow(symbol: "waveform", title: strings.audioFormatLabel) {
@@ -129,7 +134,8 @@ struct YouTubeDownloaderSettings: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 180)
+                    .labelsHidden()
+                    .frame(width: 210)
                 }
             }
 
@@ -179,7 +185,10 @@ struct YouTubeDownloaderSettings: View {
         case let .installingEngine(message):
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(message).font(.caption).foregroundStyle(.secondary)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
             .padding(8)

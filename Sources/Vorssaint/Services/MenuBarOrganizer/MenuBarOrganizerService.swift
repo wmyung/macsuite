@@ -240,6 +240,17 @@ final class MenuBarOrganizerService: ObservableObject {
         }
     }
 
+    /// Expands all hidden sections and clears any stale separator preferred position
+    /// so MacSuite's own menu bar icon or AI Token Bar can never stay trapped off-screen.
+    func releaseTrappedOwnIcons() {
+        guard isRunning else { return }
+        expand(includeAlwaysHidden: true)
+        stopAutoHideTimer()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.separatorAutosaveName)")
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.alwaysHiddenAutosaveName)")
+    }
+
     func collapse(hideAlwaysHidden: Bool = true) {
         guard isRunning else { return }
         stopAutoHideTimer()

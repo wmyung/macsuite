@@ -145,7 +145,7 @@ struct QRCodeGeneratorSettings: View {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .frame(width: 170)
+                        .frame(minWidth: 190, maxWidth: 240)
                     }
 
                     SettingsRow(symbol: "aspectratio", title: strings.sizeLabel) {
@@ -155,7 +155,8 @@ struct QRCodeGeneratorSettings: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: 230)
+                        .labelsHidden()
+                        .frame(width: 256)
                     }
                 }
 
@@ -196,6 +197,7 @@ struct QRCodeGeneratorSettings: View {
                 Text(strings.offlineNotice)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
