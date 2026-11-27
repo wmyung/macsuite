@@ -686,7 +686,7 @@ final class RemoteCoordinator {
             guard let self, let pending = self.pendingPings.removeValue(forKey: seq) else { return }
             if var state = self.peerStates[pending.targetIP],
                state.daemonReachable,
-               (state.lastSeenAt ?? .distantPast) < pending.sentWallClock {
+               state.lastSeenAt < pending.sentWallClock {
                 state.daemonReachable = false
                 self.peerStates[pending.targetIP] = state
                 self.onStateUpdated?()

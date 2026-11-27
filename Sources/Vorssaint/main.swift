@@ -10,11 +10,15 @@ if let command = SettingsBackupSupport.command(in: CommandLine.arguments) {
 }
 
 SuperKeyMappingGuard.runIfRequestedAndExit()
+TailIMEHIDMappingGuard.runIfRequestedAndExit()
 Defaults.register()
 let configuredFeatureKeys = SettingsBackup.applyConfigFileAtLaunch()
 NotchControlItem.keyboardLightIsSupported = { BrightnessService.keyboardLightIsSupported }
 MouseAccelerationGuard.runIfRequestedAndExit()
 MouseAccelerationService.recoverPendingAtLaunch()
+if !CommandLine.arguments.contains("--uninstall") {
+    HIDRemapper.recoverPendingAtLaunch()
+}
 
 if CommandLine.arguments.contains("--selftest") {
     SelfTest.runAndExit()

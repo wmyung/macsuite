@@ -52,6 +52,7 @@ struct TailIMEStrings {
     var appAutoSwitchCaption: String = "Automatically switches input language when activating configured apps."
     var rememberPerAppTitle: String = "Remember last language per app"
     var rememberPerAppCaption: String = "Restores the last used Korean/English state when returning to any other app."
+    var restoreKeyboardMappingsButton: String = "Restore keyboard HID mappings"
 }
 
 extension FeatureStrings {
@@ -167,7 +168,8 @@ extension TailIMEStrings {
         appAutoSwitchTitle: "앱 전환 시 자동 한영 전환",
         appAutoSwitchCaption: "터미널·IDE 진입 시 영문, 메신저 진입 시 한글 등으로 자동 전환합니다.",
         rememberPerAppTitle: "규칙 없는 앱의 마지막 한영 상태 기억",
-        rememberPerAppCaption: "명시적 규칙이 없는 앱도 직전에 사용하던 한영 상태를 기억해 복원합니다."
+        rememberPerAppCaption: "명시적 규칙이 없는 앱도 직전에 사용하던 한영 상태를 기억해 복원합니다.",
+        restoreKeyboardMappingsButton: "한영키 / HID 매핑 즉시 복구"
     )
 
     static let ptBR = TailIMEStrings(

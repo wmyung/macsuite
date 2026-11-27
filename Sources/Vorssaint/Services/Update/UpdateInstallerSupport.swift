@@ -28,6 +28,12 @@ enum UpdateInstallerSupport {
             ?? "certificate leaf = H\"0000000000000000000000000000000000000000\""
         let dmgVerifyReq = clause
         let appVerifyReq = "identifier \"com.wmyung.macsuite\" and \(clause)"
+        // Developer ID builds enforce Apple Gatekeeper (`spctl`) in addition to
+        // codesign. Persistent self-signed builds (`MacSuite Local Signing`) are
+        // not Apple-notarized, so `spctl` would always reject them even when both
+        // the DMG and staged app cryptographically match the exact leaf cert SHA-1
+        // of the running app. Fail-closed builds still fail `codesign -R` above.
+        let requireGatekeeper = clause.contains("anchor apple generic") ? "1" : "0"
         return """
         #!/bin/sh
         APP="$1"; DMG="$2"; PID="$3"; RESULT="$4"; ASUSER="$5"; EXPECTED_VERSION="$6"
@@ -66,9 +72,22 @@ enum UpdateInstallerSupport {
             /usr/bin/open "$1"
         }
         while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
+        note fail-tempdir
+        DMG_WORK="$(/usr/bin/mktemp -d)" || { /bin/rm -f "$DMG"; finalize; relaunch "$APP"; cleanup_script; exit 1; }
+        /bin/chmod 700 "$DMG_WORK" 2>/dev/null || true
+        SAFE_DMG="$DMG_WORK/update.dmg"
+        if ! /bin/cp "$DMG" "$SAFE_DMG" 2>/dev/null; then
+            /bin/rm -rf "$DMG_WORK"
+            /bin/rm -f "$DMG"
+            finalize
+            relaunch "$APP"
+            cleanup_script
+            exit 1
+        fi
         note fail-dmg-verify
         DMG_VERIFY_REQ='\(dmgVerifyReq)'
-        if ! /usr/bin/codesign -v --strict -R="$DMG_VERIFY_REQ" "$DMG" 2>/dev/null; then
+        if ! /usr/bin/codesign -v --strict -R="$DMG_VERIFY_REQ" "$SAFE_DMG" 2>/dev/null; then
+            /bin/rm -rf "$DMG_WORK"
             /bin/rm -f "$DMG"
             finalize
             relaunch "$APP"
@@ -76,10 +95,11 @@ enum UpdateInstallerSupport {
             exit 1
         fi
         note fail-tempdir
-        MNT="$(/usr/bin/mktemp -d)" || { /bin/rm -f "$DMG"; finalize; relaunch "$APP"; cleanup_script; exit 1; }
+        MNT="$(/usr/bin/mktemp -d)" || { /bin/rm -rf "$DMG_WORK"; /bin/rm -f "$DMG"; finalize; relaunch "$APP"; cleanup_script; exit 1; }
         note fail-mount
-        if ! /usr/bin/hdiutil attach "$DMG" -nobrowse -quiet -mountpoint "$MNT"; then
+        if ! /usr/bin/hdiutil attach "$SAFE_DMG" -nobrowse -quiet -mountpoint "$MNT"; then
             /bin/rmdir "$MNT" 2>/dev/null
+            /bin/rm -rf "$DMG_WORK"
             /bin/rm -f "$DMG"
             finalize
             relaunch "$APP"
@@ -88,14 +108,15 @@ enum UpdateInstallerSupport {
         fi
         SRC="$(/usr/bin/find "$MNT" -maxdepth 1 -name '*.app' -print -quit)"
         LAUNCH="$APP"
-        if [ -z "$SRC" ]; then
+        EXPECTED_NAME="$(/usr/bin/basename "$APP")"
+        SRC_NAME=""
+        [ -n "$SRC" ] && SRC_NAME="$(/usr/bin/basename "$SRC")"
+        if [ -z "$SRC" ] || { [ "$SRC_NAME" != "MacSuite.app" ] && [ "$SRC_NAME" != "$EXPECTED_NAME" ]; }; then
             note fail-no-app-in-dmg
         else
-            # Install under the name the DMG ships, in the same folder. A rebrand
-            # changes the bundle filename, so this renames it on disk too; a plain
-            # update keeps the same name and replaces it in place.
+            # Install under the verified MacSuite bundle name in the same folder.
             DIR="$(/usr/bin/dirname "$APP")"
-            NAME="$(/usr/bin/basename "$SRC")"
+            NAME="$SRC_NAME"
             DEST="$DIR/$NAME"
             # Stage the full copy FIRST; the old app is only removed after the
             # copy completed, so a failure mid-copy never leaves the user with no
@@ -115,11 +136,14 @@ enum UpdateInstallerSupport {
                 note fail-version
                 BUNDLE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$STAGE/Contents/Info.plist" 2>/dev/null)"
                 if [ "$BUNDLE_VERSION" = "$EXPECTED_VERSION" ]; then
-                    # When the user disabled Gatekeeper, spctl cannot assess anything
-                    # and rejects even a healthy bundle; the codesign identity check
-                    # below stays as the gate in that case.
+                    # Developer ID builds require Apple Gatekeeper (`spctl`) unless
+                    # the user disabled Gatekeeper. Persistent self-signed builds rely
+                    # on strict leaf-certificate codesign pinning on both DMG and app.
+                    REQUIRE_GATEKEEPER=\(requireGatekeeper)
                     GATEKEEPER_OK=0
-                    if /usr/sbin/spctl --status 2>/dev/null | /usr/bin/grep -q disabled; then
+                    if [ "$REQUIRE_GATEKEEPER" = "0" ]; then
+                        GATEKEEPER_OK=1
+                    elif /usr/sbin/spctl --status 2>/dev/null | /usr/bin/grep -q disabled; then
                         GATEKEEPER_OK=1
                     elif /usr/sbin/spctl -a -t exec "$STAGE" >/dev/null 2>&1; then
                         GATEKEEPER_OK=1
@@ -162,6 +186,7 @@ enum UpdateInstallerSupport {
             || /usr/bin/hdiutil detach "$MNT" -force -quiet 2>/dev/null \
             || true
         /bin/rmdir "$MNT" 2>/dev/null
+        /bin/rm -rf "$DMG_WORK"
         /bin/rm -f "$DMG"
         finalize
         relaunch "$LAUNCH"

@@ -14,10 +14,52 @@ final class HIDRemapper {
     private static let bootSessionKey = "TailIME.HIDUndoBootSession.v1"
 
     private let defaults: UserDefaults
+    private var mappingGuard: TailIMEHIDMappingGuard.Handle?
+
+    /// Source modifier usages that TailIME or SuperKey may remap to F18/F19/F20.
+    static let knownSourceUsages: Set<UInt64> = [
+        HIDKeyUsage.capsLock,
+        HIDKeyUsage.rightCommand,
+        HIDKeyUsage.rightOption,
+        HIDKeyUsage.rightControl,
+    ]
+
+    /// Destination F-key usages used by TailIME (F18/F19/F20) and SuperKey (F18).
+    static let knownTargetUsages: Set<UInt64> = [
+        HIDKeyUsage.f18,
+        HIDKeyUsage.f19,
+        HIDKeyUsage.f20,
+    ]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         clearStaleUndoIfRebooted()
+    }
+
+    deinit {
+        if mappingGuard != nil {
+            restoreAll()
+        }
+    }
+
+    /// Restores any orphaned HID remap left behind by an earlier crash within the
+    /// same boot session when TailIME HID remapping is not currently enabled.
+    static func recoverPendingAtLaunch(defaults: UserDefaults = .standard) {
+        let remapper = HIDRemapper(defaults: defaults)
+        guard !remapper.loadUndoRecords().isEmpty else { return }
+        remapper.restoreAll()
+    }
+
+    /// Builds a valid `/usr/bin/hidutil --set` JSON payload representing the
+    /// keyboard `UserKeyMapping` table with TailIME's remapping excluded.
+    static func buildFallbackHIDUtilJSON(from mappings: [[String: NSNumber]],
+                                         excludingSource: UInt64? = nil,
+                                         restoringOriginalDst: UInt64? = nil) -> String {
+        TailIMEHIDRecoverySupport.buildFallbackHIDUtilJSON(
+            from: mappings,
+            excludingSource: excludingSource,
+            restoringOriginalDst: restoringOriginalDst
+        )
     }
 
     /// Returns true if Karabiner-Elements daemon is currently running on this Mac.
@@ -72,6 +114,7 @@ final class HIDRemapper {
 
             var undoRecords = loadUndoRecords()
             var applied = 0
+            var firstOrigDst: UInt64?
 
             for service in services {
                 guard IOHIDServiceClientConformsTo(service, 1, 6) != 0 else { continue }
@@ -114,6 +157,10 @@ final class HIDRemapper {
                     saveUndoRecords(undoRecords)
                 }
 
+                if firstOrigDst == nil {
+                    firstOrigDst = undoRecords[regID]?["orig"].flatMap { $0 == "none" ? nil : UInt64($0) }
+                }
+
                 var updated = current.filter { $0[Self.srcKey]?.uint64Value != sourceUsage }
                 updated.append([
                     Self.srcKey: NSNumber(value: sourceUsage),
@@ -125,6 +172,24 @@ final class HIDRemapper {
                 }
             }
 
+            if applied > 0 {
+                if let existingGuard = mappingGuard,
+                   (existingGuard.sourceUsage != sourceUsage || existingGuard.targetUsage != targetUsage) {
+                    mappingGuard = nil
+                    existingGuard.stop(alreadyRestored: true)
+                }
+                if mappingGuard == nil {
+                    mappingGuard = TailIMEHIDMappingGuard.start(
+                        sourceUsage: sourceUsage,
+                        targetUsage: targetUsage,
+                        originalDst: firstOrigDst
+                    )
+                }
+            } else if undoRecords.isEmpty, let guardHandle = mappingGuard {
+                mappingGuard = nil
+                guardHandle.stop(alreadyRestored: true)
+            }
+
             return ReconcileStatus(
                 appliedCount: applied,
                 skippedBecauseKarabiner: false,
@@ -133,46 +198,151 @@ final class HIDRemapper {
         }
     }
 
-    func restoreAll() {
+    @discardableResult
+    func restoreAll(includeOrphanedTailIMEFallback: Bool = false) -> Bool {
         let records = loadUndoRecords()
-        guard !records.isEmpty else { return }
         var remaining = records
-        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        withExtendedLifetime(client) {
-            guard let services = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] else {
-                return
-            }
+        var allCleared = true
 
-            for service in services {
-                let regID = String(describing: IOHIDServiceClientGetRegistryID(service))
-                guard let rec = remaining[regID],
-                      let src = UInt64(rec["src"] ?? ""),
-                      let dst = UInt64(rec["dst"] ?? "") else { continue }
+        if !records.isEmpty || includeOrphanedTailIMEFallback {
+            let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+            withExtendedLifetime(client) {
+                guard let services = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] else {
+                    if !records.isEmpty { allCleared = false }
+                    return
+                }
 
-                let current = (IOHIDServiceClientCopyProperty(service, "UserKeyMapping" as CFString) as? [[String: NSNumber]]) ?? []
-                let hasOurMapping = current.contains {
-                    $0[Self.srcKey]?.uint64Value == src && $0[Self.dstKey]?.uint64Value == dst
+                // Pass 1: exact per-device undo by IOKit registry ID.
+                for service in services {
+                    let regID = String(describing: IOHIDServiceClientGetRegistryID(service))
+                    guard let rec = remaining[regID],
+                          let src = UInt64(rec["src"] ?? ""),
+                          let dst = UInt64(rec["dst"] ?? "") else { continue }
+
+                    let current = (IOHIDServiceClientCopyProperty(service, "UserKeyMapping" as CFString) as? [[String: NSNumber]]) ?? []
+                    let hasOurMapping = current.contains {
+                        $0[Self.srcKey]?.uint64Value == src && $0[Self.dstKey]?.uint64Value == dst
+                    }
+                    guard hasOurMapping else {
+                        remaining.removeValue(forKey: regID)
+                        continue
+                    }
+                    var restored = current.filter {
+                        !($0[Self.srcKey]?.uint64Value == src && $0[Self.dstKey]?.uint64Value == dst)
+                    }
+                    if let origStr = rec["orig"], origStr != "none", let origDst = UInt64(origStr) {
+                        restored.append([Self.srcKey: NSNumber(value: src), Self.dstKey: NSNumber(value: origDst)])
+                    }
+                    if IOHIDServiceClientSetProperty(service, "UserKeyMapping" as CFString, restored as CFArray) {
+                        remaining.removeValue(forKey: regID)
+                    } else {
+                        allCleared = false
+                    }
                 }
-                guard hasOurMapping else {
-                    remaining.removeValue(forKey: regID)
-                    continue
+
+                // Pass 2: if a keyboard reconnected with a new registry ID (e.g. Bluetooth sleep/wake
+                // or USB replug), strip matching `(src, dst)` pairs from any physical keyboard service.
+                if !remaining.isEmpty {
+                    let unmatchedPairs = remaining.values.compactMap { rec -> (src: UInt64, dst: UInt64, orig: UInt64?)? in
+                        guard let src = UInt64(rec["src"] ?? ""),
+                              let dst = UInt64(rec["dst"] ?? "") else { return nil }
+                        let orig = rec["orig"].flatMap { $0 == "none" ? nil : UInt64($0) }
+                        return (src, dst, orig)
+                    }
+                    for service in services {
+                        guard IOHIDServiceClientConformsTo(service, 1, 6) != 0 else { continue }
+                        let product = (IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String) ?? ""
+                        if product.localizedCaseInsensitiveContains("Karabiner")
+                            || product.localizedCaseInsensitiveContains("VirtualHID") {
+                            continue
+                        }
+                        var current = (IOHIDServiceClientCopyProperty(service, "UserKeyMapping" as CFString) as? [[String: NSNumber]]) ?? []
+                        var changed = false
+                        for pair in unmatchedPairs {
+                            let matched = current.contains {
+                                $0[Self.srcKey]?.uint64Value == pair.src && $0[Self.dstKey]?.uint64Value == pair.dst
+                            }
+                            guard matched else { continue }
+                            current.removeAll {
+                                $0[Self.srcKey]?.uint64Value == pair.src && $0[Self.dstKey]?.uint64Value == pair.dst
+                            }
+                            if let orig = pair.orig {
+                                current.append([Self.srcKey: NSNumber(value: pair.src), Self.dstKey: NSNumber(value: orig)])
+                            }
+                            changed = true
+                        }
+                        if changed {
+                            if !IOHIDServiceClientSetProperty(service, "UserKeyMapping" as CFString, current as CFArray) {
+                                allCleared = false
+                            }
+                        }
+                    }
+                    // Remaining registry IDs belong to disconnected devices; clear once active devices are clean.
+                    if allCleared {
+                        remaining.removeAll()
+                    }
                 }
-                var restored = current.filter {
-                    !($0[Self.srcKey]?.uint64Value == src && $0[Self.dstKey]?.uint64Value == dst)
-                }
-                if let origStr = rec["orig"], origStr != "none", let origDst = UInt64(origStr) {
-                    restored.append([Self.srcKey: NSNumber(value: src), Self.dstKey: NSNumber(value: origDst)])
-                }
-                if IOHIDServiceClientSetProperty(service, "UserKeyMapping" as CFString, restored as CFArray) {
-                    remaining.removeValue(forKey: regID)
+
+                // Pass 3 (optional): purge any lingering orphaned TailIME F18/F19/F20 remappings
+                // left behind by an earlier uninstalled/crashed TailIME or MacSuite session.
+                if includeOrphanedTailIMEFallback {
+                    _ = purgeOrphanedTailIMEMappings(in: services)
                 }
             }
         }
+
         if remaining.isEmpty {
             defaults.removeObject(forKey: Self.undoRecordsKey)
         } else {
             saveUndoRecords(remaining)
         }
+
+        if let guardHandle = mappingGuard {
+            mappingGuard = nil
+            _ = guardHandle.stop(alreadyRestored: remaining.isEmpty && allCleared)
+        }
+        return remaining.isEmpty && allCleared
+    }
+
+    /// Removes recorded undo entries AND any orphaned TailIME/SuperKey F18/F19/F20
+    /// modifier remappings from physical keyboards, preserving all unrelated user mappings.
+    /// Returns the number of physical keyboard services cleaned.
+    @discardableResult
+    func restoreAllAndPurgeOrphanedTailIMEMappings() -> Int {
+        _ = restoreAll(includeOrphanedTailIMEFallback: false)
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        return withExtendedLifetime(client) { () -> Int in
+            guard let services = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] else {
+                return 0
+            }
+            return purgeOrphanedTailIMEMappings(in: services)
+        }
+    }
+
+    /// Pure filter used by orphan recovery and unit tests: strips only known
+    /// TailIME/SuperKey modifier-to-F18/F19/F20 mappings while preserving all others.
+    static func strippingOrphanedTailIMEMappings(from mappings: [[String: NSNumber]]) -> [[String: NSNumber]] {
+        TailIMEHIDRecoverySupport.strippingOrphanedTailIMEMappings(from: mappings)
+    }
+
+    private func purgeOrphanedTailIMEMappings(in services: [IOHIDServiceClient]) -> Int {
+        var cleaned = 0
+        for service in services {
+            guard IOHIDServiceClientConformsTo(service, 1, 6) != 0 else { continue }
+            let product = (IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String) ?? ""
+            if product.localizedCaseInsensitiveContains("Karabiner")
+                || product.localizedCaseInsensitiveContains("VirtualHID") {
+                continue
+            }
+            let current = (IOHIDServiceClientCopyProperty(service, "UserKeyMapping" as CFString) as? [[String: NSNumber]]) ?? []
+            guard !current.isEmpty else { continue }
+            let filtered = Self.strippingOrphanedTailIMEMappings(from: current)
+            guard filtered.count != current.count else { continue }
+            if IOHIDServiceClientSetProperty(service, "UserKeyMapping" as CFString, filtered as CFArray) {
+                cleaned += 1
+            }
+        }
+        return cleaned
     }
 
     private func loadUndoRecords() -> [String: [String: String]] {

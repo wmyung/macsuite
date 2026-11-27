@@ -125,6 +125,21 @@ enum MenuBarSpacingStore {
         if sp <= 10 { return .compact }
         return .systemDefault
     }
+
+    /// Restores macOS default menu bar icon spacing during full uninstall,
+    /// ONLY if MacSuite itself previously changed it from `.systemDefault`.
+    @discardableResult
+    static func restoreIfManaged(defaults: UserDefaults = .standard) -> Bool {
+        let preset = MenuBarSpacingPreset.sanitized(
+            defaults.string(forKey: DefaultsKey.menuBarOrganizerSpacingPreset)
+        )
+        guard preset != .systemDefault else { return true }
+        let ok = apply(preset: .systemDefault)
+        if ok {
+            defaults.removeObject(forKey: DefaultsKey.menuBarOrganizerSpacingPreset)
+        }
+        return ok
+    }
 }
 
 enum MenuBarOrganizerLayout {

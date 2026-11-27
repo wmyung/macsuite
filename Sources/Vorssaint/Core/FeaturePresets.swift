@@ -32,6 +32,8 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .essential:
             return [.mixer, .keepAwake,
+                    .tailIME, .batteryLimit, .musicBlock, .menuBarOrganizer,
+                    .displayMode, .bluetoothAudio, .tailscaleQuick, .youtubeDownloader, .pdfFileTools,
                     .monitorCPU, .monitorGPU, .monitorMemory,
                     .monitorNetwork, .monitorDisk, .monitorPower]
         case .windows:
@@ -154,7 +156,7 @@ extension AppFeature {
              .quickToggles, .quitApps, .colorPicker,
              .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
              .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .fanControl,
-             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick:
+             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools:
             return .idle
         case .appUpdates:
             // The list is on demand; only a background schedule keeps a timer.

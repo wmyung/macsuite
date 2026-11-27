@@ -6,7 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.1.2: added an always-visible in-app **Update** button in the Menu Panel footer and enabled settings- and permission-preserving self-updates for persistently signed MacSuite DMGs (`Tools/make-dmg.sh` now signs release DMGs and `UpdateInstallerSupport` enforces pinned leaf-certificate `codesign` verification without failing Apple Gatekeeper on persistent self-signed builds).
+- Added **YouTube Downloader** (`AppFeature.youtubeDownloader`) for saving YouTube video (MP4: Best / 4K / 1080p / 720p / 480p) and audio (M4A / MP3 / WAV) with a one-click SHA-256-verified standalone `yt-dlp_macos` installer, zero-shell argument handling, live progress, cancel, and Finder reveal.
+- Added **PDF & File Converter** (`AppFeature.pdfFileTools`) with native `PDFKit` merge, split every N pages, extract/delete/rotate pages, PDF ↔ image conversion, and local batch conversion across images (PNG/JPEG/HEIC/TIFF/BMP/PDF), documents (DOCX/RTF/HTML/Markdown/TXT ↔ PDF), structured data (CSV/TSV/JSON/PLIST), and optional `ffmpeg` media formats.
+- Added **Tailscale Temporary File Share** inside the Tailscale Quick Panel (`TailscaleFileShareService`): drag-and-drop any file or folder to generate an expiring HTTPS link over Tailscale Funnel (public) or Tailscale Serve (tailnet-only) with 128-bit random tokens, byte-range streaming, optional one-time download, link-preview bot protection, QR code display, automatic mount teardown, and strict non-destructive port isolation.
+
 ### Fixed
+- Fixed keyboard Korean/English key loss when `TailIME` / `MacSuite` is quit, force-killed, uninstalled, or dragged to the Trash while running: added `TailIMEHIDMappingGuard` (kernel-pipe crash/kill/deletion recovery with built-in `/usr/bin/hidutil` fallback), upgraded `SuperKeyMappingGuard` with deleted-bundle recovery, added a live app-bundle deletion watchdog and clean `SIGTERM` handler in `AppDelegate`, made `SelfUninstall`, `--uninstall`, and `Tools/uninstall.sh` restore keyboard HID remaps, menu bar icon spacing, Tailscale share mounts, and MacSuite's Keychain identity unconditionally, and added a one-click **Restore keyboard HID mappings** button in TailIME Settings.
+- Made **Menu Bar Organizer** (and all MacSuite modules) installed by default in the Essential preset, surfaced a 1-click toggle chip in the Menu Panel quick strip, and added Korean/English search aliases (`히든`, `히든바`, `메뉴바`, `인핸스드`, `노치`, etc.).
 - MacSuite v1.1.1: fixed standalone `TailIME.app` → `MacSuite` Keychain identity migration (`importLegacyTailIMEIdentity` now replaces MacSuite's auto-generated key on explicit import, detects legacy peer/key mismatch with a 1-click import banner in Settings and the Menu Panel quick strip, auto-imports when switching from standalone `TailIME.app`, evicts superseded stale peer records on the same Tailscale IP when re-pairing, auto-opens TailIME Settings on incoming SAS pair requests, and clears stale reachable status on ping timeout).
 
 ### Removed

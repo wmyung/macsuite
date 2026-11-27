@@ -1,15 +1,15 @@
 # MacSuite
 
-**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 초저지연 한영 전환(TailIME 완전 내장), SMC 배터리 80% 제한·열 보호·예약 충전, Apple Music 실행 차단, 노치 대응 메뉴바 정리, HiDPI/주사율 전환, 블루투스 이어폰 원클릭 연결·마이크 고정, Tailscale 퀵 패널과 86개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
+**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 초저지연 한영 전환(TailIME 완전 내장), SMC 배터리 80% 제한·열 보호·예약 충전, Apple Music 실행 차단, 노치 대응 메뉴바 정리, HiDPI/주사율 전환, 블루투스 이어폰 원클릭 연결·마이크 고정, Tailscale 퀵 패널·임시 파일 공유, 유튜브 다운로더, PDF 편집·파일 변환과 88개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
 
 [English](README.md) | **한국어**
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#소스에서-직접-빌드)
-[![Modules](https://img.shields.io/badge/modular%20hub-86%20tools-blue)](#주요-기능)
+[![Modules](https://img.shields.io/badge/modular%20hub-88%20tools-blue)](#주요-기능)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.1.1-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.1)
+[![Download](https://img.shields.io/badge/Release-v1.1.2-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.2)
 
 ---
 
@@ -19,20 +19,20 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.1.1`)
+## 설치파일 바로 다운로드 (`v1.1.2`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.1.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1.dmg)** | 24.7 MB | `c8dfcf21037c545b3a6ed3aa5aa2d1f32e4a3572aa78dbace5acb92965d21814` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.1.1-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1-arm64.zip)** | 24.7 MB | `78c9e911b23cd64719b4ed88ff8046327fccb5a63e22c7e18915b2e203aab705` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.1/SHA256SUMS.txt)** | 176 B | [v1.1.1 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.1.1) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.1.2.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2.dmg)** | 24.0 MB | `179d6fc5dfd296dbc730ab94e1143f1dac736348279d7d7adcd6a744afdf5dc3` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.1.2-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2-arm64.zip)** | 24.0 MB | `da9903dd1cc3f5c1a0d5697ab3bc4a47105b98be632b2b634e2b930f0dac568e` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.2/SHA256SUMS.txt)** | 176 B | [v1.1.2 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.1.2) |
 
 ### 3단계 설치 방법
-1. **[MacSuite-1.1.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.1.2.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바 아이콘 하나로 바로 동작합니다.
-3. 메뉴 패널에서 **설정 › 기능(Features)**을 열어 원하는 모듈만 선택해 사용하세요.
+3. `v1.1.2`부터는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·키체인·macOS 권한을 유지한 채 제자리에서 바로 업데이트할 수 있습니다.
 
 > **로컬 서명 오픈소스 빌드 안내:**
 > 현재 배포 바이너리는 로컬 오픈소스 인증서(`MacSuite Local Signing`)로 서명되어 있으며 Apple 공증(notarization)은 적용되지 않았습니다. 최초 실행 시 macOS Gatekeeper 경고가 뜨면 `MacSuite.app`을 **`우클릭 → 열기`** 하거나 터미널에서 격리 속성을 한 번 해제해 주세요:
@@ -53,8 +53,9 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | **Apple Music 실행 차단** | `noTunes` | Always-Block 활성화 중 Apple Music / iTunes 실행을 자동 종료(이어폰 연결·미디어 키 자동 실행 및 수동 실행 포함, 사용 시 토글 해제 가능 / 손쉬운 사용 권한 불필요) |
 | **디스플레이 HiDPI · 주사율** | `BetterDisplay` (해상도/Hz) | 외장·내장 모니터 HiDPI·해상도·주사율(Hz) 원클릭 전환 + **15초 자동 복구 안전장치** |
 | **블루투스 이어폰 & 마이크 고정** | `AirBuddy`, `ToothFairy` | **AirPods 및 표준 블루투스 오디오(`Major Class 0x04`) 이어폰·헤드폰**(Sony·Bose·Galaxy Buds·Beats·Sennheiser 등) 원클릭 연결/해제 + **마이크 고정(SCO 음질 저하 완화)** |
-| **Tailscale 퀵 패널** | 터미널 `tailscale status` | 피어 목록, 원클릭 IP 복사, SSH(`ssh://` IPv4/IPv6), 화면 공유(`vnc://`), Ping, **Exit Node 전환** |
-| **모듈형 유틸리티 허브 (86개)** | 각종 개별 유틸리티 | 앱별 볼륨 믹서, 팬 제어, 창 전환·스냅, 클립보드, 스니펫, 셸프, 스크린샷·녹화, Command Bar, Radial Menu, 클리너, 언인스톨러, Homebrew, Dynamic Island (미설치 모듈 리소스 0) |
+| **Tailscale 퀵 패널 & 임시 파일 공유** | `tailscale status` / `funnel` | 피어 목록, IP 복사, SSH/화면 공유, Ping, Exit Node 전환 + **파일·폴더에 임시 HTTPS 주소(Funnel 공개 / Tailnet 전용, 만료·1회 다운로드·QR) 붙여 바로 공유** |
+| **유튜브 다운로더 & PDF·파일 변환** | 웹 변환기, `yt-dlp`, PDF 툴 | 유튜브 영상(MP4)·음성(M4A/MP3/WAV) 다운로드(공식 `yt-dlp_macos` 원클릭 설치) + PDF 합치기·자르기·추출/삭제/회전·PDF↔이미지 + 이미지·DOCX/RTF/HTML/MD/PDF·CSV/JSON/TSV/PLIST·`ffmpeg` 파일 상호 변환 |
+| **모듈형 유틸리티 허브 (88개)** | 각종 개별 유틸리티 | 앱별 볼륨 믹서, 팬 제어, 창 전환·스냅, 클립보드, 스니펫, 셸프, 스크린샷·녹화, Command Bar, Radial Menu, 클리너, 언인스톨러, Homebrew, Dynamic Island (미설치 모듈 리소스 0) |
 
 ---
 
@@ -104,12 +105,18 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 - **AirPods뿐만 아니라 Sony, Bose, Galaxy Buds, Beats, Sennheiser, Marshall 등 표준 블루투스 오디오(`Major Class 0x04`) 이어폰·헤드폰**을 자동 인식(키보드·마우스 제외)해 메뉴 패널에서 원클릭으로 연결/해제 및 오디오 출력을 전환합니다.
 - **마이크 고정(Mic Lock)**: 블루투스 이어폰이 연결돼도 시스템 기본 입력을 Mac 내장(또는 지정한 비-블루투스) 마이크로 자동 고정해, 음악·영상 감상이나 통화 대기 중 SCO 저음질 모드로 전환되는 현상을 줄여 줍니다.
 
-### 6. Tailscale 퀵 패널 & Apple Music 차단 (`noTunes`)
+### 6. Tailscale 퀵 패널 · 임시 파일 공유 & Apple Music 차단 (`noTunes`)
+- **Tailscale 임시 파일 공유**: 파일이나 폴더를 끌어다 놓으면 128비트 랜덤 토큰이 붙은 **임시 HTTPS 다운로드 주소**를 생성해 클립보드에 복사합니다. **외부 사람 포함 공개(`Tailscale Funnel`)** 또는 **내 Tailnet 전용(`Tailscale Serve`)**, 자동 만료(15분/1시간/6시간/24시간), 1회 다운로드 후 자동 만료, QR 코드, 메신저 미리보기 봇 차단, 기존 Tailscale Serve 포트를 절대 건드리지 않는 비파괴 포트 격리를 지원합니다.
 - **Tailscale 퀵 패널**: Tailnet 기기 온라인 상태 확인, IP 원클릭 복사, SSH(`ssh://`, IPv4·IPv6 브래킷 지원), 화면 공유(`vnc://`), 빠른 Ping, **Exit Node 전환**을 셸 호출 없이 안전하게 실행합니다.
-- **Apple Music 차단**: Always-Block 활성화 중에는 손쉬운 사용 권한 없이도 Apple Music / iTunes 실행(이어폰 연결·미디어 키 자동 실행 및 수동 실행 포함)을 즉시 종료하며, Apple Music을 쓰고 싶을 때는 토글만 끄면 됩니다.
+- **Apple Music 차단**: Always-Block 활성화 중에는 손쉬운 사용 권한 없이도 Apple Music / iTunes 실행을 즉시 종료합니다.
 
-### 7. 모듈형 유틸리티 허브 (총 86개 모듈)
-- 앱별 볼륨 믹서, 시스템 모니터, SMC 팬 제어, 창 전환기·창 스냅, Dock 미리보기, 클립보드 히스토리, 텍스트 스니펫, 파일 셸프, 스크린샷·화면 녹화, Command Bar, Radial Menu, 클리너, 앱 제거기, Homebrew 관리, Keep Awake, Dynamic Island 등 86개 모듈을 원하는 것만 켜서 사용할 수 있습니다.
+### 7. 유튜브 다운로더 & PDF 편집 · 주요 파일 상호 변환
+- **유튜브 다운로더**: 유튜브 주소를 붙여넣으면 영상(MP4: 최고 화질/4K/1080p/720p/480p) 또는 음성(M4A/MP3/WAV)을 저장합니다. 공식 `yt-dlp_macos` 바이너리를 SHA-256 검증 후 원클릭으로 설치·갱신하며 셸 호출 없이 안전하게 실행합니다.
+- **PDF 편집 · 파일 변환**: `PDFKit` 네이티브 PDF 합치기, N페이지씩 분할, 페이지 범위 추출·삭제·회전, PDF ↔ PNG/JPEG 변환과 더불어 이미지(PNG/JPEG/HEIC/TIFF/BMP/PDF), 문서(DOCX/RTF/HTML/Markdown/TXT ↔ PDF), 데이터(CSV/TSV/JSON/PLIST), 오디오/비디오(`ffmpeg`) 파일 일괄 변환을 지원합니다.
+
+### 8. 모듈형 유틸리티 허브 (총 88개 모듈) & 안전한 삭제·복구
+- 앱별 볼륨 믹서, 시스템 모니터, SMC 팬 제어, 창 전환기·창 스냅, Dock 미리보기, 클립보드 히스토리, 텍스트 스니펫, 파일 셸프, 스크린샷·화면 녹화, Command Bar, Radial Menu, 클리너, 앱 제거기, Homebrew 관리, Keep Awake, Dynamic Island 등 88개 모듈을 원하는 것만 켜서 사용할 수 있습니다.
+- **한영키·시스템 상태 자동 복구**: 강제 종료(`kill -9`), 실행 중 앱 휴지통 이동, 또는 완전 제거 시 커널 파이프 HID 복구 가드와 번들 삭제 감시기가 MacSuite가 설정한 키보드 HID 리매핑, Tailscale 공유 마운트, 메뉴바 간격, SMC 배터리·팬 상태, 로그인 항목, 키체인 항목을 자동으로 원복합니다.
 
 ---
 

@@ -312,6 +312,18 @@ public struct CryptoIdentity: Sendable {
         return SecItemAdd(item as CFDictionary, nil)
     }
 
+    /// Deletes ONLY MacSuite's own Keychain identity item during full uninstall.
+    /// Never touches the standalone `com.tailime.app.identity` Keychain item.
+    @discardableResult
+    public static func deleteMacSuiteKeychainIdentity() -> OSStatus {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: macSuiteKeychainService,
+            kSecAttrAccount as String: defaultKeychainAccount,
+        ]
+        return SecItemDelete(query as CFDictionary)
+    }
+
     private static func updateKeychainItem(_ data: Data, service: String, account: String) -> OSStatus {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

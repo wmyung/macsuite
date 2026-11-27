@@ -633,6 +633,11 @@ if (( TEST )); then
         Sources/Vorssaint/Core/BluetoothAudioStrings.swift
         Sources/Vorssaint/Services/Network/TailscaleQuickSupport.swift
         Sources/Vorssaint/Core/TailscaleQuickStrings.swift
+        Sources/Vorssaint/Services/Network/TailscaleFileShareSupport.swift
+        Sources/Vorssaint/Services/Media/YouTubeDownloaderSupport.swift
+        Sources/Vorssaint/Core/YouTubeDownloaderStrings.swift
+        Sources/Vorssaint/Services/Media/PDFFileToolsSupport.swift
+        Sources/Vorssaint/Core/PDFFileToolsStrings.swift
         Sources/Vorssaint/Services/TailIME/App/CursorIMEIndicator.swift
         Sources/Vorssaint/Services/TailIME/App/SettingsStore.swift
         Sources/Vorssaint/Services/Display/BrightnessSupport.swift

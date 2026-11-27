@@ -146,6 +146,8 @@ enum ReleaseChangeAliases {
         case .displayMode: return ["display resolution", "hidpi", "refresh rate", "external display scaling"]
         case .bluetoothAudio: return ["bluetooth earphones", "airpods", "mic lock", "microphone lock"]
         case .tailscaleQuick: return ["tailscale", "exit node", "tailnet", "quick ssh"]
+        case .youtubeDownloader: return ["youtube", "video download", "audio download", "yt-dlp", "mp3", "mp4"]
+        case .pdfFileTools: return ["pdf merge", "pdf split", "file converter", "docx", "heic", "csv", "json"]
         case .notch: return ["dynamic island", "island", "islands", "notch", "volume keys", "volume key",
             "mute key", "volume feedback", "volume indicator", "volume notice", "new track indicator",
             "displays without a notch", "displays without a camera cutout"]

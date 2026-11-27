@@ -609,6 +609,8 @@ struct SettingsView: View {
         case .displayMode: DisplayModeSettings()
         case .bluetoothAudio: BluetoothAudioSettings()
         case .tailscaleQuick: TailscaleQuickSettings()
+        case .youtubeDownloader: YouTubeDownloaderSettings()
+        case .pdfFileTools: PDFFileToolsSettings()
         case .urlCleaner: URLCleanerSettings()
         case .cleaner: CleanerSettings()
         case .homebrew: HomebrewSettings()

@@ -974,6 +974,20 @@ enum UpdateFeatureTests {
         }
         suite.expect(installerScript.contains("spctl --status"),
                "installer script skips Gatekeeper assessment when the user disabled it")
+        let selfSignedScript = UpdateInstallerSupport.installerScript(
+            signerClause: "certificate leaf = H\"8e87ac7f907ca09447fe616154a0a7b75344f8f7\""
+        )
+        suite.expect(selfSignedScript.contains("REQUIRE_GATEKEEPER=0"),
+               "persistent self-signed certificate updates rely on pinned codesign verification instead of rejecting under Gatekeeper")
+        let devIDScript = UpdateInstallerSupport.installerScript(
+            signerClause: "anchor apple generic and certificate leaf[subject.OU] = \"TEST123456\""
+        )
+        suite.expect(devIDScript.contains("REQUIRE_GATEKEEPER=1"),
+               "Apple Developer ID builds keep Gatekeeper spctl enforcement enabled")
+        suite.expect(installerScript.contains("SAFE_DMG=\"$DMG_WORK/update.dmg\"")
+                && installerScript.contains("chmod 700 \"$DMG_WORK\"")
+                && installerScript.contains("\"$SRC_NAME\" != \"MacSuite.app\""),
+               "installer stages DMG in a 0700 private temp dir before verification and enforces MacSuite bundle name")
         let dmgVerification = installerScript.range(of: "DMG_VERIFY_REQ")
         let dmgMount = installerScript.range(of: "/usr/bin/hdiutil attach")
         suite.expect(dmgVerification != nil && dmgMount != nil

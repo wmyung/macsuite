@@ -133,7 +133,12 @@ struct MenuPanelView: View {
             syncMonitorSampling()
         }
         .onChange(of: updates.state) { _, state in
-            if !state.showsMenuPanelBanner {
+            if !state.showsMenuPanelBanner(manualFeedbackVisible: updates.manualFeedbackVisible) {
+                updateBannerHeight = 0
+            }
+        }
+        .onChange(of: updates.manualFeedbackVisible) { _, visible in
+            if !updates.state.showsMenuPanelBanner(manualFeedbackVisible: visible) {
                 updateBannerHeight = 0
             }
         }
@@ -285,7 +290,7 @@ struct MenuPanelView: View {
     }
 
     private var navigableChromeHeight: CGFloat {
-        let bannerHeight = updates.state.showsMenuPanelBanner
+        let bannerHeight = updates.state.showsMenuPanelBanner(manualFeedbackVisible: updates.manualFeedbackVisible)
             ? (max(updateBannerHeight, 48) + 12)
             : 0
         return 180 + bannerHeight
@@ -457,25 +462,98 @@ struct MenuPanelView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             footerButton(l10n.s.panelSettings,
                          systemImage: "gearshape",
-                         horizontalPadding: 7) {
+                         horizontalPadding: 6) {
                 // The hosted utility's own page, or the general one from the
                 // panel's lists: the router is sticky, so it is set every time.
                 SettingsRouter.shared.page = PanelInteractionState.shared.hostedSettingsPage ?? .general
                 appDelegate()?.openSettingsWindow()
             }
 
+            updateFooterButton
+
             footerButton(l10n.s.panelQuit,
                          systemImage: "power",
-                         horizontalPadding: 7) {
+                         horizontalPadding: 6) {
                 NSApp.terminate(nil)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 30)
         .padding(.top, 4)
+    }
+
+    private var updateFooterButton: some View {
+        let isKo = l10n.language == .ko
+        let title: String
+        let icon: String
+        let highlighted: Bool
+        let busy: Bool
+        switch updates.state {
+        case let .available(version):
+            title = "v\(version)"
+            icon = "arrow.down.circle.fill"
+            highlighted = true
+            busy = false
+        case .checking:
+            title = isKo ? "확인 중" : "Checking"
+            icon = "arrow.triangle.2.circlepath"
+            highlighted = false
+            busy = true
+        case let .downloading(progress):
+            title = progress.map { "\(Int($0 * 100))%" } ?? (isKo ? "다운로드" : "Downloading")
+            icon = "arrow.down.circle"
+            highlighted = true
+            busy = true
+        case .installing:
+            title = isKo ? "설치 중" : "Installing"
+            icon = "gearshape.2.fill"
+            highlighted = true
+            busy = true
+        case .upToDate where updates.manualFeedbackVisible:
+            title = isKo ? "최신" : "Up to date"
+            icon = "checkmark.circle.fill"
+            highlighted = false
+            busy = false
+        default:
+            title = isKo ? "업데이트" : "Update"
+            icon = "arrow.triangle.2.circlepath"
+            highlighted = false
+            busy = false
+        }
+        return Button {
+            if case .available = updates.state {
+                appDelegate()?.showUpdatePreview()
+            } else {
+                updates.check(manual: true)
+            }
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11, weight: highlighted ? .semibold : .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.75)
+                .labelStyle(.titleAndIcon)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(highlighted
+                              ? Color.accentColor
+                              : (notchSize != nil ? .black : PanelSurface.cardFill(for: colorScheme)))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(highlighted ? Color.accentColor : PanelSurface.border(for: colorScheme),
+                                      lineWidth: 0.8)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(highlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+        .disabled(busy)
     }
 
     private func footerButton(_ title: String, systemImage: String,
@@ -2601,10 +2679,12 @@ private extension View {
 }
 
 private extension UpdateService.State {
-    var showsMenuPanelBanner: Bool {
+    func showsMenuPanelBanner(manualFeedbackVisible: Bool) -> Bool {
         switch self {
         case .available, .downloading, .installing:
             return true
+        case .upToDate, .failed:
+            return manualFeedbackVisible
         default:
             return false
         }
@@ -2663,6 +2743,35 @@ struct UpdateBanner: View {
             progressRow(l10n.s.updateDownloading, fraction: progress)
         case .installing:
             progressRow(l10n.s.updateInstalling)
+        case .upToDate where updates.manualFeedbackVisible:
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("\(l10n.s.updateUpToDate) (v\(AppInfo.version))")
+                    .font(.system(size: 11, weight: .medium))
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.green.opacity(0.12))
+            )
+        case let .failed(reason) where updates.manualFeedbackVisible:
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("\(l10n.s.updateFailedPrefix) \(reason)")
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(2)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.orange.opacity(0.12))
+            )
         default:
             EmptyView()
         }

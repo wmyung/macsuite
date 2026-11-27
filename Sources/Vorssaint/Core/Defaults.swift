@@ -1071,8 +1071,22 @@ enum DefaultsKey {
     static let bluetoothAudioPreferredMicUID = "bluetoothAudioPreferredMicUID"
     static let bluetoothAudioFavoriteAddress = "bluetoothAudioFavoriteAddress"
 
-    // Tailscale Quick Panel
+    // Tailscale Quick Panel & Temporary File Share
     static let tailscaleDefaultSSHUser = "tailscaleDefaultSSHUser"
+    static let tailscaleShareDefaultScope = "tailscaleShareDefaultScope"
+    static let tailscaleShareDefaultTTLMinutes = "tailscaleShareDefaultTTLMinutes"
+    static let tailscaleShareDefaultOneTime = "tailscaleShareDefaultOneTime"
+    static let tailscaleShareActiveMount = "tailscaleShareActiveMount"
+
+    // YouTube Downloader
+    static let youtubeDownloadDirectory = "youtubeDownloadDirectory"
+    static let youtubeDownloadMode = "youtubeDownloadMode"
+    static let youtubeVideoQuality = "youtubeVideoQuality"
+    static let youtubeAudioFormat = "youtubeAudioFormat"
+    static let youtubeAllowPlaylist = "youtubeAllowPlaylist"
+
+    // PDF & File Converter
+    static let pdfToolsOutputDirectory = "pdfToolsOutputDirectory"
 
     /// Features hub availability layer, one key per AppFeature raw value.
     /// Registered true: unavailable features vanish from every surface and
@@ -2146,6 +2160,15 @@ enum Defaults {
         DefaultsKey.bluetoothAudioPreferredMicUID: "",
         DefaultsKey.bluetoothAudioFavoriteAddress: "",
         DefaultsKey.tailscaleDefaultSSHUser: "",
+        DefaultsKey.tailscaleShareDefaultScope: "funnel",
+        DefaultsKey.tailscaleShareDefaultTTLMinutes: 60,
+        DefaultsKey.tailscaleShareDefaultOneTime: false,
+        DefaultsKey.youtubeDownloadDirectory: "",
+        DefaultsKey.youtubeDownloadMode: "video",
+        DefaultsKey.youtubeVideoQuality: "p1080",
+        DefaultsKey.youtubeAudioFormat: "m4a",
+        DefaultsKey.youtubeAllowPlaylist: false,
+        DefaultsKey.pdfToolsOutputDirectory: "",
     ]
 
     static func register() {

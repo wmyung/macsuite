@@ -112,8 +112,15 @@ spaces_removal_state() {
 }
 
 echo "▸ Quitting…"
+# Ask MacSuite to quit cleanly first so applicationWillTerminate restores HID
+# mappings, Tailscale shares, and system settings before falling back to pkill.
+osascript -e "tell application id \"$BUNDLE\" to quit" >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6; do
+    pgrep -x MacSuite >/dev/null 2>&1 || break
+    sleep 0.25
+done
 pkill -x MacSuite 2>/dev/null || true
-sleep 0.5
+sleep 0.4
 
 # Detach from the system from inside whichever bundle still exists: unregisters
 # the login item (no BTM tombstone), restores normal sleep and puts back Space
@@ -179,8 +186,148 @@ if [[ -n "$spaces_before_removal" ]] && (( ran_app )); then
     exit 1
 fi
 
+# Remember whether MacSuite customized global menu bar icon spacing, had an
+# active TailIME HID undo record, or had an active Tailscale file-share mount
+# so we can restore ONLY MacSuite's exact entries even if the app was trashed.
+spacing_was_ours=0
+spacing_preset="$(defaults read "$BUNDLE" menuBarOrganizerSpacingPreset 2>/dev/null || true)"
+if [[ "$spacing_preset" == "compact" || "$spacing_preset" == "tight" ]]; then
+    spacing_was_ours=1
+fi
+tailscale_mount_stuck=0
+hid_undo_json=""
+tailscale_mount_b64=""
+if (( ! ran_app )); then
+    bundle_export="$(defaults export "$BUNDLE" - 2>/dev/null || true)"
+    if [[ -n "$bundle_export" ]]; then
+        hid_undo_json="$(/usr/bin/plutil -extract "TailIME\\.HIDUndoRecords\\.v1" json -o - - <<< "$bundle_export" 2>/dev/null || true)"
+        tailscale_mount_b64="$(/usr/bin/plutil -extract "tailscaleShareActiveMount" raw -o - - <<< "$bundle_export" 2>/dev/null || true)"
+    fi
+fi
+
 echo "▸ Resetting permissions (Accessibility, Screen Recording)…"
 tccutil reset All "$BUNDLE" >/dev/null 2>&1 || true
+
+# Remove ONLY MacSuite's own Keychain identity (never standalone TailIME).
+security delete-generic-password -s "com.wmyung.macsuite.tailime.identity" -a "curve25519-key-agreement-v1" >/dev/null 2>&1 || true
+
+# Restore default menu bar icon spacing if MacSuite changed it and `--uninstall` did not run.
+if (( spacing_was_ours && ! ran_app )); then
+    defaults delete -g NSStatusItemSpacing >/dev/null 2>&1 || true
+    defaults delete -g NSStatusItemSelectionPadding >/dev/null 2>&1 || true
+fi
+
+# Surgically restore ONLY MacSuite's recorded TailIME HID undo pairs and ONLY
+# MacSuite's recorded Tailscale share mount if the app bundle was already trashed.
+if (( ! ran_app )) && [[ -n "$hid_undo_json" || -n "$tailscale_mount_b64" ]]; then
+    jxa_rc=0
+    /usr/bin/osascript -l JavaScript - "$hid_undo_json" "$tailscale_mount_b64" <<'JXA_CLEANUP' >/dev/null 2>&1 || jxa_rc=$?
+function run(argv) {
+    var undoJson = argv[0] || "";
+    var mountB64 = argv[1] || "";
+    var app = Application.currentApplication();
+    app.includeStandardAdditions = true;
+
+    // 1. Restore only exact recorded TailIME HID undo pairs (never wipe unrelated remaps).
+    if (undoJson.length > 0) {
+        var undo = JSON.parse(undoJson);
+        if (undo && typeof undo === "object") {
+            var pairs = [];
+            for (var k in undo) {
+                var r = undo[k];
+                if (r && r.src && r.dst) {
+                    pairs.push({
+                        src: Number(r.src),
+                        dst: Number(r.dst),
+                        orig: (r.orig && r.orig !== "none") ? Number(r.orig) : null
+                    });
+                }
+            }
+            if (pairs.length > 0) {
+                var raw = app.doShellScript("/usr/bin/hidutil property --matching keyboard --get UserKeyMapping");
+                var mappingRe = /HIDKeyboardModifierMappingDst\s*=\s*(\d+);[\s\S]*?HIDKeyboardModifierMappingSrc\s*=\s*(\d+);|HIDKeyboardModifierMappingSrc\s*=\s*(\d+);[\s\S]*?HIDKeyboardModifierMappingDst\s*=\s*(\d+);/g;
+                var matches = raw.match(/UserKeyMapping:\s*\([\s\S]*?\)/g) || [];
+                var canonical = null, tables = [];
+                for (var i = 0; i < matches.length; i++) {
+                    var cur = [], m;
+                    mappingRe.lastIndex = 0;
+                    while ((m = mappingRe.exec(matches[i])) !== null) {
+                        var pSrc = m[2] !== undefined ? Number(m[2]) : Number(m[3]);
+                        var pDst = m[1] !== undefined ? Number(m[1]) : Number(m[4]);
+                        cur.push({HIDKeyboardModifierMappingSrc: pSrc, HIDKeyboardModifierMappingDst: pDst});
+                    }
+                    var filtered = cur.slice(), changed = false;
+                    for (var j = 0; j < pairs.length; j++) {
+                        var p = pairs[j];
+                        var before = filtered.length;
+                        filtered = filtered.filter(function(e) {
+                            return !(e.HIDKeyboardModifierMappingSrc === p.src && e.HIDKeyboardModifierMappingDst === p.dst);
+                        });
+                        if (filtered.length !== before) {
+                            changed = true;
+                            if (p.orig !== null && isFinite(p.orig)) {
+                                filtered.push({HIDKeyboardModifierMappingSrc: p.src, HIDKeyboardModifierMappingDst: p.orig});
+                            }
+                        }
+                    }
+                    var key = JSON.stringify(filtered);
+                    if (canonical === null) canonical = key;
+                    else if (canonical !== key) { tables = []; break; }
+                    tables.push({changed: changed, filtered: filtered});
+                }
+                if (tables.length > 0 && tables.some(function(t) { return t.changed; })) {
+                    var task = $.NSTask.alloc.init;
+                    task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/hidutil");
+                    task.arguments = ["property", "--matching", "keyboard", "--set", JSON.stringify({UserKeyMapping: tables[0].filtered})];
+                    task.launchAndReturnError(null);
+                    task.waitUntilExit;
+                }
+            }
+        }
+    }
+
+    // 2. Unmount ONLY the exact Tailscale share mount MacSuite persisted (never touch other ports).
+    if (mountB64.length > 0) {
+        var nsData = $.NSData.alloc.initWithBase64EncodedStringOptions(mountB64, 0);
+        if (nsData) {
+            var jsonStr = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(nsData, $.NSUTF8StringEncoding));
+            var rec = JSON.parse(jsonStr);
+            var sub = (rec.scope === "funnel") ? "funnel" : (rec.scope === "tailnet" ? "serve" : null);
+            var port = Number(rec.httpsPort);
+            var mpath = rec.mountPath;
+            if (sub && (port === 443 || port === 8443 || port === 10000) && mpath === "/macsuite-share") {
+                var clis = ["/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
+                var fm = $.NSFileManager.defaultManager;
+                var unmounted = false;
+                for (var c = 0; c < clis.length; c++) {
+                    if (fm.isExecutableFileAtPath(clis[c])) {
+                        var t = $.NSTask.alloc.init;
+                        t.executableURL = $.NSURL.fileURLWithPath(clis[c]);
+                        t.arguments = [sub, "--https=" + port, "--set-path=" + mpath, "off"];
+                        t.launchAndReturnError(null);
+                        t.waitUntilExit;
+                        if (t.terminationStatus === 0) unmounted = true;
+                        break;
+                    }
+                }
+                if (!unmounted) {
+                    console.log("TAILSCALE_UNMOUNT_FAILED:" + sub + ":" + port);
+                    $.exit(2);
+                }
+            }
+        }
+    }
+}
+JXA_CLEANUP
+    if (( jxa_rc == 2 )); then
+        tailscale_mount_stuck=1
+    fi
+fi
+
+# Also detect if `--uninstall` ran but left `tailscaleShareActiveMount` persisted (unmount failed).
+if (( ran_app )) && defaults read "$BUNDLE" tailscaleShareActiveMount >/dev/null 2>&1; then
+    tailscale_mount_stuck=1
+fi
 
 echo "▸ Removing app, preferences, saved state and stored data (clipboard history, shelf files, share links)…"
 rm -rf "$APP" "$LEGACY_APP"
@@ -246,9 +393,14 @@ case "$(spaces_removal_state "$spaces_owed" "$spaces_journal")" in
     unknown) spaces_unknown=1 ;;
 esac
 
-if (( detached == 0 && sleep_stuck == 0 && sleep_unknown == 0 && spaces_stuck == 0 && spaces_unloaded == 0 && spaces_unknown == 0 )); then
+if (( detached == 0 && sleep_stuck == 0 && sleep_unknown == 0 && spaces_stuck == 0 && spaces_unloaded == 0 && spaces_unknown == 0 && tailscale_mount_stuck == 0 )); then
     echo "✓ MacSuite fully removed."
     exit 0
+fi
+if (( tailscale_mount_stuck )); then
+    echo "⚠ MacSuite removed, but its Tailscale /macsuite-share mount could not be cleared." >&2
+    echo "  Check \`tailscale serve status\` and remove /macsuite-share with:" >&2
+    echo "  tailscale funnel --https=<port> --set-path=/macsuite-share off" >&2
 fi
 if (( detached )); then
     echo "⚠ MacSuite removed, but its helper daemon is still registered with the system." >&2

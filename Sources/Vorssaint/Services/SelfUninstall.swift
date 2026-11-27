@@ -182,9 +182,10 @@ enum SelfUninstall {
         if AppFeature.menuBarOrganizer.isAvailable {
             MenuBarOrganizerService.shared.stop()
         }
-        if AppFeature.tailIME.isAvailable {
-            TailIMEService.shared.stop()
-        }
+        // Unconditionally tear down TailIME and restore ONLY MacSuite's recorded
+        // HID undo entries (never wiping unrelated user key remappings).
+        TailIMEService.shared.stop()
+        _ = HIDRemapper().restoreAll()
         if AppFeature.displayMode.isAvailable {
             DisplayModeService.shared.stop()
         }
@@ -194,6 +195,9 @@ enum SelfUninstall {
         if AppFeature.tailscaleQuick.isAvailable {
             TailscaleQuickService.shared.stop()
         }
+        TailscaleFileShareService.shared.stopAllSync()
+        YouTubeDownloaderService.shared.cancel()
+        PDFFileToolsService.shared.cancel()
         PreciseVolumeRollerService.shared.suspend()
         // Leaving the mic cut after the app is gone would strand the user
         // with a silent input and no indicator anywhere.
@@ -212,7 +216,8 @@ enum SelfUninstall {
     private static func detachFanControl() -> Bool {
         let fanOK = FanControlService.restoreAndUnregisterForRemoval()
         let batteryOK = BatteryLimitService.restoreAndUnregisterForRemoval()
-        return fanOK && batteryOK
+        let tailscaleOK = TailscaleFileShareService.cleanupOrphanedMountSync()
+        return fanOK && batteryOK && tailscaleOK
     }
 
     private static func detachLoginItem() {
@@ -267,6 +272,8 @@ enum SelfUninstall {
     }
 
     private static func removePreferences() {
+        _ = MenuBarSpacingStore.restoreIfManaged()
+        _ = CryptoIdentity.deleteMacSuiteKeychainIdentity()
         let id = bundleID
         UserDefaults.standard.removePersistentDomain(forName: id)
         let home = NSHomeDirectory()

@@ -47,16 +47,28 @@ enum Uninstaller {
                   ? "UNINSTALL: Space rearranging restored"
                   : "UNINSTALL: Space arrangement restoration could not be confirmed")
         }
+        let hidOK = HIDRemapper().restoreAll()
+        print(hidOK
+              ? "UNINSTALL: recorded keyboard HID mappings restored"
+              : "UNINSTALL: keyboard HID mapping restore had remaining entries")
+        if UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled) {
+            SuperKeyMappingGuard.clearAnyOwnedMapping()
+        }
+        MouseAccelerationService.recoverPendingAtLaunch()
+        if MenuBarSpacingStore.restoreIfManaged() {
+            print("UNINSTALL: menu bar icon spacing restored")
+        }
+        let tailscaleClean = TailscaleFileShareService.cleanupOrphanedMountSync()
+        print(tailscaleClean
+              ? "UNINSTALL: Tailscale file-share mount clean"
+              : "UNINSTALL: Tailscale file-share mount could not be removed")
+        _ = CryptoIdentity.deleteMacSuiteKeychainIdentity()
         do {
             try SMAppService.mainApp.unregister()
             print("UNINSTALL: login item unregistered")
         } catch {
             print("UNINSTALL: login item was not registered")
         }
-        // Only the daemon decides the status. A login item that was never
-        // registered is not a failure, and sleep and Space rearranging are
-        // settings the caller can read back for itself; a daemon left behind
-        // is the one thing it cannot.
-        exit(detached ? EXIT_SUCCESS : EXIT_FAILURE)
+        exit((detached && tailscaleClean) ? EXIT_SUCCESS : EXIT_FAILURE)
     }
 }

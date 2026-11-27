@@ -3,8 +3,10 @@
 
 import AppKit
 import Carbon.HIToolbox
-import os.log
 import Combine
+import Darwin
+import os.log
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 
@@ -62,6 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var whatsNewIsReview = false
     private var updateWindowsKeepingAppRegular = Set<ObjectIdentifier>()
     private var settingsFloatsForWhatsNew = false
+    private var sigtermSource: DispatchSourceSignal?
+    private var bundleDeletionWatchdogTimer: Timer?
+    private var bundleMissingStreak = 0
 
     // MARK: - Lifecycle
 
@@ -77,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             UNUserNotificationCenter.current().delegate = self
         }
         beginStartupWatch()
+        installSigtermHandler()
+        startBundleDeletionWatchdog()
+        TailscaleFileShareService.cleanupOrphanedMountAtLaunch()
         Self.boundAccessibilityWaits()
         // Pay the first AppKit process lookup before an input callback needs
         // it. Each click still resolves the current process independently.
@@ -306,6 +314,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         UserDefaults.standard.removeObject(forKey: DefaultsKey.startupDidNotFinish)
     }
 
+    /// Ensures `SIGTERM` (e.g. `pkill -x MacSuite` or Activity Monitor Quit)
+    /// flows through `NSApp.terminate(nil)` so HID remaps, Tailscale mounts, and
+    /// all system states are restored cleanly before process exit.
+    private func installSigtermHandler() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            guard let self, !self.isTerminating else { return }
+            NSApp.terminate(nil)
+        }
+        source.resume()
+        sigtermSource = source
+    }
+
+    /// Detects when the user drags `MacSuite.app` to the Trash while it is still
+    /// running and cleanly restores keyboard HID mappings, Tailscale shares,
+    /// login item, and all services instead of leaving a broken Korean/English key.
+    private func startBundleDeletionWatchdog() {
+        let path = Bundle.main.bundlePath
+        guard path.hasSuffix(".app"),
+              FileManager.default.fileExists(atPath: path) else { return }
+        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+            guard let self, !self.isTerminating else { return }
+            if case .installing = UpdateService.shared.state {
+                self.bundleMissingStreak = 0
+                return
+            }
+            if FileManager.default.fileExists(atPath: path) {
+                self.bundleMissingStreak = 0
+                return
+            }
+            self.bundleMissingStreak += 1
+            guard self.bundleMissingStreak >= 2 else { return }
+            self.bundleDeletionWatchdogTimer?.invalidate()
+            self.bundleDeletionWatchdogTimer = nil
+            // Restore ONLY MacSuite's recorded kernel/system state before quitting cleanly.
+            TailIMEService.shared.stop()
+            _ = HIDRemapper().restoreAll()
+            SuperKeyService.shared.suspend()
+            _ = MouseAccelerationService.shared.stop()
+            MenuBarOrganizerService.shared.stop()
+            TailscaleFileShareService.shared.stopAllSync()
+            YouTubeDownloaderService.shared.cancel()
+            PDFFileToolsService.shared.cancel()
+            MicMuteService.shared.unmuteForTeardown()
+            try? SMAppService.mainApp.unregister()
+            NSApp.terminate(nil)
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        bundleDeletionWatchdogTimer = timer
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if inputSourceRestorationPending { return .terminateLater }
         guard CommandBarService.shared.hasBorrowedInputSource else { return .terminateNow }
@@ -322,6 +383,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
+        bundleDeletionWatchdogTimer?.invalidate()
+        bundleDeletionWatchdogTimer = nil
+        sigtermSource?.cancel()
+        sigtermSource = nil
         CommandBarService.shared.restoreBorrowedInputSource()
         if AppFeature.notch.isAvailable { NotchService.shared.stop(restoreCapture: false) }
         // Quitting properly means the start worked, whenever it happened.
@@ -362,9 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if AppFeature.menuBarOrganizer.isAvailable {
             MenuBarOrganizerService.shared.stop()
         }
-        if AppFeature.tailIME.isAvailable {
-            TailIMEService.shared.stop()
-        }
+        TailIMEService.shared.stop()
+        _ = HIDRemapper().restoreAll()
         if AppFeature.displayMode.isAvailable {
             DisplayModeService.shared.stop()
         }
@@ -374,6 +438,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if AppFeature.tailscaleQuick.isAvailable {
             TailscaleQuickService.shared.stop()
         }
+        TailscaleFileShareService.shared.stopAllSync()
+        YouTubeDownloaderService.shared.cancel()
+        PDFFileToolsService.shared.cancel()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.
         AudioInputDeviceManager.shared.stop()
@@ -1787,6 +1854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func menuCheckUpdates() {
         UpdateService.shared.check(manual: true)
+        SettingsRouter.shared.page = .about
         openSettingsWindow()
     }
 

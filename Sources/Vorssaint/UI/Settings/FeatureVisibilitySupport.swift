@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, youtubeDownloader, pdfFileTools, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -417,6 +417,8 @@ extension AppFeature {
         case .displayMode: return FeatureSettingsDestination(.displayMode)
         case .bluetoothAudio: return FeatureSettingsDestination(.bluetoothAudio)
         case .tailscaleQuick: return FeatureSettingsDestination(.tailscaleQuick)
+        case .youtubeDownloader: return FeatureSettingsDestination(.youtubeDownloader)
+        case .pdfFileTools: return FeatureSettingsDestination(.pdfFileTools)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
         case .screenshot:
@@ -490,6 +492,8 @@ enum FeatureVisibilitySupport {
         case .displayMode: return [.displayMode]
         case .bluetoothAudio: return [.bluetoothAudio]
         case .tailscaleQuick: return [.tailscaleQuick]
+        case .youtubeDownloader: return [.youtubeDownloader]
+        case .pdfFileTools: return [.pdfFileTools]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .tailIME: return [.tailIME]

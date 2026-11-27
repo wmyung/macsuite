@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 MacSuite Contributors
+
+import Foundation
+
+enum TailscaleFileShareTests {
+    static func run(_ suite: TestSuite) {
+        // 1. Safe HTTPS port selection fails closed, honors Foreground sessions, and requires explicit ownership
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: nil) == nil,
+                     "fails closed when serve status JSON is missing")
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: Data("invalid".utf8)) == nil,
+                     "fails closed when serve status JSON is malformed")
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: Data("{}".utf8)) == 8443,
+                     "picks 8443 when serve status is a valid empty JSON object")
+
+        let existingStatus = """
+        {
+          "TCP": {
+            "6767": { "TCPForward": "127.0.0.1:6767" },
+            "8443": { "HTTPS": true },
+            "8765": { "HTTPS": true }
+          },
+          "Web": {
+            "node-a.example.ts.net:8443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:3000" } }
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: existingStatus) == 10000,
+                     "skips occupied 8443 and chooses unused Funnel-compatible port 10000")
+
+        let foregroundBusyStatus = """
+        {
+          "Foreground": {
+            "sess1": {
+              "TCP": { "8443": { "HTTPS": true } }
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: foregroundBusyStatus) == 10000,
+                     "treats Foreground tailscale serve/funnel ports as busy")
+
+        let ownedStatus = """
+        {
+          "TCP": { "8443": { "HTTPS": true } },
+          "Web": {
+            "node-a.example.ts.net:8443": {
+              "Handlers": { "/macsuite-share": { "Proxy": "http://127.0.0.1:51234" } }
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: ownedStatus, ownedRecord: nil) == 10000,
+                     "never reuses /macsuite-share port without explicit persisted ownership record")
+        let ownedRec = TailscaleShareMountRecord(scope: .funnel, httpsPort: 8443, mountPath: "/macsuite-share")
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: ownedStatus, ownedRecord: ownedRec) == 8443,
+                     "reuses port only when it matches MacSuite's persisted ownedRecord and sole handler")
+        suite.expect(!TailscaleFileShareSupport.statusConfirmsUnmounted(serveStatusJSON: ownedStatus, record: ownedRec),
+                     "statusConfirmsUnmounted returns false while handler is still present")
+        suite.expect(TailscaleFileShareSupport.statusConfirmsUnmounted(serveStatusJSON: Data("{}".utf8), record: ownedRec),
+                     "statusConfirmsUnmounted returns true once handler is absent")
+        suite.expect(TailscaleFileShareSupport.statusConfirmsUnmounted(serveStatusJSON: Data("{\"Web\":123}".utf8), record: ownedRec) == false,
+                     "statusConfirmsUnmounted fails closed on malformed Web JSON type")
+        let ownedPlusForeground = """
+        {
+          "TCP": { "8443": { "HTTPS": true } },
+          "Web": { "node-a.example.ts.net:8443": { "Handlers": { "/macsuite-share": { "Proxy": "http://127.0.0.1:51234" } } } },
+          "Foreground": { "s1": { "TCP": { "8443": { "HTTPS": true } } } }
+        }
+        """.data(using: .utf8)!
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: ownedPlusForeground, ownedRecord: ownedRec) == 10000,
+                     "never reuses owned port when a Foreground session also occupies it")
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: Data("{\"TCP\":[]}".utf8)) == nil,
+                     "fails closed when TCP field has unexpected JSON type")
+
+        let allBusyStatus = """
+        {
+          "TCP": { "443": { "HTTPS": true }, "8443": { "HTTPS": true }, "10000": { "HTTPS": true } }
+        }
+        """.data(using: .utf8)!
+        suite.expect(TailscaleFileShareSupport.selectSafeHTTPSPort(serveStatusJSON: allBusyStatus) == nil,
+                     "returns nil rather than overwriting when all Funnel ports are busy")
+
+        // 2. CLI arguments are isolated to --https + --set-path (never reset!)
+        let mountArgs = TailscaleFileShareSupport.mountArguments(scope: .funnel, httpsPort: 8443, localPort: 54321)
+        suite.expect(mountArgs == ["funnel", "--bg", "--yes", "--https=8443", "--set-path=/macsuite-share", "http://127.0.0.1:54321"],
+                     "builds exact isolated funnel mount arguments")
+        let unmountArgs = TailscaleFileShareSupport.unmountArguments(scope: .tailnet, httpsPort: 10000)
+        suite.expect(unmountArgs == ["serve", "--https=10000", "--set-path=/macsuite-share", "off"],
+                     "builds exact isolated serve unmount arguments without touching other services")
+
+        // 3. Share URL building & RFC 5987 Korean filename header
+        let url = TailscaleFileShareSupport.buildShareURL(
+            dnsName: "mac-studio.example.ts.net.",
+            httpsPort: 8443,
+            token: "0123456789abcdef0123456789abcdef",
+            fileName: "보고서 최종.pdf"
+        )
+        suite.expect(url?.scheme == "https" && url?.host == "mac-studio.example.ts.net" && url?.port == 8443,
+                     "builds valid HTTPS Tailscale share URL with trimmed trailing dot")
+        let url443 = TailscaleFileShareSupport.buildShareURL(
+            dnsName: "mac-studio.example.ts.net",
+            httpsPort: 443,
+            token: "0123456789abcdef0123456789abcdef",
+            fileName: "a.txt"
+        )
+        suite.expect(url443?.absoluteString == "https://mac-studio.example.ts.net/macsuite-share/0123456789abcdef0123456789abcdef/a.txt",
+                     "omits :443 on standard HTTPS port")
+        suite.expect(TailscaleFileShareSupport.buildShareURL(dnsName: "bad host/evil", httpsPort: 8443, token: "0123456789abcdef", fileName: "a.txt") == nil,
+                     "rejects invalid DNS hostnames")
+
+        let disp = TailscaleFileShareSupport.contentDispositionHeader(for: "회의록\r\nInjected: yes.pdf")
+        suite.expect(!disp.contains("\r") && !disp.contains("\n") && disp.contains("filename*=UTF-8''"),
+                     "strips CRLF injection and includes RFC 5987 UTF-8 filename")
+
+        // 4. Token extraction works for both stripped and full mount paths & rejects traversal
+        let tok = "abcdef0123456789abcdef0123456789"
+        suite.expect(TailscaleFileShareSupport.extractToken(fromRequestPath: "/\(tok)/report.pdf") == tok,
+                     "extracts token when Tailscale strips /macsuite-share prefix")
+        suite.expect(TailscaleFileShareSupport.extractToken(fromRequestPath: "/macsuite-share/\(tok)/report.pdf?dl=1") == tok,
+                     "extracts token when full /macsuite-share prefix is preserved")
+        suite.expect(TailscaleFileShareSupport.extractToken(fromRequestPath: "/../../etc/passwd") == nil,
+                     "rejects path traversal")
+
+        // 5. HTTP request & Range parsing + link-preview bot filter
+        let rawReq = "GET /\(tok)/file.zip HTTP/1.1\r\nHost: example.ts.net\r\nRange: bytes=0-1023\r\nUser-Agent: Mozilla/5.0\r\n\r\n"
+        let parsed = TailscaleFileShareSupport.parseHTTPRequest(Data(rawReq.utf8))
+        suite.expect(parsed?.method == "GET" && parsed?.headers["range"] == "bytes=0-1023",
+                     "parses HTTP request method and lowercased headers")
+        let range = TailscaleFileShareSupport.parseRangeHeader("bytes=0-1023", fileSize: 5000)
+        suite.expect(range == TailscaleByteRange(start: 0, end: 1023),
+                     "parses standard byte range")
+        let suffixRange = TailscaleFileShareSupport.parseRangeHeader("bytes=-500", fileSize: 5000)
+        suite.expect(suffixRange == TailscaleByteRange(start: 4500, end: 4999),
+                     "parses suffix byte range")
+        suite.expect(TailscaleFileShareSupport.parseRangeHeader("bytes=6000-7000", fileSize: 5000) == nil,
+                     "rejects out-of-bounds byte range")
+        suite.expect(TailscaleFileShareSupport.isLinkPreviewBot(userAgent: "facebookexternalhit/1.1"),
+                     "detects link-preview scrapers")
+        suite.expect(TailscaleFileShareSupport.isLinkPreviewBot(userAgent: "kakaotalk-scrap/1.0"),
+                     "detects KakaoTalk link-preview scraper")
+        suite.expect(!TailscaleFileShareSupport.isLinkPreviewBot(userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)"),
+                     "allows ordinary web browsers")
+    }
+}

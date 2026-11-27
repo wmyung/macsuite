@@ -1215,6 +1215,8 @@ extension AppFeature {
         case .displayMode: return FeatureStrings.displayMode(language).pageTitle
         case .bluetoothAudio: return FeatureStrings.bluetoothAudio(language).pageTitle
         case .tailscaleQuick: return FeatureStrings.tailscaleQuick(language).pageTitle
+        case .youtubeDownloader: return FeatureStrings.youtubeDownloader(language).pageTitle
+        case .pdfFileTools: return FeatureStrings.pdfFileTools(language).pageTitle
         case .homebrew: return s.homebrewName
         case .appUpdates: return FeatureStrings.appUpdates(language).pageTitle
         case .monitorCPU: return s.monitorShowCPU
@@ -1314,6 +1316,8 @@ extension AppFeature {
         case .displayMode: return FeatureStrings.displayMode(L10n.shared.language).hubDescription
         case .bluetoothAudio: return FeatureStrings.bluetoothAudio(L10n.shared.language).hubDescription
         case .tailscaleQuick: return FeatureStrings.tailscaleQuick(L10n.shared.language).hubDescription
+        case .youtubeDownloader: return FeatureStrings.youtubeDownloader(L10n.shared.language).hubDescription
+        case .pdfFileTools: return FeatureStrings.pdfFileTools(L10n.shared.language).hubDescription
         case .homebrew: return hub.descHomebrew
         case .appUpdates: return FeatureStrings.appUpdates(L10n.shared.language).hubDescription
         case .monitorCPU: return hub.descMonitorCPU

@@ -12,6 +12,48 @@ enum SuperKeyMappingGuard {
     static let cleanupArgument = "--super-key-mapping-cleanup"
     private static let commandTimeout: TimeInterval = 5
 
+    /// Surgical fallback used ONLY when the app binary was physically removed from
+    /// disk while SuperKey was active; strips only `(src, f18)` when all keyboard
+    /// tables agree, preserving every unrelated user mapping.
+    private static let deletedBinarySurgicalJXA = """
+    function run(argv) {
+        var src = Number(argv[0]);
+        var dst = Number(argv[1]);
+        if (!isFinite(src) || !isFinite(dst)) return;
+        var app = Application.currentApplication();
+        app.includeStandardAdditions = true;
+        var raw = app.doShellScript("/usr/bin/hidutil property --matching keyboard --get UserKeyMapping");
+        var mappingRe = /HIDKeyboardModifierMappingDst\\s*=\\s*(\\d+);[\\s\\S]*?HIDKeyboardModifierMappingSrc\\s*=\\s*(\\d+);|HIDKeyboardModifierMappingSrc\\s*=\\s*(\\d+);[\\s\\S]*?HIDKeyboardModifierMappingDst\\s*=\\s*(\\d+);/g;
+        var canonical = null;
+        var tables = [];
+        var matches = raw.match(/UserKeyMapping:\\s*\\([\\s\\S]*?\\)/g) || [];
+        for (var i = 0; i < matches.length; i++) {
+            var pairs = [];
+            var m;
+            mappingRe.lastIndex = 0;
+            while ((m = mappingRe.exec(matches[i])) !== null) {
+                var pSrc = m[2] !== undefined ? Number(m[2]) : Number(m[3]);
+                var pDst = m[1] !== undefined ? Number(m[1]) : Number(m[4]);
+                pairs.push({HIDKeyboardModifierMappingSrc: pSrc, HIDKeyboardModifierMappingDst: pDst});
+            }
+            var filtered = pairs.filter(function(p) {
+                return !(p.HIDKeyboardModifierMappingSrc === src && p.HIDKeyboardModifierMappingDst === dst);
+            });
+            var key = JSON.stringify(filtered);
+            if (canonical === null) canonical = key;
+            else if (canonical !== key) return;
+            tables.push({hadMatch: filtered.length !== pairs.length, filtered: filtered});
+        }
+        if (!tables.some(function(t) { return t.hadMatch; }) || tables.length === 0) return;
+        var payload = JSON.stringify({UserKeyMapping: tables[0].filtered});
+        var task = $.NSTask.alloc.init;
+        task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/hidutil");
+        task.arguments = ["property", "--matching", "keyboard", "--set", payload];
+        task.launchAndReturnError(null);
+        task.waitUntilExit;
+    }
+    """
+
     final class Handle {
         let source: SuperKeySource
 
@@ -26,10 +68,16 @@ enum SuperKeyMappingGuard {
             let inputPipe = Pipe()
             let finished = DispatchSemaphore(value: 0)
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            // If the app binary is still present, delegate to it for consistent
+            // per-keyboard verification. Only when the app bundle was physically
+            // deleted while running, strip ONLY this exact SuperKey mapping while
+            // refusing inconsistent tables and preserving unrelated user remaps.
             process.arguments = [
                 "-c",
-                "IFS= read -r _; exec \"$1\" \"$2\" \"$3\"",
+                "IFS= read -r _; if [ -x \"$1\" ]; then exec \"$1\" \"$2\" \"$3\"; fi; exec /usr/bin/osascript -l JavaScript -e \"$4\" \"$5\" \"$6\"",
                 "sh", executable, cleanupArgument, source.rawValue,
+                SuperKeyMappingGuard.deletedBinarySurgicalJXA,
+                String(source.usage), String(SuperKeySupport.triggerUsage),
             ]
             process.standardInput = inputPipe
             process.standardOutput = FileHandle.nullDevice
@@ -99,6 +147,13 @@ enum SuperKeyMappingGuard {
             property: SuperKeySupport.userMappingProperty,
             ownedSource: source
         )
+    }
+
+    /// Best-effort cleanup across every possible `SuperKeySource` for `--uninstall`.
+    static func clearAnyOwnedMapping() {
+        for source in SuperKeySource.allCases {
+            _ = clear(source: source)
+        }
     }
 
     private static func clear(source: SuperKeySource) -> Bool {

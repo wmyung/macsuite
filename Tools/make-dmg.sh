@@ -134,4 +134,28 @@ mkdir -p dist
 rm -f "$OUT"
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$OUT" -quiet
 
+# Sign the DMG with the exact same certificate as the bundled app so the in-app
+# self-updater can verify the DMG before mounting it (`codesign -v -R=...`).
+DMG_DEVID="$(security find-identity -v -p codesigning 2>/dev/null \
+    | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)".*/\1/' || true)"
+DMG_LOCAL_ID="MacSuite Local Signing"
+security unlock-keychain -p "${MACSUITE_SIGNING_KEYCHAIN_PASS:-macsuite-signing}" \
+    "$HOME/Library/Keychains/macsuite-signing.keychain-db" 2>/dev/null || true
+if [[ -n "$DMG_DEVID" ]]; then
+    echo "▸ Signing DMG with Developer ID…"
+    /usr/bin/codesign --force --timestamp --sign "$DMG_DEVID" "$OUT"
+    /usr/bin/codesign --verify --strict "$OUT"
+elif /usr/bin/codesign --force --sign "$DMG_LOCAL_ID" "$OUT" 2>/dev/null; then
+    echo "▸ Signed DMG with $DMG_LOCAL_ID"
+    /usr/bin/codesign --verify --strict "$OUT"
+else
+    if [[ "${MACSUITE_ALLOW_UNSIGNED_DMG:-0}" == "1" ]]; then
+        echo "  ⚠ No signing identity found; DMG left unsigned (MACSUITE_ALLOW_UNSIGNED_DMG=1)." >&2
+    else
+        echo "✗ No signing identity found; refusing to emit an unsigned release DMG." >&2
+        rm -f "$OUT"
+        exit 1
+    fi
+fi
+
 echo "✓ DMG ready: $OUT"

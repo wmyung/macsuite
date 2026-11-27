@@ -20,6 +20,20 @@ struct TailscaleQuickStrings {
     let pingButton: String
     let onlineBadge: String
     let offlineBadge: String
+    var fileShareSection: String = "Temporary File Share (Tailscale URL)"
+    var fileShareScopeLabel: String = "Share scope"
+    var fileShareScopeFunnel: String = "Public internet (Funnel)"
+    var fileShareScopeTailnet: String = "Tailnet only (Serve)"
+    var fileShareTTLLabel: String = "Link expiry"
+    var fileShareOneTimeLabel: String = "One-time download"
+    var fileShareOneTimeCaption: String = "Automatically expires the link right after the first completed download."
+    var fileShareChooseButton: String = "Choose File or Folder…"
+    var fileShareDropHint: String = "Drop any file or folder here to create a temporary Tailscale HTTPS download link"
+    var fileShareCopyLinkButton: String = "Copy Link"
+    var fileShareQRButton: String = "QR"
+    var fileShareRevokeButton: String = "Stop"
+    var fileShareStopAllButton: String = "Stop All"
+    var fileShareEmpty: String = "No active temporary links. Links stop automatically on expiry or app quit."
 }
 
 extension FeatureStrings {
@@ -42,7 +56,21 @@ extension FeatureStrings {
                 screenShareButton: "화면 공유",
                 pingButton: "Ping",
                 onlineBadge: "온라인",
-                offlineBadge: "오프라인"
+                offlineBadge: "오프라인",
+                fileShareSection: "파일 임시 공유 (Tailscale 링크)",
+                fileShareScopeLabel: "공유 범위",
+                fileShareScopeFunnel: "외부 사람 포함 공개 (Funnel)",
+                fileShareScopeTailnet: "내 Tailnet 전용 (Serve)",
+                fileShareTTLLabel: "링크 자동 만료",
+                fileShareOneTimeLabel: "1회 다운로드 후 자동 만료",
+                fileShareOneTimeCaption: "상대방이 파일을 1번 다운로드하면 임시 주소가 즉시 닫힙니다.",
+                fileShareChooseButton: "파일·폴더 선택…",
+                fileShareDropHint: "파일이나 폴더를 여기로 끌어다 놓으면 임시 Tailscale HTTPS 다운로드 링크가 생성됩니다",
+                fileShareCopyLinkButton: "링크 복사",
+                fileShareQRButton: "QR",
+                fileShareRevokeButton: "중지",
+                fileShareStopAllButton: "모두 중지",
+                fileShareEmpty: "활성화된 임시 공유 링크가 없습니다. 만료되거나 앱을 종료하면 주소가 자동으로 닫힙니다."
             )
         case .ja:
             return TailscaleQuickStrings(

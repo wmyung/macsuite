@@ -511,12 +511,15 @@ struct TailIMESettings: View {
 
     private var diagnosticsCard: some View {
         SettingsCard(title: strings.diagnosticsSection) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("HID Tap: \(service.hidTapActive ? "ON" : "OFF") · Session Tap: \(service.sessionTapActive ? "ON" : "OFF") · Secure Input: \(service.secureInputAppName ?? "OFF")")
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button(strings.restoreKeyboardMappingsButton) { service.forceRestoreAllHIDMappings() }
+                    .controlSize(.small)
                 Button(strings.wakeInputSwitcherButton) { service.wakeTextInputSwitcher() }
+                    .controlSize(.small)
             }
             if !service.diagnosticLog.isEmpty {
                 ScrollView {

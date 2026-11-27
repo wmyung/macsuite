@@ -384,6 +384,35 @@ final class TailIMEService: ObservableObject {
         statusBannerMessage = "TextInputSwitcher 서비스를 재활성화했습니다."
     }
 
+    /// Emergency manual keyboard restoration triggered explicitly by the user:
+    /// asks for confirmation before clearing any F18/F19/F20 modifier remappings
+    /// so custom user Hyper keys are never removed unexpectedly.
+    func forceRestoreAllHIDMappings() {
+        let isKo = L10n.shared.language == .ko
+        let alert = NSAlert()
+        alert.messageText = isKo ? "키보드 HID 리매핑을 복구할까요?" : "Restore Keyboard HID Mappings?"
+        alert.informativeText = isKo
+            ? "MacSuite/TailIME가 남긴 CapsLock·오른쪽 Command/Option/Control → F18~F20 물리 키보드 매핑을 제거하고 원래 키 동작을 복구합니다. (직접 설정한 다른 키 매핑은 유지됩니다.)"
+            : "Removes physical keyboard mappings from CapsLock / Right Command / Right Option / Right Control to F18–F20 left behind by TailIME or MacSuite. Other custom mappings are preserved."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: isKo ? "지금 복구" : "Restore Now")
+        alert.addButton(withTitle: isKo ? "취소" : "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        if settingsStore.settings.optionalHIDRemapEnabled {
+            settingsStore.updateSettings { $0.optionalHIDRemapEnabled = false }
+        }
+        let cleaned = hidRemapper.restoreAllAndPurgeOrphanedTailIMEMappings()
+        localEngine.switcherWaker.checkAndWarmAsync(force: true)
+        if cleaned > 0 {
+            statusBannerMessage = "물리 키보드 \(cleaned)대의 잔여 HID 리매핑을 즉시 복구했습니다."
+        } else {
+            statusBannerMessage = "잔여 HID 리매핑이 없으며 TextInputSwitcher를 재확인했습니다. (Karabiner-Elements를 사용 중이라면 Karabiner 설정도 함께 확인해 주세요.)"
+        }
+        refreshPublishedState()
+    }
+
     func setDiagnosticsLive(_ visible: Bool) {
         tapController.updateSnapshot { $0.diagnosticsMonitorOpen = visible }
     }

@@ -13,12 +13,19 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var btAudio = BluetoothAudioService.shared
     @ObservedObject private var displayMode = DisplayModeService.shared
     @ObservedObject private var tailscale = TailscaleQuickService.shared
+    @ObservedObject private var tailscaleShare = TailscaleFileShareService.shared
+    @ObservedObject private var menuBarOrganizer = MenuBarOrganizerService.shared
+    @ObservedObject private var youtube = YouTubeDownloaderService.shared
+    @ObservedObject private var pdfTools = PDFFileToolsService.shared
 
     private var hasAnyItem: Bool {
         AppFeature.tailIME.isAvailable
             || AppFeature.bluetoothAudio.isAvailable
             || AppFeature.displayMode.isAvailable
             || AppFeature.tailscaleQuick.isAvailable
+            || AppFeature.menuBarOrganizer.isAvailable
+            || AppFeature.youtubeDownloader.isAvailable
+            || AppFeature.pdfFileTools.isAvailable
     }
 
     var body: some View {
@@ -86,6 +93,20 @@ struct MacSuiteQuickStrip: View {
                         if AppFeature.tailscaleQuick.isAvailable {
                             tailscaleChip
                         }
+                    }
+                }
+
+                if AppFeature.menuBarOrganizer.isAvailable || AppFeature.youtubeDownloader.isAvailable || AppFeature.pdfFileTools.isAvailable {
+                    HStack(spacing: 6) {
+                        if AppFeature.menuBarOrganizer.isAvailable {
+                            menuBarOrganizerChip
+                        }
+                        if AppFeature.youtubeDownloader.isAvailable {
+                            youtubeChip
+                        }
+                    }
+                    if AppFeature.pdfFileTools.isAvailable {
+                        pdfToolsChip
                     }
                 }
             }
@@ -222,27 +243,35 @@ struct MacSuiteQuickStrip: View {
     }
 
     private var tailscaleChip: some View {
+        let isKo = l10n.language == .ko
         let selfIP = tailscale.snapshot.selfNode?.preferredIP
         let onlineCount = tailscale.snapshot.peers.filter(\.online).count
+        let shareCount = tailscaleShare.activeShares.count
+        let subtitle: String = {
+            if shareCount > 0 {
+                return isKo ? "공유 링크 \(shareCount)개 활성" : "\(shareCount) active link(s)"
+            }
+            return selfIP.map { "\($0) · \(onlineCount)" } ?? "Offline"
+        }()
         return HStack(spacing: 6) {
             Button {
-                if let selfIP {
-                    tailscale.copyIP(selfIP)
-                } else {
+                if shareCount > 0 || selfIP == nil {
                     appDelegate()?.openSettings(to: FeatureSettingsDestination(.tailscaleQuick))
+                } else if let selfIP {
+                    tailscale.copyIP(selfIP)
                 }
             } label: {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(selfIP != nil ? Color.green : Color.secondary.opacity(0.45))
+                        .fill(shareCount > 0 ? Color.accentColor : (selfIP != nil ? Color.green : Color.secondary.opacity(0.45)))
                         .frame(width: 7, height: 7)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Tailscale")
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
-                        Text(selfIP.map { "\($0) · \(onlineCount)" } ?? "Offline")
+                        Text(subtitle)
                             .font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(shareCount > 0 ? Color.accentColor : .secondary)
                             .lineLimit(1)
                     }
                 }
@@ -263,5 +292,143 @@ struct MacSuiteQuickStrip: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var menuBarOrganizerChip: some View {
+        let isKo = l10n.language == .ko
+        let active = menuBarOrganizer.isRunning
+        let statusText: String = {
+            if !active { return isKo ? "꺼짐 · 클릭해 켜기" : "Off · Tap to enable" }
+            return menuBarOrganizer.isExpanded
+                ? (isKo ? "펼침 · 클릭해 숨김" : "Expanded · Hide")
+                : (isKo ? "숨김 · 클릭해 보기" : "Hidden · Reveal")
+        }()
+        return HStack(spacing: 6) {
+            Button {
+                if active {
+                    menuBarOrganizer.toggle()
+                } else {
+                    UserDefaults.standard.set(true, forKey: DefaultsKey.menuBarOrganizerEnabled)
+                    menuBarOrganizer.syncWithPreferences()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "menubar.rectangle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(active ? Color.accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(isKo ? "메뉴바 정리" : "Menu Bar")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(statusText)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.menuBarOrganizer))
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var youtubeChip: some View {
+        let isKo = l10n.language == .ko
+        let subtitle: String = {
+            switch youtube.state {
+            case .installingEngine:
+                return isKo ? "엔진 설치 중…" : "Installing…"
+            case let .downloading(_, prog, _):
+                if let prog { return "\(Int(prog * 100))%" }
+                return isKo ? "다운로드 중…" : "Downloading…"
+            case .finished:
+                return isKo ? "완료 · 열기" : "Done · Open"
+            case .failed:
+                return isKo ? "실패 · 확인" : "Failed · Check"
+            case .idle:
+                return isKo ? "영상 · 음성 저장" : "Video · Audio"
+            }
+        }()
+        return Button {
+            if case let .finished(_, path) = youtube.state {
+                youtube.revealInFinder(path: path)
+            } else {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.youtubeDownloader))
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(youtube.state.isBusy ? Color.orange : Color.accentColor)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(isKo ? "유튜브 저장" : "YouTube DL")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pdfToolsChip: some View {
+        let isKo = l10n.language == .ko
+        let subtitle: String = {
+            switch pdfTools.state {
+            case let .working(label, _): return label
+            case .finished: return isKo ? "완료 · 파일 보기" : "Done · Reveal"
+            case .failed: return isKo ? "오류 · 확인" : "Error · Check"
+            case .idle: return isKo ? "PDF 합치기·자르기 · 파일 변환" : "Merge/Split PDF · File Converter"
+            }
+        }()
+        return Button {
+            if case let .finished(_, paths) = pdfTools.state, let first = paths.first {
+                pdfTools.revealInFinder(path: first)
+            } else {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.pdfFileTools))
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 11))
+                    .foregroundStyle(pdfTools.state.isBusy ? Color.orange : Color.accentColor)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(isKo ? "PDF 편집 · 파일 변환" : "PDF & File Converter")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

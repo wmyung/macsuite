@@ -396,7 +396,22 @@ final class FeatureRuntime: ObservableObject {
         .scratchpad: { ScratchpadService.shared.syncWithPreferences() },
         .commandBar: { CommandBarService.shared.syncWithPreferences() },
         .menuBarOrganizer: { MenuBarOrganizerService.shared.syncWithPreferences() },
-        .tailscaleQuick: { TailscaleQuickService.shared.syncWithPreferences() },
+        .tailscaleQuick: {
+            TailscaleQuickService.shared.syncWithPreferences()
+            if !AppFeature.tailscaleQuick.isAvailable {
+                TailscaleFileShareService.shared.stopAll()
+            }
+        },
+        .youtubeDownloader: {
+            if !AppFeature.youtubeDownloader.isAvailable {
+                YouTubeDownloaderService.shared.cancel()
+            }
+        },
+        .pdfFileTools: {
+            if !AppFeature.pdfFileTools.isAvailable {
+                PDFFileToolsService.shared.cancel()
+            }
+        },
         .cleaner: {
             CleanerScheduler.shared.syncWithPreferences()
             WhatsAppDownloadScheduler.shared.syncWithPreferences()

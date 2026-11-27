@@ -1,15 +1,15 @@
 # MacSuite
 
-**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, HiDPI/Hz switcher, universal Bluetooth earphones & mic lock, Tailscale quick panel, and 86 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
+**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, HiDPI/Hz switcher, universal Bluetooth earphones & mic lock, Tailscale quick panel & temporary file sharing, YouTube downloader, PDF & file converter, and 88 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
 
 **English** | [한국어 (Korean Guide)](README.ko.md)
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#build-from-source)
-[![Modules](https://img.shields.io/badge/modular%20hub-86%20tools-blue)](#key-modules)
+[![Modules](https://img.shields.io/badge/modular%20hub-88%20tools-blue)](#key-modules)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.1.1-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.1)
+[![Download](https://img.shields.io/badge/Release-v1.1.2-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.2)
 
 ---
 
@@ -19,20 +19,20 @@ Setting up a Mac usually means installing six to ten separate menu bar apps — 
 
 ---
 
-## Direct Download (`v1.1.1`)
+## Direct Download (`v1.1.2`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.1.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1.dmg)** | 24.7 MB | `c8dfcf21037c545b3a6ed3aa5aa2d1f32e4a3572aa78dbace5acb92965d21814` |
-| **Portable Archive** | **[MacSuite-1.1.1-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1-arm64.zip)** | 24.7 MB | `78c9e911b23cd64719b4ed88ff8046327fccb5a63e22c7e18915b2e203aab705` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.1/SHA256SUMS.txt)** | 176 B | [Release v1.1.1 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.1.1) |
+| **Disk Image (Recommended)** | **[MacSuite-1.1.2.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2.dmg)** | 24.0 MB | `179d6fc5dfd296dbc730ab94e1143f1dac736348279d7d7adcd6a744afdf5dc3` |
+| **Portable Archive** | **[MacSuite-1.1.2-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2-arm64.zip)** | 24.0 MB | `da9903dd1cc3f5c1a0d5697ab3bc4a47105b98be632b2b634e2b930f0dac568e` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.2/SHA256SUMS.txt)** | 176 B | [Release v1.1.2 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.1.2) |
 
 ### 3-Step Install
-1. Download **[MacSuite-1.1.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.1.2.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs in the menu bar — no Dock clutter).
-3. Open **Settings › Features** to keep only the modules you need.
+3. From `v1.1.2` onward, use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, Keychain identity, and macOS permissions.
 
 > **Note on locally signed open-source builds:**
 > Release binaries are signed with a local open-source certificate (`MacSuite Local Signing`) and are not Apple-notarized yet. If macOS Gatekeeper warns on first launch, right-click **`MacSuite.app` → Open** or remove the quarantine attribute once:
@@ -53,8 +53,9 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | **Music App Blocker** | `noTunes` | Always-block mode terminates Apple Music / iTunes launches (auto-launches on earphone connect/media keys as well as manual launches while enabled; toggle off anytime) — zero Accessibility permission needed |
 | **Display HiDPI & Hz** | `BetterDisplay` (resolution/Hz basics) | Instant HiDPI/native resolution & refresh rate switching with `.forSession` trial + 15-second auto-revert safety guard |
 | **Bluetooth Earphones & Mic Lock** | `AirBuddy`, `ToothFairy` | Supports **AirPods and standard Bluetooth audio (`Major Class 0x04`) earphones/headphones** (Sony, Bose, Galaxy Buds, Beats, Sennheiser, etc.) + automatic Mic Lock to help prevent SCO audio quality drops |
-| **Tailscale Quick Panel** | Manual `tailscale status` CLI | Peer status, 1-click IP copy, `ssh://` (IPv4/IPv6), Screen Sharing (`vnc://`), quick ping, and Exit Node switcher in one panel |
-| **Modular Utilities Hub** | 60+ scattered utilities | 86 modular tools (Volume Mixer, Fan Control, Window Switcher & Snap, Clipboard, Snippets, Shelf, Screenshot/Recorder, Command Bar, Radial Menu, Cleaner, Uninstaller, Homebrew, Dynamic Island) — disabled modules load zero resources |
+| **Tailscale Quick Panel & Temp File Share** | Manual `tailscale status` / `funnel` | Peer status, 1-click IP copy, `ssh://` (IPv4/IPv6), Screen Sharing (`vnc://`), quick ping, Exit Node switcher, plus **expiring HTTPS temporary file sharing** (Public Funnel or Tailnet Serve, 1-time download, QR code) |
+| **YouTube Downloader & PDF / File Converter** | Web converters, `yt-dlp` CLI, PDF tools | Save YouTube video (MP4) & audio (M4A/MP3/WAV) with 1-click `yt-dlp_macos` installer; native `PDFKit` merge/split/extract/delete/rotate/PDF↔Images; local batch conversion across images, DOCX/RTF/HTML/MD/PDF, CSV/JSON/TSV/PLIST, and `ffmpeg` media |
+| **Modular Utilities Hub** | 60+ scattered utilities | 88 modular tools (Volume Mixer, Fan Control, Window Switcher & Snap, Clipboard, Snippets, Shelf, Screenshot/Recorder, Command Bar, Radial Menu, Cleaner, Uninstaller, Homebrew, Dynamic Island) — disabled modules load zero resources |
 
 ---
 
@@ -106,12 +107,18 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 - One-click connect/disconnect and audio output switching directly from the Menu Panel quick strip.
 - **Automatic Mic Lock**: keeps macOS default input pinned to the Mac built-in (or your preferred non-Bluetooth) microphone to help prevent playback from dropping into low-bitrate SCO/HFP headset mode when Bluetooth earphones connect.
 
-### 6. Tailscale Quick Panel & Apple Music Blocker
+### 6. Tailscale Quick Panel, Temporary File Share & Apple Music Blocker
+- **Tailscale Temporary File Share**: drop any file or folder to generate a 128-bit random expiring HTTPS URL via **Tailscale Funnel** (public internet) or **Tailscale Serve** (tailnet-only), with 15m/1h/6h/24h expiry, strict one-time download, QR code display, link-preview bot blocking, and fail-closed non-destructive port isolation.
 - **Tailscale Quick Panel**: inspect Tailnet peers, copy IPs in one click, launch `ssh://` (IPv4 & bracketed IPv6) or Screen Sharing (`vnc://`), run quick pings, and toggle Exit Nodes with allowlisted CLI execution (zero shell invocation).
-- **Music App Blocker (`noTunes` Always-Block)**: while enabled, immediately terminates Apple Music / iTunes launches (both automatic launches on Bluetooth connect/media keys and manual launches; disable the toggle whenever you want to open Apple Music) without Accessibility permission.
+- **Music App Blocker (`noTunes` Always-Block)**: while enabled, immediately terminates Apple Music / iTunes launches without Accessibility permission.
 
-### 7. Modular Utilities Hub (86 Modules Total)
+### 7. YouTube Downloader & PDF / Universal File Converter
+- **YouTube Downloader**: paste any YouTube URL to download MP4 video (Best / 4K / 1080p / 720p / 480p) or audio (M4A / MP3 / WAV) with a one-click SHA-256-verified standalone `yt-dlp_macos` installer and zero-shell execution.
+- **PDF Page Toolkit & File Converter**: native `PDFKit` merge, split every N pages, extract/delete/rotate pages, PDF ↔ PNG/JPEG, plus batch conversion for images (PNG/JPEG/HEIC/TIFF/BMP/PDF), documents (DOCX/RTF/HTML/Markdown/TXT ↔ PDF), structured data (CSV/TSV/JSON/PLIST), and optional `ffmpeg` media.
+
+### 8. Modular Utilities Hub (88 Modules Total) & Clean Recovery
 - Per-app Volume Mixer, System Monitor, SMC Fan Control, Window Switcher & Layout Snapping, Dock Previews, Clipboard History, Text Snippets, File Shelf, Screenshot & Screen Recorder, Command Bar, Radial Menu, Cleaner, App Uninstaller, Homebrew Manager, Keep Awake, Dynamic Island, and more — all independently toggleable in **Settings › Features**.
+- **Clean Crash & Uninstall Recovery**: kernel-pipe HID guards and a live bundle-deletion watchdog automatically restore recorded TailIME/SuperKey keyboard mappings, Tailscale share mounts, menu bar spacing, battery/fan SMC state, login items, and Keychain identity if MacSuite is quit, force-killed, dragged to the Trash, or uninstalled.
 
 ---
 

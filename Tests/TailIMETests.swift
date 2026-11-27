@@ -1087,5 +1087,36 @@ enum TailIMETests {
             let reloaded = SettingsStore(defaults: freshMainDefaults, legacyDefaults: legacyDefaults)
             try check(!reloaded.hasLegacyIdentityMismatch, "Legacy-imported state persists across relaunch")
         }
+
+        test(suite, "HID recovery strips orphaned TailIME/SuperKey F18-F20 remaps while preserving custom user mappings") {
+            let mappings: [[String: NSNumber]] = [
+                [
+                    TailIMEHIDRecoverySupport.srcKey: NSNumber(value: HIDKeyUsage.rightCommand),
+                    TailIMEHIDRecoverySupport.dstKey: NSNumber(value: HIDKeyUsage.f19),
+                ],
+                [
+                    TailIMEHIDRecoverySupport.srcKey: NSNumber(value: HIDKeyUsage.capsLock),
+                    TailIMEHIDRecoverySupport.dstKey: NSNumber(value: HIDKeyUsage.f18),
+                ],
+                // Unrelated custom user remap (CapsLock -> Left Control 0x7000000E0): MUST be preserved!
+                [
+                    TailIMEHIDRecoverySupport.srcKey: NSNumber(value: HIDKeyUsage.capsLock),
+                    TailIMEHIDRecoverySupport.dstKey: NSNumber(value: UInt64(0x7000000E0)),
+                ],
+            ]
+
+            let stripped = TailIMEHIDRecoverySupport.strippingOrphanedTailIMEMappings(from: mappings)
+            try checkEqual(stripped.count, 1, "Removes both orphaned F18/F19 remaps and keeps unrelated remap")
+            try checkEqual(stripped[0][TailIMEHIDRecoverySupport.dstKey]?.uint64Value, UInt64(0x7000000E0))
+
+            let fallbackJSON = TailIMEHIDRecoverySupport.buildFallbackHIDUtilJSON(
+                from: mappings,
+                excludingSource: HIDKeyUsage.rightCommand,
+                restoringOriginalDst: nil
+            )
+            try check(fallbackJSON.contains("\"UserKeyMapping\""), "Fallback hidutil payload is valid JSON")
+            try check(!fallbackJSON.contains(String(HIDKeyUsage.f19)), "Fallback excludes remapped F19 target")
+            try check(fallbackJSON.contains(String(UInt64(0x7000000E0))), "Fallback preserves unrelated user mapping")
+        }
     }
 }

@@ -264,6 +264,9 @@ struct MetricsTests {
             ("display-mode", { DisplayModeTests.run(suite) }),
             ("bluetooth-audio", { BluetoothAudioTests.run(suite) }),
             ("tailscale-quick", { TailscaleQuickTests.run(suite) }),
+            ("youtube-downloader", { YouTubeDownloaderTests.run(suite) }),
+            ("pdf-file-tools", { PDFFileToolsTests.run(suite) }),
+            ("tailscale-file-share", { TailscaleFileShareTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

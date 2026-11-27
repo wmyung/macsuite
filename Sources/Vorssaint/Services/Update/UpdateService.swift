@@ -23,6 +23,9 @@ final class UpdateService: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var lastChecked: Date?
+    /// True briefly after a manual check triggered from the menu panel so
+    /// `.upToDate` / `.failed` feedback is visible without leaving a permanent banner.
+    @Published private(set) var manualFeedbackVisible = false
     /// Markdown release notes for the available update, shown in the pre-install
     /// preview. Set alongside `.available`; cleared otherwise.
     @Published private(set) var availableNotes: String?
@@ -32,13 +35,14 @@ final class UpdateService: ObservableObject {
     /// Size the release advertises for the asset, used to bound the download.
     private var downloadExpectedBytes: Int64?
     private var refreshTimer: Timer?
+    private var manualFeedbackClearWork: DispatchWorkItem?
     private var notifiedVersion: String?   // last release we posted a notification for
     private var downloadSession: URLSession?
 
     private init() {}
 
     var autoCheckEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: DefaultsKey.autoCheckUpdates) as? Bool ?? false }
+        get { UserDefaults.standard.object(forKey: DefaultsKey.autoCheckUpdates) as? Bool ?? true }
         set {
             UserDefaults.standard.set(newValue, forKey: DefaultsKey.autoCheckUpdates)
             configureAutomaticChecks()
@@ -134,6 +138,7 @@ final class UpdateService: ObservableObject {
                 guard let data, error == nil else {
                     self.availableNotes = nil
                     self.state = .failed(error?.localizedDescription ?? "-")
+                    if manual { self.flashManualFeedback(duration: 6) }
                     return
                 }
 
@@ -149,6 +154,7 @@ final class UpdateService: ObservableObject {
                 guard !releases.isEmpty else {
                     self.availableNotes = nil
                     self.state = .failed(error?.localizedDescription ?? "-")
+                    if manual { self.flashManualFeedback(duration: 6) }
                     return
                 }
 
@@ -173,6 +179,8 @@ final class UpdateService: ObservableObject {
                     self.downloadURL = chosen.dmgURL
                     self.downloadExpectedBytes = chosen.dmgExpectedBytes
                     self.availableNotes = ReleaseNotes.inAppUpdateNotes(from: chosen.body)
+                    self.manualFeedbackClearWork?.cancel()
+                    self.manualFeedbackVisible = false
                     self.state = .available(version: versionClean)
                     // Notify once per distinct release, not on every hourly re-check.
                     if !manual, versionClean != self.notifiedVersion {
@@ -184,9 +192,20 @@ final class UpdateService: ObservableObject {
                 } else {
                     self.availableNotes = nil
                     self.state = .upToDate
+                    if manual { self.flashManualFeedback(duration: 4) }
                 }
             }
         }.resume()
+    }
+
+    private func flashManualFeedback(duration: TimeInterval) {
+        manualFeedbackClearWork?.cancel()
+        manualFeedbackVisible = true
+        let work = DispatchWorkItem { [weak self] in
+            self?.manualFeedbackVisible = false
+        }
+        manualFeedbackClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
     /// Re-checks only if the last check is stale — called when the app reactivates
@@ -325,6 +344,10 @@ final class UpdateService: ObservableObject {
                                 withIntermediateDirectories: true)
         try? fm.removeItem(at: resultURL)
         try? fm.removeItem(at: resultURL.appendingPathExtension("progress"))
+
+        // Flush all user preferences (feature choices, TailIME peers/rules, battery
+        // limits, menu bar rules, etc.) to disk before handing off to the installer.
+        UserDefaults.standard.synchronize()
 
         let appDirectory = (appPath as NSString).deletingLastPathComponent
         let lastFailure = UserDefaults.standard.string(forKey: DefaultsKey.updateLastInstallFailure)

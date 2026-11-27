@@ -1981,7 +1981,7 @@ enum RepositoryFeatureTests {
                 && !queryHabitSupportSource.contains("SecItem")
                 && !queryHabitSupportSource.contains("import Security")
                 && !selfUninstallSource.contains("removeInstallationKey")
-                && !uninstallScriptSource.contains("delete-generic-password")
+                && !uninstallScriptSource.contains("commandBarQueryHabits")
                 && queryHabitServiceSource.contains("DefaultsKey.commandBarQueryHabits"),
                "query learning persists locally without Keychain access")
         let requiredSubpaths = ["Library/Application Support", "Library/Caches", "Library/HTTPStorages"]
