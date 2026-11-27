@@ -9,7 +9,11 @@ struct PDFFileToolsSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = PDFFileToolsService.shared
 
-    @State private var activeTab: PDFFileToolTab = .mergePDF
+    @State private var activeTab: PDFFileToolTab = .visualEditPDF
+
+    // Visual Page-by-Page PDF Editor state
+    @State private var visualDeck = PDFPageDeck()
+    @State private var draggingPageID: UUID?
 
     // Merge PDF state
     @State private var mergeURLs: [URL] = []
@@ -48,6 +52,7 @@ struct PDFFileToolsSettings: View {
 
                 SettingsCard(title: strings.modeSection) {
                     Picker("", selection: $activeTab) {
+                        Text(strings.tabVisualEditPDF).tag(PDFFileToolTab.visualEditPDF)
                         Text(strings.tabMergePDF).tag(PDFFileToolTab.mergePDF)
                         Text(strings.tabSplitEditPDF).tag(PDFFileToolTab.splitEditPDF)
                         Text(strings.tabPDFImages).tag(PDFFileToolTab.pdfImages)
@@ -71,6 +76,8 @@ struct PDFFileToolsSettings: View {
                 }
 
                 switch activeTab {
+                case .visualEditPDF:
+                    visualEditPDFCard
                 case .mergePDF:
                     mergePDFCard
                 case .splitEditPDF:
@@ -93,6 +100,204 @@ struct PDFFileToolsSettings: View {
             .padding(22)
         }
         .onAppear { service.refreshTools() }
+    }
+
+    // MARK: - Visual Page-by-Page PDF Editor
+
+    private var visualEditPDFCard: some View {
+        let isKo = l10n.language == .ko
+        let showSourceBadge = visualDeck.sourceFileCount > 1
+        let hasSelection = !visualDeck.selectedIDs.isEmpty
+        return SettingsCard(title: strings.tabVisualEditPDF) {
+            if visualDeck.isEmpty {
+                dropZone(hint: strings.visualEmptyHint, allowedExtensions: ["pdf"]) { dropped in
+                    loadVisualPDFs(dropped, replace: true)
+                }
+                HStack {
+                    Button(strings.visualOpenButton) {
+                        pickFiles(types: [.pdf], multiple: true) { loadVisualPDFs($0, replace: true) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Spacer()
+                }
+            } else {
+                // Top toolbar: file loading, Undo/Redo, Reverse, and summary
+                HStack(spacing: 6) {
+                    Button(strings.visualOpenButton) {
+                        pickFiles(types: [.pdf], multiple: false) { loadVisualPDFs($0, replace: true) }
+                    }
+                    .controlSize(.small)
+
+                    Button(strings.visualAppendButton) {
+                        pickFiles(types: [.pdf], multiple: true) { loadVisualPDFs($0, replace: false) }
+                    }
+                    .controlSize(.small)
+
+                    Button {
+                        _ = visualDeck.undo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .controlSize(.small)
+                    .disabled(!visualDeck.canUndo)
+                    .help(strings.visualUndoButton)
+
+                    Button {
+                        _ = visualDeck.redo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                    }
+                    .controlSize(.small)
+                    .disabled(!visualDeck.canRedo)
+                    .help(strings.visualRedoButton)
+
+                    Button(strings.visualReverseButton) {
+                        visualDeck.reverseOrder()
+                    }
+                    .controlSize(.small)
+                    .disabled(visualDeck.count < 2)
+
+                    Spacer()
+
+                    Text(isKo
+                         ? "총 \(visualDeck.count)쪽" + (visualDeck.hasEdits ? " · 편집됨" : "")
+                         : "\(visualDeck.count) pages" + (visualDeck.hasEdits ? " · edited" : ""))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                    Button(strings.clearListButton) {
+                        visualDeck.clear()
+                    }
+                    .controlSize(.small)
+                }
+
+                // Multi-selection bar
+                HStack(spacing: 6) {
+                    Button(visualDeck.selectedIDs.count == visualDeck.count
+                           ? strings.visualClearSelectionButton
+                           : strings.visualSelectAllButton) {
+                        if visualDeck.selectedIDs.count == visualDeck.count {
+                            visualDeck.clearSelection()
+                        } else {
+                            visualDeck.selectAll()
+                        }
+                    }
+                    .controlSize(.small)
+
+                    if hasSelection {
+                        Text(isKo
+                             ? "\(visualDeck.selectedIDs.count)쪽 선택됨"
+                             : "\(visualDeck.selectedIDs.count) selected")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+
+                        Button(strings.visualRotateSelectedButton) {
+                            visualDeck.rotate(ids: visualDeck.selectedIDs, by: 90)
+                        }
+                        .controlSize(.small)
+
+                        Button(strings.visualDeleteSelectedButton) {
+                            _ = visualDeck.delete(ids: visualDeck.selectedIDs)
+                        }
+                        .controlSize(.small)
+                        .disabled(visualDeck.selectedIDs.count >= visualDeck.count)
+
+                        Button(strings.visualExtractSelectedButton) {
+                            let stem = visualDeck.primarySourceURL?.deletingPathExtension().lastPathComponent ?? "pages"
+                            service.exportVisualDeck(pages: visualDeck.selectedPagesInOrder, stem: "\(stem)_selected")
+                        }
+                        .controlSize(.small)
+                        .disabled(service.state.isBusy)
+                    }
+
+                    Spacer()
+
+                    Button(strings.visualSaveButton) {
+                        let stem = visualDeck.primarySourceURL?.deletingPathExtension().lastPathComponent ?? "document"
+                        service.exportVisualDeck(pages: visualDeck.pages, stem: stem)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(service.state.isBusy || visualDeck.isEmpty)
+                }
+
+                Divider()
+
+                Text(isKo
+                     ? "카드를 드래그해 페이지 순서를 바꾸거나, 클릭해 여러 페이지를 선택·회전·복제·삭제하세요. 다른 PDF 파일을 그리드에 끌어다 놓으면 뒤에 페이지가 추가됩니다."
+                     : "Drag cards to reorder pages, click to select multiple pages, or use card controls to rotate, duplicate, and delete. Drop more PDFs onto the grid to append pages.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                let columns = [GridItem(.adaptive(minimum: 132, maximum: 164), spacing: 12)]
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(Array(visualDeck.pages.enumerated()), id: \.element.id) { index, item in
+                        PDFVisualThumbnailCard(
+                            item: item,
+                            displayIndex: index + 1,
+                            totalCount: visualDeck.count,
+                            isSelected: visualDeck.selectedIDs.contains(item.id),
+                            showSourceFile: showSourceBadge,
+                            onToggleSelect: { visualDeck.toggleSelection(id: item.id) },
+                            onMoveLeft: { visualDeck.moveLeft(id: item.id) },
+                            onMoveRight: { visualDeck.moveRight(id: item.id) },
+                            onRotate: { visualDeck.rotate(ids: [item.id], by: 90) },
+                            onDuplicate: { visualDeck.duplicate(id: item.id) },
+                            onDelete: { _ = visualDeck.delete(ids: [item.id]) }
+                        )
+                        .onDrag {
+                            draggingPageID = item.id
+                            return NSItemProvider(object: item.id.uuidString as NSString)
+                        }
+                        .onDrop(of: [.text], delegate: PDFPageReorderDropDelegate(
+                            targetID: item.id,
+                            draggingID: $draggingPageID,
+                            onMove: { fromID, toID in
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    visualDeck.move(fromID: fromID, toID: toID)
+                                }
+                            }
+                        ))
+                    }
+                }
+                .padding(.vertical, 4)
+                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                    let lock = NSLock()
+                    var collected: [URL] = []
+                    let group = DispatchGroup()
+                    for provider in providers {
+                        group.enter()
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                            defer { group.leave() }
+                            guard let url, url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
+                            lock.lock()
+                            collected.append(url)
+                            lock.unlock()
+                        }
+                    }
+                    group.notify(queue: .main) {
+                        if !collected.isEmpty {
+                            loadVisualPDFs(collected, replace: false)
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+    }
+
+    private func loadVisualPDFs(_ urls: [URL], replace: Bool) {
+        var didReplace = false
+        for url in urls {
+            guard let count = service.pageCount(for: url), count > 0 else { continue }
+            if replace && !didReplace {
+                visualDeck.load(url: url, pageCount: count)
+                didReplace = true
+            } else {
+                visualDeck.append(url: url, pageCount: count)
+            }
+        }
     }
 
     // MARK: - Merge PDF
@@ -607,6 +812,146 @@ struct PDFFileToolsSettings: View {
             ttl: TailscaleShareTTL.sanitized(UserDefaults.standard.integer(forKey: DefaultsKey.tailscaleShareDefaultTTLMinutes)),
             oneTimeOnly: false
         )
-        SettingsRouter.shared.request(FeatureSettingsDestination(.tailscaleQuick))
+        SettingsRouter.shared.request(FeatureSettingsDestination(.tailscaleFileShare))
+    }
+}
+
+private struct PDFPageReorderDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var draggingID: UUID?
+    let onMove: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let sourceID = draggingID, sourceID != targetID else { return }
+        onMove(sourceID, targetID)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        return true
+    }
+}
+
+private struct PDFVisualThumbnailCard: View {
+    let item: PDFVisualPageItem
+    let displayIndex: Int
+    let totalCount: Int
+    let isSelected: Bool
+    let showSourceFile: Bool
+    let onToggleSelect: () -> Void
+    let onMoveLeft: () -> Void
+    let onMoveRight: () -> Void
+    let onRotate: () -> Void
+    let onDuplicate: () -> Void
+    let onDelete: () -> Void
+
+    @State private var thumbnail: NSImage?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white)
+                    .frame(height: 152)
+                    .overlay {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .scaledToFit()
+                                .rotationEffect(.degrees(Double(item.rotationDelta)))
+                                .padding(6)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.25),
+                                    lineWidth: isSelected ? 2.5 : 1)
+                    )
+
+                HStack(spacing: 4) {
+                    Text("\(displayIndex)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(isSelected ? Color.accentColor : Color.black.opacity(0.68), in: Capsule())
+                    if item.rotationDelta != 0 {
+                        Text("\(item.rotationDelta)°")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.85), in: Capsule())
+                    }
+                }
+                .padding(5)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { onToggleSelect() }
+
+            if showSourceFile {
+                Text("\(item.sourceFileName) · p\(item.sourcePageIndex + 1)")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            HStack(spacing: 4) {
+                Button(action: onMoveLeft) {
+                    Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .disabled(displayIndex <= 1)
+
+                Button(action: onMoveRight) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .disabled(displayIndex >= totalCount)
+
+                Spacer(minLength: 2)
+
+                Button(action: onRotate) {
+                    Image(systemName: "rotate.right").font(.system(size: 10))
+                }
+                .buttonStyle(.borderless)
+
+                Button(action: onDuplicate) {
+                    Image(systemName: "plus.square.on.square").font(.system(size: 10))
+                }
+                .buttonStyle(.borderless)
+
+                Button(action: onDelete) {
+                    Image(systemName: "trash").font(.system(size: 10))
+                        .foregroundStyle(totalCount > 1 ? Color.red : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(totalCount <= 1)
+            }
+            .padding(.horizontal, 2)
+        }
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.06))
+        )
+        .onAppear {
+            PDFFileToolsService.shared.loadThumbnail(for: item.sourceURL, pageIndex: item.sourcePageIndex) { img in
+                thumbnail = img
+            }
+        }
+        .onChange(of: item.sourceURL) { _, _ in
+            PDFFileToolsService.shared.loadThumbnail(for: item.sourceURL, pageIndex: item.sourcePageIndex) { img in
+                thumbnail = img
+            }
+        }
     }
 }

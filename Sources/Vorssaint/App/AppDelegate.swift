@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     var configuredFeatureKeys: Set<String> = []
     private var statusController: StatusItemController!
     private let popover = NSPopover()
+    private var aiTokenBarPopover: NSPopover?
     private var popoverDismissMonitor: Any?
     private var popoverLocalDismissMonitor: Any?
     private var popoverKeyboardMonitor: Any?
@@ -85,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         installSigtermHandler()
         startBundleDeletionWatchdog()
         TailscaleFileShareService.cleanupOrphanedMountAtLaunch()
+        UnifiedHIDRemapManager.recoverPendingAtLaunch()
         Self.boundAccessibilityWaits()
         // Pay the first AppKit process lookup before an input callback needs
         // it. Each click still resolves the current process independently.
@@ -142,12 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             self?.showMetricPanel(for: metric, anchoredTo: button)
         }
         statusController.onClipboardPreviewClick = {
-            // No captureStatusClick() here, unlike the other click handlers:
-            // it only ever helps anchor the main popover to a status item,
-            // and this action opens the clipboard quick panel instead, which
-            // centers itself on the pointer's screen rather than anchoring to
-            // any status item.
             ClipboardHistoryService.shared.toggleHistoryWindow()
+        }
+        statusController.onAITokenBarClick = { [weak self] button in
+            self?.toggleAITokenBarPopover(anchoredTo: button)
         }
         // The shelf drop zone chip anchors itself under the menu bar icon. The
         // provider is registered on the type, so a launch with no shelf
@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                     .middleClick, .windowMaximizer, .keyboardDebounce, .windowLayout,
                     .textSnippets, .brightness, .radialMenu, .mouseButtonShortcuts,
                     .mouseClickDebounce, .superKey, .quitWindowProtection, .mixer, .musicBlock, .notch,
-                    .menuBarOrganizer, .tailIME,
+                    .menuBarOrganizer, .tailIME, .keyboardMapper,
                 ])
             }
             .store(in: &cancellables)
@@ -352,12 +352,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             // Restore ONLY MacSuite's recorded kernel/system state before quitting cleanly.
             TailIMEService.shared.stop()
             _ = HIDRemapper().restoreAll()
+            KeyboardMapperService.shared.suspend()
+            MouseButtonShortcutService.shared.suspend()
             SuperKeyService.shared.suspend()
             _ = MouseAccelerationService.shared.stop()
             MenuBarOrganizerService.shared.stop()
             TailscaleFileShareService.shared.stopAllSync()
             YouTubeDownloaderService.shared.cancel()
             PDFFileToolsService.shared.cancel()
+            WorldRadioService.shared.stop()
             MicMuteService.shared.unmuteForTeardown()
             try? SMAppService.mainApp.unregister()
             NSApp.terminate(nil)
@@ -429,6 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         TailIMEService.shared.stop()
         _ = HIDRemapper().restoreAll()
+        KeyboardMapperService.shared.suspend()
         if AppFeature.displayMode.isAvailable {
             DisplayModeService.shared.stop()
         }
@@ -441,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         TailscaleFileShareService.shared.stopAllSync()
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
+        WorldRadioService.shared.stop()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.
         AudioInputDeviceManager.shared.stop()
@@ -608,6 +613,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func isOverStatusItem(_ point: NSPoint) -> Bool {
         statusController?.containsStatusItem(at: point) == true
+    }
+
+    private func toggleAITokenBarPopover(anchoredTo button: NSStatusBarButton) {
+        if let existing = aiTokenBarPopover, existing.isShown {
+            existing.performClose(nil)
+            return
+        }
+        let pop = aiTokenBarPopover ?? {
+            let p = NSPopover()
+            p.behavior = .transient
+            p.animates = true
+            aiTokenBarPopover = p
+            return p
+        }()
+        let root = AITokenBarPopoverView(onOpenSettings: { [weak self] in
+            self?.aiTokenBarPopover?.performClose(nil)
+            self?.openSettings(to: FeatureSettingsDestination(.aiTokenBar))
+        })
+        let host = NSHostingController(rootView: root)
+        pop.contentViewController = host
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
     private func showMetricPanel(for metric: MenuBarMetric, anchoredTo button: NSStatusBarButton) {

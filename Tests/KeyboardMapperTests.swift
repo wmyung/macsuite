@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 MacSuite Contributors
+
+import Carbon.HIToolbox
+import Foundation
+
+enum KeyboardMapperTests {
+    static func run(_ suite: TestSuite) {
+        // 1. Unified HID reconciliation: Global + Per-Device override + Identity cancellation + Conflict detection
+        let builtIn = KeyboardDeviceDescriptor(vendorID: 0x05AC, productID: 0x0281, isBuiltIn: true, productName: "Apple Internal Keyboard")
+        let external = KeyboardDeviceDescriptor(vendorID: 0x1234, productID: 0x5678, isBuiltIn: false, productName: "External Mechanical Keyboard")
+
+        let rules: [HIDKeyRemapRule] = [
+            HIDKeyRemapRule(device: nil, from: .fnGlobe, to: .leftControl),
+            HIDKeyRemapRule(device: nil, from: .backslash, to: .forwardDelete),
+            // Cancel backslash remap specifically on the external keyboard via identity mapping
+            HIDKeyRemapRule(device: external, from: .backslash, to: .backslash),
+            // Override Fn -> Left Option specifically on built-in keyboard
+            HIDKeyRemapRule(device: builtIn, from: .fnGlobe, to: .leftOption),
+        ]
+
+        let builtInTable = UnifiedHIDRemapSupport.effectiveTable(
+            for: builtIn,
+            rules: rules,
+            tailIMEMapping: (src: HIDRemapKey.rightCommand.hidUsage, dst: HIDRemapKey.f18.hidUsage)
+        )
+        suite.expect(builtInTable.desiredMappings[HIDRemapKey.fnGlobe.hidUsage] == HIDRemapKey.leftOption.hidUsage,
+                     "per-device rule overrides global rule for Fn/Globe on built-in keyboard")
+        suite.expect(builtInTable.desiredMappings[HIDRemapKey.backslash.hidUsage] == HIDRemapKey.forwardDelete.hidUsage,
+                     "global rule applies to built-in keyboard when not overridden")
+        suite.expect(builtInTable.desiredMappings[HIDRemapKey.rightCommand.hidUsage] == HIDRemapKey.f18.hidUsage,
+                     "TailIME mapping composes alongside custom rules without collision")
+
+        let externalTable = UnifiedHIDRemapSupport.effectiveTable(for: external, rules: rules)
+        suite.expect(externalTable.desiredMappings[HIDRemapKey.fnGlobe.hidUsage] == HIDRemapKey.leftControl.hidUsage,
+                     "external keyboard receives global Fn -> Left Control rule")
+        suite.expect(externalTable.desiredMappings[HIDRemapKey.backslash.hidUsage] == nil,
+                     "per-device identity rule cancels global backslash remap on external keyboard")
+
+        // 2. Delta apply & surgical restore strictly preserve unrelated user HID mappings
+        let userCustomPair: (src: UInt64, dst: UInt64) = (HIDRemapKey.capsLock.hidUsage, HIDRemapKey.escape.hidUsage)
+        let delta = UnifiedHIDRemapSupport.applyDelta(
+            current: [userCustomPair],
+            previousUndo: [],
+            desired: [HIDRemapKey.fnGlobe.hidUsage: HIDRemapKey.leftControl.hidUsage]
+        )
+        suite.expect(delta.updated.count == 2 && delta.newUndo.count == 1 && delta.newUndo[0].originalDst == nil,
+                     "applyDelta appends desired rule while keeping unrelated user mapping")
+
+        let restored = UnifiedHIDRemapSupport.restore(current: delta.updated, undoEntries: delta.newUndo)
+        suite.expect(restored.count == 1 && restored[0] == userCustomPair,
+                     "restore removes only MacSuite's entry and leaves unrelated user CapsLock->Escape intact")
+
+        // 3. Shortcut rule matching (exact beats optionalAnyModifiers) & Home/End translation
+        let exactRule = KeyboardShortcutRule(
+            name: "Exact",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_D), modifiers: [.control, .shift]),
+            optionalAnyModifiers: false,
+            action: .openFolder(path: "~/Desktop", displayName: "Desktop")
+        )
+        let wildcardRule = KeyboardShortcutRule(
+            name: "Wildcard",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_D), modifiers: [.control]),
+            optionalAnyModifiers: true,
+            action: .openFolder(path: "~/Downloads", displayName: "Downloads")
+        )
+        let matchedExact = KeyboardMapperSupport.matchShortcutRule(
+            keyCode: Int64(kVK_ANSI_D),
+            modifiers: [.control, .shift],
+            rules: [wildcardRule, exactRule]
+        )
+        let matchedWildcard = KeyboardMapperSupport.matchShortcutRule(
+            keyCode: Int64(kVK_ANSI_D),
+            modifiers: [.control, .option],
+            rules: [wildcardRule, exactRule]
+        )
+        suite.expect(matchedExact?.id == exactRule.id, "exact modifier rule takes precedence over optionalAnyModifiers rule")
+        suite.expect(matchedWildcard?.id == wildcardRule.id, "optionalAnyModifiers rule matches when extra modifiers are held")
+
+        let homeNote = KeyboardMapperSupport.translateHomeEnd(keyCode: Int64(kVK_Home), modifiers: [], frontmostBundleID: "com.apple.Notes")
+        let shiftEndNote = KeyboardMapperSupport.translateHomeEnd(keyCode: Int64(kVK_End), modifiers: [.shift], frontmostBundleID: "com.apple.Notes")
+        let homeTerm = KeyboardMapperSupport.translateHomeEnd(keyCode: Int64(kVK_Home), modifiers: [], frontmostBundleID: "com.apple.Terminal")
+        suite.expect(homeNote?.keyCode == CGKeyCode(kVK_LeftArrow) && homeNote?.flags == .maskCommand,
+                     "Home translates to Cmd+Left in ordinary apps")
+        suite.expect(shiftEndNote?.keyCode == CGKeyCode(kVK_RightArrow) && shiftEndNote?.flags == [.maskCommand, .maskShift],
+                     "Shift+End translates to Shift+Cmd+Right for line selection")
+        suite.expect(homeTerm == nil, "Home/End passes through unchanged in Terminal")
+
+        // 4. Read-only Karabiner JSON parser (apps, folders, Home/End, HID rules, duplicate conflicts, shell safety)
+        let sampleKarabinerJSON = """
+        {
+          "profiles": [
+            {
+              "name": "Sample",
+              "selected": true,
+              "simple_modifications": [
+                { "from": { "key_code": "backslash" }, "to": [{ "key_code": "delete_forward" }] }
+              ],
+              "devices": [
+                {
+                  "identifiers": { "vendor_id": 1452, "product_id": 641, "is_built_in_keyboard": true },
+                  "simple_modifications": [
+                    { "from": { "apple_vendor_top_case_key_code": "keyboard_fn" }, "to": [{ "key_code": "left_control" }] }
+                  ]
+                }
+              ],
+              "complex_modifications": {
+                "rules": [
+                  {
+                    "description": "Open Safari",
+                    "manipulators": [
+                      {
+                        "type": "basic",
+                        "from": { "key_code": "s", "modifiers": { "mandatory": ["option", "command"], "optional": ["any"] } },
+                        "to": [{ "shell_command": "open -a 'Safari'" }]
+                      }
+                    ]
+                  },
+                  {
+                    "description": "Open Downloads",
+                    "manipulators": [
+                      {
+                        "type": "basic",
+                        "from": { "key_code": "d", "modifiers": { "mandatory": ["option", "command"] } },
+                        "to": [{ "shell_command": "open ~/Downloads" }]
+                      }
+                    ]
+                  },
+                  {
+                    "description": "Unsafe Shell",
+                    "manipulators": [
+                      {
+                        "type": "basic",
+                        "from": { "key_code": "x", "modifiers": { "mandatory": ["option", "command"] } },
+                        "to": [{ "shell_command": "rm -rf /tmp/evil; echo pwned" }]
+                      }
+                    ]
+                  },
+                  {
+                    "description": "Home to Line Start",
+                    "manipulators": [
+                      {
+                        "type": "basic",
+                        "from": { "key_code": "home" },
+                        "to": [{ "key_code": "left_arrow", "modifiers": ["left_command"] }]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        guard let preview = KarabinerImportSupport.parse(data: sampleKarabinerJSON, karabinerRunning: false) else {
+            suite.expect(false, "KarabinerImportSupport parsed valid sample karabiner.json")
+            return
+        }
+        suite.expect(preview.hidItems.count == 2 && preview.hidItems.allSatisfy({ $0.status == .ready }),
+                     "parses both global and per-device simple_modifications including Apple Fn/Globe")
+        suite.expect(preview.enablesHomeEndNavigation,
+                     "detects Home/End line navigation manipulator")
+        let safariItem = preview.shortcutItems.first(where: { $0.ruleDescription == "Open Safari" })
+        let unsafeItem = preview.shortcutItems.first(where: { $0.ruleDescription == "Unsafe Shell" })
+        suite.expect(safariItem?.shortcutRule?.optionalAnyModifiers == true,
+                     "imports open -a app rule preserving optional:any modifier flag")
+        if case .unsupported = unsafeItem?.status {
+            suite.expect(unsafeItem?.selected == false && unsafeItem?.shortcutRule == nil,
+                         "rejects arbitrary shell_command without executing it")
+        } else {
+            suite.expect(false, "arbitrary shell_command must be marked unsupported")
+        }
+    }
+}

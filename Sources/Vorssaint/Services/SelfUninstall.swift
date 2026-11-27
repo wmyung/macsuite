@@ -186,6 +186,8 @@ enum SelfUninstall {
         // HID undo entries (never wiping unrelated user key remappings).
         TailIMEService.shared.stop()
         _ = HIDRemapper().restoreAll()
+        KeyboardMapperService.shared.suspend()
+        MouseButtonShortcutService.shared.suspend()
         if AppFeature.displayMode.isAvailable {
             DisplayModeService.shared.stop()
         }
@@ -198,6 +200,7 @@ enum SelfUninstall {
         TailscaleFileShareService.shared.stopAllSync()
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
+        WorldRadioService.shared.stop()
         PreciseVolumeRollerService.shared.suspend()
         // Leaving the mic cut after the app is gone would strand the user
         // with a silent input and no indicator anywhere.

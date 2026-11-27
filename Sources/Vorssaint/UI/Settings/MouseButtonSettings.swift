@@ -62,6 +62,7 @@ struct MouseButtonShortcutsSection: View {
                         mappingRow(pendingButton, shortcut: nil)
                     }
                     captureRow
+                    UniversalMouseControllerView()
                 }
                 .padding(.leading, settingsRowTextInset)
             }

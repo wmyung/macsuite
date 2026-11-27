@@ -577,9 +577,142 @@ final class WindowLayoutService: ObservableObject {
                                              visibleFrame: visibleFrame,
                                              windowGap: WindowLayoutGaps.windowGap,
                                              screenGap: WindowLayoutGaps.screenGap,
-                                             marginPercent: WindowLayoutMargin.percent)
+                                             marginPercent: WindowLayoutMargin.percent,
+                                             resizeStepPoints: WindowLayoutResizeStep.points)
         let integral = rect.integral
         return WindowLayoutPlacement(frame: axFrame(fromAppKit: integral), rect: integral)
+    }
+
+    // MARK: - External Mouse-Button Window Drag (Move / Resize with Edge Snap & Escape Cancel)
+
+    enum ExternalButtonDragMode {
+        case move
+        case resize
+    }
+
+    private struct ExternalButtonDragSession {
+        let window: AXUIElement
+        let windowID: CGWindowID?
+        let processID: pid_t
+        let gesture: WindowPointerGesture
+        var lastAppliedAt: TimeInterval
+        let snapsAtEdges: Bool
+    }
+
+    private var externalDragSession: ExternalButtonDragSession?
+    private var externalDragAssistiveSuspension: EnhancedUserInterfaceSuspension?
+
+    var hasActiveExternalButtonDrag: Bool { externalDragSession != nil }
+
+    /// Starts a button-held drag-move or drag-resize session anchored at press time.
+    /// Reuses WindowLayoutService's AX targeting, coalesced apply queue, and edge-snapping engine.
+    @discardableResult
+    func beginExternalButtonDrag(mode: ExternalButtonDragMode,
+                                 targetMode: WindowDragTargetMode,
+                                 at pointer: CGPoint) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        endExternalButtonDrag(cancelled: true, at: pointer)
+
+        let requiresResize = (mode == .resize)
+        let resolved: (window: AXUIElement, app: NSRunningApplication, frame: WindowLayoutFrame)? = {
+            switch targetMode {
+            case .underPointer:
+                guard let hit = gestureTarget(at: pointer, requiresResize: requiresResize) else { return nil }
+                return (hit.window, hit.app, hit.frame)
+            case .frontmostWindow:
+                guard let target = focusedTarget(for: requiresResize ? .makeLarger : .center),
+                      let app = NSRunningApplication(processIdentifier: target.key.processID) else { return nil }
+                return (target.window, app, target.frame)
+            }
+        }()
+
+        guard let resolved else { return false }
+        let origRect = CGRect(origin: resolved.frame.origin, size: resolved.frame.size)
+        let kind: WindowPointerGesture.Kind
+        if mode == .resize {
+            let edges = WindowGestureSupport.resizeEdges(at: pointer, in: origRect)
+            kind = .resize(edges)
+        } else {
+            kind = .move
+        }
+
+        externalDragAssistiveSuspension?.resume()
+        externalDragAssistiveSuspension = EnhancedUserInterfaceSuspension.suspend(forAppOf: resolved.window)
+        if UserDefaults.standard.bool(forKey: DefaultsKey.windowGestureRaiseWindow) {
+            _ = resolved.app.activate(options: [])
+            AXUIElementPerformAction(resolved.window, kAXRaiseAction as CFString)
+        }
+
+        let snapEnabled = (mode == .move)
+            && UserDefaults.standard.bool(forKey: DefaultsKey.windowEdgeSnapEnabled)
+            && !WindowEdgeSnapSupport.isSystemTilingEnabled
+        let winID = AXWindowResolver.windowID(for: resolved.window)
+        let gesture = WindowPointerGesture(
+            window: resolved.window,
+            kind: kind,
+            button: .primary,
+            originalFrame: origRect,
+            pointerStart: pointer,
+            lastAppliedAt: ProcessInfo.processInfo.systemUptime,
+            snapsAtEdges: snapEnabled && winID != nil
+        )
+        if snapEnabled, let winID {
+            forwardToEdgeSnap(gesture, .moveGestureBegan(
+                pressOrigin: pointer,
+                initialFrame: origRect,
+                windowID: winID,
+                processID: resolved.app.processIdentifier
+            ))
+        }
+        externalDragSession = ExternalButtonDragSession(
+            window: resolved.window,
+            windowID: winID,
+            processID: resolved.app.processIdentifier,
+            gesture: gesture,
+            lastAppliedAt: ProcessInfo.processInfo.systemUptime,
+            snapsAtEdges: snapEnabled && winID != nil
+        )
+        return true
+    }
+
+    func updateExternalButtonDrag(to pointer: CGPoint) {
+        guard var session = externalDragSession else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let minInterval: TimeInterval = {
+            if case .resize = session.gesture.kind { return resizeGestureUpdateInterval }
+            return moveGestureUpdateInterval
+        }()
+        guard now - session.lastAppliedAt >= minInterval else { return }
+        session.lastAppliedAt = now
+        externalDragSession = session
+        enqueueGestureApply(session.gesture, pointer: pointer)
+        if session.snapsAtEdges {
+            forwardToEdgeSnap(session.gesture, .dragged(location: pointer, time: now))
+        }
+    }
+
+    func endExternalButtonDrag(cancelled: Bool, at pointer: CGPoint) {
+        guard let session = externalDragSession else { return }
+        externalDragSession = nil
+
+        if cancelled {
+            // Restore original frame immediately on Escape or disconnect cancel.
+            if session.snapsAtEdges {
+                forwardToEdgeSnap(session.gesture, .moveGestureDropped)
+            }
+            let orig = session.gesture.originalFrame
+            gestureApplyQueue.async { [weak self] in
+                guard let self else { return }
+                _ = self.setSize(orig.size, on: session.window)
+                _ = self.setPosition(orig.origin, on: session.window)
+            }
+        } else if session.snapsAtEdges {
+            forwardToEdgeSnap(session.gesture, .up(location: pointer, time: ProcessInfo.processInfo.systemUptime))
+        }
+
+        flushGestureApplies()
+        externalDragAssistiveSuspension?.resume()
+        externalDragAssistiveSuspension = nil
     }
 
     private func setFrame(_ frame: WindowLayoutFrame,

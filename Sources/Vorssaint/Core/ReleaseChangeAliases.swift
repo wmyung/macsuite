@@ -91,6 +91,7 @@ enum ReleaseChangeAliases {
         case .quitWindowProtection: return ["quit protection", "quit & close protection",
             "quit and close protection", "command q and command w"]
         case .tailIME: return ["tailime", "korean english", "input sync", "tailscale ime"]
+        case .keyboardMapper: return ["keyboard mapper", "karabiner", "key remap", "home end", "fn remap"]
         case .clipboardHistory: return ["clipboard history", .exact("Clipboard"), .island("clipboard"),
             "clear unpinned", "clipboard previews", "clipboard items"]
         case .pastePlain: return ["paste as plain text", "paste plain text"]
@@ -101,6 +102,7 @@ enum ReleaseChangeAliases {
         case .urlCleaner: return ["clean url", "url cleaner", "url cleaning"]
         case .diskImageInstaller: return ["disk image installer", "disk images", "disk image",
             "disk image installation"]
+        case .tailscaleFileShare: return ["temporary file share", "tailscale funnel", "share link", "file share"]
         case .mixer: return ["volume mixer", "sound mixer", "mixer", "per-app audio output", "per-app output",
             "app's volume"]
         case .soundOutputSwitcher: return ["output switcher", "sound output switcher"]
@@ -147,7 +149,9 @@ enum ReleaseChangeAliases {
         case .bluetoothAudio: return ["bluetooth earphones", "airpods", "mic lock", "microphone lock"]
         case .tailscaleQuick: return ["tailscale", "exit node", "tailnet", "quick ssh"]
         case .youtubeDownloader: return ["youtube", "video download", "audio download", "yt-dlp", "mp3", "mp4"]
-        case .pdfFileTools: return ["pdf merge", "pdf split", "file converter", "docx", "heic", "csv", "json"]
+        case .pdfFileTools: return ["pdf merge", "pdf split", "file converter", "docx", "heic", "csv", "json", "visual pdf"]
+        case .aiTokenBar: return ["ai token bar", "codexbar", "token menu bar", "quota bar"]
+        case .worldRadio: return ["world radio", "radio browser", "3d globe radio", "internet radio"]
         case .notch: return ["dynamic island", "island", "islands", "notch", "volume keys", "volume key",
             "mute key", "volume feedback", "volume indicator", "volume notice", "new track indicator",
             "displays without a notch", "displays without a camera cutout"]

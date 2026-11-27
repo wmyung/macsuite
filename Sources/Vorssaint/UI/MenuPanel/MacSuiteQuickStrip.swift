@@ -17,15 +17,19 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var menuBarOrganizer = MenuBarOrganizerService.shared
     @ObservedObject private var youtube = YouTubeDownloaderService.shared
     @ObservedObject private var pdfTools = PDFFileToolsService.shared
+    @ObservedObject private var worldRadio = WorldRadioService.shared
 
     private var hasAnyItem: Bool {
         AppFeature.tailIME.isAvailable
             || AppFeature.bluetoothAudio.isAvailable
             || AppFeature.displayMode.isAvailable
             || AppFeature.tailscaleQuick.isAvailable
+            || AppFeature.tailscaleFileShare.isAvailable
             || AppFeature.menuBarOrganizer.isAvailable
             || AppFeature.youtubeDownloader.isAvailable
             || AppFeature.pdfFileTools.isAvailable
+            || AppFeature.aiTokenBar.isAvailable
+            || AppFeature.worldRadio.isAvailable
     }
 
     var body: some View {
@@ -96,7 +100,7 @@ struct MacSuiteQuickStrip: View {
                     }
                 }
 
-                if AppFeature.menuBarOrganizer.isAvailable || AppFeature.youtubeDownloader.isAvailable || AppFeature.pdfFileTools.isAvailable {
+                if AppFeature.menuBarOrganizer.isAvailable || AppFeature.youtubeDownloader.isAvailable {
                     HStack(spacing: 6) {
                         if AppFeature.menuBarOrganizer.isAvailable {
                             menuBarOrganizerChip
@@ -105,9 +109,19 @@ struct MacSuiteQuickStrip: View {
                             youtubeChip
                         }
                     }
-                    if AppFeature.pdfFileTools.isAvailable {
-                        pdfToolsChip
+                }
+                if AppFeature.pdfFileTools.isAvailable || AppFeature.worldRadio.isAvailable {
+                    HStack(spacing: 6) {
+                        if AppFeature.pdfFileTools.isAvailable {
+                            pdfToolsChip
+                        }
+                        if AppFeature.worldRadio.isAvailable {
+                            worldRadioChip
+                        }
                     }
+                }
+                if AppFeature.aiTokenBar.isAvailable {
+                    aiTokenBarChip
                 }
             }
         }
@@ -418,6 +432,82 @@ struct MacSuiteQuickStrip: View {
                         .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                     Text(subtitle)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var worldRadioChip: some View {
+        let isKo = l10n.language == .ko
+        let isPlaying = worldRadio.playbackState == .playing
+        let stationName = worldRadio.currentStation?.name ?? (isKo ? "지구본 라디오 열기" : "Open World Radio")
+        return HStack(spacing: 6) {
+            Button {
+                if worldRadio.currentStation != nil {
+                    worldRadio.togglePlayPause()
+                } else {
+                    appDelegate()?.openSettings(to: FeatureSettingsDestination(.worldRadio))
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isPlaying ? "pause.circle.fill" : "globe.asia.australia.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(isPlaying ? Color.green : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(isKo ? "전세계 라디오" : "World Radio")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(stationName)
+                            .font(.system(size: 9))
+                            .foregroundStyle(isPlaying ? .green : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.worldRadio))
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var aiTokenBarChip: some View {
+        let isKo = l10n.language == .ko
+        let barOn = AITokenBarSupport.isEnabled()
+        return Button {
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiTokenBar))
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "gauge.with.dots.needle.67percent")
+                    .font(.system(size: 11))
+                    .foregroundStyle(barOn ? Color.accentColor : .secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(isKo ? "AI 토큰 · 한도 메뉴바" : "AI Token Menu Bar")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                    Text(barOn
+                         ? (isKo ? "메뉴바에 Claude · Codex 실시간 표시 중" : "Live in menu bar (Claude · Codex)")
+                         : (isKo ? "클릭해 메뉴바 AI 토큰 게이지 켜기" : "Tap to show AI quota bar in menu bar"))
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

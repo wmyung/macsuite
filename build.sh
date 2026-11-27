@@ -634,10 +634,25 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Network/TailscaleQuickSupport.swift
         Sources/Vorssaint/Core/TailscaleQuickStrings.swift
         Sources/Vorssaint/Services/Network/TailscaleFileShareSupport.swift
+        Sources/Vorssaint/Core/TailscaleFileShareStrings.swift
         Sources/Vorssaint/Services/Media/YouTubeDownloaderSupport.swift
         Sources/Vorssaint/Core/YouTubeDownloaderStrings.swift
         Sources/Vorssaint/Services/Media/PDFFileToolsSupport.swift
+        Sources/Vorssaint/Services/Media/PDFVisualEditorSupport.swift
         Sources/Vorssaint/Core/PDFFileToolsStrings.swift
+        Sources/Vorssaint/Services/AgentUsage/AITokenBarSupport.swift
+        Sources/Vorssaint/Core/AITokenBarStrings.swift
+        Sources/Vorssaint/Services/Radio/WorldRadioSupport.swift
+        Sources/Vorssaint/Core/WorldRadioStrings.swift
+        Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
+        Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
+        Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift
+        Sources/Vorssaint/Services/KeyboardMapper/KarabinerImportSupport.swift
+        Sources/Vorssaint/Services/KeyboardMapper/KeyboardMapperSupport.swift
+        Sources/Vorssaint/Core/KeyboardMapperStrings.swift
+        Sources/Vorssaint/Services/MouseButtons/ThumbWheelZoomSupport.swift
+        Sources/Vorssaint/Services/MouseButtons/LogitechHIDPPSupport.swift
+        Sources/Vorssaint/Services/MouseButtons/MouseControlProfileSupport.swift
         Sources/Vorssaint/Services/TailIME/App/CursorIMEIndicator.swift
         Sources/Vorssaint/Services/TailIME/App/SettingsStore.swift
         Sources/Vorssaint/Services/Display/BrightnessSupport.swift
@@ -786,6 +801,7 @@ mkdir -p "$STAGE/Contents/Frameworks"
 cp "build/$NOW_PLAYING_ADAPTER" "$STAGE/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
 cp Resources/now-playing.pl "$STAGE/Contents/Resources/now-playing.pl"
 cp Resources/agent-prices.json "$STAGE/Contents/Resources/agent-prices.json"
+cp Resources/radio-geo-v1.json "$STAGE/Contents/Resources/radio-geo-v1.json"
 cp Resources/com.wmyung.macsuite.fan-control.plist \
     "$STAGE/Contents/Library/LaunchDaemons/$FAN_HELPER_ID.plist"
 cp Resources/com.wmyung.macsuite.battery-limit.plist \

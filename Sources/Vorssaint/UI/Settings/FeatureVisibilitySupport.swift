@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, youtubeDownloader, pdfFileTools, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -361,6 +361,7 @@ extension AppFeature {
         case .textSnippets: return FeatureSettingsDestination(.textSnippets)
         case .superKey: return FeatureSettingsDestination(.superKey)
         case .tailIME: return FeatureSettingsDestination(.tailIME)
+        case .keyboardMapper: return FeatureSettingsDestination(.keyboardMapper)
 
         case .clipboardHistory:
             return FeatureSettingsDestination(.clipboard, sectionAnchor: .clipboardHistory)
@@ -373,6 +374,7 @@ extension AppFeature {
         case .shelf: return FeatureSettingsDestination(.shelf)
         case .urlCleaner: return FeatureSettingsDestination(.urlCleaner)
         case .diskImageInstaller: return FeatureSettingsDestination(.features)
+        case .tailscaleFileShare: return FeatureSettingsDestination(.tailscaleFileShare)
 
         case .mixer:
             return FeatureSettingsDestination(.general, sectionAnchor: .mixer)
@@ -419,6 +421,8 @@ extension AppFeature {
         case .tailscaleQuick: return FeatureSettingsDestination(.tailscaleQuick)
         case .youtubeDownloader: return FeatureSettingsDestination(.youtubeDownloader)
         case .pdfFileTools: return FeatureSettingsDestination(.pdfFileTools)
+        case .aiTokenBar: return FeatureSettingsDestination(.aiTokenBar)
+        case .worldRadio: return FeatureSettingsDestination(.worldRadio)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
         case .screenshot:
@@ -492,11 +496,15 @@ enum FeatureVisibilitySupport {
         case .displayMode: return [.displayMode]
         case .bluetoothAudio: return [.bluetoothAudio]
         case .tailscaleQuick: return [.tailscaleQuick]
+        case .tailscaleFileShare: return [.tailscaleFileShare]
         case .youtubeDownloader: return [.youtubeDownloader]
         case .pdfFileTools: return [.pdfFileTools]
+        case .aiTokenBar: return [.aiTokenBar]
+        case .worldRadio: return [.worldRadio]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .tailIME: return [.tailIME]
+        case .keyboardMapper: return [.keyboardMapper]
         case .textSnippets: return [.textSnippets]
         case .screenshot: return [.screenshot, .screenRecorder, .screenOCR, .colorPicker]
         case .notch: return [.notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories, .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch, .notchMascot]

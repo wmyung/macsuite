@@ -243,8 +243,12 @@ enum SettingsDirectory {
         let displayMode = FeatureStrings.displayMode(language)
         let bluetoothAudio = FeatureStrings.bluetoothAudio(language)
         let tailscaleQuick = FeatureStrings.tailscaleQuick(language)
+        let tailscaleFileShare = FeatureStrings.tailscaleFileShare(language)
         let youtubeDownloader = FeatureStrings.youtubeDownloader(language)
         let pdfFileTools = FeatureStrings.pdfFileTools(language)
+        let aiTokenBar = FeatureStrings.aiTokenBar(language)
+        let worldRadio = FeatureStrings.worldRadio(language)
+        let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
         let bluetooth = FeatureStrings.bluetoothSleep(language)
         let barStyle = FeatureStrings.menuBarAppearance(language)
@@ -536,6 +540,16 @@ enum SettingsDirectory {
                                       keywords: ["PDF", "GIF", "PNG", "JPEG", "convert", "resize", "watermark",
                                                  "rename", "profile", "fit", "fill", "crop",
                                                  s.mediaStartConvertPDF, s.ocrName]),
+                SettingsDirectoryItem(page: .tailscaleFileShare,
+                                      title: tailscaleFileShare.pageTitle,
+                                      icon: "link.badge.plus",
+                                      keywords: [tailscaleFileShare.shareCardTitle,
+                                                 tailscaleFileShare.scopeLabel,
+                                                 tailscaleFileShare.ttlLabel,
+                                                 tailscaleFileShare.oneTimeLabel,
+                                                 tailscaleFileShare.activeLinksSection,
+                                                 "Tailscale", "Funnel", "Serve", "QR",
+                                                 "파일 공유", "임시 공유", "임시 주소", "임시 링크", "무제한"]),
             ]),
             // Everything about the apps installed on the Mac lives together:
             // what is out of date, what is junk and what should go.
@@ -678,6 +692,10 @@ enum SettingsDirectory {
                                                  tailscaleQuick.fileShareScopeLabel,
                                                  tailscaleQuick.fileShareTTLLabel,
                                                  tailscaleQuick.fileShareOneTimeLabel,
+                                                 tailscaleFileShare.shareCardTitle,
+                                                 tailscaleFileShare.scopeLabel,
+                                                 tailscaleFileShare.ttlLabel,
+                                                 tailscaleFileShare.oneTimeLabel,
                                                  tailscaleQuick.selfDeviceSection,
                                                  tailscaleQuick.exitNodeLabel,
                                                  tailscaleQuick.defaultSSHUserLabel,
@@ -706,6 +724,7 @@ enum SettingsDirectory {
                                       icon: "doc.on.doc",
                                       keywords: [pdfFileTools.modeSection,
                                                  pdfFileTools.outputFolderLabel,
+                                                 pdfFileTools.tabVisualEditPDF,
                                                  pdfFileTools.tabMergePDF,
                                                  pdfFileTools.tabSplitEditPDF,
                                                  pdfFileTools.splitActionLabel,
@@ -721,8 +740,41 @@ enum SettingsDirectory {
                                                  pdfFileTools.qualityLabel,
                                                  pdfFileTools.recentSection,
                                                  "PDF", "합치기", "병합", "자르기", "분할", "추출",
+                                                 "미리보기", "배열", "순서 변경",
                                                  "회전", "파일 변환", "DOCX", "RTF", "HTML", "Markdown",
                                                  "PNG", "JPG", "HEIC", "CSV", "JSON", "TSV", "PLIST", "MP3", "MP4"]),
+                SettingsDirectoryItem(page: .aiTokenBar,
+                                      title: aiTokenBar.pageTitle,
+                                      icon: "gauge.with.dots.needle.67percent",
+                                      keywords: [aiTokenBar.enableLabel,
+                                                 aiTokenBar.appearanceSection,
+                                                 aiTokenBar.styleLabel,
+                                                 aiTokenBar.limitDisplayLabel,
+                                                 aiTokenBar.limitFocusLabel,
+                                                 aiTokenBar.providersSection,
+                                                 "Claude", "Codex", "Cursor", "OpenCode", "Copilot",
+                                                 "CodexBar", "ClaudeBar", "AI", "토큰", "한도", "메뉴바", "코덱스", "클로드"]),
+                SettingsDirectoryItem(page: .worldRadio,
+                                      title: worldRadio.pageTitle,
+                                      icon: "globe.asia.australia.fill",
+                                      keywords: [worldRadio.globeSection,
+                                                 worldRadio.randomButton,
+                                                 worldRadio.autoplayLabel,
+                                                 worldRadio.sleepTimerLabel,
+                                                 worldRadio.tabCity,
+                                                 worldRadio.tabSearch,
+                                                 worldRadio.tabFavorites,
+                                                 "Radio", "World Radio", "Radio Browser", "FM", "지구본", "전세계 라디오", "라디오"]),
+                SettingsDirectoryItem(page: .keyboardMapper,
+                                      title: keyboardMapper.pageTitle,
+                                      icon: "keyboard.badge.ellipsis",
+                                      keywords: [keyboardMapper.enableLabel,
+                                                 keyboardMapper.homeEndLabel,
+                                                 keyboardMapper.addShortcutSection,
+                                                 keyboardMapper.hidEnableLabel,
+                                                 keyboardMapper.addHIDRuleSection,
+                                                 keyboardMapper.koreanPresetSection,
+                                                 "Karabiner", "카라비너", "단축키", "키 변경", "한영키", "Fn", "Home", "End", "F18", "F19"]),
                 SettingsDirectoryItem(page: .tailIME,
                                       title: tailIME.pageTitle,
                                       icon: "character.bubble",

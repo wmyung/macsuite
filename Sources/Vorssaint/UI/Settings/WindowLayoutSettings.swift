@@ -27,9 +27,13 @@ struct WindowLayoutSettings: View {
     @AppStorage(DefaultsKey.windowLayoutScreenGap) private var screenGap = 0
     @AppStorage(DefaultsKey.windowReserveStageManagerSpace) private var reserveStageManagerSpace = false
     @AppStorage(DefaultsKey.windowLayoutMarginPercent) private var marginPercent = WindowLayoutMargin.defaultPercent
+    @AppStorage(DefaultsKey.windowLayoutResizeStepPoints) private var resizeStepPoints = WindowLayoutResizeStep.defaultPoints
     @AppStorage(DefaultsKey.windowLayoutSideRepeatCyclesThirds) private var sideRepeatCyclesThirds = false
     @State private var directionalError: String?
     @State private var systemTilingEnabled = WindowEdgeSnapSupport.isSystemTilingEnabled
+    @State private var rectanglePreview: RectangleImportPreview?
+    @State private var rectangleImportStatus: String?
+    @State private var rectangleRunning = RectangleImportSupport.isRectangleRunning()
     // Same preference the Switcher page exposes next to Dock Preview; it is
     // mirrored here because it is a window-juggling behavior people look for
     // on this page too.
@@ -235,6 +239,10 @@ struct WindowLayoutSettings: View {
                     actionRow(.maximize)
                     actionRow(.marginMaximize)
                     marginSlider
+                    actionRow(.maximizeHeight)
+                    actionRow(.makeSmaller)
+                    actionRow(.makeLarger)
+                    resizeStepSlider
                     actionRow(.fullScreen)
                     actionRow(.center)
                     actionRow(.previousDisplay)
@@ -246,13 +254,25 @@ struct WindowLayoutSettings: View {
                             .foregroundStyle(resultColor)
                     }
                 }
+
+                rectangleCompatibilitySection
             }
         }
         .formStyle(.grouped)
-        .onAppear { refreshSystemTilingState() }
+        .onAppear {
+            refreshSystemTilingState()
+            rectangleRunning = RectangleImportSupport.isRectangleRunning()
+        }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshSystemTilingState()
+            rectangleRunning = RectangleImportSupport.isRectangleRunning()
+        }
+        .sheet(item: Binding(
+            get: { rectanglePreview.map { RectanglePreviewSheetItem(preview: $0) } },
+            set: { if $0 == nil { rectanglePreview = nil } }
+        )) { item in
+            rectangleImportPreviewSheet(item.preview)
         }
     }
 
@@ -324,19 +344,180 @@ struct WindowLayoutSettings: View {
     }
 
     private var marginSlider: some View {
-        HStack(spacing: 12) {
+        let pct = WindowLayoutMargin.sanitizedPercent(marginPercent)
+        let coverage = Int((100.0 - pct * 2.0).rounded())
+        return HStack(spacing: 12) {
             Slider(value: Binding(
-                get: { WindowLayoutMargin.sanitizedPercent(marginPercent) },
+                get: { pct },
                 set: { marginPercent = WindowLayoutMargin.sanitizedPercent($0) }
             ), in: WindowLayoutMargin.percentRange, step: 1) {
                 Text(text.marginPerEdge)
             }
-            Text(WindowLayoutMargin.sanitizedPercent(marginPercent) / 100,
-                 format: .percent.precision(.fractionLength(0)))
+            Text("\(Int(pct))% (\(coverage)%)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .trailing)
+                .frame(width: 78, alignment: .trailing)
         }
+    }
+
+    private var resizeStepSlider: some View {
+        let isKo = l10n.language == .ko
+        let step = WindowLayoutResizeStep.sanitizedPoints(resizeStepPoints)
+        return HStack(spacing: 12) {
+            Slider(value: Binding(
+                get: { step },
+                set: { resizeStepPoints = WindowLayoutResizeStep.sanitizedPoints($0) }
+            ), in: WindowLayoutResizeStep.pointsRange, step: 5) {
+                Text(isKo ? "작게/크게 증감량" : "Smaller / Larger step")
+            }
+            Text("\(Int(step)) pt")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .trailing)
+        }
+    }
+
+    private var rectangleCompatibilitySection: some View {
+        let isKo = l10n.language == .ko
+        return Section(isKo ? "Rectangle 호환 · 프리셋 가져오기" : "Rectangle Compatibility & Import") {
+            if rectangleRunning {
+                Label(isKo
+                      ? "Rectangle이 실행 중입니다. 같은 전역 단축키가 중복 등록되면 충돌할 수 있으니 MacSuite로 전환할 때 Rectangle을 종료해 주세요."
+                      : "Rectangle is currently running. Quit Rectangle when switching so global shortcuts do not collide.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
+                Button(isKo ? "Rectangle 표준 18개 프리셋 적용" : "Apply Rectangle 18-Action Preset") {
+                    let entries = RectangleImportSupport.actionKeyMap.map { _, action in
+                        RectangleImportEntry(
+                            action: action,
+                            shortcut: RectangleImportSupport.recommendedPreset[action] ?? nil,
+                            fromUserOverride: false,
+                            conflictNote: nil
+                        )
+                    }
+                    RectangleImportSupport.apply(entries: entries, marginPercent: 5.0, resizeStepPoints: 30.0)
+                    WindowLayoutService.shared.syncWithPreferences()
+                    rectangleImportStatus = isKo
+                        ? "Rectangle 표준 18개 단축키(미지정 포함)를 적용했습니다."
+                        : "Applied Rectangle’s standard 18-action shortcut preset."
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button(isKo ? "내 Rectangle 설정 가져오기 (미리보기)…" : "Import Rectangle Settings (Preview)…") {
+                    loadRectanglePreview()
+                }
+                .controlSize(.small)
+            }
+
+            if let status = rectangleImportStatus {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(isKo
+                 ? "Rectangle 설정 파일(plist/JSON)은 읽기 전용으로만 분석하며 원본 설정을 수정하거나 Rectangle을 자동 종료하지 않습니다. 마우스 버튼에도 18개 창 배치를 직접 배정할 수 있습니다."
+                 : "Reads your Rectangle plist/JSON read-only without modifying it. All 18 actions can also be bound directly to mouse buttons even with keyboard shortcuts unassigned.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func loadRectanglePreview() {
+        let isKo = l10n.language == .ko
+        let conflictCheck: (GlobalShortcut, WindowLayoutAction) -> String? = { sc, action in
+            if let role = GlobalShortcutRole.conflict(for: sc, excluding: nil) {
+                return role.title(l10n.s)
+            }
+            return nil
+        }
+        if FileManager.default.fileExists(atPath: RectangleImportSupport.defaultPlistPath),
+           let preview = RectangleImportSupport.loadFromFile(at: RectangleImportSupport.defaultPlistPath,
+                                                             conflictResolver: conflictCheck) {
+            rectanglePreview = preview
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = isKo ? "Rectangle 설정 파일(.plist 또는 .json)을 선택하세요." : "Choose a Rectangle .plist or .json config file."
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url,
+           let preview = RectangleImportSupport.loadFromFile(at: url.path, conflictResolver: conflictCheck) {
+            rectanglePreview = preview
+        } else {
+            rectangleImportStatus = isKo
+                ? "Rectangle 설정 파일을 찾지 못했습니다. 표준 프리셋 버튼을 바로 사용할 수 있습니다."
+                : "No Rectangle config file loaded. You can apply the standard preset directly."
+        }
+    }
+
+    private func rectangleImportPreviewSheet(_ preview: RectangleImportPreview) -> some View {
+        let isKo = l10n.language == .ko
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(isKo ? "Rectangle 단축키 가져오기 미리보기" : "Rectangle Shortcut Import Preview")
+                .font(.headline)
+            Text(isKo
+                 ? "출처: \(preview.sourceLabel) · 기본 프리셋: \(preview.usesAlternateDefaults ? "권장(Alternate)" : "Spectacle") + 사용자 덮어쓰기 합성"
+                 : "Source: \(preview.sourceLabel) · Base: \(preview.usesAlternateDefaults ? "Recommended" : "Spectacle") + overrides")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(preview.entries) { entry in
+                        HStack(spacing: 8) {
+                            Text(entry.action.title(text))
+                                .font(.callout)
+                            if entry.fromUserOverride {
+                                Text(isKo ? "사용자 지정" : "Custom")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.15), in: Capsule())
+                            }
+                            Spacer()
+                            if let conflict = entry.conflictNote {
+                                Text(isKo ? "충돌: \(conflict)" : "Conflict: \(conflict)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+                            Text(entry.shortcut?.displayString ?? (isKo ? "미지정" : "Unassigned"))
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(entry.shortcut == nil ? .secondary : .primary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+
+            HStack {
+                Spacer()
+                Button(isKo ? "취소" : "Cancel") { rectanglePreview = nil }
+                Button(isKo ? "18개 단축키 적용" : "Apply 18 Shortcuts") {
+                    RectangleImportSupport.apply(
+                        entries: preview.entries,
+                        marginPercent: preview.almostMaximizeMarginPercent,
+                        resizeStepPoints: preview.resizeStepPoints
+                    )
+                    WindowLayoutService.shared.syncWithPreferences()
+                    rectangleImportStatus = isKo
+                        ? "\(preview.sourceLabel)에서 18개 단축키를 가져와 적용했습니다."
+                        : "Imported and applied 18 shortcuts from \(preview.sourceLabel)."
+                    rectanglePreview = nil
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 500)
     }
 
     private func refreshSystemTilingState() {
@@ -583,4 +764,9 @@ private struct WindowLayoutActionRow: View {
         }
         WindowLayoutService.shared.syncWithPreferences()
     }
+}
+
+private struct RectanglePreviewSheetItem: Identifiable {
+    let id = UUID()
+    let preview: RectangleImportPreview
 }

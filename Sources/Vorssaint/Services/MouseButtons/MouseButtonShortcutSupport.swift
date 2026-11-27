@@ -149,7 +149,9 @@ enum MouseButtonShortcutSupport {
               !RadialMenuSupport.claimsMouseButton(button, defaults: defaults) else { return false }
         // Runs inside a HID tap callback during side-button drags: look up
         // just this button's entry instead of decoding the whole dictionary.
-        return hasActiveShortcut(button, defaults) || spacesGestureButton(defaults) == button
+        return hasActiveShortcut(button, defaults)
+            || MouseControlProfileSupport.claimsStandardButton(button, defaults: defaults)
+            || spacesGestureButton(defaults) == button
     }
 
     /// The button the Spaces and Mission Control drag is bound to right now,
@@ -161,7 +163,10 @@ enum MouseButtonShortcutSupport {
             isAvailable: defaults.bool(forKey: AppFeature.mouseButtonShortcuts.availabilityKey),
             isEnabled: defaults.bool(forKey: DefaultsKey.mouseSpacesGestureEnabled),
             button: Int64(defaults.integer(forKey: DefaultsKey.mouseSpacesGestureButton)),
-            hasShortcut: { hasActiveShortcut($0, defaults) },
+            hasShortcut: {
+                hasActiveShortcut($0, defaults)
+                    || MouseControlProfileSupport.claimsStandardButton($0, defaults: defaults)
+            },
             claimedByWheel: { RadialMenuSupport.claimsMouseButton($0, defaults: defaults) })
     }
 

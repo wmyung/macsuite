@@ -1,0 +1,722 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 MacSuite Contributors
+
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+private enum KeyboardMapperTab: String, CaseIterable, Identifiable {
+    case shortcuts, hidRemap, koreanKey
+    var id: String { rawValue }
+}
+
+private enum NewShortcutActionKind: String, CaseIterable, Identifiable {
+    case openApp, openFolder, windowLayout, appCommand, closeWindow, missionControl, toggleKorean, media
+    var id: String { rawValue }
+}
+
+/// Unified Karabiner-replacement Settings view:
+/// 1) Global App / Folder / Window / Action Shortcuts + Home/End
+/// 2) Per-Keyboard HID Key Remapping (Fn, L/R Modifiers, CapsLock, \, F18/F19)
+/// 3) 1-Click Korean/English Trigger Setup + Read-Only Karabiner JSON Importer.
+struct KeyboardMapperSettings: View {
+    @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var service = KeyboardMapperService.shared
+    @ObservedObject private var hidManager = UnifiedHIDRemapManager.shared
+    @ObservedObject private var tailIME = TailIMEService.shared
+
+    @AppStorage(DefaultsKey.keyboardMapperEnabled) private var enabled = false
+    @AppStorage(DefaultsKey.keyboardMapperHomeEndEnabled) private var homeEndEnabled = false
+    @AppStorage(DefaultsKey.keyboardMapperHIDEnabled) private var hidEnabled = false
+
+    @State private var activeTab: KeyboardMapperTab = .shortcuts
+
+    // New shortcut builder state
+    @State private var draftKind: NewShortcutActionKind = .openApp
+    @State private var draftShortcut: GlobalShortcut?
+    @State private var draftOptionalAny = false
+    @State private var draftAppBundleID = ""
+    @State private var draftAppName = ""
+    @State private var draftAppToggleHide = false
+    @State private var draftFolderPath = ""
+    @State private var draftWindowAction: WindowLayoutAction = .leftHalf
+    @State private var draftAppCommand: MacSuiteAppCommandKind = .newTerminalWindow
+    @State private var draftCloseMode: CloseWindowActionMode = .closeTabOrWindow
+    @State private var draftMediaKind: MacSuiteMediaControlKind = .playPause
+    @State private var recordError: String?
+
+    // New HID remap rule state
+    @State private var draftDeviceID = "global"
+    @State private var draftFromKey: HIDRemapKey = .capsLock
+    @State private var draftToKey: HIDRemapKey = .escape
+
+    // Karabiner read-only import preview state
+    @State private var karabinerPreview: KarabinerImportPreview?
+
+    private var strings: KeyboardMapperStrings { FeatureStrings.keyboardMapper(l10n.language) }
+
+    var body: some View {
+        let isKo = l10n.language == .ko
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(strings.pageTitle).font(.title2.bold())
+                        Text(strings.hubDescription)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button(strings.importKarabinerButton) {
+                        openKarabinerImporter()
+                    }
+                    .controlSize(.small)
+                }
+
+                if !permissions.accessibility {
+                    SettingsCard {
+                        PermissionRow(kind: .accessibility)
+                    }
+                }
+
+                if let note = service.lastStatusNote {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(Color.accentColor)
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                Picker("", selection: $activeTab) {
+                    Text(strings.tabShortcuts).tag(KeyboardMapperTab.shortcuts)
+                    Text(strings.tabHIDRemap).tag(KeyboardMapperTab.hidRemap)
+                    Text(strings.tabKoreanKey).tag(KeyboardMapperTab.koreanKey)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                switch activeTab {
+                case .shortcuts:
+                    shortcutsTab(isKo: isKo)
+                case .hidRemap:
+                    hidRemapTab(isKo: isKo)
+                case .koreanKey:
+                    koreanKeyTab(isKo: isKo)
+                }
+            }
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            .padding(22)
+        }
+        .toggleStyle(.switch)
+        .onAppear {
+            hidManager.refreshConnectedKeyboards()
+        }
+        .sheet(item: Binding(
+            get: { karabinerPreview.map { KarabinerPreviewSheetItem(preview: $0) } },
+            set: { if $0 == nil { karabinerPreview = nil } }
+        )) { item in
+            karabinerImportSheet(preview: item.preview)
+        }
+    }
+
+    // MARK: - Tab 1: App / Folder / Window / Action Shortcuts
+
+    private func shortcutsTab(isKo: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsCard {
+                SettingsRow(symbol: "command", title: strings.enableLabel, caption: strings.enableCaption) {
+                    Toggle(strings.enableLabel, isOn: $enabled)
+                        .labelsHidden()
+                        .onChange(of: enabled) { _, on in
+                            service.syncWithPreferences()
+                            if on, !permissions.accessibility { permissions.requestAccessibility() }
+                        }
+                }
+
+                Divider()
+
+                SettingsRow(symbol: "arrow.left.and.right.text.vertical",
+                            title: strings.homeEndLabel,
+                            caption: strings.homeEndCaption) {
+                    Toggle(strings.homeEndLabel, isOn: $homeEndEnabled)
+                        .labelsHidden()
+                        .disabled(!enabled)
+                        .onChange(of: homeEndEnabled) { _, _ in
+                            service.syncWithPreferences()
+                        }
+                }
+            }
+
+            SettingsCard(title: strings.addShortcutSection) {
+                HStack(spacing: 10) {
+                    Picker(isKo ? "동작 종류" : "Action", selection: $draftKind) {
+                        Text(isKo ? "앱 열기 / 전환" : "Open / Switch App").tag(NewShortcutActionKind.openApp)
+                        Text(isKo ? "폴더 열기" : "Open Folder").tag(NewShortcutActionKind.openFolder)
+                        Text(isKo ? "창 배치 직접 실행" : "Window Layout Action").tag(NewShortcutActionKind.windowLayout)
+                        Text(isKo ? "앱 작업 (새 터미널/문서)" : "App Command (New Window/Doc)").tag(NewShortcutActionKind.appCommand)
+                        Text(isKo ? "창 / 탭 닫기" : "Close Tab / Window").tag(NewShortcutActionKind.closeWindow)
+                        Text("Mission Control").tag(NewShortcutActionKind.missionControl)
+                        Text(isKo ? "한/영 전환" : "Toggle Korean/English").tag(NewShortcutActionKind.toggleKorean)
+                        Text(isKo ? "미디어 제어" : "Media Control").tag(NewShortcutActionKind.media)
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 240)
+
+                    Spacer()
+
+                    ShortcutRecorderButton(
+                        shortcut: draftShortcut ?? GlobalShortcut.keepAwakeDefault,
+                        isEnabled: true,
+                        waitingTitle: l10n.s.shortcutPressKeys,
+                        emptyTitle: draftShortcut == nil ? (isKo ? "단축키 녹화" : "Record Key") : nil,
+                        notCapturedAction: { recordError = l10n.s.shortcutNotCaptured },
+                        recordingChanged: { if $0 { recordError = nil } },
+                        invalidAction: { recordError = l10n.s.shortcutInvalid },
+                        captureAction: { draftShortcut = $0; recordError = nil }
+                    )
+                    .frame(width: 120)
+                }
+
+                // Kind-specific target selector
+                switch draftKind {
+                case .openApp:
+                    HStack(spacing: 8) {
+                        Button(isKo ? "앱 선택…" : "Choose App…") { chooseApp() }
+                            .controlSize(.small)
+                        Text(draftAppName.isEmpty ? (isKo ? "선택된 앱 없음" : "No app selected") : draftAppName)
+                            .font(.callout)
+                            .foregroundStyle(draftAppName.isEmpty ? .secondary : .primary)
+                        Spacer()
+                        Toggle(isKo ? "앞에 있을 때 숨기기 토글" : "Toggle hide if active", isOn: $draftAppToggleHide)
+                            .font(.caption)
+                    }
+                case .openFolder:
+                    HStack(spacing: 8) {
+                        Button(isKo ? "폴더 선택…" : "Choose Folder…") { chooseFolder() }
+                            .controlSize(.small)
+                        Text(draftFolderPath.isEmpty ? (isKo ? "선택된 폴더 없음" : "No folder selected") : (draftFolderPath as NSString).abbreviatingWithTildeInPath)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                    }
+                case .windowLayout:
+                    Picker(isKo ? "창 배치" : "Layout", selection: $draftWindowAction) {
+                        ForEach(RectangleImportSupport.actionKeyMap, id: \.action) { pair in
+                            Text(pair.action.title(FeatureStrings.windowLayout(l10n.language)))
+                                .tag(pair.action)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                case .appCommand:
+                    Picker(isKo ? "작업" : "Command", selection: $draftAppCommand) {
+                        Text(isKo ? "Terminal 새 창" : "New Terminal Window").tag(MacSuiteAppCommandKind.newTerminalWindow)
+                        Text(isKo ? "새 텍스트 문서 (CotEditor/TextEdit)" : "New Text Document").tag(MacSuiteAppCommandKind.newTextEditorDocument)
+                        Text(isKo ? "Finder 새 창" : "New Finder Window").tag(MacSuiteAppCommandKind.newFinderWindow)
+                    }
+                    .pickerStyle(.menu)
+                case .closeWindow:
+                    Picker(isKo ? "닫기 방식" : "Mode", selection: $draftCloseMode) {
+                        Text(isKo ? "현재 탭 / 창 닫기 (⌘W)" : "Close Tab / Window (⌘W)").tag(CloseWindowActionMode.closeTabOrWindow)
+                        Text(isKo ? "창 전체 닫기 (⇧⌘W)" : "Close Entire Window (⇧⌘W)").tag(CloseWindowActionMode.closeWindow)
+                    }
+                    .pickerStyle(.segmented)
+                case .media:
+                    Picker(isKo ? "미디어" : "Media", selection: $draftMediaKind) {
+                        Text(isKo ? "재생 / 일시정지" : "Play / Pause").tag(MacSuiteMediaControlKind.playPause)
+                        Text(isKo ? "다음 곡" : "Next Track").tag(MacSuiteMediaControlKind.nextTrack)
+                        Text(isKo ? "이전 곡" : "Previous Track").tag(MacSuiteMediaControlKind.previousTrack)
+                        Text(isKo ? "음량 올리기" : "Volume Up").tag(MacSuiteMediaControlKind.volumeUp)
+                        Text(isKo ? "음량 내리기" : "Volume Down").tag(MacSuiteMediaControlKind.volumeDown)
+                        Text(isKo ? "음소거" : "Mute").tag(MacSuiteMediaControlKind.mute)
+                    }
+                    .pickerStyle(.menu)
+                case .missionControl, .toggleKorean:
+                    EmptyView()
+                }
+
+                HStack {
+                    Toggle(isKo ? "추가 보조키 허용 (Karabiner optional: any)" : "Allow extra modifiers (optional: any)",
+                           isOn: $draftOptionalAny)
+                        .font(.caption)
+                    Spacer()
+                    Button(isKo ? "단축키 추가" : "Add Shortcut") {
+                        commitDraftShortcut()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!canCommitDraftShortcut)
+                }
+
+                if let recordError {
+                    Text(recordError).font(.caption).foregroundStyle(.orange)
+                }
+
+                if !service.shortcutRules.isEmpty {
+                    Divider()
+                    VStack(spacing: 6) {
+                        ForEach(service.shortcutRules) { rule in
+                            HStack(spacing: 8) {
+                                Image(systemName: rule.action.symbolName)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 18)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(rule.action.displayLabel(language: l10n.language))
+                                        .font(.callout)
+                                        .lineLimit(1)
+                                    if rule.optionalAnyModifiers {
+                                        Text(isKo ? "추가 보조키 허용" : "optional: any")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Text(rule.shortcut?.displayString ?? rule.shortcutStorage)
+                                    .font(.system(.caption, design: .monospaced).weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                Toggle("", isOn: Binding(
+                                    get: { rule.enabled },
+                                    set: { val in
+                                        var copy = rule
+                                        copy.enabled = val
+                                        service.updateShortcutRule(copy)
+                                    }
+                                ))
+                                .labelsHidden()
+                                Button {
+                                    service.removeShortcutRule(id: rule.id)
+                                } label: {
+                                    Image(systemName: "trash").foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Tab 2: Per-Keyboard HID Key Remapper
+
+    private func hidRemapTab(isKo: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsCard {
+                SettingsRow(symbol: "keyboard", title: strings.hidEnableLabel, caption: strings.hidEnableCaption) {
+                    Toggle(strings.hidEnableLabel, isOn: $hidEnabled)
+                        .labelsHidden()
+                        .onChange(of: hidEnabled) { _, _ in
+                            service.syncWithPreferences()
+                        }
+                }
+
+                if !hidManager.statusMessage.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: hidManager.skippedBecauseKarabiner ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(hidManager.skippedBecauseKarabiner ? .orange : .green)
+                        Text(hidManager.statusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(strings.restoreHIDButton) {
+                            service.restoreAllHIDKeys()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            SettingsCard(title: strings.addHIDRuleSection) {
+                HStack(spacing: 8) {
+                    Picker(isKo ? "대상 키보드" : "Keyboard", selection: $draftDeviceID) {
+                        Text(isKo ? "모든 물리 키보드 (전역)" : "All Physical Keyboards (Global)").tag("global")
+                        ForEach(hidManager.connectedKeyboards) { kb in
+                            Text(kb.isBuiltIn ? "\(kb.productName) (Built-in)" : kb.productName).tag(kb.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 220)
+
+                    Button {
+                        hidManager.refreshConnectedKeyboards()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .controlSize(.small)
+                }
+
+                HStack(spacing: 8) {
+                    Picker(isKo ? "원래 키" : "From", selection: $draftFromKey) {
+                        ForEach(HIDRemapKey.allCases) { k in
+                            Text(k.displayName(korean: isKo)).tag(k)
+                        }
+                    }
+                    .pickerStyle(.menu)
+
+                    Image(systemName: "arrow.right")
+                        .foregroundStyle(.secondary)
+
+                    Picker(isKo ? "바꿀 키" : "To", selection: $draftToKey) {
+                        ForEach(HIDRemapKey.allCases) { k in
+                            Text(k.displayName(korean: isKo)).tag(k)
+                        }
+                    }
+                    .pickerStyle(.menu)
+
+                    Button(isKo ? "규칙 추가" : "Add") {
+                        let targetDevice = hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
+                        service.addHIDRule(HIDKeyRemapRule(device: targetDevice, from: draftFromKey, to: draftToKey))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+
+                // Quick common presets anyone can click
+                HStack(spacing: 6) {
+                    Text(isKo ? "자주 쓰는 예시:" : "Quick add:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button(isKo ? "Fn ↔ 왼쪽 ⌘" : "Swap Fn ↔ L⌘") {
+                        let target = hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
+                        service.addHIDRule(HIDKeyRemapRule(device: target, from: .fnGlobe, to: .leftCommand))
+                        service.addHIDRule(HIDKeyRemapRule(device: target, from: .leftCommand, to: .fnGlobe))
+                    }
+                    .controlSize(.mini)
+
+                    Button(isKo ? "\\ → 앞으로 삭제" : "\\ → Forward Delete") {
+                        let target = hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
+                        service.addHIDRule(HIDKeyRemapRule(device: target, from: .backslash, to: .forwardDelete))
+                    }
+                    .controlSize(.mini)
+
+                    Button(isKo ? "Caps Lock → Esc" : "Caps Lock → Esc") {
+                        let target = hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
+                        service.addHIDRule(HIDKeyRemapRule(device: target, from: .capsLock, to: .escape))
+                    }
+                    .controlSize(.mini)
+                }
+
+                if !service.hidRules.isEmpty {
+                    Divider()
+                    VStack(spacing: 6) {
+                        ForEach(service.hidRules) { rule in
+                            HStack(spacing: 8) {
+                                Text(rule.device?.productName ?? (isKo ? "전역" : "Global"))
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                Text("\(rule.from.displayName(korean: isKo))  →  \(rule.to.displayName(korean: isKo))")
+                                    .font(.callout)
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { rule.enabled },
+                                    set: { val in
+                                        var copy = rule
+                                        copy.enabled = val
+                                        service.updateHIDRule(copy)
+                                    }
+                                ))
+                                .labelsHidden()
+                                Button {
+                                    service.removeHIDRule(id: rule.id)
+                                } label: {
+                                    Image(systemName: "trash").foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Tab 3: Easy 1-Click Korean/English Trigger Setup
+
+    private func koreanKeyTab(isKo: Bool) -> some View {
+        SettingsCard(title: strings.koreanPresetSection) {
+            HStack {
+                Text(isKo
+                     ? "현재 TailIME 상태: \(tailIME.currentLanguage.displayName) · 활성 트리거 \(tailIME.settings.userTriggers.count)개"
+                     : "Current TailIME: \(tailIME.currentLanguage.displayName) · \(tailIME.settings.userTriggers.count) active trigger(s)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(strings.openTailIMEButton) {
+                    SettingsRouter.shared.request(FeatureSettingsDestination(.tailIME))
+                }
+                .controlSize(.small)
+            }
+
+            Divider()
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
+                ForEach(KoreanEnglishQuickPreset.allCases) { preset in
+                    Button {
+                        service.applyKoreanEnglishPreset(preset)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(preset.title(korean: isKo))
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(preset.subtitle(korean: isKo))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers & Karabiner Sheet
+
+    private var canCommitDraftShortcut: Bool {
+        guard draftShortcut != nil else { return false }
+        switch draftKind {
+        case .openApp: return !draftAppName.isEmpty || !draftAppBundleID.isEmpty
+        case .openFolder: return !draftFolderPath.isEmpty
+        default: return true
+        }
+    }
+
+    private func commitDraftShortcut() {
+        guard let sc = draftShortcut else { return }
+        let action: MacSuiteInputAction
+        let name: String
+        switch draftKind {
+        case .openApp:
+            action = .openApp(bundleID: draftAppBundleID, appName: draftAppName, toggleHide: draftAppToggleHide)
+            name = draftAppName
+        case .openFolder:
+            let display = (draftFolderPath as NSString).lastPathComponent
+            action = .openFolder(path: draftFolderPath, displayName: display)
+            name = display
+        case .windowLayout:
+            action = .windowLayout(actionRawValue: draftWindowAction.rawValue)
+            name = draftWindowAction.title(FeatureStrings.windowLayout(l10n.language))
+        case .appCommand:
+            action = .appCommand(kind: draftAppCommand)
+            name = action.displayLabel(language: l10n.language)
+        case .closeWindow:
+            action = .closeWindowOrTab(mode: draftCloseMode)
+            name = action.displayLabel(language: l10n.language)
+        case .missionControl:
+            action = .missionControl
+            name = "Mission Control"
+        case .toggleKorean:
+            action = .toggleKoreanEnglish
+            name = "Korean/English"
+        case .media:
+            action = .mediaControl(kind: draftMediaKind)
+            name = action.displayLabel(language: l10n.language)
+        }
+        if !enabled { enabled = true }
+        service.addShortcutRule(KeyboardShortcutRule(
+            name: name,
+            shortcut: sc,
+            optionalAnyModifiers: draftOptionalAny,
+            action: action
+        ))
+        draftShortcut = nil
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            let bundle = Bundle(url: url)
+            draftAppBundleID = bundle?.bundleIdentifier ?? ""
+            draftAppName = url.deletingPathExtension().lastPathComponent
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            draftFolderPath = url.path
+        }
+    }
+
+    private func openKarabinerImporter() {
+        let running = HIDRemapper.isKarabinerRunning()
+        if let preview = KarabinerImportSupport.loadDefault(karabinerRunning: running) {
+            karabinerPreview = preview
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url,
+           let preview = KarabinerImportSupport.load(at: url, karabinerRunning: running) {
+            karabinerPreview = preview
+        }
+    }
+
+    private func karabinerImportSheet(preview: KarabinerImportPreview) -> some View {
+        KarabinerImportSheetView(preview: preview) { selectedShortcuts, selectedHID, enableHomeEnd in
+            service.applyKarabinerImport(
+                shortcuts: selectedShortcuts,
+                hidRules: selectedHID,
+                enableHomeEnd: enableHomeEnd
+            )
+            karabinerPreview = nil
+        } onCancel: {
+            karabinerPreview = nil
+        }
+    }
+}
+
+private struct KarabinerPreviewSheetItem: Identifiable {
+    let id = UUID()
+    let preview: KarabinerImportPreview
+}
+
+private struct KarabinerImportSheetView: View {
+    @ObservedObject private var l10n = L10n.shared
+    @State private var shortcutItems: [KarabinerImportShortcutItem]
+    @State private var hidItems: [KarabinerImportHIDItem]
+    @State private var importHomeEnd: Bool
+    let profileName: String
+    let karabinerIsRunning: Bool
+    let onImport: ([KeyboardShortcutRule], [HIDKeyRemapRule], Bool) -> Void
+    let onCancel: () -> Void
+
+    init(preview: KarabinerImportPreview,
+         onImport: @escaping ([KeyboardShortcutRule], [HIDKeyRemapRule], Bool) -> Void,
+         onCancel: @escaping () -> Void) {
+        _shortcutItems = State(initialValue: preview.shortcutItems)
+        _hidItems = State(initialValue: preview.hidItems)
+        _importHomeEnd = State(initialValue: preview.enablesHomeEndNavigation)
+        profileName = preview.profileName
+        karabinerIsRunning = preview.karabinerIsRunning
+        self.onImport = onImport
+        self.onCancel = onCancel
+    }
+
+    var body: some View {
+        let isKo = l10n.language == .ko
+        VStack(alignment: .leading, spacing: 12) {
+            Text(isKo ? "Karabiner 설정 가져오기 미리보기 (\(profileName))" : "Karabiner Import Preview (\(profileName))")
+                .font(.headline)
+
+            if karabinerIsRunning {
+                Label(isKo
+                      ? "Karabiner-Elements가 실행 중입니다. 키 변경(HID) 규칙은 가져오되 Karabiner를 끄기 전까지 충돌 방지를 위해 자동 대기합니다."
+                      : "Karabiner-Elements is running. Imported HID rules will wait until Karabiner is stopped to avoid conflicts.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            Toggle(isKo ? "Home / End 줄 처음·끝 이동 가져오기" : "Import Home / End line navigation", isOn: $importHomeEnd)
+                .font(.callout)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !shortcutItems.isEmpty {
+                        Text(isKo ? "단축키 규칙 (\(shortcutItems.count))" : "Shortcut rules (\(shortcutItems.count))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach($shortcutItems) { $item in
+                            HStack(spacing: 8) {
+                                Toggle("", isOn: $item.selected)
+                                    .labelsHidden()
+                                    .disabled(item.shortcutRule == nil)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.ruleDescription).font(.callout).lineLimit(1)
+                                    statusBadge(item.status, isKo: isKo)
+                                }
+                                Spacer()
+                                if let sc = item.shortcutRule?.shortcut {
+                                    Text(sc.displayString)
+                                        .font(.system(.caption, design: .monospaced))
+                                }
+                            }
+                        }
+                    }
+
+                    if !hidItems.isEmpty {
+                        Divider()
+                        Text(isKo ? "키보드 키 변경 (\(hidItems.count))" : "Key remaps (\(hidItems.count))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach($hidItems) { $item in
+                            HStack(spacing: 8) {
+                                Toggle("", isOn: $item.selected)
+                                    .labelsHidden()
+                                    .disabled(item.hidRule == nil)
+                                Text(item.scopeLabel)
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.secondary.opacity(0.14), in: Capsule())
+                                if let h = item.hidRule {
+                                    Text("\(h.from.displayName(korean: isKo)) → \(h.to.displayName(korean: isKo))")
+                                        .font(.callout)
+                                } else {
+                                    statusBadge(item.status, isKo: isKo)
+                                }
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 340)
+
+            HStack {
+                Text(isKo ? "원본 karabiner.json은 절대 수정하지 않습니다." : "Your karabiner.json is never modified.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button(isKo ? "취소" : "Cancel", action: onCancel)
+                Button(isKo ? "선택 항목 가져오기" : "Import Selected") {
+                    let chosenShortcuts = shortcutItems.filter(\.selected).compactMap(\.shortcutRule)
+                    let chosenHID = hidItems.filter(\.selected).compactMap(\.hidRule)
+                    onImport(chosenShortcuts, chosenHID, importHomeEnd)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+    }
+
+    @ViewBuilder
+    private func statusBadge(_ status: KarabinerImportItemStatus, isKo: Bool) -> some View {
+        switch status {
+        case .ready:
+            Text(isKo ? "가져오기 가능" : "Ready").font(.caption2).foregroundStyle(.green)
+        case let .conflict(msg):
+            Text(isKo ? "충돌: \(msg)" : "Conflict: \(msg)").font(.caption2).foregroundStyle(.orange)
+        case let .unsupported(msg):
+            Text(isKo ? "미지원: \(msg)" : "Unsupported: \(msg)").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}

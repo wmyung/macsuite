@@ -34,7 +34,7 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
     case topLeftSixth, topCenterSixth, topRightSixth
     case bottomLeftSixth, bottomCenterSixth, bottomRightSixth
     case topLeft, topRight, bottomLeft, bottomRight
-    case maximize, marginMaximize, fullScreen, center
+    case maximize, marginMaximize, maximizeHeight, makeSmaller, makeLarger, fullScreen, center
     case previousDisplay, nextDisplay, restore
 
     var id: String { rawValue }
@@ -48,7 +48,7 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
         .topLeftSixth, .topCenterSixth, .topRightSixth,
         .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth,
         .topLeft, .topRight, .bottomLeft, .bottomRight,
-        .maximize, .marginMaximize, .fullScreen, .center, .restore,
+        .maximize, .marginMaximize, .maximizeHeight, .makeSmaller, .makeLarger, .fullScreen, .center, .restore,
         .previousDisplay, .nextDisplay,
     ]
 
@@ -112,6 +112,9 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
         case .leftMiddleQuarter: return 68
         case .rightMiddleQuarter: return 69
         case .rightQuarter: return 70
+        case .maximizeHeight: return 71
+        case .makeSmaller: return 72
+        case .makeLarger: return 73
         }
     }
 
@@ -133,6 +136,9 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
         case .bottomRight: return DefaultsKey.windowLayoutShortcutBottomRight
         case .maximize: return DefaultsKey.windowLayoutShortcutMaximize
         case .marginMaximize: return DefaultsKey.windowLayoutShortcutMarginMaximize
+        case .maximizeHeight: return DefaultsKey.windowLayoutShortcutMaximizeHeight
+        case .makeSmaller: return DefaultsKey.windowLayoutShortcutMakeSmaller
+        case .makeLarger: return DefaultsKey.windowLayoutShortcutMakeLarger
         case .fullScreen: return DefaultsKey.windowLayoutShortcutFullScreen
         case .center: return DefaultsKey.windowLayoutShortcutCenter
         case .restore: return DefaultsKey.windowLayoutShortcutRestore
@@ -193,7 +199,7 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
                 .topThird, .middleThird, .bottomThird, .topTwoThirds, .bottomTwoThirds,
                 .topQuarter, .upperMiddleQuarter, .lowerMiddleQuarter, .bottomQuarter,
                 .leftQuarter, .leftMiddleQuarter, .rightMiddleQuarter, .rightQuarter,
-                .marginMaximize, .fullScreen, .previousDisplay, .centerHalf, .centerTwoThirds:
+                .marginMaximize, .maximizeHeight, .makeSmaller, .makeLarger, .fullScreen, .previousDisplay, .centerHalf, .centerTwoThirds:
             // New actions must never claim a system-wide combination unasked.
             return nil
         }
@@ -248,6 +254,9 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
         case .bottomRight: return text.bottomRight
         case .maximize: return text.maximize
         case .marginMaximize: return text.marginMaximize
+        case .maximizeHeight: return text.maximizeHeightTitle
+        case .makeSmaller: return text.makeSmallerTitle
+        case .makeLarger: return text.makeLargerTitle
         case .fullScreen: return text.fullScreen
         case .center: return text.center
         case .restore: return text.restore
@@ -315,6 +324,9 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
         case .bottomRightSixth, .bottomRight: return "arrow.down.right"
         case .maximize: return "arrow.up.left.and.arrow.down.right"
         case .marginMaximize: return "rectangle.inset.filled"
+        case .maximizeHeight: return "arrow.up.and.down"
+        case .makeSmaller: return "minus.magnifyingglass"
+        case .makeLarger: return "plus.magnifyingglass"
         case .fullScreen: return "rectangle.fill"
         case .center: return "scope"
         case .previousDisplay: return "arrow.left.to.line"
@@ -350,6 +362,23 @@ enum WindowLayoutMargin {
     static func sanitizedPercent(_ value: Double) -> Double {
         guard value.isFinite else { return defaultPercent }
         return min(max(value, percentRange.lowerBound), percentRange.upperBound)
+    }
+}
+
+/// Step delta (in points per side, matching Rectangle's `sizeOffset`) for Make Smaller / Make Larger.
+enum WindowLayoutResizeStep {
+    static let defaultPoints = 30.0
+    static let pointsRange = 10.0...160.0
+    static let minimumWindowDimension: CGFloat = 240.0
+
+    static var points: Double {
+        sanitizedPoints(UserDefaults.standard.object(forKey: DefaultsKey.windowLayoutResizeStepPoints) as? Double
+            ?? defaultPoints)
+    }
+
+    static func sanitizedPoints(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultPoints }
+        return min(max(value, pointsRange.lowerBound), pointsRange.upperBound)
     }
 }
 
@@ -537,20 +566,21 @@ enum WindowLayoutGeometry {
                      visibleFrame: CGRect,
                      windowGap: CGFloat = 0,
                      screenGap: CGFloat = 0,
-                     marginPercent: Double = WindowLayoutMargin.defaultPercent) -> CGRect {
+                     marginPercent: Double = WindowLayoutMargin.defaultPercent,
+                     resizeStepPoints: Double = WindowLayoutResizeStep.defaultPoints) -> CGRect {
         // Only placements that tile against the screen edge take the screen
         // gap. The exempt actions keep their own geometry: margin maximize's
-        // percentage margin, center's size clamp, and the pass-through
+        // percentage margin, center's size clamp, step resize, and the pass-through
         // actions that return the current frame.
         let frame: CGRect
         switch action {
-        case .marginMaximize, .center, .restore, .previousDisplay, .nextDisplay, .fullScreen:
+        case .marginMaximize, .makeSmaller, .makeLarger, .center, .restore, .previousDisplay, .nextDisplay, .fullScreen:
             frame = visibleFrame
         default:
             frame = screenGapFrame(visibleFrame, screenGap: screenGap)
         }
         let rect = ungappedRect(for: action, current: current, visibleFrame: frame,
-                               marginPercent: marginPercent)
+                               marginPercent: marginPercent, resizeStepPoints: resizeStepPoints)
         return windowGapped(rect, for: action, in: frame, windowGap: windowGap)
     }
 
@@ -576,7 +606,7 @@ enum WindowLayoutGeometry {
                                      windowGap: CGFloat) -> CGRect {
         guard windowGap > 0 else { return rect }
         switch action {
-        case .maximize, .marginMaximize, .fullScreen, .center, .restore,
+        case .maximize, .marginMaximize, .maximizeHeight, .makeSmaller, .makeLarger, .fullScreen, .center, .restore,
                 .previousDisplay, .nextDisplay:
             return rect
         default:
@@ -606,7 +636,8 @@ enum WindowLayoutGeometry {
     private static func ungappedRect(for action: WindowLayoutAction,
                                      current: CGRect,
                                      visibleFrame: CGRect,
-                                     marginPercent: Double) -> CGRect {
+                                     marginPercent: Double,
+                                     resizeStepPoints: Double) -> CGRect {
         let halfWidth = visibleFrame.width / 2
         let halfHeight = visibleFrame.height / 2
         let thirdWidth = visibleFrame.width / 3
@@ -724,6 +755,33 @@ enum WindowLayoutGeometry {
             let fraction = CGFloat(WindowLayoutMargin.sanitizedPercent(marginPercent) / 100)
             return visibleFrame.insetBy(dx: visibleFrame.width * fraction,
                                         dy: visibleFrame.height * fraction).integral
+        case .maximizeHeight:
+            // Preserve current horizontal x & width (clamping inside visibleFrame if overhanging),
+            // and fill the full usable display height.
+            let width = min(max(1, current.width), visibleFrame.width)
+            let clampedX = min(max(current.minX, visibleFrame.minX), visibleFrame.maxX - width)
+            return CGRect(x: clampedX, y: visibleFrame.minY,
+                          width: width, height: visibleFrame.height).integral
+        case .makeSmaller:
+            let step = CGFloat(WindowLayoutResizeStep.sanitizedPoints(resizeStepPoints))
+            let minW = min(WindowLayoutResizeStep.minimumWindowDimension, visibleFrame.width)
+            let minH = min(WindowLayoutResizeStep.minimumWindowDimension, visibleFrame.height)
+            let newW = max(minW, current.width - step * 2)
+            let newH = max(minH, current.height - step * 2)
+            let rawX = current.midX - newW / 2
+            let rawY = current.midY - newH / 2
+            let clampedX = min(max(rawX, visibleFrame.minX), visibleFrame.maxX - newW)
+            let clampedY = min(max(rawY, visibleFrame.minY), visibleFrame.maxY - newH)
+            return CGRect(x: clampedX, y: clampedY, width: newW, height: newH).integral
+        case .makeLarger:
+            let step = CGFloat(WindowLayoutResizeStep.sanitizedPoints(resizeStepPoints))
+            let newW = min(visibleFrame.width, current.width + step * 2)
+            let newH = min(visibleFrame.height, current.height + step * 2)
+            let rawX = current.midX - newW / 2
+            let rawY = current.midY - newH / 2
+            let clampedX = min(max(rawX, visibleFrame.minX), visibleFrame.maxX - newW)
+            let clampedY = min(max(rawY, visibleFrame.minY), visibleFrame.maxY - newH)
+            return CGRect(x: clampedX, y: clampedY, width: newW, height: newH).integral
         case .center:
             let width = min(current.width, visibleFrame.width)
             let height = min(current.height, visibleFrame.height)
@@ -808,9 +866,12 @@ enum WindowLayoutGeometry {
         case .bottomRight:
             origin.x = targetRect.maxX - size.width
             origin.y = targetRect.minY
-        case .marginMaximize, .center:
+        case .marginMaximize, .makeSmaller, .makeLarger, .center:
             origin.x = targetRect.midX - size.width / 2
             origin.y = targetRect.midY - size.height / 2
+        case .maximizeHeight:
+            origin.x = targetRect.minX
+            origin.y = targetRect.minY
         case .maximize, .previousDisplay, .nextDisplay, .restore, .fullScreen:
             break
         }
@@ -921,6 +982,14 @@ enum WindowLayoutGeometry {
             return abs(actualRect.midX - targetRect.midX) <= anchorTolerance
                 && abs(actualRect.midY - targetRect.midY) <= anchorTolerance
                 && overlap > 0.82
+        case .maximizeHeight:
+            return abs(actualRect.minX - targetRect.minX) <= anchorTolerance
+                && fullHeight
+                && overlap > 0.72
+        case .makeSmaller, .makeLarger:
+            return abs(actualRect.midX - targetRect.midX) <= anchorTolerance
+                && abs(actualRect.midY - targetRect.midY) <= anchorTolerance
+                && overlap > 0.55
         case .center:
             return abs(actualRect.midX - targetRect.midX) <= anchorTolerance
                 && abs(actualRect.midY - targetRect.midY) <= anchorTolerance

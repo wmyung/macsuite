@@ -127,7 +127,8 @@ enum SuperKeyMappingGuard {
         let arguments = CommandLine.arguments
         guard arguments.contains(cleanupArgument) else { return }
         guard let source = cleanupSource(in: arguments) else { exit(EXIT_FAILURE) }
-        exit(clear(source: source) ? EXIT_SUCCESS : EXIT_FAILURE)
+        let ok = HIDCleanupFileLock.withExclusiveLock { clear(source: source) }
+        exit(ok ? EXIT_SUCCESS : EXIT_FAILURE)
     }
 
     static func cleanupSource(in arguments: [String]) -> SuperKeySource? {
@@ -150,9 +151,16 @@ enum SuperKeyMappingGuard {
     }
 
     /// Best-effort cleanup across every possible `SuperKeySource` for `--uninstall`.
-    static func clearAnyOwnedMapping() {
-        for source in SuperKeySource.allCases {
-            _ = clear(source: source)
+    @discardableResult
+    static func clearAnyOwnedMapping() -> Bool {
+        HIDCleanupFileLock.withExclusiveLock {
+            var allOK = true
+            for source in SuperKeySource.allCases {
+                if !clear(source: source) {
+                    allOK = false
+                }
+            }
+            return allOK
         }
     }
 

@@ -195,12 +195,15 @@ if [[ "$spacing_preset" == "compact" || "$spacing_preset" == "tight" ]]; then
     spacing_was_ours=1
 fi
 tailscale_mount_stuck=0
+hid_stuck=0
 hid_undo_json=""
+unified_hid_undo_b64=""
 tailscale_mount_b64=""
 if (( ! ran_app )); then
     bundle_export="$(defaults export "$BUNDLE" - 2>/dev/null || true)"
     if [[ -n "$bundle_export" ]]; then
         hid_undo_json="$(/usr/bin/plutil -extract "TailIME\\.HIDUndoRecords\\.v1" json -o - - <<< "$bundle_export" 2>/dev/null || true)"
+        unified_hid_undo_b64="$(/usr/bin/plutil -extract "MacSuite\\.UnifiedHIDUndo\\.v1" raw -o - - <<< "$bundle_export" 2>/dev/null || true)"
         tailscale_mount_b64="$(/usr/bin/plutil -extract "tailscaleShareActiveMount" raw -o - - <<< "$bundle_export" 2>/dev/null || true)"
     fi
 fi
@@ -217,22 +220,23 @@ if (( spacing_was_ours && ! ran_app )); then
     defaults delete -g NSStatusItemSelectionPadding >/dev/null 2>&1 || true
 fi
 
-# Surgically restore ONLY MacSuite's recorded TailIME HID undo pairs and ONLY
-# MacSuite's recorded Tailscale share mount if the app bundle was already trashed.
-if (( ! ran_app )) && [[ -n "$hid_undo_json" || -n "$tailscale_mount_b64" ]]; then
+# Surgically restore ONLY MacSuite's recorded keyboard HID undo pairs (TailIME + Unified Key Mapper)
+# and ONLY MacSuite's recorded Tailscale share mount if the app bundle was already trashed.
+if (( ! ran_app )) && [[ -n "$hid_undo_json" || -n "$unified_hid_undo_b64" || -n "$tailscale_mount_b64" ]]; then
     jxa_rc=0
-    /usr/bin/osascript -l JavaScript - "$hid_undo_json" "$tailscale_mount_b64" <<'JXA_CLEANUP' >/dev/null 2>&1 || jxa_rc=$?
+    /usr/bin/osascript -l JavaScript - "$hid_undo_json" "$tailscale_mount_b64" "$unified_hid_undo_b64" <<'JXA_CLEANUP' >/dev/null 2>&1 || jxa_rc=$?
 function run(argv) {
     var undoJson = argv[0] || "";
     var mountB64 = argv[1] || "";
+    var unifiedB64 = argv[2] || "";
     var app = Application.currentApplication();
     app.includeStandardAdditions = true;
 
-    // 1. Restore only exact recorded TailIME HID undo pairs (never wipe unrelated remaps).
+    // 1. Restore only exact recorded TailIME + Unified Key Mapper HID undo pairs (never wipe unrelated remaps).
+    var pairs = [];
     if (undoJson.length > 0) {
         var undo = JSON.parse(undoJson);
         if (undo && typeof undo === "object") {
-            var pairs = [];
             for (var k in undo) {
                 var r = undo[k];
                 if (r && r.src && r.dst) {
@@ -243,46 +247,76 @@ function run(argv) {
                     });
                 }
             }
-            if (pairs.length > 0) {
-                var raw = app.doShellScript("/usr/bin/hidutil property --matching keyboard --get UserKeyMapping");
-                var mappingRe = /HIDKeyboardModifierMappingDst\s*=\s*(\d+);[\s\S]*?HIDKeyboardModifierMappingSrc\s*=\s*(\d+);|HIDKeyboardModifierMappingSrc\s*=\s*(\d+);[\s\S]*?HIDKeyboardModifierMappingDst\s*=\s*(\d+);/g;
-                var matches = raw.match(/UserKeyMapping:\s*\([\s\S]*?\)/g) || [];
-                var canonical = null, tables = [];
-                for (var i = 0; i < matches.length; i++) {
-                    var cur = [], m;
-                    mappingRe.lastIndex = 0;
-                    while ((m = mappingRe.exec(matches[i])) !== null) {
-                        var pSrc = m[2] !== undefined ? Number(m[2]) : Number(m[3]);
-                        var pDst = m[1] !== undefined ? Number(m[1]) : Number(m[4]);
-                        cur.push({HIDKeyboardModifierMappingSrc: pSrc, HIDKeyboardModifierMappingDst: pDst});
-                    }
-                    var filtered = cur.slice(), changed = false;
-                    for (var j = 0; j < pairs.length; j++) {
-                        var p = pairs[j];
-                        var before = filtered.length;
-                        filtered = filtered.filter(function(e) {
-                            return !(e.HIDKeyboardModifierMappingSrc === p.src && e.HIDKeyboardModifierMappingDst === p.dst);
-                        });
-                        if (filtered.length !== before) {
-                            changed = true;
-                            if (p.orig !== null && isFinite(p.orig)) {
-                                filtered.push({HIDKeyboardModifierMappingSrc: p.src, HIDKeyboardModifierMappingDst: p.orig});
+        }
+    }
+    if (unifiedB64.length > 0) {
+        var uData = $.NSData.alloc.initWithBase64EncodedStringOptions(unifiedB64, 0);
+        if (uData) {
+            var uStr = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(uData, $.NSUTF8StringEncoding));
+            var uRecs = JSON.parse(uStr);
+            if (uRecs && typeof uRecs === "object") {
+                for (var uk in uRecs) {
+                    var rec = uRecs[uk];
+                    if (rec && Array.isArray(rec.entries)) {
+                        for (var ei = 0; ei < rec.entries.length; ei++) {
+                            var ent = rec.entries[ei];
+                            if (ent && ent.src && ent.dst) {
+                                pairs.push({
+                                    src: Number(ent.src),
+                                    dst: Number(ent.dst),
+                                    orig: (ent.originalDst !== null && ent.originalDst !== undefined) ? Number(ent.originalDst) : null
+                                });
                             }
                         }
                     }
-                    var key = JSON.stringify(filtered);
-                    if (canonical === null) canonical = key;
-                    else if (canonical !== key) { tables = []; break; }
-                    tables.push({changed: changed, filtered: filtered});
-                }
-                if (tables.length > 0 && tables.some(function(t) { return t.changed; })) {
-                    var task = $.NSTask.alloc.init;
-                    task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/hidutil");
-                    task.arguments = ["property", "--matching", "keyboard", "--set", JSON.stringify({UserKeyMapping: tables[0].filtered})];
-                    task.launchAndReturnError(null);
-                    task.waitUntilExit;
                 }
             }
+        }
+    }
+    var hidFailed = false;
+    var mountFailed = false;
+    if (pairs.length > 0) {
+        var raw = app.doShellScript("/usr/bin/hidutil property --matching keyboard --get UserKeyMapping");
+        var mappingRe = /HIDKeyboardModifierMappingDst\s*=\s*(\d+);[\s\S]*?HIDKeyboardModifierMappingSrc\s*=\s*(\d+);|HIDKeyboardModifierMappingSrc\s*=\s*(\d+);[\s\S]*?HIDKeyboardModifierMappingDst\s*=\s*(\d+);/g;
+        var matches = raw.match(/UserKeyMapping:\s*\([\s\S]*?\)/g) || [];
+        if (matches.length === 0) {
+            hidFailed = true;
+        }
+        var canonical = null, tables = [];
+        for (var i = 0; i < matches.length; i++) {
+            var cur = [], m;
+            mappingRe.lastIndex = 0;
+            while ((m = mappingRe.exec(matches[i])) !== null) {
+                var pSrc = m[2] !== undefined ? Number(m[2]) : Number(m[3]);
+                var pDst = m[1] !== undefined ? Number(m[1]) : Number(m[4]);
+                cur.push({HIDKeyboardModifierMappingSrc: pSrc, HIDKeyboardModifierMappingDst: pDst});
+            }
+            var filtered = cur.slice(), changed = false;
+            for (var j = 0; j < pairs.length; j++) {
+                var p = pairs[j];
+                var before = filtered.length;
+                filtered = filtered.filter(function(e) {
+                    return !(e.HIDKeyboardModifierMappingSrc === p.src && e.HIDKeyboardModifierMappingDst === p.dst);
+                });
+                if (filtered.length !== before) {
+                    changed = true;
+                    if (p.orig !== null && isFinite(p.orig)) {
+                        filtered.push({HIDKeyboardModifierMappingSrc: p.src, HIDKeyboardModifierMappingDst: p.orig});
+                    }
+                }
+            }
+            var key = JSON.stringify(filtered);
+            if (canonical === null) canonical = key;
+            else if (canonical !== key) { tables = []; hidFailed = true; break; }
+            tables.push({changed: changed, filtered: filtered});
+        }
+        if (tables.length > 0 && tables.some(function(t) { return t.changed; })) {
+            var task = $.NSTask.alloc.init;
+            task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/hidutil");
+            task.arguments = ["property", "--matching", "keyboard", "--set", JSON.stringify({UserKeyMapping: tables[0].filtered})];
+            task.launchAndReturnError(null);
+            task.waitUntilExit;
+            if (task.terminationStatus !== 0) { hidFailed = true; }
         }
     }
 
@@ -312,21 +346,41 @@ function run(argv) {
                 }
                 if (!unmounted) {
                     console.log("TAILSCALE_UNMOUNT_FAILED:" + sub + ":" + port);
-                    $.exit(2);
+                    mountFailed = true;
                 }
             }
         }
     }
+    if (mountFailed && hidFailed) { $.exit(4); }
+    if (mountFailed) { $.exit(2); }
+    if (hidFailed) { $.exit(3); }
 }
 JXA_CLEANUP
     if (( jxa_rc == 2 )); then
         tailscale_mount_stuck=1
+    elif (( jxa_rc == 3 )); then
+        hid_stuck=1
+    elif (( jxa_rc == 4 )); then
+        tailscale_mount_stuck=1
+        hid_stuck=1
+    elif (( jxa_rc != 0 )); then
+        hid_stuck=1
     fi
 fi
 
-# Also detect if `--uninstall` ran but left `tailscaleShareActiveMount` persisted (unmount failed).
+# Also detect if `--uninstall` ran but left `tailscaleShareActiveMount` or HID undo records persisted.
 if (( ran_app )) && defaults read "$BUNDLE" tailscaleShareActiveMount >/dev/null 2>&1; then
     tailscale_mount_stuck=1
+fi
+if (( ran_app )) && { defaults read "$BUNDLE" "TailIME.HIDUndoRecords.v1" >/dev/null 2>&1 \
+    || defaults read "$BUNDLE" "MacSuite.UnifiedHIDUndo.v1" >/dev/null 2>&1 \
+    || defaults read "$BUNDLE" "MacSuite.LogitechHIDPPDiversion.v1" >/dev/null 2>&1 \
+    || [[ "$(defaults read "$BUNDLE" superKeyMappingApplied 2>/dev/null)" == "1" ]]; }; then
+    hid_stuck=1
+fi
+if (( ! ran_app )) && { defaults read "$BUNDLE" "MacSuite.LogitechHIDPPDiversion.v1" >/dev/null 2>&1 \
+    || [[ "$(defaults read "$BUNDLE" superKeyMappingApplied 2>/dev/null)" == "1" ]]; }; then
+    hid_stuck=1
 fi
 
 echo "▸ Removing app, preferences, saved state and stored data (clipboard history, shelf files, share links)…"
@@ -393,9 +447,14 @@ case "$(spaces_removal_state "$spaces_owed" "$spaces_journal")" in
     unknown) spaces_unknown=1 ;;
 esac
 
-if (( detached == 0 && sleep_stuck == 0 && sleep_unknown == 0 && spaces_stuck == 0 && spaces_unloaded == 0 && spaces_unknown == 0 && tailscale_mount_stuck == 0 )); then
+if (( detached == 0 && sleep_stuck == 0 && sleep_unknown == 0 && spaces_stuck == 0 && spaces_unloaded == 0 && spaces_unknown == 0 && tailscale_mount_stuck == 0 && hid_stuck == 0 )); then
     echo "✓ MacSuite fully removed."
     exit 0
+fi
+if (( hid_stuck )); then
+    echo "⚠ MacSuite removed, but one or more recorded keyboard or Logitech HID remappings could not be confirmed restored (e.g. a remapped device was unplugged)." >&2
+    echo "  Reboot (and power-cycle a Logitech mouse if needed) or reset keyboard mappings with:" >&2
+    echo "  /usr/bin/hidutil property --matching keyboard --set '{\"UserKeyMapping\":[]}'" >&2
 fi
 if (( tailscale_mount_stuck )); then
     echo "⚠ MacSuite removed, but its Tailscale /macsuite-share mount could not be cleared." >&2

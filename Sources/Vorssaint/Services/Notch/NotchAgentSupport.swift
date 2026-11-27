@@ -78,6 +78,11 @@ enum NotchAgentSupport {
         NotchSupport.isEnabled(in: defaults) && sectionShows(in: defaults)
     }
 
+    /// True whenever either Dynamic Island AI or the independent Menu Bar AI Token Bar is active.
+    static func usageTrackingActive(in defaults: UserDefaults = .standard) -> Bool {
+        isEnabled(in: defaults) || AITokenBarSupport.isEnabled(in: defaults)
+    }
+
     /// The AI section is installed, switched on and shown, whether or not the
     /// island itself is.
     static func sectionShows(in defaults: UserDefaults = .standard) -> Bool {

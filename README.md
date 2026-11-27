@@ -1,38 +1,38 @@
 # MacSuite
 
-**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, HiDPI/Hz switcher, universal Bluetooth earphones & mic lock, Tailscale quick panel & temporary file sharing, YouTube downloader, PDF & file converter, and 88 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
+**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME (TailIME), standalone AI Token & Quota Bar (Claude/Codex/Cursor/OpenCode/Copilot), Karabiner-free keyboard shortcuts & per-keyboard HID remapper, Logi-Options-free universal mouse & Bluetooth controller mapper with continuous thumb-wheel zoom, 18-action Rectangle-compatible window manager, interactive visual PDF page editor & universal file converter, 3D Worldwide Radio Player, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, HiDPI/Hz switcher, universal Bluetooth earphones & mic lock, Tailscale quick panel & up-to-unlimited temporary file sharing, YouTube downloader, and 92 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
 
 **English** | [한국어 (Korean Guide)](README.ko.md)
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#build-from-source)
-[![Modules](https://img.shields.io/badge/modular%20hub-88%20tools-blue)](#key-modules)
+[![Modules](https://img.shields.io/badge/modular%20hub-92%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.1.2-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.2)
+[![Download](https://img.shields.io/badge/Release-v1.2.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.2.0)
 
 ---
 
-Setting up a Mac usually means installing six to ten separate menu bar apps — a battery limiter, a menu bar hider, an Apple Music blocker, a HiDPI/refresh-rate switcher, a Bluetooth audio helper, a Korean/English IME fixer, a clipboard manager, a window snapper, and a Tailscale helper. Each adds another menu bar icon, background daemon, permission prompt, or paid subscription.
+Setting up a productive Mac usually means installing 10 to 15 separate menu bar apps — `Karabiner-Elements`, `Logi Options+`, `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, a PDF page tool, and a YouTube downloader. Each adds another menu bar icon, background daemon, permission prompt, or paid subscription.
 
-**MacSuite** puts all of them into **one native Apple Silicon Swift app** with **one menu bar icon** and a modular **Settings › Features** catalog. Enable only the modules you want — uninstalled modules load zero background services and zero memory.
+**MacSuite** consolidates all of them into **one native Apple Silicon Swift/AppKit app** with a modular **Settings › Features** catalog. Enable only the modules you want — uninstalled modules load zero background services and zero memory.
 
 ---
 
-## Direct Download (`v1.1.2`)
+## Direct Download (`v1.2.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.1.2.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2.dmg)** | 24.0 MB | `179d6fc5dfd296dbc730ab94e1143f1dac736348279d7d7adcd6a744afdf5dc3` |
-| **Portable Archive** | **[MacSuite-1.1.2-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2-arm64.zip)** | 24.0 MB | `da9903dd1cc3f5c1a0d5697ab3bc4a47105b98be632b2b634e2b930f0dac568e` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.2/SHA256SUMS.txt)** | 176 B | [Release v1.1.2 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.1.2) |
+| **Disk Image (Recommended)** | **[MacSuite-1.2.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.2.0/MacSuite-1.2.0.dmg)** | `24.9 MB` | `224cef9e26d092b9602d5a89cfe3d65a555773e990c3e3fb2ad20a18d2044284` |
+| **Portable Archive** | **[MacSuite-1.2.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.2.0/MacSuite-1.2.0-arm64.zip)** | `24.9 MB` | `b29079bfbfb86124210ed54c30d32e0321ad3a80576687f6e7dafe1f58c24fde` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.2.0/SHA256SUMS.txt)** | `176 B` | [Release v1.2.0 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.2.0) |
 
-### 3-Step Install
-1. Download **[MacSuite-1.1.2.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.2/MacSuite-1.1.2.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
-2. Open **MacSuite** from Applications (runs in the menu bar — no Dock clutter).
-3. From `v1.1.2` onward, use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, Keychain identity, and macOS permissions.
+### 3-Step Install & In-Place Updates
+1. Download **[MacSuite-1.2.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.2.0/MacSuite-1.2.0.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
+3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, Keychain identity, and macOS permissions.
 
 > **Note on locally signed open-source builds:**
 > Release binaries are signed with a local open-source certificate (`MacSuite Local Signing`) and are not Apple-notarized yet. If macOS Gatekeeper warns on first launch, right-click **`MacSuite.app` → Open** or remove the quarantine attribute once:
@@ -43,82 +43,87 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ---
 
-## Why One Modular Suite?
+## What Apps Can MacSuite Replace?
 
-| Pillar | What It Replaces | How MacSuite Runs It |
+| Capability Pillar | Apps It Replaces | How MacSuite Runs It (and Honest Scope) |
 |---|---|---|
-| **Built-in TailIME** | Standalone IME switchers (`gksdud`, `TailIME.app`) | Runs natively inside MacSuite by default — no second app or extra menu bar icon; controlled right from MacSuite's Menu Panel quick strip |
-| **SMC Battery Charge Limit** | `battery` CLI, `AlDente` | Privileged `SMAppService` LaunchDaemon (`com.wmyung.macsuite.battery-limit`) with 50–95% cap, MagSafe LED sync, heat protection, daily 100% Top-Up, and 4-stage calibration |
-| **Menu Bar Organizer** | `Bartender`, `Ice`, `Hidden Bar` | Normal mode (zero permissions) + Enhanced floating popup bar (`AXExtrasMenuBar`) + notch icon spacing presets + display-topology auto-rules |
-| **Music App Blocker** | `noTunes` | Always-block mode terminates Apple Music / iTunes launches (auto-launches on earphone connect/media keys as well as manual launches while enabled; toggle off anytime) — zero Accessibility permission needed |
-| **Display HiDPI & Hz** | `BetterDisplay` (resolution/Hz basics) | Instant HiDPI/native resolution & refresh rate switching with `.forSession` trial + 15-second auto-revert safety guard |
-| **Bluetooth Earphones & Mic Lock** | `AirBuddy`, `ToothFairy` | Supports **AirPods and standard Bluetooth audio (`Major Class 0x04`) earphones/headphones** (Sony, Bose, Galaxy Buds, Beats, Sennheiser, etc.) + automatic Mic Lock to help prevent SCO audio quality drops |
-| **Tailscale Quick Panel & Temp File Share** | Manual `tailscale status` / `funnel` | Peer status, 1-click IP copy, `ssh://` (IPv4/IPv6), Screen Sharing (`vnc://`), quick ping, Exit Node switcher, plus **expiring HTTPS temporary file sharing** (Public Funnel or Tailnet Serve, 1-time download, QR code) |
-| **YouTube Downloader & PDF / File Converter** | Web converters, `yt-dlp` CLI, PDF tools | Save YouTube video (MP4) & audio (M4A/MP3/WAV) with 1-click `yt-dlp_macos` installer; native `PDFKit` merge/split/extract/delete/rotate/PDF↔Images; local batch conversion across images, DOCX/RTF/HTML/MD/PDF, CSV/JSON/TSV/PLIST, and `ffmpeg` media |
-| **Modular Utilities Hub** | 60+ scattered utilities | 88 modular tools (Volume Mixer, Fan Control, Window Switcher & Snap, Clipboard, Snippets, Shelf, Screenshot/Recorder, Command Bar, Radial Menu, Cleaner, Uninstaller, Homebrew, Dynamic Island) — disabled modules load zero resources |
+| **Menu Bar AI Token & Quota Bar** | `CodexBar`, `ClaudeBar` | **Standalone without Dynamic Island**: dual session (5h) & weekly (7d) quota gauge bars, percent/token/cost/reset countdown modes, and dropdown popover for Claude, Codex, Cursor, OpenCode, and GitHub Copilot |
+| **Keyboard Shortcuts, Per-Keyboard HID & Korean/English** | `Karabiner-Elements` *(everyday setups)* | Global App/Folder/Window/Action shortcuts (`optional: any`), Home/End line navigation, per-keyboard `IOHIDServiceClient` multi-mapping (`Fn / Globe`, L/R modifiers, Caps Lock, `\→⌦`, F13–F20), 1-click Korean/English presets, read-only `karabiner.json` preview importer *(excludes virtual-driver simultaneous-key layers)* |
+| **Universal Mouse & Bluetooth Controller Mapper** | `Logi Options+`, `BetterMouse`, `LinearMouse` *(buttons & wheel)* | Middle Click (button 2), buttons 3–31, generic Bluetooth/USB HID remotes & gamepads, user-space Logitech HID++ 2.0 (Logi Bolt/USB), **direct 18-action Window Layout**, **hold-button drag Window Move/Resize**, and **continuous thumb-wheel document/web zoom** |
+| **18-Action Window Manager** | `Rectangle`, `Magnet`, `Moom` | All 18 Rectangle actions (`Maximize Height`, `Make Smaller`, `Make Larger`, `Almost Maximize`, `Restore`, halves/quarters/thirds/sixths/displays), 1-click Rectangle preset, read-only `com.knollsoft.Rectangle.plist` importer, and edge drag-snapping |
+| **Visual PDF Page Editor & Universal File Converter** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute` *(basics)* | **Interactive thumbnail grid** with drag-and-drop reorder, rotate, duplicate, delete, multi-PDF insertion, and 40-step Undo/Redo; plus merge/split/PDF↔images and local batch conversion across images, DOCX/RTF/HTML/MD/PDF, CSV/JSON/TSV/PLIST, and `ffmpeg` media |
+| **Worldwide 3D Radio Player** | `Radio Garden`, web radio apps | Interactive 3D Natural Earth globe, Radio Browser HTTPS station directory, city clustering, Korean/English country & genre search, favorites, random city jump, sleep timer, background `AVPlayer` streaming |
+| **Tailscale Temp File Share & Quick Panel** | Manual `tailscale serve/funnel`, file-drop sites | Dedicated **Settings › Files › Temporary File Share** with **up to 30 days & Unlimited (until stopped)** HTTPS links (Public Funnel or Tailnet Serve, 1-time download, QR) + peer IP/SSH/VNC/Ping/Exit Node panel |
+| **YouTube Downloader** | `Downie`, `yt-dlp` GUI wrappers | Save MP4 video (Best/4K/1080p/720p/480p) and audio (M4A/MP3/WAV) with 1-click SHA-256-verified standalone `yt-dlp_macos` installer |
+| **Built-in TailIME** | `TailIME.app`, `gksdud`, `Input Source Pro` | Runs natively inside MacSuite by default — zero-lag `keyDown` switch, per-app auto-switch & memory, `가`/`A` caret indicator, and encrypted Tailscale Mac ↔ Mac/Windows remote IME sync |
+| **SMC Battery Charge Limit** | `AlDente Pro`, `battery` CLI | Privileged `SMAppService` LaunchDaemon with 50–95% cap, MagSafe LED sync, SMC **Heat Protection**, daily scheduled 100% Top-Up, and 4-stage calibration |
+| **Menu Bar Organizer** | `Bartender`, `Ice`, `Hidden Bar` | Normal mode (zero permissions) + Enhanced floating popup bar + notch icon spacing presets + display-topology auto-rules |
+| **Display HiDPI & Refresh Rate** | `BetterDisplay` *(resolution/Hz basics)* | Instant HiDPI/native resolution & Hz switching with `.forSession` trial + **15-second auto-revert safety guard** |
+| **Bluetooth Earphones & Mic Lock** | `AirBuddy`, `ToothFairy` | Supports AirPods and standard Bluetooth audio (`Major Class 0x04`) earphones/headphones (Sony, Bose, Galaxy Buds, Beats, etc.) + automatic Mic Lock |
+| **Apple Music Blocker** | `noTunes` | Always-Block mode terminates Apple Music / iTunes launches without Accessibility permission |
+| **Window Switcher, Dock, Clipboard & Shelf** | `AltTab`, `DockDoor`, `Maccy`, `Dropover` | Thumbnail window switcher, Dock window previews, clipboard history & paste plain, text snippets, drag-and-drop file shelf |
+| **Volume Mixer, Monitor, Fan, Cleaner & More** | `SoundSource`, `iStat Menus`/`Stats`, `Macs Fan Control`, `AppCleaner`, `Amphetamine`, `CleanShot X` *(basics)*, `Boring.Notch` | Per-app volume mixer, menu bar CPU/GPU/RAM/network/disk/power monitors, SMC fan curves, screenshot/OCR/screen recorder/GIF, Command Bar, Radial Menu, Cleaner, App Uninstaller, Homebrew, Keep Awake, Dynamic Island |
 
 ---
 
-## Comparison with Running Separate Apps
+## Comparison with Running 10–15 Separate Apps
 
-| Capability | **MacSuite** | Separate Paid / OSS Apps (6–10 apps) |
+| Metric | **MacSuite (`v1.2.0`)** | Separate Paid / OSS Apps |
 |---|---|---|
-| **Price & license** | **Free, GPL-3.0-or-later** | Multiple paid licenses / subscriptions |
-| **Menu bar icons** | **1 icon** (unified panel + quick strip) | 6–10 icons fighting for notch space |
-| **Unused module overhead** | **Zero** (install/uninstall per module) | Every app runs its own process |
-| **Zero-lag Korean/English IME + per-app auto-switch + caret `가`/`A`** | ✅ Built-in by default | ❌ Separate app required |
-| **Tailscale remote Korean/English sync (Mac ↔ Mac / Windows)** | ✅ Built-in (`Curve25519` + `HMAC-SHA256`) | ❌ Separate app required |
-| **SMC battery cap + heat protection + scheduled 100% + calibration** | ✅ Built-in Apple Silicon SMC daemon | 💰 Paid Pro tier in most tools |
-| **Notch icon spacing + Enhanced floating bar + display rules** | ✅ Built-in | 💰 Separate paid menu bar manager |
-| **Display HiDPI/Hz with 15s auto-revert safety** | ✅ Built-in | 💰 Separate display tool |
-| **AirPods + Sony/Bose/Galaxy Buds quick connect & Mic Lock** | ✅ Standard Bluetooth Audio/Video (`0x04`) devices | ⚠️ Often AirPods-only or paid |
-| **Apple Music launch block (`noTunes`)** | ✅ Built-in (zero permissions, toggleable) | Separate background app |
-| **Tailscale peers / SSH / VNC / Exit Node panel** | ✅ Built-in | Separate CLI / menu tool |
-| **Telemetry / account / cloud lock-in** | ❌ **None (local-first, zero telemetry)** | Varies per vendor |
+| **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
+| **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |
+| **Unused module overhead** | **Zero** (install/uninstall per module) | Separate background processes per app |
+| **Keyboard ↔ Mouse ↔ Window integration** | **Shared native action engine** (buttons invoke window layouts & drags directly) | Fragile 3-app shortcut chains |
+| **Crash & uninstall cleanup** | **Kernel-pipe HID guards + exclusive `flock` + bundle-deletion watchdog** | Orphaned key remaps or lingering mounts |
+| **Telemetry / account lock-in** | **None (local-first, zero telemetry)** | Varies by vendor |
 
 ---
 
-## Key Modules
+## Key Modules in Detail
 
-### 1. Built-in TailIME (Korean/English Fast Switch, Per-App Auto-Switch & Tailscale Sync)
-- Runs natively inside MacSuite out of the box (no separate `TailIME.app` needed; 1-click handoff button if standalone `TailIME.app` is currently running).
-- Dual `CGEventTap` + FIFO `HoldGate` for zero-lag `keyDown` switching and macOS 26+ `TextInputSwitcher` warm-up without touching Karabiner or macOS shortcut files.
-- **Per-app auto-switch & memory**: automatically switch to English in terminals/IDEs and Korean in messengers, or remember each app's last input language.
-- **Caret `가`/`A` mini-indicator**: subtle 0.6s translucent badge near the active text caret on switch.
-- **Tailscale remote sync**: authenticated UDP packets (`Curve25519` key agreement + `HMAC-SHA256`, 6-digit SAS pairing) sent over your WireGuard-encrypted Tailscale tunnel to macOS and Windows peers, with non-destructive Keychain identity import and bundled `tailime-ctl` CLI.
+### 1. Menu Bar AI Token & Quota Bar (`Settings › Tools › AI Token Bar`) — *New in v1.2.0*
+- Standalone `CodexBar` / `ClaudeBar`-inspired menu bar indicator that works **completely independently without Dynamic Island**.
+- Tracks **Claude, Codex, Cursor, OpenCode, and GitHub Copilot** from local session logs and account quota windows.
+- **4 menu bar display styles**: dual session (5h) + weekly (7d) color-coded gauge bars (`bars`), percentage summary (`percent`), daily tokens & estimated API cost (`tokens`), and highest-usage provider with reset countdown (`compact`).
+- Clicking the menu bar item opens a live popover with **Today / 7d / 30d** breakdowns, per-provider session & weekly bars, top models, and active session indicators.
 
-### 2. Battery Charge Limit (Apple Silicon SMC)
-- Privileged `SMAppService` LaunchDaemon (`com.wmyung.macsuite.battery-limit`) with dynamic XPC code-signing validation.
-- **50–95% charge cap**, configurable hysteresis, and **MagSafe LED sync (`ACLC`)**.
-- **Heat Protection**: monitors Apple Silicon SMC battery temperature sensors (`TB0T`/`TB1T`/`TB2T`), pauses charging at or above your threshold, resumes after 2°C hysteresis cooldown, and latches the pause fail-safe if temperature readings become unavailable while already paused for heat.
-- **Scheduled daily 100% Top-Up** & **4-stage Calibration** (charge to 100% first → discharge to 15% safety floor → charge to 100% → hold 1h → restore limit) with pre-sleep safety guards and third-party conflict detection.
+### 2. Visual Page-by-Page PDF Editor & Universal File Converter (`Settings › Tools › PDF & File Converter`) — *Expanded in v1.2.0*
+- **Interactive Visual Page Editor (default tab)**: asynchronous thumbnail grid supporting drag-and-drop page reordering, left/right nudge, clockwise/counter-clockwise 90° rotation, duplicate, delete, reverse order, multi-select batch operations, multi-PDF page insertion, **40-step Undo/Redo**, and non-destructive export.
+- **PDF Toolkit & Local File Converter**: merge PDFs, split every N pages, extract/delete/rotate page ranges, PDF ↔ PNG/JPEG, plus batch conversion across images (PNG/JPEG/HEIC/TIFF/BMP/PDF), documents (DOCX/RTF/HTML/Markdown/TXT ↔ PDF), structured data (CSV/TSV/JSON/PLIST), and optional `ffmpeg` media.
 
-### 3. Menu Bar Organizer (Normal & Enhanced Modes)
-- **Normal mode (zero permissions)**: collapsible divider, Always-Hidden section, auto-hide timer, and global toggle shortcut.
-- **Enhanced mode**: floating popup bar under the menu bar via `AXExtrasMenuBar`.
-- **Notch-ready controls**: `NSStatusItemSpacing` / selection padding presets (Default / Compact / Tight) and display-topology auto-rules (e.g., auto-collapse on built-in notch display, auto-expand when an external monitor connects).
+### 3. Temporary File Share Under Files (`Settings › Files › Temporary File Share`) — *Expanded in v1.2.0*
+- Dedicated page directly under **Settings › Files** (and accessible from Tailscale Quick Panel). Drop any file or folder to generate a 128-bit random HTTPS download link over **Tailscale Funnel** (public internet) or **Tailscale Serve** (tailnet-only).
+- **Extended duration presets**: `15m`, `1h`, `6h`, `24h`, **`3 days`, `7 days`, `30 days`, and `Unlimited (until manually stopped)`**.
+- Includes strict one-time download, local QR code, link-preview bot blocking, fail-closed non-destructive port isolation, and bounded clean teardown on quit/uninstall.
 
-### 4. Display Resolution, HiDPI & Refresh Rate
-- Switch HiDPI and native resolutions plus refresh rates (Hz) for built-in and external displays from the menu panel or Settings.
-- Changes apply temporarily (`.forSession`) first with a **15-second automatic revert safety guard** and are persisted (`.permanently`) only when you click Keep.
+### 4. Worldwide 3D Radio Player (`Settings › Tools › World Radio`) — *New in v1.2.0*
+- Interactive **3D Natural Earth orthographic globe** (`radio-geo-v1.json`) with drag-to-rotate, scroll-to-zoom, city clustering, and Radio Browser HTTPS station directory caching.
+- Search by Korean/English country names, cities, or genres; save favorites; jump to weighted random cities; set a **sleep timer (15/30/60 min)**; stream in the background via `AVPlayer` with live track metadata; and control playback directly from the **Menu Panel quick strip**.
 
-### 5. Universal Bluetooth Earphones & Mic Lock
-- Supports **AirPods and standard third-party Bluetooth earphones/headphones** (Sony WH/WF, Bose, Galaxy Buds, Beats, Sennheiser, Marshall, etc.) discovered via `IOBluetooth` Audio/Video class (`0x04`) and audio profiles, while filtering out keyboards and mice.
-- One-click connect/disconnect and audio output switching directly from the Menu Panel quick strip.
-- **Automatic Mic Lock**: keeps macOS default input pinned to the Mac built-in (or your preferred non-Bluetooth) microphone to help prevent playback from dropping into low-bitrate SCO/HFP headset mode when Bluetooth earphones connect.
+### 5. Keyboard Shortcuts, Per-Keyboard HID Remapper & 1-Click Korean/English (`Settings › Tools › Keyboard Shortcuts & Remap`) — *New in v1.2.0*
+- **Global Action Shortcuts**: bind apps (open/activate or toggle hide), folders, 18 window layouts, new Terminal/editor/Finder windows, media controls, or Korean/English switching with Karabiner-compatible `optional: any` modifier matching and clean auto-repeat/`keyUp` suppression.
+- **Home / End Line Navigation**: translates `Home`/`End` (+ `Shift`) to `⌘←`/`⌘→` while automatically excluding terminals (Terminal, iTerm2, Ghostty, Warp, Kitty, Alacritty).
+- **Per-Keyboard Physical HID Remapping**: Global defaults + per-keyboard overrides (including identity rules to cancel a global remap on a specific keyboard) for `Fn / Globe (0xFF00000003)`, L/R Command/Option/Control/Shift, Caps Lock, `\ → ⌦`, and F13–F20 — with hotplug/sleep-wake re-apply, automatic pause when Karabiner-Elements runs, transactional undo persistence, cross-process `flock` serialization, and kernel-pipe crash/uninstall restoration. *(Note: `Fn / Globe` HID behavior can vary by physical keyboard hardware and macOS version; verify on your target keyboard with Karabiner stopped.)*
+- **1-Click Korean/English Presets** (`Right Command`, `Caps Lock`, `Right Option`, `Shift+Space`, `Control+Space`, `F18 External`) & **strictly read-only `karabiner.json` preview importer** (zero shell execution, never edits your original file).
 
-### 6. Tailscale Quick Panel, Temporary File Share & Apple Music Blocker
-- **Tailscale Temporary File Share**: drop any file or folder to generate a 128-bit random expiring HTTPS URL via **Tailscale Funnel** (public internet) or **Tailscale Serve** (tailnet-only), with 15m/1h/6h/24h expiry, strict one-time download, QR code display, link-preview bot blocking, and fail-closed non-destructive port isolation.
-- **Tailscale Quick Panel**: inspect Tailnet peers, copy IPs in one click, launch `ssh://` (IPv4 & bracketed IPv6) or Screen Sharing (`vnc://`), run quick pings, and toggle Exit Nodes with allowlisted CLI execution (zero shell invocation).
-- **Music App Blocker (`noTunes` Always-Block)**: while enabled, immediately terminates Apple Music / iTunes launches without Accessibility permission.
+### 6. Universal Mouse & Bluetooth Controller Mapper (`Settings › Windows & Controls › Mouse`) — *Expanded in v1.2.0*
+- **Any Mouse or Bluetooth Controller**: map Middle Click (button 2), buttons 3–31, side/thumb wheel, generic Bluetooth/USB HID controllers/remotes/gamepads (all buttons 1–32 + Consumer controls), and **user-space Logitech HID++ 2.0 (`0x1B04`)** controls (e.g., MX Master 3S Top `0x00C4` and Thumb `0x00C3`) over Logi Bolt/Unifying/USB receivers (with BLE `0x11` long-report support, sleep/wake & `0x41` reconnect re-diversion, automatic pause when Logi Options+ runs, and synchronous restore on quit/uninstall). *(Note: macOS restricts user-space `0xFF00` HID++ access on some direct Bluetooth connections; standard buttons 2/3/4 and thumb-wheel zoom still work over Bluetooth.)*
+- **Direct Window Control from Mouse Buttons**: assign any of the 18 Window Layouts directly (no keyboard shortcut workaround), or bind **Hold + Drag Move / Resize Window** (under pointer or frontmost, with edge snapping and `Esc` cancel).
+- **Continuous Thumb-Wheel / Horizontal-Wheel Document & Web Zoom**: smooth per-app zoom (native macOS pinch magnification for Preview/Photos/Maps/Figma/Freeform; `⌘+`/`⌘-` for browsers, Office, editors, and terminals) with direction invert, sensitivity, and rate cap.
 
-### 7. YouTube Downloader & PDF / Universal File Converter
-- **YouTube Downloader**: paste any YouTube URL to download MP4 video (Best / 4K / 1080p / 720p / 480p) or audio (M4A / MP3 / WAV) with a one-click SHA-256-verified standalone `yt-dlp_macos` installer and zero-shell execution.
-- **PDF Page Toolkit & File Converter**: native `PDFKit` merge, split every N pages, extract/delete/rotate pages, PDF ↔ PNG/JPEG, plus batch conversion for images (PNG/JPEG/HEIC/TIFF/BMP/PDF), documents (DOCX/RTF/HTML/Markdown/TXT ↔ PDF), structured data (CSV/TSV/JSON/PLIST), and optional `ffmpeg` media.
+### 7. Complete 18-Action Rectangle-Compatible Window Management (`Settings › Windows & Controls › Window Layout`) — *Expanded in v1.2.0*
+- Adds **`Maximize Height`**, **`Make Smaller`**, and **`Make Larger`** alongside halves, quarters, thirds, sixths, Maximize, Almost Maximize, Center, Restore, and multi-display moves.
+- Includes configurable resize step points & Almost-Maximize margin, a **1-click Rectangle 18-action preset**, and a **read-only `com.knollsoft.Rectangle.plist` / JSON preview importer** merging `alternateDefaultShortcuts`, user overrides, explicit `{}` unassigned actions, and Backspace vs Forward Delete keyCodes.
 
-### 8. Modular Utilities Hub (88 Modules Total) & Clean Recovery
-- Per-app Volume Mixer, System Monitor, SMC Fan Control, Window Switcher & Layout Snapping, Dock Previews, Clipboard History, Text Snippets, File Shelf, Screenshot & Screen Recorder, Command Bar, Radial Menu, Cleaner, App Uninstaller, Homebrew Manager, Keep Awake, Dynamic Island, and more — all independently toggleable in **Settings › Features**.
-- **Clean Crash & Uninstall Recovery**: kernel-pipe HID guards and a live bundle-deletion watchdog automatically restore recorded TailIME/SuperKey keyboard mappings, Tailscale share mounts, menu bar spacing, battery/fan SMC state, login items, and Keychain identity if MacSuite is quit, force-killed, dragged to the Trash, or uninstalled.
+### 8. Built-in TailIME, SMC Battery Limit, Menu Bar Organizer, HiDPI/Hz, Bluetooth Earphones, Music Blocker, YouTube Downloader & 92-Module Hub
+- **TailIME**: built-in zero-lag Korean/English switching, per-app auto-switch & memory, `가`/`A` caret indicator, and encrypted Tailscale remote IME sync (`Curve25519` + `HMAC-SHA256`, 6-digit SAS pairing).
+- **SMC Battery Charge Limit**: privileged `SMAppService` daemon with 50–95% cap, hysteresis, MagSafe LED sync, SMC Heat Protection, daily 100% Top-Up, and 4-stage calibration.
+- **Menu Bar Organizer**: Normal mode (zero permissions), Enhanced floating popup bar, notch icon spacing presets, and display-topology auto-rules.
+- **Display HiDPI/Hz**: instant resolution/refresh switching with 15-second auto-revert safety guard.
+- **Universal Bluetooth Earphones & Mic Lock**: AirPods + Sony/Bose/Galaxy Buds/Beats quick connect/disconnect and automatic Mic Lock.
+- **Apple Music Blocker (`noTunes`)**: Always-Block without Accessibility permission.
+- **YouTube Downloader**: MP4 video & M4A/MP3/WAV audio with SHA-256-verified standalone `yt-dlp_macos` installer.
+- **92-Module Hub & Clean Recovery**: Volume Mixer, System Monitor, SMC Fan Control, Window Switcher, Dock Previews, Clipboard History, Text Snippets, File Shelf, Screenshot/OCR/Screen Recorder, Command Bar, Radial Menu, Cleaner, App Uninstaller, Homebrew, Keep Awake, Dynamic Island — all independently toggleable, with airtight crash/deletion/uninstall restoration.
 
 ---
 
@@ -136,19 +141,12 @@ cd macsuite
 ./build.sh --test             # Run full automated test suite
 ```
 
-Targeted test suites for MacSuite's integrated modules:
-
-```bash
-./build.sh --test-suite=battery-limit --test-suite=menubar-organizer --test-suite=tailime --test-suite=display-mode --test-suite=bluetooth-audio --test-suite=tailscale-quick --test-suite=features --test-suite=settings --test-suite=localization --test-suite=repository
-```
-
 ---
 
 ## Permissions, Privacy & Uninstall
 
-- **Privacy**: Local-first with zero telemetry, no accounts, and no analytics (only optional user-facing features such as app update checks, lyrics lookup, or Homebrew queries make outbound network requests). See [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md) for privacy details and the per-feature permission matrix.
-- **Troubleshooting**: See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
-- **Clean Uninstall**: Use **Settings › Advanced › Uninstall** inside MacSuite, or run `./Tools/uninstall.sh`. This restores normal battery charging and fan control, unregisters privileged `SMAppService` LaunchDaemons, resets TCC grants for `com.wmyung.macsuite`, and cleans preferences.
+- **Privacy**: Local-first with zero telemetry, no accounts, and no analytics (only optional user-facing features such as app update checks, World Radio directory/streams, lyrics lookup, or Homebrew queries make outbound network requests). See [docs/PRIVACY.md](docs/PRIVACY.md), [docs/PERMISSIONS.md](docs/PERMISSIONS.md), and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+- **Clean Uninstall**: Use **Settings › Advanced › Uninstall** inside MacSuite, or run `./Tools/uninstall.sh`. This restores battery charging, fan control, keyboard HID remappings, Logitech HID++ diversion, Tailscale share mounts, and menu bar spacing, unregisters `SMAppService` LaunchDaemons, resets TCC grants, and cleans preferences.
 
 ---
 
@@ -161,6 +159,6 @@ Targeted test suites for MacSuite's integrated modules:
 
 ## License, Copyright & Trademarks
 
-MacSuite is free software licensed under **[GNU GPL v3 or later](LICENSE)** and comes with **ABSOLUTELY NO WARRANTY**.
+MacSuite is free software licensed under **[GNU GPL v3 or later](LICENSE)** and comes with **NO WARRANTY**.
 
-See [NOTICE](NOTICE) and [TRADEMARKS.md](TRADEMARKS.md) for complete copyright notices, third-party attributions (`vorssaint/vorssaint-utils` GPL-3.0-or-later, `wmyung/tailime` MIT, `cgif` MIT), and independent brand separation details. MacSuite is an independent fork and is not affiliated with or endorsed by Vorssaint, Apple, or Tailscale.
+See [NOTICE](NOTICE) and [TRADEMARKS.md](TRADEMARKS.md) for full attribution (`vorssaint/vorssaint-utils` GPL-3.0-or-later, `wmyung/tailime` MIT, `cgif` MIT, `world-atlas` / Natural Earth ISC) and trademark independence. MacSuite is an independent fork not affiliated with or endorsed by Vorssaint, Apple, Tailscale, Logitech, Karabiner, or Rectangle.

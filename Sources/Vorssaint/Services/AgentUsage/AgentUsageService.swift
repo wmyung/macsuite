@@ -123,7 +123,7 @@ final class AgentUsageService: ObservableObject {
 
     func syncWithPreferences() {
         CodexProfileLimitsService.shared.synchronize()
-        guard NotchAgentSupport.isEnabled() else { stop(); return }
+        guard NotchAgentSupport.usageTrackingActive() else { stop(); return }
         let wanted = NotchAgentSupport.providers()
         let profile = ClaudeAccountProfile.selected()
         let showingPage = pageVisible
@@ -190,7 +190,7 @@ final class AgentUsageService: ObservableObject {
         // A first read still going stops at its next chunk, so the wait
         // below is short.
         if running { cancellation.cancel() }
-        settleArchive(keeping: keeps && NotchAgentSupport.isEnabled())
+        settleArchive(keeping: keeps && NotchAgentSupport.usageTrackingActive())
         guard running else { return }
         running = false
         cancelClaudeLimits()
@@ -927,7 +927,8 @@ final class AgentUsageService: ObservableObject {
     /// nor while nothing shows or alerts on the limits. Main thread.
     private func claudeLimitsDue(at now: Date, pageShows: Bool) -> Bool {
         guard running, !paused, online, providers.contains(.claude), claudeAccountRequest == nil,
-              NotchAgentSupport.limitsInUse(pageShown: pageVisible || pageShows) else { return false }
+              NotchAgentSupport.limitsInUse(pageShown: pageVisible || pageShows)
+                || AITokenBarSupport.isEnabled() else { return false }
         return now.timeIntervalSince(claudeAccountAttempted) >= AgentClaudeServer.interval(
             after: claudeAccountFailure, repeated: claudeAccountUnreachable, pageVisible: pageVisible)
     }

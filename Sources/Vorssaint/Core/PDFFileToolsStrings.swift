@@ -8,10 +8,23 @@ struct PDFFileToolsStrings {
     let pageTitle: String
     let hubDescription: String
     let modeSection: String
+    let tabVisualEditPDF: String
     let tabMergePDF: String
     let tabSplitEditPDF: String
     let tabPDFImages: String
     let tabFileConverter: String
+    let visualOpenButton: String
+    let visualAppendButton: String
+    let visualSaveButton: String
+    let visualExtractSelectedButton: String
+    let visualUndoButton: String
+    let visualRedoButton: String
+    let visualReverseButton: String
+    let visualSelectAllButton: String
+    let visualClearSelectionButton: String
+    let visualDeleteSelectedButton: String
+    let visualRotateSelectedButton: String
+    let visualEmptyHint: String
     let addFilesButton: String
     let clearListButton: String
     let mergeButton: String
@@ -72,12 +85,25 @@ extension FeatureStrings {
 extension PDFFileToolsStrings {
     static let enUS = PDFFileToolsStrings(
         pageTitle: "PDF & File Converter",
-        hubDescription: "Merge, split, extract, delete, or rotate PDF pages, convert PDFs to/from images, and batch-convert documents, images, data, and media locally.",
+        hubDescription: "Visually reorder, delete, duplicate, rotate, or combine PDF pages with live previews, convert PDFs to/from images, and batch-convert documents, images, data, and media locally.",
         modeSection: "Workspace",
+        tabVisualEditPDF: "Visual Pages",
         tabMergePDF: "Merge PDF",
-        tabSplitEditPDF: "Split & Edit",
+        tabSplitEditPDF: "Split & Range",
         tabPDFImages: "PDF ↔ Images",
         tabFileConverter: "File Converter",
+        visualOpenButton: "Open PDF…",
+        visualAppendButton: "+ Insert PDF…",
+        visualSaveButton: "Save Edited PDF",
+        visualExtractSelectedButton: "Extract Selected",
+        visualUndoButton: "Undo",
+        visualRedoButton: "Redo",
+        visualReverseButton: "Reverse",
+        visualSelectAllButton: "Select All",
+        visualClearSelectionButton: "Deselect",
+        visualDeleteSelectedButton: "Delete Selected",
+        visualRotateSelectedButton: "Rotate Selected",
+        visualEmptyHint: "Drop a PDF here or click Open PDF… to preview, drag to reorder, rotate, duplicate, insert, or delete pages visually.",
         addFilesButton: "Add Files…",
         clearListButton: "Clear",
         mergeButton: "Merge PDFs",
@@ -116,12 +142,25 @@ extension PDFFileToolsStrings {
 
     static let ko = PDFFileToolsStrings(
         pageTitle: "PDF 편집 · 파일 변환",
-        hubDescription: "PDF 합치기·자르기·페이지 추출/삭제/회전, PDF↔이미지 변환, 그리고 문서·이미지·데이터·미디어 파일 상호 변환을 로컬에서 빠르게 처리합니다.",
+        hubDescription: "PDF 각 페이지를 미리보기로 보면서 드래그로 순서 변경·삭제·회전·복제·다른 PDF 끼워 넣기를 바로 편집하고, PDF↔이미지 및 주요 파일 형식을 로컬에서 변환합니다.",
         modeSection: "작업 선택",
+        tabVisualEditPDF: "페이지 미리보기 편집",
         tabMergePDF: "PDF 합치기",
-        tabSplitEditPDF: "PDF 자르기 · 편집",
+        tabSplitEditPDF: "범위 분할 · 자르기",
         tabPDFImages: "PDF ↔ 이미지",
         tabFileConverter: "파일 변환",
+        visualOpenButton: "PDF 열기…",
+        visualAppendButton: "+ PDF 페이지 추가…",
+        visualSaveButton: "편집본 PDF 저장",
+        visualExtractSelectedButton: "선택 페이지만 추출",
+        visualUndoButton: "실행 취소",
+        visualRedoButton: "다시 실행",
+        visualReverseButton: "순서 뒤집기",
+        visualSelectAllButton: "전체 선택",
+        visualClearSelectionButton: "선택 해제",
+        visualDeleteSelectedButton: "선택 삭제",
+        visualRotateSelectedButton: "선택 회전",
+        visualEmptyHint: "PDF 파일을 여기로 끌어다 놓거나 ‘PDF 열기…’를 눌러 페이지를 미리보기로 보면서 드래그 배열 변경·삭제·회전·추가를 해 보세요.",
         addFilesButton: "파일 추가…",
         clearListButton: "비우기",
         mergeButton: "PDF 합치기",
@@ -160,12 +199,25 @@ extension PDFFileToolsStrings {
 
     static let ja = PDFFileToolsStrings(
         pageTitle: "PDF 編集・ファイル変換",
-        hubDescription: "PDF の結合・分割・抽出・削除・回転、PDF↔画像変換、主要ファイル形式の相互変換をローカルで実行します。",
+        hubDescription: "PDF ページをプレビューしながらドラッグ並び替え・削除・回転・結合し、PDF↔画像変換や主要ファイル変換をローカルで実行します。",
         modeSection: "ワークスペース",
+        tabVisualEditPDF: "プレビュー編集",
         tabMergePDF: "PDF 結合",
-        tabSplitEditPDF: "分割・編集",
+        tabSplitEditPDF: "範囲分割・編集",
         tabPDFImages: "PDF ↔ 画像",
         tabFileConverter: "ファイル変換",
+        visualOpenButton: "PDF を開く…",
+        visualAppendButton: "+ PDF を追加…",
+        visualSaveButton: "編集済み PDF を保存",
+        visualExtractSelectedButton: "選択ページを抽出",
+        visualUndoButton: "元に戻す",
+        visualRedoButton: "やり直す",
+        visualReverseButton: "順序を反転",
+        visualSelectAllButton: "すべて選択",
+        visualClearSelectionButton: "選択解除",
+        visualDeleteSelectedButton: "選択を削除",
+        visualRotateSelectedButton: "選択を回転",
+        visualEmptyHint: "PDF をドロップするか開いて、プレビューを見ながらページの並び替え・削除・回転ができます。",
         addFilesButton: "ファイルを追加…",
         clearListButton: "クリア",
         mergeButton: "PDF を結合",
@@ -204,12 +256,25 @@ extension PDFFileToolsStrings {
 
     static let zhHans = PDFFileToolsStrings(
         pageTitle: "PDF 编辑与文件转换",
-        hubDescription: "本地合并、拆分、提取、删除或旋转 PDF 页面，支持 PDF 与图片互转及常见文档、图片、数据和媒体格式转换。",
+        hubDescription: "通过页面预览拖拽重排、删除、旋转和合并 PDF 页面，支持 PDF 与图片互转及常见文档、图片、数据和媒体格式转换。",
         modeSection: "工作区",
+        tabVisualEditPDF: "页面预览编辑",
         tabMergePDF: "合并 PDF",
-        tabSplitEditPDF: "拆分与编辑",
+        tabSplitEditPDF: "范围拆分",
         tabPDFImages: "PDF ↔ 图片",
         tabFileConverter: "文件转换",
+        visualOpenButton: "打开 PDF…",
+        visualAppendButton: "+ 插入 PDF…",
+        visualSaveButton: "保存编辑后的 PDF",
+        visualExtractSelectedButton: "提取所选页面",
+        visualUndoButton: "撤销",
+        visualRedoButton: "重做",
+        visualReverseButton: "反转顺序",
+        visualSelectAllButton: "全选",
+        visualClearSelectionButton: "取消选择",
+        visualDeleteSelectedButton: "删除所选",
+        visualRotateSelectedButton: "旋转所选",
+        visualEmptyHint: "拖放 PDF 到此处或点击“打开 PDF…”，预览并拖拽重排、旋转或删除页面。",
         addFilesButton: "添加文件…",
         clearListButton: "清空",
         mergeButton: "合并 PDF",
@@ -248,12 +313,25 @@ extension PDFFileToolsStrings {
 
     static let zhTW = PDFFileToolsStrings(
         pageTitle: "PDF 編輯與檔案轉換",
-        hubDescription: "在本機合併、分割、擷取、刪除或旋轉 PDF 頁面，支援 PDF 與圖片互轉及常見文件、圖片、資料與媒體格式轉換。",
+        hubDescription: "透過頁面預覽拖曳重排、刪除、旋轉與合併 PDF 頁面，支援 PDF 與圖片互轉及常見文件、圖片、資料與媒體格式轉換。",
         modeSection: "工作區",
+        tabVisualEditPDF: "頁面預覽編輯",
         tabMergePDF: "合併 PDF",
-        tabSplitEditPDF: "分割與編輯",
+        tabSplitEditPDF: "範圍分割",
         tabPDFImages: "PDF ↔ 圖片",
         tabFileConverter: "檔案轉換",
+        visualOpenButton: "開啟 PDF…",
+        visualAppendButton: "+ 插入 PDF…",
+        visualSaveButton: "儲存編輯後的 PDF",
+        visualExtractSelectedButton: "擷取所選頁面",
+        visualUndoButton: "復原",
+        visualRedoButton: "重做",
+        visualReverseButton: "反轉順序",
+        visualSelectAllButton: "全選",
+        visualClearSelectionButton: "取消選取",
+        visualDeleteSelectedButton: "刪除所選",
+        visualRotateSelectedButton: "旋轉所選",
+        visualEmptyHint: "拖放 PDF 到此處或點擊「開啟 PDF…」，預覽並拖曳重排、旋轉或刪除頁面。",
         addFilesButton: "加入檔案…",
         clearListButton: "清除",
         mergeButton: "合併 PDF",

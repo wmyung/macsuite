@@ -38,6 +38,12 @@ final class PDFFileToolsService: ObservableObject {
     @Published private(set) var ffmpegPath: String?
 
     private let workQueue = DispatchQueue(label: "com.wmyung.macsuite.pdf-file-tools", qos: .userInitiated)
+    private let thumbQueue = DispatchQueue(label: "com.wmyung.macsuite.pdf-thumbnails", qos: .userInitiated)
+    private let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
     private let processLock = NSLock()
     private var activeProcess: Process?
     private var jobGeneration: UInt64 = 0
@@ -99,6 +105,98 @@ final class PDFFileToolsService: ObservableObject {
 
     func pageCount(for url: URL) -> Int? {
         PDFDocument(url: url)?.pageCount
+    }
+
+    // MARK: - Visual Page-by-Page Editor (Thumbnails & Export)
+
+    /// Asynchronously renders a cached thumbnail for a single PDF page without blocking the UI.
+    func loadThumbnail(for url: URL,
+                       pageIndex: Int,
+                       maxSize: CGSize = CGSize(width: 240, height: 320),
+                       completion: @escaping (NSImage?) -> Void) {
+        let cacheKey = "\(url.path)#\(pageIndex)#\(Int(maxSize.width))x\(Int(maxSize.height))" as NSString
+        if let cached = thumbnailCache.object(forKey: cacheKey) {
+            DispatchQueue.main.async { completion(cached) }
+            return
+        }
+        thumbQueue.async { [weak self] in
+            guard let self else { return }
+            if let cached = self.thumbnailCache.object(forKey: cacheKey) {
+                DispatchQueue.main.async { completion(cached) }
+                return
+            }
+            guard let doc = PDFDocument(url: url),
+                  pageIndex >= 0, pageIndex < doc.pageCount,
+                  let page = doc.page(at: pageIndex) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let image = page.thumbnail(of: maxSize, for: .mediaBox)
+            self.thumbnailCache.setObject(image, forKey: cacheKey)
+            DispatchQueue.main.async { completion(image) }
+        }
+    }
+
+    /// Exports an ordered, rotated, filtered `PDFVisualPageItem` deck into a new PDF without mutating sources.
+    func exportVisualDeck(pages: [PDFVisualPageItem],
+                          stem: String,
+                          outputURL: URL? = nil) {
+        let isKo = L10n.shared.language == .ko
+        guard !pages.isEmpty else {
+            state = .failed(isKo ? "저장할 페이지가 없습니다." : "No pages to save.")
+            return
+        }
+        beginJob(isKo ? "편집된 PDF 저장 중…" : "Saving edited PDF…") { [weak self] gen in
+            guard let self, !self.isStale(gen) else { return }
+            var loadedDocs: [URL: PDFDocument] = [:]
+            let outDoc = PDFDocument()
+            for (idx, item) in pages.enumerated() {
+                if self.isStale(gen) { return }
+                let doc: PDFDocument
+                if let existing = loadedDocs[item.sourceURL] {
+                    doc = existing
+                } else {
+                    guard let opened = PDFDocument(url: item.sourceURL) else {
+                        self.fail(isKo
+                                  ? "PDF를 읽을 수 없습니다: \(item.sourceFileName)"
+                                  : "Could not read PDF: \(item.sourceFileName)", gen: gen)
+                        return
+                    }
+                    loadedDocs[item.sourceURL] = opened
+                    doc = opened
+                }
+                guard item.sourcePageIndex < doc.pageCount,
+                      let rawPage = doc.page(at: item.sourcePageIndex),
+                      let pageCopy = rawPage.copy() as? PDFPage else {
+                    self.fail(isKo
+                              ? "페이지를 복사할 수 없습니다: \(item.sourceFileName) (\(item.sourcePageIndex + 1)쪽)"
+                              : "Could not copy page \(item.sourcePageIndex + 1) from \(item.sourceFileName)", gen: gen)
+                    return
+                }
+                if item.rotationDelta != 0 {
+                    let norm = (((pageCopy.rotation + item.rotationDelta) % 360) + 360) % 360
+                    pageCopy.rotation = norm
+                }
+                outDoc.insert(pageCopy, at: outDoc.pageCount)
+                self.updateProgress(Double(idx + 1) / Double(pages.count), gen: gen)
+            }
+            if self.isStale(gen) { return }
+            guard outDoc.pageCount > 0 else {
+                self.fail(isKo ? "내보낼 수 있는 유효한 페이지가 없습니다." : "No valid pages could be exported.", gen: gen)
+                return
+            }
+            let safeStem = stem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "edited" : stem
+            let target = outputURL ?? self.defaultOutputURL(stem: "\(safeStem)_edited", ext: "pdf")
+            try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard outDoc.write(to: target) else {
+                self.fail(isKo ? "편집된 PDF 저장에 실패했습니다." : "Failed to save edited PDF.", gen: gen)
+                return
+            }
+            let summary = isKo
+                ? "편집본 PDF 저장 완료 (총 \(outDoc.pageCount)쪽)"
+                : "Saved edited PDF (\(outDoc.pageCount) pages)"
+            self.finish(summary: summary, paths: [target.path], gen: gen)
+        }
     }
 
     // MARK: - PDF Merge

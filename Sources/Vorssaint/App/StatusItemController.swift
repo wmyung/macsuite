@@ -13,6 +13,7 @@ final class StatusItemController {
     var onRightClick: ((NSStatusBarButton?) -> Void)?
     var onMetricClick: ((MenuBarMetric, NSStatusBarButton) -> Void)?
     var onClipboardPreviewClick: (() -> Void)?
+    var onAITokenBarClick: ((NSStatusBarButton) -> Void)?
 
     private(set) var statusItem: NSStatusItem!
     /// The optional "show latest copy" item: same shape as a metric item —
@@ -20,6 +21,9 @@ final class StatusItemController {
     /// MenuBarMetric, since its content comes from ClipboardHistoryService
     /// rather than a SystemSnapshot reading.
     private var clipboardPreviewStatusItem: NSStatusItem?
+    private var aiTokenBarStatusItem: NSStatusItem?
+    private var aiTokenBarBindingsInstalled = false
+    private var aiTokenBarRefreshTimer: Timer?
     private var metricStatusItems: [String: NSStatusItem] = [:]
     private var metricStatusItemFocus: [String: MenuBarMetric] = [:]
     private var cancellables = Set<AnyCancellable>()
@@ -60,6 +64,7 @@ final class StatusItemController {
     private static let mainAutosaveName = "MacSuiteMenuBarItem"
     private static let metricAutosavePrefix = "MacSuiteMetric"
     private static let clipboardPreviewAutosaveName = "MacSuiteClipboardPreview"
+    private static let aiTokenBarAutosaveName = "MacSuiteAITokenBar"
     private static let emptyStatusImage = NSImage()
 
     /// One separate menu bar item: a metric, or a metric with its temperature
@@ -82,7 +87,7 @@ final class StatusItemController {
     var button: NSStatusBarButton? { statusItem.button }
 
     func containsStatusItem(at screenPoint: NSPoint) -> Bool {
-        let items = [statusItem, clipboardPreviewStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
+        let items = [statusItem, clipboardPreviewStatusItem, aiTokenBarStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
         // A hidden item keeps its last frame, which another app's item may
         // occupy by now.
         let buttons = items.filter(\.isVisible).compactMap(\.button)
@@ -216,6 +221,8 @@ final class StatusItemController {
             .store(in: &cancellables)
 
         bindClipboardPreviewIfAvailable()
+        bindAITokenBarIfEnabled()
+        syncAITokenBarItem()
 
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                                   object: nil,
@@ -240,6 +247,8 @@ final class StatusItemController {
             self.refresh()
             self.bindClipboardPreviewIfAvailable()
             self.syncClipboardPreviewItem()
+            self.bindAITokenBarIfEnabled()
+            self.syncAITokenBarItem()
         }
     }
 
@@ -275,6 +284,10 @@ final class StatusItemController {
         }
         if let clipboardPreviewStatusItem {
             NSStatusBar.system.removeStatusItem(clipboardPreviewStatusItem)
+        }
+        aiTokenBarRefreshTimer?.invalidate()
+        if let aiTokenBarStatusItem {
+            NSStatusBar.system.removeStatusItem(aiTokenBarStatusItem)
         }
     }
 
@@ -433,7 +446,7 @@ final class StatusItemController {
     /// that is out of the bar has nowhere on screen to open from.
     func menuHost(for button: NSStatusBarButton?) -> NSStatusItem {
         guard !statusItem.isVisible, let button else { return statusItem }
-        let others = [clipboardPreviewStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
+        let others = [clipboardPreviewStatusItem, aiTokenBarStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
         return others.first { $0.button === button } ?? statusItem
     }
 
@@ -882,6 +895,125 @@ final class StatusItemController {
     private func removeClipboardPreviewStatusItem() {
         guard let item = clipboardPreviewStatusItem else { return }
         clipboardPreviewStatusItem = nil
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
+    // MARK: - AI Token & Usage Menu Bar item
+
+    private func bindAITokenBarIfEnabled() {
+        guard !aiTokenBarBindingsInstalled, AITokenBarSupport.isEnabled() else { return }
+        aiTokenBarBindingsInstalled = true
+        AgentUsageService.shared.$snapshot
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncAITokenBarItem() }
+            .store(in: &cancellables)
+    }
+
+    private func syncAITokenBarItem() {
+        let defaults = UserDefaults.standard
+        guard AITokenBarSupport.isEnabled(in: defaults) else {
+            removeAITokenBarStatusItem()
+            return
+        }
+        let item = aiTokenBarStatusItem ?? installAITokenBarStatusItem()
+        if item.length != NSStatusItem.variableLength {
+            item.length = NSStatusItem.variableLength
+        }
+        if !item.isVisible {
+            item.isVisible = true
+        }
+        if aiTokenBarRefreshTimer == nil {
+            let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+                self?.syncAITokenBarItem()
+            }
+            timer.tolerance = 5
+            RunLoop.main.add(timer, forMode: .common)
+            aiTokenBarRefreshTimer = timer
+        }
+
+        guard let button = item.button else { return }
+        let now = Date()
+        let style = AITokenBarSupport.displayStyle(in: defaults)
+        let display = NotchAgentSupport.limitDisplay(in: defaults)
+        let focus = NotchAgentSupport.limitFocus(in: defaults)
+        let providers = NotchAgentSupport.providers(in: defaults)
+        let snapshot = AgentUsageService.shared.snapshot
+        let summaries = AITokenBarSupport.summarize(
+            snapshot: snapshot,
+            now: now,
+            enabledProviders: providers,
+            focus: focus
+        )
+
+        if style == .bars {
+            let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let image = AITokenBarSupport.renderBarsImage(
+                summaries: summaries,
+                display: display,
+                isDarkMenuBar: isDark
+            )
+            button.image = image
+            button.imagePosition = .imageOnly
+            if !button.title.isEmpty { button.title = "" }
+        } else {
+            let text = AITokenBarSupport.menuBarText(
+                summaries: summaries,
+                snapshot: snapshot,
+                style: style,
+                display: display,
+                now: now
+            )
+            let font = MenuBarRenderer.statusFont(stacked: false)
+            if button.font?.isEqual(font) != true { button.font = font }
+            if button.image !== Self.emptyStatusImage { button.image = Self.emptyStatusImage }
+            if button.imagePosition != .noImage { button.imagePosition = .noImage }
+            if button.title != text { button.title = text }
+        }
+
+        let tipLines = summaries.map { item -> String in
+            if let win = item.bindingWindow {
+                let pct = item.displayedPercent(for: win, display: display)
+                let suffix = display == .remaining ? "left" : "used"
+                let cd = AITokenBarSupport.compactCountdown(to: win.resetsAt ?? win.estimatedResetsAt, now: now).map { " (\($0))" } ?? ""
+                return "\(item.provider.displayName): \(pct)% \(suffix)\(cd)"
+            }
+            return "\(item.provider.displayName): \(AITokenBarSupport.compactTokenCount(item.todayTokens)) tok"
+        }
+        let tip = tipLines.isEmpty ? "AI Token Menu Bar" : tipLines.joined(separator: "\n")
+        if button.toolTip != tip { button.toolTip = tip }
+    }
+
+    private func installAITokenBarStatusItem() -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = Self.aiTokenBarAutosaveName
+        item.behavior = []
+        aiTokenBarStatusItem = item
+        item.isVisible = true
+        if let button = item.button {
+            button.font = MenuBarRenderer.statusFont(stacked: false)
+            button.alignment = .left
+            button.cell?.lineBreakMode = .byClipping
+            button.cell?.usesSingleLineMode = true
+            button.target = self
+            button.action = #selector(aiTokenBarClicked(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        return item
+    }
+
+    @objc private func aiTokenBarClicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            onRightClick?(sender)
+            return
+        }
+        onAITokenBarClick?(sender)
+    }
+
+    private func removeAITokenBarStatusItem() {
+        aiTokenBarRefreshTimer?.invalidate()
+        aiTokenBarRefreshTimer = nil
+        guard let item = aiTokenBarStatusItem else { return }
+        aiTokenBarStatusItem = nil
         NSStatusBar.system.removeStatusItem(item)
     }
 }

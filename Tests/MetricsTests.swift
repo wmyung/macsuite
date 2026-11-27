@@ -266,7 +266,13 @@ struct MetricsTests {
             ("tailscale-quick", { TailscaleQuickTests.run(suite) }),
             ("youtube-downloader", { YouTubeDownloaderTests.run(suite) }),
             ("pdf-file-tools", { PDFFileToolsTests.run(suite) }),
+            ("pdf-visual-editor", { PDFVisualEditorTests.run(suite) }),
             ("tailscale-file-share", { TailscaleFileShareTests.run(suite) }),
+            ("ai-token-bar", { AITokenBarTests.run(suite) }),
+            ("world-radio", { WorldRadioTests.run(suite) }),
+            ("keyboard-mapper", { KeyboardMapperTests.run(suite) }),
+            ("universal-mouse-control", { UniversalMouseControlTests.run(suite) }),
+            ("rectangle-window-layout", { RectangleWindowLayoutTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

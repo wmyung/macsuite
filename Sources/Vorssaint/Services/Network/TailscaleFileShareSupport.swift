@@ -27,10 +27,25 @@ enum TailscaleShareTTL: Int, CaseIterable, Identifiable {
     case hour1 = 60
     case hours6 = 360
     case hours24 = 1440
+    case days3 = 4320
+    case days7 = 10080
+    case days30 = 43200
+    /// Stays active until the user manually revokes it or quits MacSuite (no automatic timer expiry).
+    case unlimited = 0
 
     var id: Int { rawValue }
 
-    var seconds: TimeInterval { TimeInterval(rawValue) * 60 }
+    var isUnlimited: Bool { self == .unlimited }
+
+    var seconds: TimeInterval? {
+        guard self != .unlimited else { return nil }
+        return TimeInterval(rawValue) * 60
+    }
+
+    func expirationDate(from start: Date) -> Date? {
+        guard let seconds else { return nil }
+        return start.addingTimeInterval(seconds)
+    }
 
     static func sanitized(_ minutes: Int) -> TailscaleShareTTL {
         TailscaleShareTTL(rawValue: minutes) ?? .hour1
@@ -42,6 +57,10 @@ enum TailscaleShareTTL: Int, CaseIterable, Identifiable {
         case .hour1: return korean ? "1시간" : "1 hour"
         case .hours6: return korean ? "6시간" : "6 hours"
         case .hours24: return korean ? "24시간" : "24 hours"
+        case .days3: return korean ? "3일" : "3 days"
+        case .days7: return korean ? "7일" : "7 days"
+        case .days30: return korean ? "30일" : "30 days"
+        case .unlimited: return korean ? "무제한 (수동 중지 전까지)" : "Unlimited (until stopped)"
         }
     }
 }

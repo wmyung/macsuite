@@ -274,6 +274,7 @@ final class FeatureRuntime: ObservableObject {
             }
         },
         .tailIME: { TailIMEService.shared.syncWithPreferences() },
+        .keyboardMapper: { KeyboardMapperService.shared.syncWithPreferences() },
         .textSnippets: {
             TextSnippetService.shared.syncWithPreferences()
             SnippetLibraryService.shared.syncWithPreferences()
@@ -383,7 +384,20 @@ final class FeatureRuntime: ObservableObject {
         },
         .notchAgents: {
             if AppFeature.notch.isAvailable { NotchService.shared.syncWithPreferences() }
-            else { AgentUsageService.shared.stop() }
+            else if !NotchAgentSupport.usageTrackingActive() { AgentUsageService.shared.stop() }
+        },
+        .aiTokenBar: {
+            AgentUsageService.shared.syncWithPreferences()
+        },
+        .worldRadio: {
+            if !AppFeature.worldRadio.isAvailable {
+                WorldRadioService.shared.stop()
+            }
+        },
+        .tailscaleFileShare: {
+            if !AppFeature.tailscaleFileShare.isAvailable && !AppFeature.tailscaleQuick.isAvailable {
+                TailscaleFileShareService.shared.stopAll()
+            }
         },
         .notchWatch: {
             if AppFeature.notch.isAvailable { NotchService.shared.syncWithPreferences() }
@@ -398,7 +412,7 @@ final class FeatureRuntime: ObservableObject {
         .menuBarOrganizer: { MenuBarOrganizerService.shared.syncWithPreferences() },
         .tailscaleQuick: {
             TailscaleQuickService.shared.syncWithPreferences()
-            if !AppFeature.tailscaleQuick.isAvailable {
+            if !AppFeature.tailscaleQuick.isAvailable && !AppFeature.tailscaleFileShare.isAvailable {
                 TailscaleFileShareService.shared.stopAll()
             }
         },

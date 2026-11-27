@@ -55,8 +55,18 @@ MacSuite is licensed under the GNU General Public License, version 3 or later
    Copyright (C) 2021-2026 Daniel Löbl <dloebl.2000@gmail.com>
    License: MIT License (see Sources/RecorderGIFCodec/vendor/cgif/LICENSE)
 
-5. Clean-Room Inspirations (No Source Code Copied)
+5. World Radio Map Geometry (radio-geo-v1.json)
+   Derived from Natural Earth (Public Domain) via world-atlas@2.0.2
+   Copyright 2013-2019 Michael Bostock — ISC License:
+   Permission to use, copy, modify, and/or distribute this software for any purpose
+   with or without fee is hereby granted, provided that the above copyright notice
+   and this permission notice appear in all copies.
+   Station directory queried dynamically from Radio Browser (https://www.radio-browser.info).
+
+6. Clean-Room Inspirations (No Source Code Copied)
    - Apple Silicon SMC battery charge limit UX inspired by actuallymentor/battery (MIT).
    - Always-block Apple Music protection UX inspired by tombonez/noTunes (MIT).
    - Menu bar organizer Normal & Enhanced concepts inspired by common macOS menu bar
      utilities; all source code and UI strings are independently authored.
+   - Menu bar AI quota gauge concepts inspired by CodexBar and ClaudeBar; implemented
+     independently on MacSuite's native AgentUsageService.

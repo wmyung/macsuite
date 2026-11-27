@@ -522,64 +522,8 @@ final class SuperKeyService: ObservableObject {
                                 source: SuperKeySource,
                                 ownedSource: SuperKeySource?,
                                 generation: UInt?) -> SuperKeyMappingResult {
-        let report = Shell.run(
-            hidutilPath,
-            ["property", "--matching", keyboardMatch,
-             "--get", SuperKeySupport.userMappingProperty]
-        )
-        guard report.status == 0 else { return .failed(.systemRefused) }
-        let existing: [SuperKeyMapping]
-        switch SuperKeySupport.readMappings(
-            report.output,
-            property: SuperKeySupport.userMappingProperty,
-            ownedSource: ownedSource
-        ) {
-        case .noKeyboard:
-            // No keyboard is present yet. Nothing was read, so nothing can be
-            // written or refused; the caller keeps the tap up and retries once
-            // a keyboard appears.
-            return .noKeyboard
-        case .foreignMapping:
-            return .failed(.foreignMapping)
-        case .unreadable:
-            return .failed(.systemRefused)
-        case .consistent(let mappings):
-            existing = mappings
-        }
-        guard !enabled || !SuperKeySupport.hasMappingConflict(
-            in: existing,
-            source: source,
-            ownedSource: ownedSource
-        )
-        else { return .failed(.foreignMapping) }
-        let wanted = SuperKeySupport.mappings(
-            enablingSuperKey: enabled,
-            existing: existing,
-            source: source,
-            ownedSource: ownedSource
-        )
-        if !enabled, ownedSource == nil,
-           SuperKeySupport.mappingsMatch(existing, wanted) { return .applied }
         var startedGuard = false
         var mappingConfirmed = false
-        if enabled {
-            if let mappingGuard, mappingGuard.source != source {
-                guard mappingGuard.stop() else { return .failed(.systemRefused) }
-                self.mappingGuard = nil
-            }
-            if mappingGuard == nil {
-                guard let guardHandle = SuperKeyMappingGuard.start(source: source) else {
-                    return .failed(.systemRefused)
-                }
-                mappingGuard = guardHandle
-                startedGuard = true
-            }
-            // Recovery is write-ahead only after every external-mapping check
-            // passed. A crash after the command starts must leave the next
-            // launch authorized to remove a possibly partial application.
-            UserDefaults.standard.set(true, forKey: DefaultsKey.superKeyMappingApplied)
-            UserDefaults.standard.set(source.rawValue, forKey: DefaultsKey.superKeyMappedSource)
-        }
         defer {
             if startedGuard, !mappingConfirmed {
                 stateLock.withLock { capturesMappedKeys = false }
@@ -591,38 +535,98 @@ final class SuperKeyService: ObservableObject {
                 }
             }
         }
-        // A wake or an already queued repair can adopt a new keyboard before
-        // the work for its raw key runs. Clear its native lock while the
-        // missing mapping still identifies that keyboard.
-        if enabled, source == .capsLock,
-           !SuperKeySupport.mappingReportConfirms(report.output, expected: wanted) {
-            clearUnmappedCapsLock(reportedOn: false)
+        // Stop any stale guard for a different source key BEFORE acquiring HIDCleanupFileLock
+        // so the child `--super-key-mapping-cleanup` process never blocks waiting on our lock.
+        if enabled, let existingGuard = mappingGuard, existingGuard.source != source {
+            guard existingGuard.stop() else { return .failed(.systemRefused) }
+            self.mappingGuard = nil
         }
-        if enabled {
-            let armed = lifecycleLock.withLock {
-                guard generation == mappingGeneration, !shouldStopTapThread else { return false }
-                stateLock.withLock { capturesMappedKeys = true }
-                return true
+        return HIDCleanupFileLock.withExclusiveLock {
+            let report = Shell.run(
+                hidutilPath,
+                ["property", "--matching", keyboardMatch,
+                 "--get", SuperKeySupport.userMappingProperty]
+            )
+            guard report.status == 0 else { return .failed(.systemRefused) }
+            let existing: [SuperKeyMapping]
+            switch SuperKeySupport.readMappings(
+                report.output,
+                property: SuperKeySupport.userMappingProperty,
+                ownedSource: ownedSource
+            ) {
+            case .noKeyboard:
+                // No keyboard is present yet. Nothing was read, so nothing can be
+                // written or refused; the caller keeps the tap up and retries once
+                // a keyboard appears.
+                return .noKeyboard
+            case .foreignMapping:
+                return .failed(.foreignMapping)
+            case .unreadable:
+                return .failed(.systemRefused)
+            case .consistent(let mappings):
+                existing = mappings
             }
-            guard armed else { return .failed(.systemRefused) }
+            guard !enabled || !SuperKeySupport.hasMappingConflict(
+                in: existing,
+                source: source,
+                ownedSource: ownedSource
+            )
+            else { return .failed(.foreignMapping) }
+            let wanted = SuperKeySupport.mappings(
+                enablingSuperKey: enabled,
+                existing: existing,
+                source: source,
+                ownedSource: ownedSource
+            )
+            if !enabled, ownedSource == nil,
+               SuperKeySupport.mappingsMatch(existing, wanted) { return .applied }
+            if enabled {
+                if mappingGuard == nil {
+                    guard let guardHandle = SuperKeyMappingGuard.start(source: source) else {
+                        return .failed(.systemRefused)
+                    }
+                    mappingGuard = guardHandle
+                    startedGuard = true
+                }
+                // Recovery is write-ahead only after every external-mapping check
+                // passed. A crash after the command starts must leave the next
+                // launch authorized to remove a possibly partial application.
+                UserDefaults.standard.set(true, forKey: DefaultsKey.superKeyMappingApplied)
+                UserDefaults.standard.set(source.rawValue, forKey: DefaultsKey.superKeyMappedSource)
+            }
+            // A wake or an already queued repair can adopt a new keyboard before
+            // the work for its raw key runs. Clear its native lock while the
+            // missing mapping still identifies that keyboard.
+            if enabled, source == .capsLock,
+               !SuperKeySupport.mappingReportConfirms(report.output, expected: wanted) {
+                clearUnmappedCapsLock(reportedOn: false)
+            }
+            if enabled {
+                let armed = lifecycleLock.withLock {
+                    guard generation == mappingGeneration, !shouldStopTapThread else { return false }
+                    stateLock.withLock { capturesMappedKeys = true }
+                    return true
+                }
+                guard armed else { return .failed(.systemRefused) }
+            }
+            let write = Shell.run(
+                hidutilPath,
+                ["property", "--matching", keyboardMatch,
+                 "--set", SuperKeySupport.mappingArgument(wanted)]
+            )
+            guard write.status == 0 else { return .failed(.systemRefused) }
+            let readback = Shell.run(
+                hidutilPath,
+                ["property", "--matching", keyboardMatch,
+                 "--get", SuperKeySupport.userMappingProperty]
+            )
+            guard readback.status == 0 else { return .failed(.systemRefused) }
+            mappingConfirmed = SuperKeySupport.mappingReportConfirms(readback.output, expected: wanted)
+            if enabled, !mappingConfirmed, SuperKeySupport.reportsNoKeyboard(readback.output) {
+                return .noKeyboard
+            }
+            return mappingConfirmed ? .applied : .failed(.systemRefused)
         }
-        let write = Shell.run(
-            hidutilPath,
-            ["property", "--matching", keyboardMatch,
-             "--set", SuperKeySupport.mappingArgument(wanted)]
-        )
-        guard write.status == 0 else { return .failed(.systemRefused) }
-        let readback = Shell.run(
-            hidutilPath,
-            ["property", "--matching", keyboardMatch,
-             "--get", SuperKeySupport.userMappingProperty]
-        )
-        guard readback.status == 0 else { return .failed(.systemRefused) }
-        mappingConfirmed = SuperKeySupport.mappingReportConfirms(readback.output, expected: wanted)
-        if enabled, !mappingConfirmed, SuperKeySupport.reportsNoKeyboard(readback.output) {
-            return .noKeyboard
-        }
-        return mappingConfirmed ? .applied : .failed(.systemRefused)
     }
 
     private func confirmMapping(for expectedTap: CFMachPort,

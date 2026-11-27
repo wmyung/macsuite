@@ -18,23 +18,34 @@ struct TailscaleSharedFileItem: Identifiable, Equatable {
     let shareURL: URL
     let scope: TailscaleShareScope
     let createdAt: Date
-    let expiresAt: Date
+    /// `nil` means unlimited duration (remains active until manually stopped or app exit).
+    let expiresAt: Date?
     let oneTimeOnly: Bool
     var downloadCount: Int
     var inFlightDownloads: Int
     var consumed: Bool
 
-    var isExpired: Bool { Date() >= expiresAt }
+    var isExpired: Bool {
+        guard let expiresAt else { return false }
+        return Date() >= expiresAt
+    }
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(min(fileSize, UInt64(Int64.max))), countStyle: .file)
     }
 
     func remainingSummary(now: Date = Date(), korean: Bool) -> String {
+        guard let expiresAt else {
+            return korean ? "무제한 (수동 중지 전까지)" : "Unlimited (until stopped)"
+        }
         let secs = max(0, Int(expiresAt.timeIntervalSince(now)))
-        let h = secs / 3600
+        let d = secs / 86_400
+        let h = (secs % 86_400) / 3600
         let m = (secs % 3600) / 60
         let s = secs % 60
+        if d > 0 {
+            return korean ? "\(d)일 \(h)시간 남음" : "\(d)d \(h)h left"
+        }
         if h > 0 {
             return korean ? "\(h)시간 \(m)분 남음" : "\(h)h \(m)m left"
         }
@@ -239,6 +250,7 @@ final class TailscaleFileShareService: ObservableObject {
     }
 
     /// Synchronous teardown for `applicationWillTerminate`, bundle deletion, and uninstall.
+    /// Bounded to 2.5 seconds so an in-flight folder archive (`ditto`) can never stall quit indefinitely.
     func stopAllSync() {
         let items = bumpGenerationAndDrainAllShares()
         for item in items where item.isTemporaryArchive {
@@ -247,9 +259,14 @@ final class TailscaleFileShareService: ObservableObject {
         if DispatchQueue.getSpecific(key: Self.cliQueueKey) == true {
             teardownServerAndMountOnCLIQueue()
         } else {
-            cliQueue.sync {
+            let done = DispatchSemaphore(value: 0)
+            cliQueue.async {
                 self.teardownServerAndMountOnCLIQueue()
+                done.signal()
             }
+            // Wait up to 2.5s on shutdown; if a long folder zip is still unwinding,
+            // let the persisted crash/mount guard + next launch handle orphan cleanup instead of hanging quit.
+            _ = done.wait(timeout: .now() + 2.5)
         }
         if Thread.isMainThread {
             activeShares = []
@@ -407,7 +424,7 @@ final class TailscaleFileShareService: ObservableObject {
             shareURL: shareURL,
             scope: mount.scope,
             createdAt: now,
-            expiresAt: now.addingTimeInterval(ttl.seconds),
+            expiresAt: ttl.expirationDate(from: now),
             oneTimeOnly: oneTimeOnly,
             downloadCount: 0,
             inFlightDownloads: 0,
@@ -437,9 +454,15 @@ final class TailscaleFileShareService: ObservableObject {
             self.publishSnapshot()
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(shareURL.absoluteString, forType: .string)
-            self.lastMessage = isKo
-                ? "임시 Tailscale 링크를 생성하고 클립보드에 복사했습니다 (\(ttl.label(korean: true)) 후 자동 만료)."
-                : "Created temporary Tailscale link and copied it to clipboard (expires in \(ttl.label(korean: false)))."
+            if ttl.isUnlimited {
+                self.lastMessage = isKo
+                    ? "임시 Tailscale 링크를 생성하고 클립보드에 복사했습니다 (수동 중지 전까지 유지)."
+                    : "Created temporary Tailscale link and copied it to clipboard (active until manually stopped)."
+            } else {
+                self.lastMessage = isKo
+                    ? "임시 Tailscale 링크를 생성하고 클립보드에 복사했습니다 (\(ttl.label(korean: true)) 후 자동 만료)."
+                    : "Created temporary Tailscale link and copied it to clipboard (expires in \(ttl.label(korean: false)))."
+            }
         }
     }
 
@@ -982,7 +1005,7 @@ final class TailscaleFileShareService: ObservableObject {
         var nowEmpty = false
 
         stateLock.lock()
-        for (key, item) in shareTable where now >= item.expiresAt && item.inFlightDownloads == 0 {
+        for (key, item) in shareTable where item.expiresAt.map({ now >= $0 }) == true && item.inFlightDownloads == 0 {
             shareTable.removeValue(forKey: key)
             if item.isTemporaryArchive { expiredArchives.append(item.servedPath) }
             changed = true

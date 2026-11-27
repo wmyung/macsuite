@@ -51,6 +51,12 @@ enum MouseSpacesGestureTapTests {
         func post(_ shortcut: GlobalShortcut) {}
         func perform(_ action: MouseSpacesGestureSupport.Action) { actions.append(action) }
         func recordReplay(_ event: CGEvent) { replayed.append(event) }
+        func resetUniversalInputState(at point: CGPoint) {}
+        func hasActiveUniversalInputRules() -> Bool { false }
+        func handleWindowDragKeyDown(_ event: CGEvent) -> Bool { false }
+        func handleUniversalCaptureButtonDown(button: Int64, event: CGEvent) -> Unmanaged<CGEvent>?? { nil }
+        func handleUniversalButtonDown(button: Int64, event: CGEvent) -> Bool { false }
+        func handleWindowDragButtonEvent(type: CGEventType, button: Int64, event: CGEvent) -> Bool { false }
     }
 
     static func run(_ suite: TestSuite) {

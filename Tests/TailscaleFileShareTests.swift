@@ -143,5 +143,23 @@ enum TailscaleFileShareTests {
                      "detects KakaoTalk link-preview scraper")
         suite.expect(!TailscaleFileShareSupport.isLinkPreviewBot(userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)"),
                      "allows ordinary web browsers")
+
+        // 6. Extended TTL options (up to 30 days + unlimited until manually stopped)
+        suite.expect(TailscaleShareTTL.days3.rawValue == 72 * 60 && TailscaleShareTTL.days7.rawValue == 168 * 60
+                     && TailscaleShareTTL.days30.rawValue == 720 * 60 && TailscaleShareTTL.unlimited.rawValue == 0,
+                     "extended TTL options cover 3d, 7d, 30d and unlimited (0)")
+        suite.expect(TailscaleShareTTL.unlimited.isUnlimited && TailscaleShareTTL.unlimited.seconds == nil
+                     && TailscaleShareTTL.days30.seconds == TimeInterval(30 * 86400),
+                     "unlimited TTL has nil seconds while 30d maps to 30 full days")
+        suite.expect(TailscaleShareTTL.sanitized(0) == .unlimited && TailscaleShareTTL.sanitized(43200) == .days30
+                     && TailscaleShareTTL.sanitized(-5) == .hour1,
+                     "sanitized accepts extended TTL values and falls back cleanly for invalid values")
+        let now = Date()
+        suite.expect(TailscaleShareTTL.unlimited.expirationDate(from: now) == nil
+                     && TailscaleShareTTL.days30.expirationDate(from: now) == now.addingTimeInterval(30 * 86400),
+                     "expirationDate returns nil for unlimited and exact +30d offset for days30")
+        suite.expect(TailscaleShareTTL.unlimited.label(korean: true).contains("무제한")
+                     && TailscaleShareTTL.days30.label(korean: false) == "30 days",
+                     "TTL labels format Korean and English cleanly")
     }
 }

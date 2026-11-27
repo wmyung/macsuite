@@ -33,6 +33,11 @@ final class MouseButtonShortcutService: ObservableObject {
     /// The last extra button or side-wheel direction that arrived while
     /// Settings was asking for one. Nil means nothing has arrived yet.
     @Published private(set) var lastInputSeen: Int64?
+    /// The last universal control (including Middle Click, Logitech HID++ CID, or Bluetooth HID button)
+    /// captured while the universal action mapper is listening.
+    @Published private(set) var lastCapturedControl: MouseInputControl?
+    @Published private(set) var controlRules: [MouseControlRule] = []
+    @Published private(set) var thumbWheelZoom = ThumbWheelZoomSettings()
 
     /// True while the Settings capture row is listening for a press. The
     /// other button-owning taps (navigation at the HID level, the radial
@@ -45,15 +50,25 @@ final class MouseButtonShortcutService: ObservableObject {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var tapIncludesSideWheel = false
+    private var tapIncludesEscapeKey = false
     /// Set only while the Settings capture row is on screen. The tap stays up
     /// during capture even with no mappings yet, so the row can see the press.
     private var isCapturing = false
     private var isCapturingSpacesGesture = false
+    private var isCapturingUniversalControl = false
     /// Buttons whose current press was consumed. The Up and Drag of a gesture
     /// must follow its Down: a mapping removed mid-press must not let half a
     /// gesture leak to the app underneath. Only touched from the tap
     /// callback, which runs on the main run loop.
     private var consumedButtons: Set<Int64> = []
+    /// Button currently driving a hold-drag Window Move or Window Resize session.
+    private var activeWindowDragButton: Int64?
+    /// Active HID++ / Bluetooth HID control driving a hold-drag Window Move or Resize session.
+    private var activeHIDWindowDragKey: String?
+    private var hidDragGlobalMonitor: Any?
+    private var hidDragLocalMonitor: Any?
+    private var thumbWheelAccumulator = ThumbWheelZoomAccumulator()
+    private var hidppDeduplicator = HIDPPEventDeduplicator()
     /// True while the tap only exists to swallow the pending Up of a button
     /// whose Down it consumed; no new press is claimed in this state.
     private var isDraining = false
@@ -92,8 +107,52 @@ final class MouseButtonShortcutService: ObservableObject {
                 self.syncWithPreferences()
             } else {
                 self.tearDownTap(replayPendingSpacesPress: false)
+                LogitechHIDPPService.shared.stopAndRestore()
+                HIDControllerInputService.shared.stop()
             }
         }
+        LogitechHIDPPService.shared.onDivertedCIDEvent = { [weak self] cid, isDown, deviceName in
+            self?.handleLogitechCIDEvent(cid: cid, isDown: isDown, deviceName: deviceName)
+        }
+        HIDControllerInputService.shared.onButtonEvent = { [weak self] page, usage, isDown, deviceName in
+            self?.handleGenericHIDButtonEvent(usagePage: page, usage: usage, isDown: isDown, deviceName: deviceName)
+        }
+    }
+
+    func saveControlRules(_ rules: [MouseControlRule]) {
+        controlRules = rules
+        if let data = MouseControlProfileSupport.encodeRules(rules) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.mouseControlRules)
+        }
+        syncWithPreferences()
+    }
+
+    func saveThumbWheelZoom(_ settings: ThumbWheelZoomSettings) {
+        thumbWheelZoom = settings
+        if let data = MouseControlProfileSupport.encodeThumbZoom(settings) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.mouseThumbWheelZoomSettings)
+        }
+        syncWithPreferences()
+    }
+
+    func applyPreset(_ kind: MouseControlPresetKind) {
+        let preset = MouseControlProfileSupport.presetRules(for: kind)
+        UserDefaults.standard.set(true, forKey: DefaultsKey.mouseButtonShortcutsEnabled)
+        var zoom = thumbWheelZoom
+        zoom.enabled = preset.enableThumbZoom
+        saveThumbWheelZoom(zoom)
+        saveControlRules(preset.rules)
+    }
+
+    func setCapturingUniversalControl(_ capturing: Bool) {
+        guard isCapturingUniversalControl != capturing else { return }
+        isCapturingUniversalControl = capturing
+        isCapturing = capturing
+        isCapturingSpacesGesture = false
+        Self.isCaptureActive = capturing
+        lastCapturedControl = nil
+        lastInputSeen = nil
+        syncWithPreferences()
     }
 
     func syncWithPreferences() {
@@ -102,10 +161,36 @@ final class MouseButtonShortcutService: ObservableObject {
             && defaults.bool(forKey: DefaultsKey.mouseButtonShortcutsEnabled)
         mappings = MouseButtonShortcutSupport.decode(
             defaults.dictionary(forKey: DefaultsKey.mouseButtonShortcuts) as? [String: String])
+        controlRules = MouseControlProfileSupport.decodeRules(defaults.data(forKey: DefaultsKey.mouseControlRules))
+        thumbWheelZoom = MouseControlProfileSupport.decodeThumbZoom(defaults.data(forKey: DefaultsKey.mouseThumbWheelZoomSettings))
+
+        let activeUniversalRules = enabled ? controlRules.filter(\.enabled) : []
+        let hasUniversalSideWheel = activeUniversalRules.contains { $0.control == .sideWheelLeft || $0.control == .sideWheelRight }
+        let wantsThumbZoom = enabled && thumbWheelZoom.enabled
+        let hasWindowDragRule = activeUniversalRules.contains { $0.action.isHoldDragAction }
+
         wantsSideWheelEvents = enabled && (isCapturing
             || mappings[MouseButtonShortcutSupport.sideWheelLeftInput] != nil
-            || mappings[MouseButtonShortcutSupport.sideWheelRightInput] != nil)
+            || mappings[MouseButtonShortcutSupport.sideWheelRightInput] != nil
+            || hasUniversalSideWheel
+            || wantsThumbZoom)
         spacesButton = MouseButtonShortcutSupport.spacesGestureButton()
+
+        // Sync Logitech HID++ 2.0 user-space diversion (only for explicitly configured CIDs)
+        let desiredCIDs = Set(activeUniversalRules.compactMap(\.control.logitechCIDValue))
+        LogitechHIDPPService.shared.sync(enabled: enabled && SessionActivity.shared.isActive, desiredCIDs: desiredCIDs)
+
+        // Sync universal Bluetooth/USB HID controller monitor
+        let hasHIDControllerRules = activeUniversalRules.contains {
+            if case .hidButton = $0.control { return true }
+            return false
+        }
+        HIDControllerInputService.shared.sync(
+            enabled: AppFeature.mouseButtonShortcuts.isAvailable && SessionActivity.shared.isActive,
+            captureActive: isCapturingUniversalControl,
+            hasHIDRules: enabled && hasHIDControllerRules
+        )
+
         let canOwnTap = SessionActivitySupport.tapShouldRun(
             featureWanted: true,
             accessibilityGranted: AXIsProcessTrusted(),
@@ -122,29 +207,29 @@ final class MouseButtonShortcutService: ObservableObject {
         if let spacesGesture, spacesGesture.button != spacesButton {
             flushSpacesPress(proxy: nil, at: nil)
         }
-        // Capture holds the tap up by itself: the press being asked for may
-        // be the drag's, and the drag's switch is not the shortcut switch.
-        // Either capture row only exists while its own switch is on.
-        let wanted = (enabled && !mappings.isEmpty) || isCapturing || spacesButton != nil
+        let hasAnyCGButtonOrWheel = !mappings.isEmpty
+            || activeUniversalRules.contains { $0.control.cgButtonNumber != nil }
+            || hasUniversalSideWheel
+            || wantsThumbZoom
+        let wanted = (enabled && hasAnyCGButtonOrWheel) || isCapturing || spacesButton != nil
         guard wanted else {
             stop()
             return
         }
+        // Rebuild tap if window-drag Escape key monitoring requirement changed
+        if tap != nil && tapIncludesEscapeKey != hasWindowDragRule && consumedButtons.isEmpty {
+            tearDownTap(replayPendingSpacesPress: false)
+        }
         // A tap the system disabled (Accessibility revoked and regranted)
         // never revives on its own; rebuild it instead of keeping the corpse.
-        // Torn down directly, not through stop(): a dead tap can no longer
-        // deliver the pending Up of a held button, so draining for it would
-        // only keep the corpse and leave every mapped button silent.
         if let tap, !CGEvent.tapIsEnabled(tap: tap) {
             tearDownTap(replayPendingSpacesPress: false)
         }
         if isDraining, tap != nil {
-            // The feature was turned back on before the old consumed press
-            // released. Finish that pair first, then rebuild with current prefs.
             restartAfterDrain = true
             return
         }
-        start()
+        start(includeEscapeKey: hasWindowDragRule)
     }
 
     /// Force-stops the tap regardless of preferences. Unlike a normal toggle
@@ -152,6 +237,8 @@ final class MouseButtonShortcutService: ObservableObject {
     func suspend() {
         let mayReplayPendingPress = SessionActivity.shared.isActive && AXIsProcessTrusted()
         tearDownTap(replayPendingSpacesPress: mayReplayPendingPress)
+        LogitechHIDPPService.shared.stopAndRestore()
+        HIDControllerInputService.shared.stop()
     }
 
     /// Starts and stops reporting which extra button arrives, for the
@@ -168,7 +255,7 @@ final class MouseButtonShortcutService: ObservableObject {
         syncWithPreferences()
     }
 
-    private func start() {
+    private func start(includeEscapeKey: Bool = false) {
         if tap != nil, tapIncludesSideWheel != wantsSideWheelEvents {
             if !consumedButtons.isEmpty {
                 Self.hasActiveSideWheelInterest = false
@@ -200,6 +287,9 @@ final class MouseButtonShortcutService: ObservableObject {
         if wantsSideWheelEvents {
             mask |= CGEventMask(1) << CGEventType.scrollWheel.rawValue
         }
+        if includeEscapeKey {
+            mask |= CGEventMask(1) << CGEventType.keyDown.rawValue
+        }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -213,6 +303,7 @@ final class MouseButtonShortcutService: ObservableObject {
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
             tapIncludesSideWheel = false
+            tapIncludesEscapeKey = false
             Self.hasActiveSideWheelInterest = false
             MouseAppExceptions.shared.setSourceTracking(false, for: .buttonShortcuts)
             isRunning = false
@@ -220,6 +311,7 @@ final class MouseButtonShortcutService: ObservableObject {
         }
         self.tap = tap
         tapIncludesSideWheel = wantsSideWheelEvents
+        tapIncludesEscapeKey = includeEscapeKey
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -267,9 +359,16 @@ final class MouseButtonShortcutService: ObservableObject {
         tap = nil
         runLoopSource = nil
         tapIncludesSideWheel = false
+        tapIncludesEscapeKey = false
+        if activeWindowDragButton != nil {
+            activeWindowDragButton = nil
+            WindowLayoutService.shared.endExternalButtonDrag(cancelled: true, at: .zero)
+        }
+        endHIDWindowDrag(cancelled: true)
         consumedButtons.removeAll()
         lastGesturePhaseTimestamp = nil
         sideWheelGesture.reset()
+        thumbWheelAccumulator.reset()
         isDraining = false
         restartAfterDrain = false
         isRunning = false
@@ -278,6 +377,7 @@ final class MouseButtonShortcutService: ObservableObject {
     private func handle(proxy: CGEventTapProxy?, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             sideWheelGesture.reset()
+            resetUniversalInputState(at: event.location)
             // While the tap was off the rest of that press went straight to
             // the app. Keep custody only for buttons that are still physically
             // held; a released button's Up has already bypassed this tap.
@@ -290,6 +390,7 @@ final class MouseButtonShortcutService: ObservableObject {
             let enabled = AppFeature.mouseButtonShortcuts.isAvailable
                 && UserDefaults.standard.bool(forKey: DefaultsKey.mouseButtonShortcutsEnabled)
             let wanted = (enabled && !mappings.isEmpty) || isCapturing || spacesButton != nil
+                || (enabled && hasActiveUniversalInputRules())
             let shouldRun = SessionActivitySupport.tapShouldRun(
                 featureWanted: wanted || !consumedButtons.isEmpty,
                 accessibilityGranted: AXIsProcessTrusted(),
@@ -312,6 +413,10 @@ final class MouseButtonShortcutService: ObservableObject {
             }
             return Unmanaged.passUnretained(event)
         }
+        if type == .keyDown {
+            if handleWindowDragKeyDown(event) { return nil }
+            return Unmanaged.passUnretained(event)
+        }
         if type == .scrollWheel {
             return handleSideWheel(event)
         }
@@ -327,31 +432,24 @@ final class MouseButtonShortcutService: ObservableObject {
                 return Unmanaged.passUnretained(event)
             }
             if isCapturing {
-                // The capture row reports every extra button, even one it
-                // will refuse, so it can explain instead of leaving the user
-                // guessing. The press itself belongs to the capture: letting
-                // it through would navigate, open a system overlay bound to
-                // that button, or fire its old mapping while the user is
-                // rearranging buttons. The middle button is captured only
-                // for the Spaces drag; shortcut capture leaves it alone.
+                if let capturedResult = handleUniversalCaptureButtonDown(button: button, event: event) {
+                    return capturedResult
+                }
                 let consumesPress = isCapturingSpacesGesture
                     ? MouseSpacesGestureSupport.canBind(button)
                     : MouseButtonShortcutSupport.canMap(button)
-                // Publishing can finish capture synchronously. Take custody
-                // first so stopping capture still drains this press's release.
                 if consumesPress { consumedButtons.insert(button) }
                 lastInputSeen = button
                 return consumesPress ? nil : Unmanaged.passUnretained(event)
             }
-            // An app on the exception list keeps its buttons: the press goes
-            // through whole and no shortcut is sent (issue #358). Capture is
-            // above on purpose, so a button can still be added from Settings
-            // while such an app is in front.
             guard !MouseAppExceptions.shared.excludesActionTarget(.buttonShortcuts, at: event.location) else {
                 return Unmanaged.passUnretained(event)
             }
             if button == spacesButton {
                 return armSpacesGesture(event, button: button)
+            }
+            if handleUniversalButtonDown(button: button, event: event) {
+                return nil
             }
             guard let shortcut = MouseButtonShortcutSupport.firesShortcut(
                 for: button,
@@ -362,6 +460,10 @@ final class MouseButtonShortcutService: ObservableObject {
             else { return Unmanaged.passUnretained(event) }
             consumedButtons.insert(button)
             post(shortcut)
+            return nil
+        }
+
+        if handleWindowDragButtonEvent(type: type, button: button, event: event) {
             return nil
         }
 
@@ -505,23 +607,281 @@ final class MouseButtonShortcutService: ObservableObject {
         let timestamp = UInt64(event.timestamp)
         if isCapturing {
             guard sideWheelGesture.shouldFire(input, at: timestamp) else { return nil }
-            // Report after the tap callback returns so Settings can stop and
-            // tear down this tap without invalidating its current stack.
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCapturing else { return }
                 self.lastInputSeen = input
+                if self.isCapturingUniversalControl {
+                    self.lastCapturedControl = (input == MouseButtonShortcutSupport.sideWheelLeftInput)
+                        ? .sideWheelLeft : .sideWheelRight
+                }
             }
             return nil
         }
-        guard let shortcut = mappings[input] else { return Unmanaged.passUnretained(event) }
         let sourceProcessID = event.getIntegerValueField(.eventSourceUnixProcessID)
         if MouseAppExceptions.shared.excludesActionTarget(
             .buttonShortcuts, at: event.location, sourceProcessID: sourceProcessID) {
             return Unmanaged.passUnretained(event)
         }
+
+        // Continuous thumb-wheel / horizontal-wheel document & web zoom (suppresses native horizontal scroll)
+        if thumbWheelZoom.enabled {
+            let wheel = ScrollInverter.directionApplied(to: event)
+            let rawH: Double = {
+                let pt = Double(wheel.getIntegerValueField(.scrollWheelEventPointDeltaAxis2))
+                if pt != 0 { return pt }
+                let fp = wheel.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
+                if fp != 0 { return fp * 12.0 }
+                return Double(wheel.getIntegerValueField(.scrollWheelEventDeltaAxis2)) * 12.0
+            }()
+            let stepDir = thumbWheelAccumulator.consume(
+                horizontalDelta: rawH,
+                timestamp: timestamp,
+                invertDirection: thumbWheelZoom.invertDirection,
+                sensitivity: thumbWheelZoom.sanitizedSensitivity,
+                maxStepsPerSecond: thumbWheelZoom.sanitizedMaxStepsPerSecond
+            )
+            if stepDir != 0 {
+                let bid = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                let method = ThumbWheelZoomAccumulator.resolvedMethod(for: bid, settings: thumbWheelZoom)
+                DispatchQueue.main.async {
+                    ThumbWheelZoomAccumulator.dispatchZoomStep(direction: stepDir, method: method)
+                }
+            }
+            return nil
+        }
+
+        // Universal one-shot side-wheel rules
+        let control: MouseInputControl = (input == MouseButtonShortcutSupport.sideWheelLeftInput)
+            ? .sideWheelLeft : .sideWheelRight
+        if let rule = MouseControlProfileSupport.matchRule(
+            for: control,
+            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            deviceName: nil,
+            in: controlRules
+        ) {
+            guard sideWheelGesture.shouldFire(input, at: timestamp) else { return nil }
+            let act = rule.action
+            DispatchQueue.main.async { MacSuiteInputActionExecutor.execute(act) }
+            return nil
+        }
+
+        guard let shortcut = mappings[input] else { return Unmanaged.passUnretained(event) }
         guard sideWheelGesture.shouldFire(input, at: timestamp) else { return nil }
         post(shortcut)
         return nil
+    }
+
+    // MARK: - Universal Control Tap Helpers
+
+    private func resetUniversalInputState(at point: CGPoint) {
+        thumbWheelAccumulator.reset()
+        if activeWindowDragButton != nil {
+            activeWindowDragButton = nil
+            WindowLayoutService.shared.endExternalButtonDrag(cancelled: true, at: point)
+        }
+    }
+
+    private func hasActiveUniversalInputRules() -> Bool {
+        controlRules.contains(where: \.enabled) || thumbWheelZoom.enabled
+    }
+
+    private func handleWindowDragKeyDown(_ event: CGEvent) -> Bool {
+        guard activeWindowDragButton != nil,
+              event.getIntegerValueField(.keyboardEventKeycode) == 53 else {
+            return false
+        }
+        activeWindowDragButton = nil
+        WindowLayoutService.shared.endExternalButtonDrag(cancelled: true, at: event.location)
+        return true
+    }
+
+    private func handleUniversalCaptureButtonDown(button: Int64, event: CGEvent) -> Unmanaged<CGEvent>?? {
+        guard isCapturingUniversalControl else { return nil }
+        let valid = (button >= 2 && button <= 31)
+        if valid {
+            consumedButtons.insert(button)
+            lastCapturedControl = .mouseButton(button)
+        }
+        lastInputSeen = button
+        return .some(valid ? nil : Unmanaged.passUnretained(event))
+    }
+
+    private func handleUniversalButtonDown(button: Int64, event: CGEvent) -> Bool {
+        let featureOn = AppFeature.mouseButtonShortcuts.isAvailable
+            && UserDefaults.standard.bool(forKey: DefaultsKey.mouseButtonShortcutsEnabled)
+        guard featureOn,
+              !RadialMenuSupport.claimsMouseButton(button),
+              let rule = MouseControlProfileSupport.matchRule(
+                  for: .mouseButton(button),
+                  frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                  deviceName: nil,
+                  in: controlRules
+              ) else {
+            return false
+        }
+        let ts = UInt64(event.timestamp)
+        guard hidppDeduplicator.shouldAccept(key: rule.control.dedupKey, at: ts) else {
+            consumedButtons.insert(button)
+            return true
+        }
+        consumedButtons.insert(button)
+        switch rule.action {
+        case let .windowDragMove(target):
+            if WindowLayoutService.shared.beginExternalButtonDrag(mode: .move, targetMode: target, at: event.location) {
+                activeWindowDragButton = button
+            }
+        case let .windowDragResize(target):
+            if WindowLayoutService.shared.beginExternalButtonDrag(mode: .resize, targetMode: target, at: event.location) {
+                activeWindowDragButton = button
+            }
+        default:
+            let act = rule.action
+            DispatchQueue.main.async { MacSuiteInputActionExecutor.execute(act) }
+        }
+        return true
+    }
+
+    private func handleWindowDragButtonEvent(type: CGEventType, button: Int64, event: CGEvent) -> Bool {
+        guard let dragButton = activeWindowDragButton, dragButton == button else {
+            return false
+        }
+        switch type {
+        case .otherMouseDragged:
+            WindowLayoutService.shared.updateExternalButtonDrag(to: event.location)
+            return true
+        case .otherMouseUp:
+            activeWindowDragButton = nil
+            WindowLayoutService.shared.endExternalButtonDrag(cancelled: false, at: event.location)
+            return false
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Logitech HID++ & Universal Bluetooth Controller Handlers
+
+    private static func currentQuartzPointerLocation() -> CGPoint {
+        if let loc = CGEvent(source: nil)?.location {
+            return loc
+        }
+        let appKit = NSEvent.mouseLocation
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return CGPoint(x: appKit.x, y: primaryHeight - appKit.y)
+    }
+
+    private func beginHIDWindowDrag(key: String, mode: WindowLayoutService.ExternalButtonDragMode, target: WindowDragTargetMode) {
+        endHIDWindowDrag(cancelled: true)
+        let pt = Self.currentQuartzPointerLocation()
+        guard WindowLayoutService.shared.beginExternalButtonDrag(mode: mode, targetMode: target, at: pt) else {
+            return
+        }
+        activeHIDWindowDragKey = key
+        hidDragGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .keyDown]) { [weak self] event in
+            self?.handleHIDDragEvent(event)
+        }
+        hidDragLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown]) { [weak self] event in
+            if event.type == .keyDown && event.keyCode == 53 && self?.activeHIDWindowDragKey != nil {
+                self?.endHIDWindowDrag(cancelled: true)
+                return nil
+            }
+            self?.handleHIDDragEvent(event)
+            return event
+        }
+    }
+
+    private func handleHIDDragEvent(_ event: NSEvent) {
+        guard activeHIDWindowDragKey != nil else { return }
+        if event.type == .keyDown {
+            if event.keyCode == 53 {
+                endHIDWindowDrag(cancelled: true)
+            }
+            return
+        }
+        WindowLayoutService.shared.updateExternalButtonDrag(to: Self.currentQuartzPointerLocation())
+    }
+
+    private func endHIDWindowDrag(cancelled: Bool) {
+        if let monitor = hidDragGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            hidDragGlobalMonitor = nil
+        }
+        if let monitor = hidDragLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            hidDragLocalMonitor = nil
+        }
+        guard activeHIDWindowDragKey != nil else { return }
+        activeHIDWindowDragKey = nil
+        WindowLayoutService.shared.endExternalButtonDrag(cancelled: cancelled, at: Self.currentQuartzPointerLocation())
+    }
+
+    private func handleLogitechCIDEvent(cid: UInt16, isDown: Bool, deviceName: String) {
+        let control = MouseInputControl.logitechCID(cid)
+        if isCapturingUniversalControl {
+            if isDown { lastCapturedControl = control }
+            return
+        }
+        if !isDown, activeHIDWindowDragKey == control.dedupKey {
+            endHIDWindowDrag(cancelled: false)
+            return
+        }
+        guard AppFeature.mouseButtonShortcuts.isAvailable,
+              UserDefaults.standard.bool(forKey: DefaultsKey.mouseButtonShortcutsEnabled),
+              let rule = MouseControlProfileSupport.matchRule(
+                  for: control,
+                  frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                  deviceName: deviceName,
+                  in: controlRules
+              ) else { return }
+
+        if isDown {
+            let nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            guard hidppDeduplicator.shouldAccept(key: control.dedupKey, at: nowNs) else { return }
+            switch rule.action {
+            case let .windowDragMove(target):
+                beginHIDWindowDrag(key: control.dedupKey, mode: .move, target: target)
+            case let .windowDragResize(target):
+                beginHIDWindowDrag(key: control.dedupKey, mode: .resize, target: target)
+            default:
+                MacSuiteInputActionExecutor.execute(rule.action)
+            }
+        }
+    }
+
+    private func handleGenericHIDButtonEvent(usagePage: UInt32, usage: UInt32, isDown: Bool, deviceName: String) {
+        let label = "\(deviceName) #\(usage)"
+        let control = MouseInputControl.hidButton(usagePage: usagePage, usage: usage, label: label)
+        if isCapturingUniversalControl {
+            if isDown { lastCapturedControl = control }
+            return
+        }
+        if !isDown, activeHIDWindowDragKey == control.dedupKey {
+            endHIDWindowDrag(cancelled: false)
+            return
+        }
+        guard isDown,
+              AppFeature.mouseButtonShortcuts.isAvailable,
+              UserDefaults.standard.bool(forKey: DefaultsKey.mouseButtonShortcutsEnabled) else { return }
+        // Match by exact (usagePage, usage) regardless of label suffix
+        let bid = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let matching = controlRules.filter {
+            guard $0.enabled, case let .hidButton(p, u, _) = $0.control else { return false }
+            return p == usagePage && u == usage
+        }
+        if let rule = MouseControlProfileSupport.matchRule(
+            for: matching.first?.control ?? control,
+            frontmostBundleID: bid,
+            deviceName: deviceName,
+            in: matching
+        ) {
+            switch rule.action {
+            case let .windowDragMove(target):
+                beginHIDWindowDrag(key: control.dedupKey, mode: .move, target: target)
+            case let .windowDragResize(target):
+                beginHIDWindowDrag(key: control.dedupKey, mode: .resize, target: target)
+            default:
+                MacSuiteInputActionExecutor.execute(rule.action)
+            }
+        }
     }
 
     private func sideWheelInput(for event: CGEvent) -> Int64? {

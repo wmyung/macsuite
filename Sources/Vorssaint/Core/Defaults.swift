@@ -541,6 +541,7 @@ enum DefaultsKey {
     static let windowLayoutScreenGap = "windowLayoutScreenGap" // px between a snapped window and the visible frame edge
     static let windowReserveStageManagerSpace = "windowReserveStageManagerSpace"
     static let windowLayoutMarginPercent = "windowLayoutMarginPercent" // per-edge percentage for margin maximize
+    static let windowLayoutResizeStepPoints = "windowLayoutResizeStepPoints" // points per side for Make Smaller / Make Larger
     static let windowLayoutSideRepeatCyclesThirds = "windowLayoutSideRepeatCyclesThirds" // repeated Left/Right cycles half, 2/3, 1/3 on the same display
     static let windowLayoutIgnoredApps = "windowLayoutIgnoredApps" // apps that temporarily disable window layout while focused
     static let panelCollapsedSections = "panelCollapsedSections"
@@ -826,6 +827,9 @@ enum DefaultsKey {
     static let windowLayoutShortcutBottomRight = "windowLayoutShortcutBottomRight"
     static let windowLayoutShortcutMaximize = "windowLayoutShortcutMaximize"
     static let windowLayoutShortcutMarginMaximize = "windowLayoutShortcutMarginMaximize"
+    static let windowLayoutShortcutMaximizeHeight = "windowLayoutShortcutMaximizeHeight"
+    static let windowLayoutShortcutMakeSmaller = "windowLayoutShortcutMakeSmaller"
+    static let windowLayoutShortcutMakeLarger = "windowLayoutShortcutMakeLarger"
     static let windowLayoutShortcutCenter = "windowLayoutShortcutCenter"
     static let windowLayoutShortcutRestore = "windowLayoutShortcutRestore"
     static let windowLayoutShortcutLeftThird = "windowLayoutShortcutLeftThird"
@@ -1087,6 +1091,27 @@ enum DefaultsKey {
 
     // PDF & File Converter
     static let pdfToolsOutputDirectory = "pdfToolsOutputDirectory"
+
+    // AI Token Menu Bar
+    static let aiTokenBarEnabled = "aiTokenBarEnabled"
+    static let aiTokenBarStyle = "aiTokenBarStyle"
+
+    // Worldwide Radio
+    static let worldRadioVolume = "worldRadioVolume"
+    static let worldRadioAutoplay = "worldRadioAutoplay"
+    static let worldRadioFavorites = "worldRadioFavorites"
+    static let worldRadioLastStationURL = "worldRadioLastStationURL"
+
+    // Keyboard Mapper & Per-Keyboard HID Remapper
+    static let keyboardMapperEnabled = "keyboardMapperEnabled"
+    static let keyboardMapperHomeEndEnabled = "keyboardMapperHomeEndEnabled"
+    static let keyboardMapperHIDEnabled = "keyboardMapperHIDEnabled"
+    static let keyboardMapperShortcutRules = "keyboardMapperShortcutRules"
+    static let keyboardMapperHIDRules = "keyboardMapperHIDRules"
+
+    // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
+    static let mouseControlRules = "mouseControlRules"
+    static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"
 
     /// Features hub availability layer, one key per AppFeature raw value.
     /// Registered true: unavailable features vanish from every surface and
@@ -2100,6 +2125,10 @@ enum Defaults {
         DefaultsKey.windowLayoutShortcutBottomRight: GlobalShortcut.windowLayoutBottomRightDefault.storageValue,
         DefaultsKey.windowLayoutShortcutMaximize: GlobalShortcut.windowLayoutMaximizeDefault.storageValue,
         DefaultsKey.windowLayoutShortcutMarginMaximize: WindowLayoutAction.clearedShortcutStorageValue,
+        DefaultsKey.windowLayoutShortcutMaximizeHeight: WindowLayoutAction.clearedShortcutStorageValue,
+        DefaultsKey.windowLayoutShortcutMakeSmaller: WindowLayoutAction.clearedShortcutStorageValue,
+        DefaultsKey.windowLayoutShortcutMakeLarger: WindowLayoutAction.clearedShortcutStorageValue,
+        DefaultsKey.windowLayoutResizeStepPoints: WindowLayoutResizeStep.defaultPoints,
         DefaultsKey.windowLayoutShortcutCenter: GlobalShortcut.windowLayoutCenterDefault.storageValue,
         DefaultsKey.windowLayoutShortcutRestore: GlobalShortcut.windowLayoutRestoreDefault.storageValue,
         DefaultsKey.windowLayoutShortcutLeftThird: GlobalShortcut.windowLayoutLeftThirdDefault.storageValue,
@@ -2169,6 +2198,14 @@ enum Defaults {
         DefaultsKey.youtubeAudioFormat: "m4a",
         DefaultsKey.youtubeAllowPlaylist: false,
         DefaultsKey.pdfToolsOutputDirectory: "",
+        DefaultsKey.aiTokenBarEnabled: false,
+        DefaultsKey.aiTokenBarStyle: AITokenBarDisplayStyle.bars.rawValue,
+        DefaultsKey.worldRadioVolume: 0.75,
+        DefaultsKey.worldRadioAutoplay: true,
+        DefaultsKey.worldRadioLastStationURL: "",
+        DefaultsKey.keyboardMapperEnabled: false,
+        DefaultsKey.keyboardMapperHomeEndEnabled: false,
+        DefaultsKey.keyboardMapperHIDEnabled: false,
     ]
 
     static func register() {

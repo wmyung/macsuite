@@ -48,12 +48,22 @@ enum Uninstaller {
                   : "UNINSTALL: Space arrangement restoration could not be confirmed")
         }
         let hidOK = HIDRemapper().restoreAll()
-        print(hidOK
-              ? "UNINSTALL: recorded keyboard HID mappings restored"
-              : "UNINSTALL: keyboard HID mapping restore had remaining entries")
-        if UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled) {
-            SuperKeyMappingGuard.clearAnyOwnedMapping()
+        let unifiedHIDOK = UnifiedHIDRemapManager.shared.restoreAllSync()
+        LogitechHIDPPService.shared.stopAndRestore()
+        let logiRestored = LogitechHIDPPService.recoverPendingAtLaunch()
+        var superKeyClean = true
+        if UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
+            || UserDefaults.standard.bool(forKey: DefaultsKey.superKeyMappingApplied) {
+            superKeyClean = SuperKeyMappingGuard.clearAnyOwnedMapping()
+            if superKeyClean {
+                UserDefaults.standard.set(false, forKey: DefaultsKey.superKeyMappingApplied)
+                UserDefaults.standard.removeObject(forKey: DefaultsKey.superKeyMappedSource)
+            }
         }
+        let hidClean = hidOK && unifiedHIDOK && logiRestored && superKeyClean
+        print(hidClean
+              ? "UNINSTALL: recorded keyboard & Logitech HID mappings restored"
+              : "UNINSTALL: HID mapping restore had remaining entries")
         MouseAccelerationService.recoverPendingAtLaunch()
         if MenuBarSpacingStore.restoreIfManaged() {
             print("UNINSTALL: menu bar icon spacing restored")
@@ -69,6 +79,6 @@ enum Uninstaller {
         } catch {
             print("UNINSTALL: login item was not registered")
         }
-        exit((detached && tailscaleClean) ? EXIT_SUCCESS : EXIT_FAILURE)
+        exit((detached && tailscaleClean && hidClean) ? EXIT_SUCCESS : EXIT_FAILURE)
     }
 }

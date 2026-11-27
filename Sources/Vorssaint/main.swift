@@ -11,6 +11,7 @@ if let command = SettingsBackupSupport.command(in: CommandLine.arguments) {
 
 SuperKeyMappingGuard.runIfRequestedAndExit()
 TailIMEHIDMappingGuard.runIfRequestedAndExit()
+UnifiedHIDRemapManager.runCleanupIfRequestedAndExit()
 Defaults.register()
 let configuredFeatureKeys = SettingsBackup.applyConfigFileAtLaunch()
 NotchControlItem.keyboardLightIsSupported = { BrightnessService.keyboardLightIsSupported }
@@ -18,6 +19,8 @@ MouseAccelerationGuard.runIfRequestedAndExit()
 MouseAccelerationService.recoverPendingAtLaunch()
 if !CommandLine.arguments.contains("--uninstall") {
     HIDRemapper.recoverPendingAtLaunch()
+    UnifiedHIDRemapManager.recoverPendingAtLaunch()
+    _ = LogitechHIDPPService.recoverPendingAtLaunch()
 }
 
 if CommandLine.arguments.contains("--selftest") {

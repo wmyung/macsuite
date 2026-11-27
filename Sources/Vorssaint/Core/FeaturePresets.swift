@@ -32,8 +32,9 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .essential:
             return [.mixer, .keepAwake,
-                    .tailIME, .batteryLimit, .musicBlock, .menuBarOrganizer,
-                    .displayMode, .bluetoothAudio, .tailscaleQuick, .youtubeDownloader, .pdfFileTools,
+                    .tailIME, .keyboardMapper, .batteryLimit, .musicBlock, .menuBarOrganizer,
+                    .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare,
+                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio,
                     .monitorCPU, .monitorGPU, .monitorMemory,
                     .monitorNetwork, .monitorDisk, .monitorPower]
         case .windows:
@@ -96,7 +97,7 @@ extension AppFeature {
              .mouseNavigation, .mouseButtonShortcuts, .mouseClickDebounce,
              .dockPreview, .dockClick, .shelf:
             return .mouse
-        case .keyboardDebounce, .finderCutPaste, .finderRename, .quitWindowProtection, .musicBlock, .tailIME:
+        case .keyboardDebounce, .finderCutPaste, .finderRename, .quitWindowProtection, .musicBlock, .tailIME, .keyboardMapper:
             return .keyboard
         // The switcher's tap also takes clicks and scrolls, and the Super key
         // stamps its modifiers on mouse presses from a second tap.
@@ -132,7 +133,7 @@ extension AppFeature {
         // Log changes arrive as file events; a timer keeps countdowns and
         // limits current while the section is on.
         case .notch, .notchCalendar, .notchLyrics, .notchLiveEqualizer, .notchAgents: return .periodic
-        case .clipboardHistory, .urlCleaner, .extraBrightness,
+        case .clipboardHistory, .urlCleaner, .extraBrightness, .aiTokenBar,
              .monitorCPU, .monitorGPU, .monitorMemory,
              .monitorNetwork, .monitorDisk, .monitorPower, .connectedDevices:
             return .periodic
@@ -156,7 +157,7 @@ extension AppFeature {
              .quickToggles, .quitApps, .colorPicker,
              .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
              .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .fanControl,
-             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools:
+             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .youtubeDownloader, .pdfFileTools, .worldRadio:
             return .idle
         case .appUpdates:
             // The list is on demand; only a background schedule keeps a timer.
