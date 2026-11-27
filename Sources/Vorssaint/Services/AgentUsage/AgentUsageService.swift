@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import AppKit
 import Combine
 import Foundation
 import Network
@@ -26,6 +27,8 @@ final class AgentUsageService: ObservableObject {
     @Published private(set) var claudeAppChecked: Date?
     @Published private(set) var claudeAccountChecking = false
     @Published private(set) var claudeAccountFailure: AgentClaudeServer.Failure?
+    @Published private(set) var codexAccountChecking = false
+    @Published private(set) var codexAccountFailure: AgentCodexServer.Failure?
     @Published private(set) var claudeProfile = ClaudeAccountProfile()
     @Published private(set) var claudeAccountIdentity: ClaudeAccountProfile.Identity?
     /// The day of the price list in use.
@@ -73,6 +76,9 @@ final class AgentUsageService: ObservableObject {
     private let claudeAccountQueue = DispatchQueue(label: "com.vorssaint.claude-limits", qos: .utility)
     private var claudeAccountRequest: AgentClaudeServer.Request?
     private var claudeAccountAttempted = Date.distantPast
+    private let codexAccountQueue = DispatchQueue(label: "com.vorssaint.codex-default-limits", qos: .utility)
+    private var codexAccountInFlight = false
+    private var codexAccountAttempted = Date.distantPast
     /// Checks in a row that Claude Code did not answer, counted again from
     /// zero once the Mac is back online.
     private var claudeAccountUnreachable = 0
@@ -147,6 +153,7 @@ final class AgentUsageService: ObservableObject {
         }
         syncPrices()
         refreshClaudeLimits()
+        refreshCodexLimits()
     }
 
     /// Stops reading while the island is away, as with the display asleep or
@@ -197,6 +204,10 @@ final class AgentUsageService: ObservableObject {
         claudeAccountAttempted = .distantPast
         claudeAccountFailure = nil
         claudeAccountUnreachable = 0
+        codexAccountInFlight = false
+        codexAccountChecking = false
+        codexAccountAttempted = .distantPast
+        codexAccountFailure = nil
         online = true
         paused = false
         session += 1
@@ -255,6 +266,7 @@ final class AgentUsageService: ObservableObject {
         if !preview { pageVisible = true }
         guard running else { return }
         refreshClaudeLimits(pageShows: true)
+        refreshCodexLimits(force: !preview)
         queue.async { [self] in
             guard readerSession >= 0 else { return }
             readClaudePlan()
@@ -647,6 +659,7 @@ final class AgentUsageService: ObservableObject {
         guard running else { return }
         syncPrices()
         refreshClaudeLimits()
+        refreshCodexLimits()
         queue.async { [self] in
             guard readerSession >= 0 else { return }
             let now = Date()
@@ -907,6 +920,52 @@ final class AgentUsageService: ObservableObject {
                         self.readClaudeApp(now: Date())
                         self.checkLimits()
                         self.schedulePublish()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Polls the default `~/.codex` account's live rate limits through `AgentCodexServer`
+    /// whenever the standalone Menu Bar AI Token Bar (or Notch limits) is active.
+    func refreshCodexLimits(now: Date = Date(), force: Bool = false) {
+        guard running, !paused, online, providers.contains(.codex), !codexAccountInFlight,
+              AITokenBarSupport.isEnabled() || NotchAgentSupport.limitsInUse(pageShown: pageVisible) else { return }
+        let minInterval: TimeInterval = (codexAccountFailure == .missing || codexAccountFailure == .needsSignIn)
+            ? 30 * 60
+            : (pageVisible ? 60 : 5 * 60)
+        if !force && now.timeIntervalSince(codexAccountAttempted) < minInterval { return }
+
+        codexAccountAttempted = now
+        codexAccountInFlight = true
+        codexAccountChecking = true
+        let session = self.session
+        let home = self.home
+        let appURLs = AgentCodexServer.appIdentifiers.flatMap {
+            NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0)
+        }
+
+        codexAccountQueue.async { [weak self] in
+            let searchPath = ProcessInfo.processInfo.environment["PATH"]
+            let result: Result<AgentCodexResetSummary, AgentCodexServer.Failure>
+            if let executable = AgentCodexServer.executable(apps: appURLs, home: home, searchPath: searchPath)
+                ?? AgentCodexServer.executable(apps: appURLs, home: home, searchPath: AgentCodexServer.loginShellPath()) {
+                let env = AgentCodexServer.environment(for: executable, searchPath: searchPath)
+                result = AgentCodexServer.check(executable, environment: env)
+            } else {
+                result = .failure(.missing)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.running, !self.paused, self.session == session else { return }
+                self.codexAccountInFlight = false
+                self.codexAccountChecking = false
+                switch result {
+                case .failure(let failure):
+                    self.codexAccountFailure = failure
+                case .success(let summary):
+                    self.codexAccountFailure = nil
+                    if let limits = summary.limits {
+                        self.noteLimits(limits)
                     }
                 }
             }

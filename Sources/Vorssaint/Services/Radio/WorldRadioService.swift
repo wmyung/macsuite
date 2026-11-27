@@ -78,6 +78,9 @@ final class WorldRadioService: NSObject, ObservableObject {
         }
         loadFavorites()
         loadGeoMapAsync()
+        MacSuiteAudioCoordinator.shared.register(owner: .worldRadio) { [weak self] in
+            self?.suspendForAudioHandoff()
+        }
     }
 
     func ensureDirectoryLoaded(forceRefresh: Bool = false) {
@@ -158,6 +161,7 @@ final class WorldRadioService: NSObject, ObservableObject {
             selectedPlace = owner
         }
 
+        MacSuiteAudioCoordinator.shared.claimPlayback(for: .worldRadio)
         currentStation = station
         nowPlayingTrack = nil
         hasRetriedCurrent = false
@@ -179,14 +183,29 @@ final class WorldRadioService: NSObject, ObservableObject {
     }
 
     func pause() {
+        playbackGeneration &+= 1
         connectTimeoutWork?.cancel()
         connectTimeoutWork = nil
-        player?.pause()
+        if playbackState == .loading {
+            tearDownPlayer()
+        } else {
+            player?.pause()
+        }
         if currentStation != nil {
             playbackState = .paused
         } else {
             playbackState = .idle
         }
+    }
+
+    /// Invoked by `MacSuiteAudioCoordinator` when another MacSuite player claims audio.
+    /// Invalidates all observers/retries so a background stream failure can never resume and overlap.
+    private func suspendForAudioHandoff() {
+        playbackGeneration &+= 1
+        connectTimeoutWork?.cancel()
+        connectTimeoutWork = nil
+        tearDownPlayer()
+        playbackState = currentStation != nil ? .paused : .idle
     }
 
     func stop() {
@@ -340,6 +359,12 @@ final class WorldRadioService: NSObject, ObservableObject {
     private func handleStreamFailure(for station: WorldRadioStation, message: String?) {
         connectTimeoutWork?.cancel()
         connectTimeoutWork = nil
+        guard playbackState != .paused,
+              playbackState != .idle,
+              MacSuiteAudioCoordinator.shared.isActiveOwner(.worldRadio) else {
+            tearDownPlayer()
+            return
+        }
         if !hasRetriedCurrent, let url = URL(string: station.url) {
             hasRetriedCurrent = true
             startStream(url: url, station: station)
@@ -374,7 +399,11 @@ final class WorldRadioService: NSObject, ObservableObject {
                 return
             }
             DispatchQueue.main.async {
-                self?.geoMap = map
+                guard let self else { return }
+                self.geoMap = map
+                if !self.stations.isEmpty {
+                    self.applyStations(self.stations)
+                }
             }
         }
     }
@@ -382,7 +411,7 @@ final class WorldRadioService: NSObject, ObservableObject {
     private func applyStations(_ list: [WorldRadioStation]) {
         let isKo = L10n.shared.language == .ko
         stations = list
-        let builtPlaces = WorldRadioSupport.buildPlaces(from: list, korean: isKo)
+        let builtPlaces = WorldRadioSupport.buildPlaces(from: list, korean: isKo, geoMap: geoMap)
         places = builtPlaces
         countries = WorldRadioSupport.buildCountries(from: builtPlaces, korean: isKo)
         if selectedPlace == nil {

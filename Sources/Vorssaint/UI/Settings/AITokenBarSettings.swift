@@ -37,7 +37,9 @@ struct AITokenBarSettings: View {
                     if enabled {
                         Button(strings.refreshButton) {
                             usage.syncWithPreferences()
-                            usage.pageDidAppear(preview: true)
+                            usage.checkClaudeAccount()
+                            usage.refreshCodexLimits(force: true)
+                            CodexProfileLimitsService.shared.refresh(force: true)
                         }
                         .controlSize(.small)
                     }

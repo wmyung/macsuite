@@ -628,6 +628,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/CleaningMode/CleaningMouseReleaseGate.swift
         Sources/Vorssaint/Services/Display/ExtraBrightnessSupport.swift
         Sources/Vorssaint/Services/Display/DisplayModeSupport.swift
+        Sources/Vorssaint/Services/Display/DisplayRotationSupport.swift
         Sources/Vorssaint/Core/DisplayModeStrings.swift
         Sources/Vorssaint/Services/Bluetooth/BluetoothAudioSupport.swift
         Sources/Vorssaint/Core/BluetoothAudioStrings.swift
@@ -635,15 +636,22 @@ if (( TEST )); then
         Sources/Vorssaint/Core/TailscaleQuickStrings.swift
         Sources/Vorssaint/Services/Network/TailscaleFileShareSupport.swift
         Sources/Vorssaint/Core/TailscaleFileShareStrings.swift
+        Sources/Vorssaint/Services/Media/InMemoryZIPReader.swift
+        Sources/Vorssaint/Services/Media/QRCodeGeneratorSupport.swift
+        Sources/Vorssaint/Core/QRCodeGeneratorStrings.swift
         Sources/Vorssaint/Services/Media/YouTubeDownloaderSupport.swift
         Sources/Vorssaint/Core/YouTubeDownloaderStrings.swift
         Sources/Vorssaint/Services/Media/PDFFileToolsSupport.swift
         Sources/Vorssaint/Services/Media/PDFVisualEditorSupport.swift
+        Sources/Vorssaint/Services/Media/HWPDocumentSupport.swift
         Sources/Vorssaint/Core/PDFFileToolsStrings.swift
         Sources/Vorssaint/Services/AgentUsage/AITokenBarSupport.swift
         Sources/Vorssaint/Core/AITokenBarStrings.swift
+        Sources/Vorssaint/Services/Radio/MacSuiteAudioCoordinator.swift
         Sources/Vorssaint/Services/Radio/WorldRadioSupport.swift
         Sources/Vorssaint/Core/WorldRadioStrings.swift
+        Sources/Vorssaint/Services/Radio/AIPlaylistSupport.swift
+        Sources/Vorssaint/Core/AIPlaylistStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift
@@ -704,13 +712,21 @@ write_swift_output_file_map "$APP_OUTPUT_FILE_MAP" "$APP_OBJECT_DIR" "${APP_SOUR
 # each file's compiler parses the whole module again: a clean release took a
 # quarter of an hour. Batches share that work and run on every core, and the
 # optimization stays per file, as before.
+WEAK_FRAMEWORK_FLAGS=()
+if [[ -d "$SDK/System/Library/Frameworks/FoundationModels.framework" ]]; then
+    WEAK_FRAMEWORK_FLAGS=(-Xlinker -weak_framework -Xlinker FoundationModels)
+fi
 swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysctl -n hw.logicalcpu)" \
     -output-file-map "$APP_OUTPUT_FILE_MAP" \
     -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
     "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${CSYSTEM_BRIDGE_FLAGS[@]}" \
-    "${BUILD_VARIANT_FLAGS[@]}" \
+    "${WEAK_FRAMEWORK_FLAGS[@]}" "${BUILD_VARIANT_FLAGS[@]}" \
     "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$CSYSTEM_BRIDGE_OBJECT" -o "build/$EXECUTABLE"
 xcrun dyld_info -imports "build/$EXECUTABLE" | awk -f Tests/AudioTapImports.awk
+if xcrun dyld_info -dependents "build/$EXECUTABLE" | grep -E "FoundationModels\.framework" | grep -qv "weak"; then
+    echo "✗ FoundationModels.framework must be weak-linked for macOS 14-15 compatibility" >&2
+    exit 1
+fi
 
 echo "▸ Compiling protected fan helper…"
 swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${BUILD_VARIANT_FLAGS[@]}" \

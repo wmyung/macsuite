@@ -46,8 +46,17 @@ struct YouTubeDownloaderSettings: View {
         .toggleStyle(.switch)
         .onAppear {
             service.refreshBinaries()
-            if urlText.isEmpty, let clip = service.clipboardYouTubeURL() {
+            if let prefill = service.pendingPrefillURL, !prefill.isEmpty {
+                urlText = prefill
+                service.pendingPrefillURL = nil
+            } else if urlText.isEmpty, let clip = service.clipboardYouTubeURL() {
                 urlText = clip.absoluteString
+            }
+        }
+        .onChange(of: service.pendingPrefillURL) { _, newValue in
+            if let prefill = newValue, !prefill.isEmpty {
+                urlText = prefill
+                service.pendingPrefillURL = nil
             }
         }
     }
@@ -63,6 +72,31 @@ struct YouTubeDownloaderSettings: View {
                 Button(strings.pasteButton) {
                     if let clip = NSPasteboard.general.string(forType: .string) {
                         urlText = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+            }
+
+            if let parsed = YouTubeDownloaderSupport.validatedURL(from: urlText) {
+                let isKo = l10n.language == .ko
+                if YouTubeDownloaderSupport.isPlaylistURL(parsed) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.bullet.rectangle.portrait.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text(isKo
+                             ? "재생목록 링크가 감지되었습니다. 포함된 모든 동영상을 번호순 하위 폴더로 내려받습니다."
+                             : "Playlist link detected. Every video in the playlist will be downloaded into a numbered subfolder.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if YouTubeDownloaderSupport.hasPlaylistParameter(parsed) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(allowPlaylist ? Color.accentColor : Color.secondary)
+                        Text(allowPlaylist
+                             ? (isKo ? "재생목록 전체 다운로드가 켜져 있습니다. 이 목록의 모든 영상을 내려받습니다." : "Full playlist download is ON; all videos in this list will download.")
+                             : (isKo ? "재생목록이 포함된 영상 링크입니다. 전체 목록을 받으려면 아래 '재생목록 전체 다운로드'를 켜세요." : "This watch link includes a playlist. Turn on 'Download full playlist' below to save every video."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -150,27 +184,92 @@ struct YouTubeDownloaderSettings: View {
             }
             .padding(8)
             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        case let .downloading(title, progress, detail):
-            VStack(alignment: .leading, spacing: 6) {
-                if let title, !title.isEmpty {
-                    Text(title).font(.caption.weight(.medium)).lineLimit(1)
+        case let .downloading(title, progress, detail, playlistIndex, playlistCount, phase):
+            let isKo = l10n.language == .ko
+            let phaseText: String = {
+                switch phase {
+                case "postprocess": return isKo ? "병합·변환 중" : "Merging / Converting"
+                case "prepare": return isKo ? "준비 중" : "Preparing"
+                default: return isKo ? "다운로드 중" : "Downloading"
                 }
+            }()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(phaseText)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                    if let title, !title.isEmpty {
+                        Text(title)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if let idx = playlistIndex, let cnt = playlistCount, cnt > 1 {
+                        Text("\(idx) / \(cnt)")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+
+                if let idx = playlistIndex, let cnt = playlistCount, cnt > 1 {
+                    let completed = Double(max(0, idx - 1)) + (progress ?? 0)
+                    let overall = min(max(completed / Double(cnt), 0), 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(isKo ? "전체 재생목록 진행률" : "Overall playlist progress")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int((overall * 100).rounded()))%")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: overall)
+                            .progressViewStyle(.linear)
+                    }
+                }
+
                 if let progress {
-                    ProgressView(value: progress)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(isKo ? "현재 파일" : "Current item")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                        }
+                        ProgressView(value: progress)
+                            .progressViewStyle(.linear)
+                    }
                 } else {
-                    ProgressView().controlSize(.small)
+                    ProgressView()
+                        .progressViewStyle(.linear)
                 }
+
                 Text(detail)
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .padding(8)
+            .padding(10)
             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        case let .finished(title, filePath):
+        case let .finished(title, filePath, fileCount, skippedCount):
+            let isKo = l10n.language == .ko
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text(title).font(.caption.weight(.medium)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.caption.weight(.medium)).lineLimit(1)
+                    if fileCount > 1 || skippedCount > 0 {
+                        Text(isKo
+                             ? "저장 완료 \(fileCount)개" + (skippedCount > 0 ? " (비공개·삭제 등 \(skippedCount)개 건너뜀)" : "")
+                             : "Saved \(fileCount) file(s)" + (skippedCount > 0 ? " (\(skippedCount) skipped)" : ""))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Button(strings.revealButton) {
                     service.revealInFinder(path: filePath)

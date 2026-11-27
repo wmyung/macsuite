@@ -28,7 +28,7 @@ struct KeyboardShortcutRule: Codable, Equatable, Identifiable, Hashable {
     }
 
     var shortcut: GlobalShortcut? {
-        GlobalShortcut(storageValue: shortcutStorage)
+        GlobalShortcut(storageValue: shortcutStorage, requiringModifier: false)
     }
 
     /// Evaluates whether an incoming key event satisfies this rule's keyCode & modifier criteria.
@@ -87,7 +87,134 @@ enum KarabinerImportSupport {
 
     static func load(at url: URL, karabinerRunning: Bool = false) -> KarabinerImportPreview? {
         guard let data = try? Data(contentsOf: url) else { return nil }
+        if url.pathExtension.lowercased() == "zip" || isZIPData(data) {
+            return parseZIP(data: data, karabinerRunning: karabinerRunning)
+        }
         return parse(data: data, karabinerRunning: karabinerRunning)
+    }
+
+    /// Reads a Karabiner `.zip` backup strictly in-memory via `InMemoryZIPReader` (zero disk extraction),
+    /// preferring the primary `karabiner.json` entry over `automatic_backups/` or copies.
+    static func parseZIP(data: Data, karabinerRunning: Bool = false) -> KarabinerImportPreview? {
+        guard let entries = try? InMemoryZIPReader.listEntries(in: data) else { return nil }
+        let jsonEntries = entries.filter { entry in
+            !entry.name.hasSuffix("/")
+                && !entry.name.hasPrefix("__MACOSX/")
+                && entry.name.lowercased().hasSuffix(".json")
+        }
+        guard !jsonEntries.isEmpty else { return nil }
+
+        // Prefer exact basename `karabiner.json` outside `automatic_backups/`, shortest path first.
+        let ranked = jsonEntries.sorted { lhs, rhs in
+            func score(_ name: String) -> (Int, Int, String) {
+                let lower = name.lowercased()
+                let base = (lower as NSString).lastPathComponent
+                let inBackup = lower.contains("automatic_backups/") ? 1 : 0
+                let exactName = (base == "karabiner.json") ? 0 : 1
+                return (exactName * 2 + inBackup, name.count, name)
+            }
+            return score(lhs.name) < score(rhs.name)
+        }
+
+        for candidate in ranked {
+            if let entryData = try? InMemoryZIPReader.readEntry(candidate, from: data),
+               let preview = parse(data: entryData, karabinerRunning: karabinerRunning) {
+                return preview
+            }
+        }
+        return nil
+    }
+
+    private static func isZIPData(_ data: Data) -> Bool {
+        data.count >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04
+    }
+
+    /// Built-in generalized productivity preset inspired by power-user Karabiner setups
+    /// (zero personal paths — uses `~/Desktop` and standard macOS app names/bundle IDs).
+    static func builtInRecommendedPreset(karabinerRunning: Bool = false,
+                                         isInstalledApp: (String, String) -> Bool = { _, _ in true }) -> KarabinerImportPreview {
+        let hidItems: [KarabinerImportHIDItem] = [
+            KarabinerImportHIDItem(
+                scopeLabel: "Global",
+                hidRule: HIDKeyRemapRule(device: nil, from: .fnGlobe, to: .leftCommand, enabled: true),
+                status: .ready,
+                selected: true
+            ),
+            KarabinerImportHIDItem(
+                scopeLabel: "Global",
+                hidRule: HIDKeyRemapRule(device: nil, from: .leftCommand, to: .fnGlobe, enabled: true),
+                status: .ready,
+                selected: true
+            ),
+            KarabinerImportHIDItem(
+                scopeLabel: "Global",
+                hidRule: HIDKeyRemapRule(device: nil, from: .backslash, to: .forwardDelete, enabled: true),
+                status: .ready,
+                selected: true
+            ),
+            KarabinerImportHIDItem(
+                scopeLabel: "Global",
+                hidRule: HIDKeyRemapRule(device: nil, from: .rightCommand, to: .f18, enabled: true),
+                status: .ready,
+                selected: true
+            ),
+        ]
+
+        let systemShortcuts: [(String, GlobalShortcut, Bool, MacSuiteInputAction)] = [
+            ("Terminal 새 창 (⇧⌘T)", GlobalShortcut(keyCode: Int64(kVK_ANSI_T), modifiers: [.command, .shift]), true, .appCommand(kind: .newTerminalWindow)),
+            ("새 텍스트 문서 (⇧⌘E)", GlobalShortcut(keyCode: Int64(kVK_ANSI_E), modifiers: [.command, .shift]), true, .appCommand(kind: .newTextEditorDocument)),
+            ("데스크탑 폴더 열기 (⇧⌘D)", GlobalShortcut(keyCode: Int64(kVK_ANSI_D), modifiers: [.command, .shift]), true, .openFolder(path: "~/Desktop", displayName: "Desktop")),
+            ("시스템 설정 (⌃⇧⌘S)", GlobalShortcut(keyCode: Int64(kVK_ANSI_S), modifiers: [.command, .shift, .control]), true, .openApp(bundleID: "com.apple.systempreferences", appName: "System Settings", toggleHide: false)),
+            ("활동 모니터 (⌃⇧⌘⌫)", GlobalShortcut(keyCode: Int64(kVK_Delete), modifiers: [.command, .shift, .control]), true, .openApp(bundleID: "com.apple.ActivityMonitor", appName: "Activity Monitor", toggleHide: false)),
+        ]
+
+        let optionalApps: [(String, GlobalShortcut, Bool, String, String)] = [
+            ("ChatGPT (⌃⇧⌘C)", GlobalShortcut(keyCode: Int64(kVK_ANSI_C), modifiers: [.command, .shift, .control]), false, "com.openai.chat", "ChatGPT"),
+            ("Obsidian (⇧⌘O)", GlobalShortcut(keyCode: Int64(kVK_ANSI_O), modifiers: [.command, .shift]), false, "md.obsidian", "Obsidian"),
+            ("Naver Whale (⇧⌘W)", GlobalShortcut(keyCode: Int64(kVK_ANSI_W), modifiers: [.command, .shift]), true, "com.naver.Whale", "Whale"),
+            ("KakaoTalk (⇧⌘K)", GlobalShortcut(keyCode: Int64(kVK_ANSI_K), modifiers: [.command, .shift]), true, "com.kakao.KakaoTalkMac", "KakaoTalk"),
+            ("Telegram (⌃⇧⌘T)", GlobalShortcut(keyCode: Int64(kVK_ANSI_T), modifiers: [.command, .shift, .control]), true, "ru.keepcoder.Telegram", "Telegram"),
+            ("Microsoft Word (⌃⇧⌘W)", GlobalShortcut(keyCode: Int64(kVK_ANSI_W), modifiers: [.command, .shift, .control]), true, "com.microsoft.Word", "Microsoft Word"),
+            ("Microsoft Excel (⌃⇧⌘X)", GlobalShortcut(keyCode: Int64(kVK_ANSI_X), modifiers: [.command, .shift, .control]), true, "com.microsoft.Excel", "Microsoft Excel"),
+            ("Microsoft PowerPoint (⌃⇧⌘P)", GlobalShortcut(keyCode: Int64(kVK_ANSI_P), modifiers: [.command, .shift, .control]), true, "com.microsoft.Powerpoint", "Microsoft PowerPoint"),
+            ("Cyberduck (⌃⇧⌘D)", GlobalShortcut(keyCode: Int64(kVK_ANSI_D), modifiers: [.command, .shift, .control]), false, "ch.sudo.cyberduck", "Cyberduck"),
+            ("TeamViewer (⌃⇧⌘V)", GlobalShortcut(keyCode: Int64(kVK_ANSI_V), modifiers: [.command, .shift, .control]), false, "com.teamviewer.TeamViewer", "TeamViewer"),
+            ("Opera (⌃⇧⌘O)", GlobalShortcut(keyCode: Int64(kVK_ANSI_O), modifiers: [.command, .shift, .control]), true, "com.operasoftware.Opera", "Opera"),
+            ("Paintbrush (⇧⌘P)", GlobalShortcut(keyCode: Int64(kVK_ANSI_P), modifiers: [.command, .shift]), true, "com.soggywaffles.Paintbrush", "Paintbrush"),
+        ]
+
+        var shortcutItems: [KarabinerImportShortcutItem] = systemShortcuts.map { title, sc, optAny, action in
+            KarabinerImportShortcutItem(
+                ruleDescription: title,
+                shortcutRule: KeyboardShortcutRule(name: title, shortcut: sc, optionalAnyModifiers: optAny, action: action, enabled: true),
+                status: .ready,
+                selected: true
+            )
+        }
+        for (title, sc, optAny, bundleID, appName) in optionalApps {
+            let installed = isInstalledApp(bundleID, appName)
+            shortcutItems.append(KarabinerImportShortcutItem(
+                ruleDescription: installed ? title : "\(title) (미설치)",
+                shortcutRule: KeyboardShortcutRule(
+                    name: title,
+                    shortcut: sc,
+                    optionalAnyModifiers: optAny,
+                    action: .openApp(bundleID: bundleID, appName: appName, toggleHide: false),
+                    enabled: true
+                ),
+                status: .ready,
+                selected: installed
+            ))
+        }
+
+        return KarabinerImportPreview(
+            profileName: "MacSuite Recommended Productivity Preset",
+            shortcutItems: shortcutItems,
+            hidItems: hidItems,
+            enablesHomeEndNavigation: true,
+            detectedKoreanTriggers: [TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .userPreset)],
+            karabinerIsRunning: karabinerRunning
+        )
     }
 
     static func parse(data: Data, karabinerRunning: Bool = false) -> KarabinerImportPreview? {
@@ -158,8 +285,19 @@ enum KarabinerImportSupport {
                         continue
                     }
 
-                    guard let from = manip["from"] as? [String: Any],
-                          let fromKey = (from["key_code"] as? String)?.lowercased() else {
+                    guard let from = manip["from"] as? [String: Any] else { continue }
+                    guard let fromKey = (from["key_code"] as? String)?.lowercased() else {
+                        let unsupportedKind: String
+                        if from["simultaneous"] != nil { unsupportedKind = "Simultaneous chord trigger" }
+                        else if from["pointing_button"] != nil { unsupportedKind = "Pointing button trigger" }
+                        else if from["consumer_key_code"] != nil { unsupportedKind = "Consumer media key trigger" }
+                        else { unsupportedKind = "Unsupported non-key trigger" }
+                        shortcutItems.append(KarabinerImportShortcutItem(
+                            ruleDescription: desc,
+                            shortcutRule: nil,
+                            status: .unsupported(unsupportedKind),
+                            selected: false
+                        ))
                         continue
                     }
 
@@ -178,7 +316,7 @@ enum KarabinerImportSupport {
                         shortcutItems.append(KarabinerImportShortcutItem(
                             ruleDescription: desc,
                             shortcutRule: nil,
-                            status: .unsupported("Unsupported trigger key: \(fromKey)"),
+                            status: .unsupported("Unsupported trigger or modifier: \(mandatory.joined(separator: "+")) \(fromKey)"),
                             selected: false
                         ))
                         continue
@@ -186,7 +324,44 @@ enum KarabinerImportSupport {
 
                     guard let toList = manip["to"] as? [[String: Any]], let firstTo = toList.first else { continue }
 
-                    if let shell = firstTo["shell_command"] as? String {
+                    if let swFunc = firstTo["software_function"] as? [String: Any],
+                       let openApp = swFunc["open_application"] as? [String: Any] {
+                        let bundleID = (openApp["bundle_identifier"] as? String) ?? ""
+                        let filePath = (openApp["file_path"] as? String) ?? ""
+                        let appName: String = {
+                            if !filePath.isEmpty {
+                                return ((filePath as NSString).lastPathComponent as NSString).deletingPathExtension
+                            }
+                            return bundleID.split(separator: ".").last.map(String.init) ?? desc
+                        }()
+                        if !bundleID.isEmpty || !filePath.isEmpty {
+                            let action = MacSuiteInputAction.openApp(bundleID: bundleID, appName: appName, toggleHide: false)
+                            let comboKey = parsedShortcut.storageValue
+                            let status: KarabinerImportItemStatus
+                            let shouldSelect: Bool
+                            if let prior = seenShortcutCombos[comboKey] {
+                                status = .conflict("Same key as ‘\(prior)’ (\(optionalAny ? "optional: any" : "exact"))")
+                                shouldSelect = false
+                            } else {
+                                seenShortcutCombos[comboKey] = desc
+                                status = .ready
+                                shouldSelect = true
+                            }
+                            let itemRule = KeyboardShortcutRule(
+                                name: desc,
+                                shortcut: parsedShortcut,
+                                optionalAnyModifiers: optionalAny,
+                                action: action,
+                                enabled: true
+                            )
+                            shortcutItems.append(KarabinerImportShortcutItem(
+                                ruleDescription: desc,
+                                shortcutRule: itemRule,
+                                status: status,
+                                selected: shouldSelect
+                            ))
+                        }
+                    } else if let shell = firstTo["shell_command"] as? String {
                         if let action = parseShellCommand(shell) {
                             let comboKey = parsedShortcut.storageValue
                             let status: KarabinerImportItemStatus
@@ -371,13 +546,24 @@ enum KarabinerImportSupport {
         var mods: GlobalShortcutModifiers = []
         for raw in mandatoryModifiers {
             let m = raw.lowercased()
-            if m.contains("command") || m.contains("gui") { mods.insert(.command) }
-            else if m.contains("control") { mods.insert(.control) }
-            else if m.contains("option") || m.contains("alt") { mods.insert(.option) }
-            else if m.contains("shift") { mods.insert(.shift) }
+            if m == "command" || m == "left_command" || m == "right_command"
+                || m == "gui" || m == "left_gui" || m == "right_gui" {
+                mods.insert(.command)
+            } else if m == "control" || m == "left_control" || m == "right_control" {
+                mods.insert(.control)
+            } else if m == "option" || m == "left_option" || m == "right_option"
+                || m == "alt" || m == "left_alt" || m == "right_alt" {
+                mods.insert(.option)
+            } else if m == "shift" || m == "left_shift" || m == "right_shift" {
+                mods.insert(.shift)
+            } else {
+                // Reject unknown mandatory modifiers (`fn`, `caps_lock`, `any`) rather than
+                // silently widening `fn+cmd+h` into `cmd+h`.
+                return nil
+            }
         }
         let sc = GlobalShortcut(keyCode: keyCode, modifiers: mods)
-        return sc.isValid ? sc : nil
+        return (mods.isEmpty ? sc.hasPrintableKey : sc.isValid) ? sc : nil
     }
 
     static func keyCode(forKarabinerKeyName name: String) -> Int64? {

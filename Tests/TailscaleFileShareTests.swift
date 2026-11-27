@@ -161,5 +161,30 @@ enum TailscaleFileShareTests {
         suite.expect(TailscaleShareTTL.unlimited.label(korean: true).contains("무제한")
                      && TailscaleShareTTL.days30.label(korean: false) == "30 days",
                      "TTL labels format Korean and English cleanly")
+
+        // 7. Cloudflare Quick Tunnel URL validation, Funnel enable URL parsing & LAN share URLs
+        let cfLog = """
+        2026-11-27T00:00:01Z INF Requesting new quick Tunnel on https://api.trycloudflare.com
+        2026-11-27T00:00:02Z INF |  https://bright-forest-4821.trycloudflare.com  |
+        2026-11-27T00:00:03Z INF Registered tunnel connection connIndex=0
+        """
+        let extractedCF = TailscaleFileShareSupport.extractCloudflaredQuickTunnelURL(fromLogLine: cfLog)
+        suite.expect(extractedCF?.host == "bright-forest-4821.trycloudflare.com",
+                     "extracts trycloudflare.com tunnel URL while rejecting api.trycloudflare.com")
+        suite.expect(TailscaleFileShareSupport.extractCloudflaredQuickTunnelURL(fromLogLine: "https://api.trycloudflare.com") == nil,
+                     "strictly rejects api.trycloudflare.com as a tunnel URL")
+        suite.expect(TailscaleFileShareSupport.isCloudflaredConnectionRegistered(inLogLine: cfLog),
+                     "detects cloudflared Registered tunnel connection readiness log")
+
+        let funnelOut = "Funnel is not enabled. To enable, visit:\n  https://login.tailscale.com/f/funnel?node=n12345abc\n"
+        suite.expect(TailscaleFileShareSupport.extractTailscaleFunnelEnableURL(fromOutput: funnelOut)?.absoluteString
+                     == "https://login.tailscale.com/f/funnel?node=n12345abc",
+                     "extracts Tailscale Funnel activation URL from CLI output")
+
+        let lanURL = TailscaleFileShareSupport.buildLANShareURL(
+            localIP: "192.168.1.42", port: 54321, token: tok, fileName: "문서.pdf"
+        )
+        suite.expect(lanURL?.scheme == "http" && lanURL?.host == "192.168.1.42" && lanURL?.port == 54321,
+                     "builds direct local Wi-Fi/LAN HTTP share URL")
     }
 }

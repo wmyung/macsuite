@@ -21,8 +21,15 @@ final class YouTubeDownloaderService: ObservableObject {
     enum State: Equatable {
         case idle
         case installingEngine(String)
-        case downloading(title: String?, progress: Double?, detail: String)
-        case finished(title: String, filePath: String)
+        case downloading(
+            title: String?,
+            progress: Double?,
+            detail: String,
+            playlistIndex: Int? = nil,
+            playlistCount: Int? = nil,
+            phase: String? = nil
+        )
+        case finished(title: String, filePath: String, fileCount: Int = 1, skippedCount: Int = 0)
         case failed(String)
 
         var isBusy: Bool {
@@ -38,6 +45,7 @@ final class YouTubeDownloaderService: ObservableObject {
     @Published private(set) var ytdlpVersion: String?
     @Published private(set) var ffmpegPath: String?
     @Published private(set) var recentDownloads: [YouTubeRecentDownload] = []
+    @Published var pendingPrefillURL: String?
 
     private let workQueue = DispatchQueue(label: "com.wmyung.macsuite.youtube-downloader", qos: .userInitiated)
     private let lock = NSLock()
@@ -295,7 +303,15 @@ final class YouTubeDownloaderService: ObservableObject {
         cancelledByUser = false
         lock.unlock()
 
-        state = .downloading(title: nil, progress: nil, detail: "정보 확인 중…")
+        let effectivePlaylist = allowPlaylist || YouTubeDownloaderSupport.isPlaylistURL(url)
+        state = .downloading(
+            title: nil,
+            progress: nil,
+            detail: effectivePlaylist ? "재생목록 정보를 확인하는 중…" : "영상 정보를 확인하는 중…",
+            playlistIndex: nil,
+            playlistCount: nil,
+            phase: "prepare"
+        )
 
         workQueue.async { [weak self] in
             guard let self else { return }
@@ -315,43 +331,105 @@ final class YouTubeDownloaderService: ObservableObject {
 
             let parseLock = NSLock()
             var detectedTitle: String?
-            var detectedFilePath: String?
+            var detectedTitles: [String] = []
+            var detectedFiles: [String] = []
+            var playlistIndex: Int?
+            var playlistCount: Int?
+            var currentFraction: Double?
+            var currentPhase: String? = "prepare"
+            var currentDetail: String = effectivePlaylist ? "재생목록 정보를 확인하는 중…" : "영상 정보를 확인하는 중…"
+            var lastUIUpdate = Date.distantPast
             var lastErrorLine: String?
             var stdoutBuffer = Data()
             var stderrBuffer = Data()
 
+            func publishProgressIfNeeded(force: Bool) {
+                parseLock.lock()
+                let now = Date()
+                if !force && now.timeIntervalSince(lastUIUpdate) < 0.1 {
+                    parseLock.unlock()
+                    return
+                }
+                lastUIUpdate = now
+                let title = detectedTitle
+                let prog = currentFraction
+                let detail = currentDetail
+                let idx = playlistIndex
+                let cnt = playlistCount
+                let phase = currentPhase
+                parseLock.unlock()
+
+                DispatchQueue.main.async {
+                    if case .downloading = self.state {
+                        self.state = .downloading(
+                            title: title,
+                            progress: prog,
+                            detail: detail,
+                            playlistIndex: idx,
+                            playlistCount: cnt,
+                            phase: phase
+                        )
+                    }
+                }
+            }
+
             func handleLine(_ line: String, isStderr: Bool) {
                 if let marker = YouTubeDownloaderSupport.parseMarker(line) {
                     parseLock.lock()
-                    if marker.kind == "title" { detectedTitle = marker.value }
-                    if marker.kind == "file" { detectedFilePath = marker.value }
-                    let currentTitle = detectedTitle
-                    parseLock.unlock()
                     if marker.kind == "title" {
-                        DispatchQueue.main.async {
-                            if case let .downloading(_, prog, detail) = self.state {
-                                self.state = .downloading(title: currentTitle, progress: prog, detail: detail)
-                            }
+                        detectedTitle = marker.value
+                        detectedTitles.append(marker.value)
+                        currentFraction = 0
+                        currentPhase = "download"
+                    }
+                    if marker.kind == "file" {
+                        let path = marker.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !path.isEmpty && !detectedFiles.contains(path) {
+                            detectedFiles.append(path)
                         }
+                    }
+                    parseLock.unlock()
+                    if marker.kind == "title" || marker.kind == "file" {
+                        publishProgressIfNeeded(force: true)
                     }
                     return
                 }
                 if let prog = YouTubeDownloaderSupport.parseProgressLine(line) {
+                    var forceUpdate = false
                     parseLock.lock()
-                    let currentTitle = detectedTitle
-                    parseLock.unlock()
-                    DispatchQueue.main.async {
-                        if case .downloading = self.state {
-                            self.state = .downloading(title: currentTitle, progress: prog.fraction, detail: prog.detail)
-                        }
+                    if let idx = prog.playlistIndex, idx > 0 {
+                        if playlistIndex != idx { forceUpdate = true }
+                        playlistIndex = idx
                     }
+                    if let cnt = prog.playlistCount, cnt > 0 {
+                        if playlistCount != cnt { forceUpdate = true }
+                        playlistCount = cnt
+                    }
+                    if let frac = prog.fraction {
+                        if frac >= 0.999 { forceUpdate = true }
+                        currentFraction = frac
+                    }
+                    if let phase = prog.phase {
+                        if currentPhase != phase { forceUpdate = true }
+                        currentPhase = phase
+                    }
+                    currentDetail = prog.detail
+                    parseLock.unlock()
+                    publishProgressIfNeeded(force: forceUpdate)
                     return
                 }
                 if isStderr {
                     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if trimmed.hasPrefix("ERROR:") || !trimmed.isEmpty {
+                    // Never treat non-fatal yt-dlp WARNING lines as fatal errors.
+                    if trimmed.hasPrefix("ERROR:") {
                         parseLock.lock()
                         lastErrorLine = trimmed
+                        parseLock.unlock()
+                    } else if !trimmed.isEmpty && !trimmed.hasPrefix("WARNING:") && !trimmed.hasPrefix("Deprecated") {
+                        parseLock.lock()
+                        if lastErrorLine == nil {
+                            lastErrorLine = trimmed
+                        }
                         parseLock.unlock()
                     }
                 }
@@ -440,8 +518,10 @@ final class YouTubeDownloaderService: ObservableObject {
             }
 
             parseLock.lock()
+            let finalFiles = detectedFiles
+            let finalTitles = detectedTitles
             let finalTitle = detectedTitle ?? "YouTube"
-            let finalPath = detectedFilePath ?? outDir
+            let finalPlaylistCount = playlistCount
             let finalErr = lastErrorLine
             parseLock.unlock()
 
@@ -451,13 +531,35 @@ final class YouTubeDownloaderService: ObservableObject {
             self.cancelledByUser = false
             self.lock.unlock()
 
+            let isSuccess = (proc.terminationStatus == 0) || (effectivePlaylist && !finalFiles.isEmpty)
+            let targetPath: String = {
+                if finalFiles.count > 1, let first = finalFiles.first {
+                    return (first as NSString).deletingLastPathComponent
+                }
+                return finalFiles.first ?? outDir
+            }()
+            let skippedCount: Int = {
+                if let total = finalPlaylistCount, total > finalFiles.count {
+                    return total - finalFiles.count
+                }
+                return 0
+            }()
+
             DispatchQueue.main.async {
                 if wasCancelled {
                     self.state = .idle
-                } else if proc.terminationStatus == 0 {
+                } else if isSuccess {
+                    let displayTitle: String
+                    if finalFiles.count > 1 {
+                        let folderName = (targetPath as NSString).lastPathComponent
+                        displayTitle = "\(folderName) (\(finalFiles.count)개 완료)"
+                    } else {
+                        displayTitle = finalTitles.last ?? finalTitle
+                    }
+
                     let rec = YouTubeRecentDownload(
-                        title: finalTitle,
-                        filePath: finalPath,
+                        title: displayTitle,
+                        filePath: targetPath,
                         mode: mode,
                         finishedAt: Date()
                     )
@@ -465,7 +567,12 @@ final class YouTubeDownloaderService: ObservableObject {
                     if self.recentDownloads.count > 10 {
                         self.recentDownloads.removeLast(self.recentDownloads.count - 10)
                     }
-                    self.state = .finished(title: finalTitle, filePath: finalPath)
+                    self.state = .finished(
+                        title: displayTitle,
+                        filePath: targetPath,
+                        fileCount: max(1, finalFiles.count),
+                        skippedCount: skippedCount
+                    )
                 } else {
                     self.state = .failed(finalErr ?? "다운로드에 실패했습니다 (종료 코드 \(proc.terminationStatus)).")
                 }

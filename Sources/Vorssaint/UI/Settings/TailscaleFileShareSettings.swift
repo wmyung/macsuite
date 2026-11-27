@@ -3,6 +3,7 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Dedicated Settings page for Temporary File Share (Tailscale Funnel / Tailnet),
 /// placed directly under the Files category in Settings.
@@ -54,7 +55,7 @@ struct TailscaleFileShareCardView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var fileShare = TailscaleFileShareService.shared
 
-    @AppStorage(DefaultsKey.tailscaleShareDefaultScope) private var shareScopeRaw = TailscaleShareScope.funnel.rawValue
+    @AppStorage(DefaultsKey.tailscaleShareDefaultScope) private var shareScopeRaw = TailscaleShareScope.cloudflareQuick.rawValue
     @AppStorage(DefaultsKey.tailscaleShareDefaultTTLMinutes) private var shareTTLMinutes = TailscaleShareTTL.hour1.rawValue
     @AppStorage(DefaultsKey.tailscaleShareDefaultOneTime) private var shareOneTime = false
 
@@ -108,14 +109,35 @@ struct TailscaleFileShareCardView: View {
 
             Divider()
 
-            SettingsRow(symbol: "globe", title: shareStrings.scopeLabel) {
+            SettingsRow(symbol: "globe", title: shareStrings.scopeLabel,
+                        caption: scopeHint(for: shareScope, isKo: isKo)) {
                 Picker("", selection: $shareScopeRaw) {
-                    Text(strings.fileShareScopeFunnel).tag(TailscaleShareScope.funnel.rawValue)
-                    Text(strings.fileShareScopeTailnet).tag(TailscaleShareScope.tailnet.rawValue)
+                    ForEach(TailscaleShareScope.allCases) { scope in
+                        Text(scope.label(korean: isKo)).tag(scope.rawValue)
+                    }
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 290)
-                .disabled(!fileShare.activeShares.isEmpty)
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 240)
+            }
+
+            if shareScope == .cloudflareQuick && fileShare.cloudflaredPath == nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill").foregroundStyle(.orange)
+                    Text(isKo
+                         ? "cloudflared 미설치: 터미널에서 `brew install cloudflared`를 실행하면 Tailscale 없이 누구나 다운로드 가능한 공개 HTTPS 링크를 만들 수 있습니다."
+                         : "cloudflared not found: run `brew install cloudflared` to create public HTTPS links without Tailscale.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(isKo ? "명령 복사" : "Copy brew") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("brew install cloudflared", forType: .string)
+                    }
+                    .controlSize(.mini)
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             SettingsRow(symbol: "timer", title: shareStrings.ttlLabel) {
@@ -138,19 +160,42 @@ struct TailscaleFileShareCardView: View {
             if fileShare.isBusy {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(isKo ? "임시 Tailscale 주소 생성 중…" : "Creating temporary Tailscale link…")
+                    Text(fileShare.busyStatusText ?? (isKo ? "임시 공유 주소 생성 중…" : "Creating temporary share link…"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
             if let err = fileShare.lastError {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        if let enableURL = fileShare.funnelEnableURL {
+                            Button(isKo ? "Tailscale Funnel 활성화 열기" : "Enable Tailscale Funnel") {
+                                NSWorkspace.shared.open(enableURL)
+                            }
+                            .controlSize(.small)
+                        }
+                        if let failedReq = fileShare.lastFailedRequest, fileShare.cloudflaredPath != nil {
+                            Button(isKo ? "Cloudflare 공개 링크로 바로 공유" : "Share via Cloudflare Instead") {
+                                shareScopeRaw = TailscaleShareScope.cloudflareQuick.rawValue
+                                fileShare.shareFile(
+                                    url: failedReq.url,
+                                    scope: .cloudflareQuick,
+                                    ttl: failedReq.ttl,
+                                    oneTimeOnly: failedReq.oneTimeOnly
+                                )
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -239,21 +284,43 @@ struct TailscaleFileShareCardView: View {
                                     set: { if !$0 { qrPopoverShareID = nil } }
                                 )) {
                                     VStack(spacing: 8) {
-                                        if let img = TailscaleFileShareService.qrCodeImage(for: item.shareURL.absoluteString) {
+                                        if let img = QRCodeGeneratorSupport.renderNSImage(
+                                            payload: item.shareURL.absoluteString,
+                                            correctionLevel: .medium,
+                                            pixelSize: 512,
+                                            caption: item.displayName
+                                        ) {
                                             Image(nsImage: img)
                                                 .interpolation(.none)
                                                 .resizable()
-                                                .frame(width: 170, height: 170)
+                                                .scaledToFit()
+                                                .frame(width: 180, height: 196)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                         }
-                                        Text(item.displayName)
-                                            .font(.caption.weight(.medium))
-                                            .lineLimit(1)
                                         Text(item.remainingSummary(korean: isKo))
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                        HStack(spacing: 6) {
+                                            Button(isKo ? "QR 복사" : "Copy QR") {
+                                                if let img = QRCodeGeneratorSupport.renderNSImage(
+                                                    payload: item.shareURL.absoluteString,
+                                                    correctionLevel: .medium,
+                                                    pixelSize: 1024,
+                                                    caption: item.displayName
+                                                ) {
+                                                    NSPasteboard.general.clearContents()
+                                                    NSPasteboard.general.writeObjects([img])
+                                                }
+                                            }
+                                            .controlSize(.mini)
+                                            Button(isKo ? "PNG 저장" : "Save PNG") {
+                                                saveShareQRPNG(url: item.shareURL.absoluteString, name: item.displayName)
+                                            }
+                                            .controlSize(.mini)
+                                        }
                                     }
                                     .padding(14)
-                                    .frame(width: 210)
+                                    .frame(width: 220)
                                 }
 
                                 Button(strings.fileShareRevokeButton) {
@@ -267,6 +334,46 @@ struct TailscaleFileShareCardView: View {
                     }
                 }
             }
+        }
+        .onAppear {
+            fileShare.refreshBinaryAvailability()
+        }
+    }
+
+    private func scopeHint(for scope: TailscaleShareScope, isKo: Bool) -> String {
+        switch scope {
+        case .cloudflareQuick:
+            return isKo
+                ? "보내는 사람·받는 사람 모두 Tailscale 설치 없이 브라우저로 바로 다운로드할 수 있는 공개 HTTPS 링크"
+                : "Public HTTPS link via Cloudflare Quick Tunnel; neither sender nor receiver needs Tailscale."
+        case .funnel:
+            return isKo
+                ? "내 Tailscale MagicDNS 도메인으로 외부 공개 HTTPS 공유 (Tailscale Funnel 활성화 필요)"
+                : "Public HTTPS via your Tailscale MagicDNS hostname (requires Tailscale Funnel)."
+        case .tailnet:
+            return isKo
+                ? "같은 Tailnet에 연결된 내 기기·팀원만 접근 가능한 비공개 HTTPS 링크"
+                : "Private HTTPS accessible only inside your Tailscale tailnet."
+        case .lan:
+            return isKo
+                ? "같은 Wi-Fi·사내망 기기 간 초고속 직접 다운로드 (일반 HTTP, 인터넷 불필요)"
+                : "Fast direct transfer over local Wi-Fi/Ethernet (plain HTTP, no internet required)."
+        }
+    }
+
+    private func saveShareQRPNG(url: String, name: String) {
+        guard let png = QRCodeGeneratorSupport.pngData(
+            payload: url,
+            correctionLevel: .medium,
+            pixelSize: 1024,
+            caption: name
+        ) else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(name)-qr.png"
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let dest = panel.url {
+            try? png.write(to: dest, options: .atomic)
         }
     }
 

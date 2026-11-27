@@ -273,6 +273,9 @@ struct MetricsTests {
             ("keyboard-mapper", { KeyboardMapperTests.run(suite) }),
             ("universal-mouse-control", { UniversalMouseControlTests.run(suite) }),
             ("rectangle-window-layout", { RectangleWindowLayoutTests.run(suite) }),
+            ("in-memory-zip-hwp", { InMemoryZIPAndHWPTests.run(suite) }),
+            ("qr-display-rotation", { QRCodeAndDisplayRotationTests.run(suite) }),
+            ("ai-playlist", { AIPlaylistTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

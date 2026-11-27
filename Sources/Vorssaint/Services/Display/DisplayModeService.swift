@@ -2,15 +2,20 @@
 // Copyright (C) 2026 MacSuite Contributors
 
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 struct ManagedDisplayInfo: Identifiable, Equatable {
     let displayID: CGDirectDisplayID
+    let monitorKey: String
     let name: String
     let isBuiltIn: Bool
     let currentMode: DisplayModeDescriptor?
     let allModes: [DisplayModeDescriptor]
+    let currentRotation: DisplayRotationAngle
+    let canRotate: Bool
 
     var id: CGDirectDisplayID { displayID }
 
@@ -24,24 +29,47 @@ struct PendingDisplayRevert: Equatable {
     let displayName: String
     let previousSummary: String
     var secondsRemaining: Int
+    let isRotation: Bool
 }
 
-/// Native CoreGraphics display mode switcher (HiDPI, resolution, and refresh rate)
-/// with automatic 15-second rollback protection so an external monitor is never stranded.
+/// Native CoreGraphics display mode switcher (HiDPI, resolution, refresh rate) and
+/// per-monitor 0°/90°/180°/270° rotation with Carbon global shortcuts, shared 15-second
+/// rollback protection, crash recovery, and a floating confirmation HUD on the rotated display.
 final class DisplayModeService: ObservableObject {
     static let shared = DisplayModeService()
 
     @Published private(set) var displays: [ManagedDisplayInfo] = []
     @Published private(set) var pendingRevert: PendingDisplayRevert?
     @Published private(set) var lastError: String?
+    @Published private(set) var rotationShortcuts: [DisplayRotationShortcutRule] = []
+
+    private enum RollbackTarget {
+        case mode(displayID: CGDirectDisplayID, mode: CGDisplayMode)
+        case rotation(displayID: CGDirectDisplayID, monitorKey: String, previousAngle: DisplayRotationAngle)
+
+        var displayID: CGDirectDisplayID {
+            switch self {
+            case .mode(let id, _), .rotation(let id, _, _): return id
+            }
+        }
+    }
 
     private var screenObserver: NSObjectProtocol?
     private var revertTimer: Timer?
-    private var rollbackMode: (displayID: CGDirectDisplayID, mode: CGDisplayMode)?
+    private var rollbackTarget: RollbackTarget?
     private var pendingAppliedMode: (displayID: CGDirectDisplayID, mode: CGDisplayMode)?
     private var liveModeLookup: [CGDirectDisplayID: [String: CGDisplayMode]] = [:]
+    private var hudPanel: NSPanel?
 
-    private init() {}
+    // Carbon RegisterEventHotKey state (main thread only).
+    private static let hotkeySignature: OSType = 0x4D53_4452 // 'MSDR'
+    private var hotkeyHandlerRef: EventHandlerRef?
+    private var registeredHotKeys: [UInt32: EventHotKeyRef] = [:]
+    private var hotKeyBindings: [UInt32: DisplayRotationShortcutRule] = [:]
+
+    private init() {
+        loadRotationShortcuts()
+    }
 
     func syncWithPreferences() {
         if AppFeature.displayMode.isAvailable {
@@ -59,20 +87,60 @@ final class DisplayModeService: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 self?.refresh()
+                self?.repositionFloatingRevertHUDIfNeeded()
+                self?.recoverPendingRotationAtLaunch()
             }
         }
+        loadRotationShortcuts()
         refresh()
+        reregisterRotationHotKeys()
     }
 
     func stop() {
-        // Revert any unconfirmed trial mode cleanly before stopping/quitting so a screen is never stranded.
+        // Revert any unconfirmed trial mode or rotation cleanly before stopping/quitting.
         cancelRevertTimer(revert: true)
+        unregisterAllRotationHotKeys()
         if let obs = screenObserver {
             NotificationCenter.default.removeObserver(obs)
             screenObserver = nil
         }
         displays = []
         liveModeLookup = [:]
+    }
+
+    /// Crash-recovery check invoked on app launch and display reconnects: if MacSuite terminated
+    /// during an unconfirmed 15-second trial display rotation, restore the previous orientation
+    /// and ONLY delete the recovery record once restoration is verified (or expired > 24h).
+    func recoverPendingRotationAtLaunch() {
+        // Do not interfere while an active in-process trial countdown owns the record.
+        guard rollbackTarget == nil else { return }
+        let raw = UserDefaults.standard.string(forKey: DefaultsKey.displayRotationPendingRevert)
+        guard let persisted = DisplayRotationSupport.decodePendingRevert(raw) else { return }
+
+        // Expire abandoned records older than 24h (e.g. a permanently detached monitor).
+        if Date() > persisted.deadline.addingTimeInterval(24 * 3600) {
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.displayRotationPendingRevert)
+            return
+        }
+
+        if displays.isEmpty {
+            refresh()
+        }
+        let targetDisplayID: CGDirectDisplayID? =
+            displays.first(where: { $0.monitorKey == persisted.monitorKey })?.displayID
+            ?? displays.first(where: { $0.displayID == persisted.displayID })?.displayID
+
+        // If the display is not attached yet, keep the record so screen-change reconnect can restore it.
+        guard let targetID = targetDisplayID else { return }
+        let current = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(targetID))
+        if current == persisted.previousAngle {
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.displayRotationPendingRevert)
+            return
+        }
+        if MonitorPanelBridge.setOrientation(persisted.previousAngle, for: targetID) {
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.displayRotationPendingRevert)
+            refresh()
+        }
     }
 
     func refresh() {
@@ -90,6 +158,7 @@ final class DisplayModeService: ObservableObject {
             }
         }
 
+        let rotationSupportMap = MonitorPanelBridge.orientationCapabilities()
         let options: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
         var result: [ManagedDisplayInfo] = []
         var newLookup: [CGDirectDisplayID: [String: CGDisplayMode]] = [:]
@@ -98,8 +167,11 @@ final class DisplayModeService: ObservableObject {
             let id = displayIDs[idx]
             let isBuiltIn = CGDisplayIsBuiltin(id) != 0
             let name = screenNames[id] ?? (isBuiltIn ? "Built-in Display" : "Display \(idx + 1)")
+            let monitorKey = Self.monitorKey(for: id)
             let currentCG = CGDisplayCopyDisplayMode(id)
             let currentDesc = currentCG.map(Self.descriptor(from:))
+            let currentRotation = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(id))
+            let canRotate = rotationSupportMap[id] ?? false
 
             var rawDescs: [DisplayModeDescriptor] = []
             var byID: [String: CGDisplayMode] = [:]
@@ -117,20 +189,25 @@ final class DisplayModeService: ObservableObject {
             newLookup[id] = byID
             result.append(ManagedDisplayInfo(
                 displayID: id,
+                monitorKey: monitorKey,
                 name: name,
                 isBuiltIn: isBuiltIn,
                 currentMode: currentDesc,
-                allModes: cleaned
+                allModes: cleaned,
+                currentRotation: currentRotation,
+                canRotate: canRotate
             ))
         }
 
-        // External displays first so external monitor scaling controls sit at the top.
+        // External displays first so external monitor scaling & rotation controls sit at the top.
         liveModeLookup = newLookup
         displays = result.sorted { lhs, rhs in
             if lhs.isBuiltIn != rhs.isBuiltIn { return !lhs.isBuiltIn && rhs.isBuiltIn }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
+
+    // MARK: - Resolution / Refresh Rate Switching
 
     func applyMode(_ descriptor: DisplayModeDescriptor, to displayID: CGDirectDisplayID) {
         lastError = nil
@@ -140,18 +217,25 @@ final class DisplayModeService: ObservableObject {
             return
         }
 
-        // If another display had an unconfirmed trial mode, revert it first; abort if revert fails.
-        if let existing = rollbackMode, existing.displayID != displayID {
-            guard cancelRevertTimer(revert: true) else {
-                lastError = "Could not revert the previous display before switching another display."
-                return
+        // Shared rollback slot: if another display or a rotation has an unconfirmed trial, revert it first.
+        if let existing = rollbackTarget {
+            let needsRevert: Bool
+            switch existing {
+            case .mode(let id, _): needsRevert = (id != displayID)
+            case .rotation: needsRevert = true
+            }
+            if needsRevert {
+                guard cancelRevertTimer(revert: true) else {
+                    lastError = "Could not revert the previous display change before applying a new one."
+                    return
+                }
             }
         }
 
         // Preserve the original confirmed mode if retrying during an active 15s countdown on the same display.
         let confirmedRollback: CGDisplayMode
-        if let existing = rollbackMode, existing.displayID == displayID {
-            confirmedRollback = existing.mode
+        if case let .mode(id, savedMode) = rollbackTarget, id == displayID {
+            confirmedRollback = savedMode
         } else if let current = CGDisplayCopyDisplayMode(displayID) {
             confirmedRollback = current
         } else {
@@ -169,11 +253,92 @@ final class DisplayModeService: ObservableObject {
 
         pendingAppliedMode = (displayID, targetMode)
         startRevertCountdown(
-            displayID: displayID,
+            target: .mode(displayID: displayID, mode: confirmedRollback),
             displayName: displayName,
-            previousMode: confirmedRollback
+            previousSummary: Self.descriptor(from: confirmedRollback).shortSummary,
+            showFloatingHUD: false
         )
         refresh()
+    }
+
+    // MARK: - Per-Monitor Display Rotation
+
+    func applyRotation(_ targetAngle: DisplayRotationAngle, to displayID: CGDirectDisplayID) {
+        lastError = nil
+        guard let display = displays.first(where: { $0.displayID == displayID }) else {
+            refresh()
+            lastError = "대상 모니터를 찾지 못했습니다."
+            return
+        }
+        guard display.canRotate else {
+            lastError = "\(display.name) 모니터는 macOS 화면 회전을 지원하지 않습니다."
+            return
+        }
+
+        let liveAngle = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(displayID))
+        if liveAngle == targetAngle { return }
+
+        // Shared rollback slot: revert any pending mode change or rotation on a different monitor first.
+        if let existing = rollbackTarget {
+            let needsRevert: Bool
+            switch existing {
+            case .rotation(let id, _, _): needsRevert = (id != displayID)
+            case .mode: needsRevert = true
+            }
+            if needsRevert {
+                guard cancelRevertTimer(revert: true) else {
+                    lastError = "이전 화면 변경을 되돌리지 못해 회전을 취소했습니다."
+                    return
+                }
+            }
+        }
+
+        let confirmedPreviousAngle: DisplayRotationAngle
+        let hadExistingRotationRollback: Bool
+        if case let .rotation(id, _, prevAngle) = rollbackTarget, id == displayID {
+            confirmedPreviousAngle = prevAngle
+            hadExistingRotationRollback = true
+        } else {
+            confirmedPreviousAngle = liveAngle
+            hadExistingRotationRollback = false
+        }
+
+        // Persist crash-recovery state BEFORE rotating so an unexpected exit still restores cleanly.
+        let persisted = PersistedDisplayRotationRevert(
+            monitorKey: display.monitorKey,
+            displayID: displayID,
+            previousAngle: confirmedPreviousAngle,
+            deadline: Date().addingTimeInterval(TimeInterval(DisplayModeCatalog.revertTimeoutSeconds))
+        )
+        UserDefaults.standard.set(
+            DisplayRotationSupport.encodePendingRevert(persisted),
+            forKey: DefaultsKey.displayRotationPendingRevert
+        )
+
+        let appliedExact = MonitorPanelBridge.setOrientation(targetAngle, for: displayID)
+        let afterAngle = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(displayID))
+        if !appliedExact && afterAngle == liveAngle {
+            // Preserve any already-active trial recovery record for this monitor; clear only if none existed.
+            if !hadExistingRotationRollback {
+                UserDefaults.standard.removeObject(forKey: DefaultsKey.displayRotationPendingRevert)
+            }
+            lastError = "\(display.name) 화면을 \(targetAngle.shortLabel)로 회전하지 못했습니다."
+            refresh()
+            return
+        }
+
+        startRevertCountdown(
+            target: .rotation(displayID: displayID, monitorKey: display.monitorKey, previousAngle: confirmedPreviousAngle),
+            displayName: display.name,
+            previousSummary: confirmedPreviousAngle.shortLabel,
+            showFloatingHUD: true
+        )
+        refresh()
+    }
+
+    func rotateClockwise(displayID: CGDirectDisplayID) {
+        let current = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(displayID))
+        applyRotation(current.nextClockwise, to: displayID)
     }
 
     func keepPendingMode() {
@@ -189,7 +354,141 @@ final class DisplayModeService: ObservableObject {
         cancelRevertTimer(revert: true)
     }
 
-    // MARK: - Private helpers
+    // MARK: - Per-Monitor Rotation Shortcuts
+
+    func shortcut(for monitorKey: String, action: DisplayRotationShortcutAction) -> GlobalShortcut? {
+        guard let rule = rotationShortcuts.first(where: { $0.monitorKey == monitorKey && $0.action == action && $0.enabled }) else {
+            return nil
+        }
+        return GlobalShortcut(storageValue: rule.shortcutStorage)
+    }
+
+    func setRotationShortcut(
+        _ shortcut: GlobalShortcut?,
+        monitorKey: String,
+        monitorName: String,
+        action: DisplayRotationShortcutAction
+    ) {
+        lastError = nil
+        if let shortcut, shortcut.conflictsWithSystemShortcut {
+            lastError = "macOS 시스템 단축키와 충돌합니다. 다른 조합을 선택해 주세요."
+            return
+        }
+        rotationShortcuts = DisplayRotationSupport.upsertRule(
+            in: rotationShortcuts,
+            monitorKey: monitorKey,
+            monitorName: monitorName,
+            action: action,
+            shortcutStorage: shortcut?.storageValue
+        )
+        saveRotationShortcuts()
+        if AppFeature.displayMode.isAvailable {
+            reregisterRotationHotKeys()
+        }
+    }
+
+    private func loadRotationShortcuts() {
+        let raw = UserDefaults.standard.string(forKey: DefaultsKey.displayRotationShortcuts)
+        rotationShortcuts = DisplayRotationSupport.decodeRules(raw)
+    }
+
+    private func saveRotationShortcuts() {
+        UserDefaults.standard.set(
+            DisplayRotationSupport.encodeRules(rotationShortcuts),
+            forKey: DefaultsKey.displayRotationShortcuts
+        )
+    }
+
+    private func installHotKeyHandlerIfNeeded() {
+        guard hotkeyHandlerRef == nil else { return }
+        var eventSpec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        var handler: EventHandlerRef?
+        let status = InstallEventHandler(
+            GetEventDispatcherTarget(),
+            { _, event, userData -> OSStatus in
+                guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+                var hotKeyID = EventHotKeyID()
+                let err = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hotKeyID
+                )
+                guard err == noErr, hotKeyID.signature == DisplayModeService.hotkeySignature else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                let service = Unmanaged<DisplayModeService>.fromOpaque(userData).takeUnretainedValue()
+                let id = hotKeyID.id
+                DispatchQueue.main.async {
+                    service.handleRotationHotKey(id: id)
+                }
+                return noErr
+            },
+            1,
+            &eventSpec,
+            selfPtr,
+            &handler
+        )
+        if status == noErr {
+            hotkeyHandlerRef = handler
+        }
+    }
+
+    private func reregisterRotationHotKeys() {
+        unregisterAllRotationHotKeys()
+        let enabledRules = rotationShortcuts.filter(\.enabled)
+        guard !enabledRules.isEmpty else { return }
+        installHotKeyHandlerIfNeeded()
+
+        var nextID: UInt32 = 1
+        for rule in enabledRules {
+            guard let sc = GlobalShortcut(storageValue: rule.shortcutStorage) else { continue }
+            var ref: EventHotKeyRef?
+            let hkID = EventHotKeyID(signature: Self.hotkeySignature, id: nextID)
+            let status = RegisterEventHotKey(
+                sc.carbonKeyCode,
+                sc.carbonModifiers,
+                hkID,
+                GetEventDispatcherTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                registeredHotKeys[nextID] = ref
+                hotKeyBindings[nextID] = rule
+                nextID += 1
+            }
+        }
+    }
+
+    private func unregisterAllRotationHotKeys() {
+        for ref in registeredHotKeys.values {
+            UnregisterEventHotKey(ref)
+        }
+        registeredHotKeys.removeAll()
+        hotKeyBindings.removeAll()
+    }
+
+    private func handleRotationHotKey(id: UInt32) {
+        guard AppFeature.displayMode.isAvailable,
+              let rule = hotKeyBindings[id] else { return }
+        refresh()
+        guard let display = displays.first(where: { $0.monitorKey == rule.monitorKey }) else {
+            lastError = "\(rule.monitorName) 모니터가 연결되어 있지 않습니다."
+            return
+        }
+        let targetAngle = rule.action.targetAngle(from: display.currentRotation)
+        applyRotation(targetAngle, to: display.displayID)
+    }
+
+    // MARK: - Private Rollback & Floating HUD Helpers
 
     private func commitDisplayMode(_ mode: CGDisplayMode,
                                    to displayID: CGDirectDisplayID,
@@ -204,19 +503,27 @@ final class DisplayModeService: ObservableObject {
         return CGCompleteDisplayConfiguration(config, option) == .success
     }
 
-    private func startRevertCountdown(displayID: CGDirectDisplayID,
+    private func startRevertCountdown(target: RollbackTarget,
                                       displayName: String,
-                                      previousMode: CGDisplayMode) {
+                                      previousSummary: String,
+                                      showFloatingHUD: Bool) {
         revertTimer?.invalidate()
         revertTimer = nil
-        rollbackMode = (displayID, previousMode)
-        let prevSummary = Self.descriptor(from: previousMode).shortSummary
+        rollbackTarget = target
+        let isRotation: Bool
+        if case .rotation = target { isRotation = true } else { isRotation = false }
         pendingRevert = PendingDisplayRevert(
-            displayID: displayID,
+            displayID: target.displayID,
             displayName: displayName,
-            previousSummary: prevSummary,
-            secondsRemaining: DisplayModeCatalog.revertTimeoutSeconds
+            previousSummary: previousSummary,
+            secondsRemaining: DisplayModeCatalog.revertTimeoutSeconds,
+            isRotation: isRotation
         )
+        if showFloatingHUD {
+            presentFloatingRevertHUD(on: target.displayID)
+        } else {
+            dismissFloatingRevertHUD()
+        }
         let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self, var pending = self.pendingRevert else { return }
             if pending.secondsRemaining <= 1 {
@@ -234,20 +541,103 @@ final class DisplayModeService: ObservableObject {
     private func cancelRevertTimer(revert: Bool) -> Bool {
         revertTimer?.invalidate()
         revertTimer = nil
-        if revert, let saved = rollbackMode {
-            let ok = commitDisplayMode(saved.mode, to: saved.displayID, option: .forSession)
+        let wasRotationRollback: Bool
+        if case .rotation = rollbackTarget {
+            wasRotationRollback = true
+        } else {
+            wasRotationRollback = false
+        }
+        if revert, let saved = rollbackTarget {
+            let ok: Bool
+            switch saved {
+            case let .mode(displayID, mode):
+                ok = commitDisplayMode(mode, to: displayID, option: .forSession)
+            case let .rotation(displayID, _, previousAngle):
+                ok = MonitorPanelBridge.setOrientation(previousAngle, for: displayID)
+            }
             if !ok {
-                // Keep rollbackMode and pendingRevert intact so the user can retry reverting.
-                lastError = "Failed to automatically revert display mode — click Revert Now to retry."
+                lastError = "화면을 자동으로 되돌리지 못했습니다. '지금 되돌리기'를 다시 눌러 주세요."
                 refresh()
                 return false
             }
         }
-        rollbackMode = nil
+        // Only clear persisted crash-recovery record when this slot actually owned a rotation;
+        // never erase an unrelated unplugged monitor's pending recovery record during stop() or mode changes.
+        if wasRotationRollback {
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.displayRotationPendingRevert)
+        }
+        rollbackTarget = nil
         pendingAppliedMode = nil
         pendingRevert = nil
+        dismissFloatingRevertHUD()
         if revert { refresh() }
         return true
+    }
+
+    private func presentFloatingRevertHUD(on displayID: CGDirectDisplayID) {
+        dismissFloatingRevertHUD()
+        let content = DisplayRotationRevertHUDView()
+        let hosting = NSHostingView(rootView: content)
+        let size = NSSize(width: 390, height: 112)
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .nonactivatingPanel, .utilityWindow],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "MacSuite"
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.contentView = hosting
+
+        // Position centered on the rotated screen so the user can always reach Revert / Keep.
+        positionFloatingHUD(panel, on: displayID)
+        panel.orderFrontRegardless()
+        hudPanel = panel
+    }
+
+    private func positionFloatingHUD(_ panel: NSPanel, on displayID: CGDirectDisplayID) {
+        let size = panel.frame.size
+        let targetScreen = NSScreen.screens.first(where: { screen in
+            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }) ?? NSScreen.main
+        if let frame = targetScreen?.visibleFrame {
+            let origin = NSPoint(
+                x: frame.midX - size.width / 2,
+                y: frame.midY - size.height / 2
+            )
+            panel.setFrameOrigin(origin)
+        }
+    }
+
+    private func repositionFloatingRevertHUDIfNeeded() {
+        guard let panel = hudPanel, let pending = pendingRevert else { return }
+        positionFloatingHUD(panel, on: pending.displayID)
+    }
+
+    private func dismissFloatingRevertHUD() {
+        hudPanel?.orderOut(nil)
+        hudPanel = nil
+    }
+
+    private static func monitorKey(for displayID: CGDirectDisplayID) -> String {
+        let vendor = CGDisplayVendorNumber(displayID)
+        let model = CGDisplayModelNumber(displayID)
+        let serial = CGDisplaySerialNumber(displayID)
+        var uuidString: String?
+        if let unmanaged = CGDisplayCreateUUIDFromDisplayID(displayID) {
+            let cfUUID = unmanaged.takeRetainedValue()
+            uuidString = CFUUIDCreateString(kCFAllocatorDefault, cfUUID) as String?
+        }
+        return DisplayRotationSupport.stableMonitorKey(
+            vendor: vendor,
+            model: model,
+            serial: serial,
+            uuidString: uuidString
+        )
     }
 
     private static func descriptor(from mode: CGDisplayMode) -> DisplayModeDescriptor {
@@ -262,5 +652,133 @@ final class DisplayModeService: ObservableObject {
             isNative: (flags & kDisplayModeNativeFlag) != 0,
             ioModeID: mode.ioDisplayModeID
         )
+    }
+}
+
+// MARK: - Dynamic MonitorPanel.framework Runtime Bridge
+
+private enum MonitorPanelBridge {
+    private static var loaded = false
+
+    private static func ensureLoaded() -> Bool {
+        if loaded { return true }
+        guard let bundle = Bundle(path: "/System/Library/PrivateFrameworks/MonitorPanel.framework") else {
+            return false
+        }
+        loaded = bundle.load()
+        return loaded
+    }
+
+    private static func currentMPDisplays() -> [NSObject] {
+        guard ensureLoaded(),
+              let mgrClass = NSClassFromString("MPDisplayMgr") as? NSObject.Type else {
+            return []
+        }
+        let mgr = mgrClass.init()
+        let selDisplays = NSSelectorFromString("displays")
+        guard mgr.responds(to: selDisplays),
+              let raw = mgr.perform(selDisplays)?.takeUnretainedValue() as? [NSObject] else {
+            return []
+        }
+        return raw
+    }
+
+    private static func displayID(of mpDisplay: NSObject) -> CGDirectDisplayID? {
+        let sel = NSSelectorFromString("displayID")
+        guard mpDisplay.responds(to: sel),
+              let imp = mpDisplay.method(for: sel) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> UInt32
+        let fn = unsafeBitCast(imp, to: Getter.self)
+        return CGDirectDisplayID(fn(mpDisplay, sel))
+    }
+
+    private static func canChangeOrientation(of mpDisplay: NSObject) -> Bool {
+        let sel = NSSelectorFromString("canChangeOrientation")
+        let setSel = NSSelectorFromString("setOrientation:")
+        guard mpDisplay.responds(to: sel),
+              mpDisplay.responds(to: setSel),
+              let imp = mpDisplay.method(for: sel) else { return false }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        let fn = unsafeBitCast(imp, to: Getter.self)
+        return fn(mpDisplay, sel)
+    }
+
+    static func orientationCapabilities() -> [CGDirectDisplayID: Bool] {
+        var result: [CGDirectDisplayID: Bool] = [:]
+        for mp in currentMPDisplays() {
+            if let id = displayID(of: mp) {
+                result[id] = canChangeOrientation(of: mp)
+            }
+        }
+        return result
+    }
+
+    static func setOrientation(_ angle: DisplayRotationAngle, for targetID: CGDirectDisplayID) -> Bool {
+        let selSet = NSSelectorFromString("setOrientation:")
+        for mp in currentMPDisplays() {
+            guard displayID(of: mp) == targetID,
+                  canChangeOrientation(of: mp),
+                  let imp = mp.method(for: selSet) else { continue }
+            typealias Setter = @convention(c) (AnyObject, Selector, Int32) -> Void
+            let fn = unsafeBitCast(imp, to: Setter.self)
+            fn(mp, selSet, Int32(angle.rawValue))
+            // Allow WindowServer a brief settle window for asynchronous orientation commits.
+            for attempt in 0..<10 {
+                let verified = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(targetID))
+                if verified == angle {
+                    return true
+                }
+                if attempt < 9 {
+                    Thread.sleep(forTimeInterval: 0.04)
+                }
+            }
+            return DisplayRotationAngle(clampingDegrees: CGDisplayRotation(targetID)) == angle
+        }
+        return false
+    }
+}
+
+// MARK: - Floating Revert Confirmation HUD
+
+private struct DisplayRotationRevertHUDView: View {
+    @ObservedObject private var service = DisplayModeService.shared
+    @ObservedObject private var l10n = L10n.shared
+
+    var body: some View {
+        let isKo = l10n.language == .ko
+        VStack(alignment: .leading, spacing: 10) {
+            if let pending = service.pendingRevert {
+                HStack(spacing: 10) {
+                    Image(systemName: "rotate.right.fill")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pending.displayName)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(isKo
+                             ? "\(pending.secondsRemaining)초 후 자동으로 원래 방향(\(pending.previousSummary))으로 되돌아갑니다."
+                             : "Reverting to \(pending.previousSummary) automatically in \(pending.secondsRemaining)s.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                HStack {
+                    Spacer()
+                    Button(isKo ? "지금 되돌리기" : "Revert Now") {
+                        service.revertPendingModeNow()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    Button(isKo ? "이 방향 유지" : "Keep Rotation") {
+                        service.keepPendingMode()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 390)
     }
 }

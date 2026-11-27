@@ -18,6 +18,7 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var youtube = YouTubeDownloaderService.shared
     @ObservedObject private var pdfTools = PDFFileToolsService.shared
     @ObservedObject private var worldRadio = WorldRadioService.shared
+    @ObservedObject private var aiPlaylist = AIPlaylistService.shared
 
     private var hasAnyItem: Bool {
         AppFeature.tailIME.isAvailable
@@ -25,11 +26,13 @@ struct MacSuiteQuickStrip: View {
             || AppFeature.displayMode.isAvailable
             || AppFeature.tailscaleQuick.isAvailable
             || AppFeature.tailscaleFileShare.isAvailable
+            || AppFeature.qrCodeGenerator.isAvailable
             || AppFeature.menuBarOrganizer.isAvailable
             || AppFeature.youtubeDownloader.isAvailable
             || AppFeature.pdfFileTools.isAvailable
             || AppFeature.aiTokenBar.isAvailable
             || AppFeature.worldRadio.isAvailable
+            || AppFeature.aiPlaylistDJ.isAvailable
     }
 
     var body: some View {
@@ -117,6 +120,16 @@ struct MacSuiteQuickStrip: View {
                         }
                         if AppFeature.worldRadio.isAvailable {
                             worldRadioChip
+                        }
+                    }
+                }
+                if AppFeature.aiPlaylistDJ.isAvailable || AppFeature.qrCodeGenerator.isAvailable {
+                    HStack(spacing: 6) {
+                        if AppFeature.aiPlaylistDJ.isAvailable {
+                            aiPlaylistChip
+                        }
+                        if AppFeature.qrCodeGenerator.isAvailable {
+                            qrCodeChip
                         }
                     }
                 }
@@ -365,11 +378,17 @@ struct MacSuiteQuickStrip: View {
             switch youtube.state {
             case .installingEngine:
                 return isKo ? "엔진 설치 중…" : "Installing…"
-            case let .downloading(_, prog, _):
+            case let .downloading(_, prog, _, idx, cnt, _):
+                if let idx, let cnt, cnt > 1 {
+                    if let prog { return "\(idx)/\(cnt) · \(Int(prog * 100))%" }
+                    return "\(idx)/\(cnt)"
+                }
                 if let prog { return "\(Int(prog * 100))%" }
                 return isKo ? "다운로드 중…" : "Downloading…"
-            case .finished:
-                return isKo ? "완료 · 열기" : "Done · Open"
+            case let .finished(_, _, fileCount, _):
+                return fileCount > 1
+                    ? (isKo ? "\(fileCount)개 완료 · 열기" : "\(fileCount) done · Open")
+                    : (isKo ? "완료 · 열기" : "Done · Open")
             case .failed:
                 return isKo ? "실패 · 확인" : "Failed · Check"
             case .idle:
@@ -377,7 +396,7 @@ struct MacSuiteQuickStrip: View {
             }
         }()
         return Button {
-            if case let .finished(_, path) = youtube.state {
+            if case let .finished(_, path, _, _) = youtube.state {
                 youtube.revealInFinder(path: path)
             } else {
                 appDelegate()?.openSettings(to: FeatureSettingsDestination(.youtubeDownloader))
@@ -489,6 +508,98 @@ struct MacSuiteQuickStrip: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var aiPlaylistChip: some View {
+        let isKo = l10n.language == .ko
+        let isPlaying = aiPlaylist.playbackState == .playing
+        let subtitle: String = {
+            if let track = aiPlaylist.currentTrack {
+                return track.title
+            }
+            if aiPlaylist.generationState.isBusy {
+                return isKo ? "플레이리스트 생성 중…" : "Curating…"
+            }
+            return isKo ? "키워드로 음악 재생" : "Keyword music player"
+        }()
+        return HStack(spacing: 5) {
+            Button {
+                if aiPlaylist.currentTrack != nil {
+                    aiPlaylist.togglePlayPause()
+                } else {
+                    appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiPlaylistDJ))
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isPlaying ? "pause.circle.fill" : "music.note.list")
+                        .font(.system(size: 11))
+                        .foregroundStyle(isPlaying ? Color.green : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(isKo ? "AI 플레이리스트" : "AI Playlist")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.system(size: 9))
+                            .foregroundStyle(isPlaying ? .green : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            if aiPlaylist.currentTrack != nil {
+                Button {
+                    aiPlaylist.nextTrack()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiPlaylistDJ))
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var qrCodeChip: some View {
+        let isKo = l10n.language == .ko
+        return Button {
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.qrCodeGenerator))
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "qrcode")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(isKo ? "QR 코드 생성" : "QR Code")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                    Text(isKo ? "링크 → QR 이미지" : "Link -> QR PNG")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private var aiTokenBarChip: some View {

@@ -22,6 +22,65 @@ struct KeyboardMapperStrings {
     let koreanPresetSection: String
     let importKarabinerButton: String
     let openTailIMEButton: String
+    let popularTogglesSection: String
+    let koreanWonBacktickLabel: String
+    let shiftBackspaceDeleteLabel: String
+    let backslashDeleteLabel: String
+    let fnCmdSwapLabel: String
+    let rightCmdKoreanLabel: String
+    let capsLockQuickLabel: String
+
+    init(
+        pageTitle: String,
+        hubDescription: String,
+        enableLabel: String,
+        enableCaption: String,
+        tabShortcuts: String,
+        tabHIDRemap: String,
+        tabKoreanKey: String,
+        homeEndLabel: String,
+        homeEndCaption: String,
+        addShortcutSection: String,
+        hidEnableLabel: String,
+        hidEnableCaption: String,
+        addHIDRuleSection: String,
+        restoreHIDButton: String,
+        koreanPresetSection: String,
+        importKarabinerButton: String,
+        openTailIMEButton: String,
+        popularTogglesSection: String = "Popular Karabiner 1-Click Toggles",
+        koreanWonBacktickLabel: String = "Korean Won to Backtick (`)",
+        shiftBackspaceDeleteLabel: String = "Shift + Backspace to Forward Delete",
+        backslashDeleteLabel: String = "Backslash (\\) to Forward Delete",
+        fnCmdSwapLabel: String = "Swap Fn (Globe) and Left Command",
+        rightCmdKoreanLabel: String = "Right Command to Korean/English",
+        capsLockQuickLabel: String = "Caps Lock Quick Role"
+    ) {
+        self.pageTitle = pageTitle
+        self.hubDescription = hubDescription
+        self.enableLabel = enableLabel
+        self.enableCaption = enableCaption
+        self.tabShortcuts = tabShortcuts
+        self.tabHIDRemap = tabHIDRemap
+        self.tabKoreanKey = tabKoreanKey
+        self.homeEndLabel = homeEndLabel
+        self.homeEndCaption = homeEndCaption
+        self.addShortcutSection = addShortcutSection
+        self.hidEnableLabel = hidEnableLabel
+        self.hidEnableCaption = hidEnableCaption
+        self.addHIDRuleSection = addHIDRuleSection
+        self.restoreHIDButton = restoreHIDButton
+        self.koreanPresetSection = koreanPresetSection
+        self.importKarabinerButton = importKarabinerButton
+        self.openTailIMEButton = openTailIMEButton
+        self.popularTogglesSection = popularTogglesSection
+        self.koreanWonBacktickLabel = koreanWonBacktickLabel
+        self.shiftBackspaceDeleteLabel = shiftBackspaceDeleteLabel
+        self.backslashDeleteLabel = backslashDeleteLabel
+        self.fnCmdSwapLabel = fnCmdSwapLabel
+        self.rightCmdKoreanLabel = rightCmdKoreanLabel
+        self.capsLockQuickLabel = capsLockQuickLabel
+    }
 }
 
 extension FeatureStrings {
@@ -74,7 +133,14 @@ extension KeyboardMapperStrings {
         restoreHIDButton: "모든 키 원상 복구",
         koreanPresetSection: "한영 전환 키 원클릭 설정",
         importKarabinerButton: "Karabiner 설정 가져오기…",
-        openTailIMEButton: "TailIME 상세 설정"
+        openTailIMEButton: "TailIME 상세 설정",
+        popularTogglesSection: "자주 쓰는 카라비너 원클릭 토글",
+        koreanWonBacktickLabel: "한글 입력 시 ₩ → 백틱(`) 입력",
+        shiftBackspaceDeleteLabel: "Shift + Backspace → 앞으로 삭제 (⌦)",
+        backslashDeleteLabel: "\\ (백슬래시) → 앞으로 삭제 (⌦)",
+        fnCmdSwapLabel: "Fn(지구본) ↔ 왼쪽 Command 맞바꾸기",
+        rightCmdKoreanLabel: "오른쪽 Command → 한/영 전환 (지연 없음)",
+        capsLockQuickLabel: "Caps Lock (⇪) 빠른 변경"
     )
 
     static let ja = KeyboardMapperStrings(

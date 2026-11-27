@@ -119,10 +119,70 @@ private final class TailscaleShareMountGuard {
     }
 }
 
-/// Temporary file sharing over Tailscale Funnel (public HTTPS) or Tailscale Serve (tailnet HTTPS).
-/// Serves only explicitly registered files via a loopback-only `NWListener` with 128-bit random URLs,
-/// streaming chunked I/O, strict one-time download enforcement, connection caps + read timeouts,
-/// link-preview bot protection, and fail-closed non-destructive Tailscale mount management.
+/// Pipe-based crash/kill cleanup guard that terminates our `cloudflared` child process
+/// if MacSuite exits unexpectedly (e.g. SIGKILL) while a Quick Tunnel is active.
+private final class CloudflaredProcessGuard {
+    private let process: Process
+    private let input: FileHandle
+    private let finished: DispatchSemaphore
+    private var stopped = false
+
+    init?(targetPID: pid_t, expectedExec: String, configMarker: String) {
+        let script = """
+        IFS= read -r status
+        if [ "$status" = "clean" ]; then exit 0; fi
+        if kill -0 "$1" 2>/dev/null; then
+            args=$(/bin/ps -ww -p "$1" -o args= 2>/dev/null || true)
+            case "$args" in
+                "$2 "*--config*"$3"*)
+                    kill -TERM "$1" 2>/dev/null || true
+                    ;;
+            esac
+        fi
+        """
+        let proc = Process()
+        let pipe = Pipe()
+        let sem = DispatchSemaphore(value: 0)
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", script, "sh", String(targetPID), expectedExec, configMarker]
+        proc.standardInput = pipe
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        proc.terminationHandler = { _ in sem.signal() }
+        do {
+            try proc.run()
+        } catch {
+            try? pipe.fileHandleForWriting.close()
+            return nil
+        }
+        self.process = proc
+        self.input = pipe.fileHandleForWriting
+        self.finished = sem
+    }
+
+    deinit {
+        if !stopped { stop(alreadyStopped: false) }
+    }
+
+    func stop(alreadyStopped: Bool) {
+        guard !stopped else { return }
+        stopped = true
+        if alreadyStopped {
+            try? input.write(contentsOf: Data("clean\n".utf8))
+        }
+        try? input.close()
+        let waitTime: TimeInterval = alreadyStopped ? 0.8 : 2.5
+        if finished.wait(timeout: .now() + waitTime) != .success {
+            process.terminate()
+        }
+    }
+}
+
+/// Temporary file sharing over Cloudflare Quick Tunnel (public HTTPS, NO Tailscale required),
+/// Tailscale Funnel (public HTTPS), Tailscale Serve (tailnet HTTPS), or Local Wi-Fi (LAN HTTP).
+/// Serves only explicitly registered files with 128-bit random URLs, streaming chunked I/O,
+/// strict one-time download enforcement, connection caps + read timeouts, link-preview bot protection,
+/// and fail-closed non-destructive tunnel & mount cleanup.
 final class TailscaleFileShareService: ObservableObject {
     static let shared = TailscaleFileShareService()
 
@@ -132,9 +192,13 @@ final class TailscaleFileShareService: ObservableObject {
 
     @Published private(set) var activeShares: [TailscaleSharedFileItem] = []
     @Published private(set) var isBusy = false
+    @Published private(set) var busyStatusText: String?
     @Published private(set) var lastMessage: String?
     @Published private(set) var lastError: String?
+    @Published private(set) var funnelEnableURL: URL?
+    @Published private(set) var lastFailedRequest: (url: URL, ttl: TailscaleShareTTL, oneTimeOnly: Bool)?
     @Published private(set) var activeMount: TailscaleShareMountRecord?
+    @Published private(set) var cloudflaredPath: String?
 
     private let serverQueue = DispatchQueue(label: "com.wmyung.macsuite.tailscale-share.server", qos: .userInitiated)
     private let cliQueue = DispatchQueue(label: "com.wmyung.macsuite.tailscale-share.cli", qos: .userInitiated)
@@ -146,21 +210,90 @@ final class TailscaleFileShareService: ObservableObject {
     // Owned exclusively by `cliQueue`:
     private var listener: NWListener?
     private var localPort: UInt16 = 0
+    private var lanListener: NWListener?
+    private var lanPort: UInt16 = 0
     private var mountedRecord: TailscaleShareMountRecord?
     private var mountedLocalPort: UInt16 = 0
     private var mountGuard: TailscaleShareMountGuard?
+    private var cloudflaredProcess: Process?
+    private var cloudflaredGuard: CloudflaredProcessGuard?
+    private var cloudflaredLogPipe: Pipe?
+    private var cloudflaredBaseURL: URL?
+    private var cloudflaredTargetPort: UInt16 = 0
+    private var cloudflaredEmptyConfigURL: URL?
 
     private var expiryTimer: Timer?
 
     private init() {
         cliQueue.setSpecific(key: Self.cliQueueKey, value: true)
+        cloudflaredPath = Self.resolveCloudflaredPath()
     }
 
-    /// Removes any `/macsuite-share` mount persisted from a previous crashed run.
-    /// Keeps the persisted record intact if unmount fails so the next launch can retry.
+    func refreshBinaryAvailability() {
+        let found = Self.resolveCloudflaredPath()
+        DispatchQueue.main.async {
+            self.cloudflaredPath = found
+        }
+    }
+
+    static func resolveCloudflaredPath() -> String? {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support", isDirectory: true)
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite"
+        let managed = appSupport
+            .appendingPathComponent(bundleID, isDirectory: true)
+            .appendingPathComponent("bin/cloudflared").path
+        let candidates = [
+            managed,
+            "/opt/homebrew/bin/cloudflared",
+            "/usr/local/bin/cloudflared",
+        ]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Reads the process start epoch seconds via `proc_pidinfo(PROC_PIDTBSDINFO)` to defeat PID reuse.
+    private static func processStartTimeSeconds(pid: pid_t) -> Int64? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        let res = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
+        guard res == size else { return nil }
+        return Int64(info.pbi_start_tvsec)
+    }
+
+    /// Terminates any orphaned `cloudflared` process from a previous crashed run ONLY after
+    /// verifying BOTH exact resolved executable path AND process start timestamp (protects against PID reuse
+    /// and never touches a user's independent Homebrew/launchd `cloudflared` tunnel).
+    static func cleanupOrphanedCloudflaredSync(defaults: UserDefaults = .standard) {
+        let pidValue = defaults.integer(forKey: DefaultsKey.fileShareCloudflaredPID)
+        let expectedExec = defaults.string(forKey: DefaultsKey.fileShareCloudflaredExec) ?? ""
+        let expectedStart = (defaults.object(forKey: DefaultsKey.fileShareCloudflaredStartTime) as? NSNumber)?.int64Value ?? 0
+        defer {
+            defaults.removeObject(forKey: DefaultsKey.fileShareCloudflaredPID)
+            defaults.removeObject(forKey: DefaultsKey.fileShareCloudflaredExec)
+            defaults.removeObject(forKey: DefaultsKey.fileShareCloudflaredStartTime)
+        }
+        guard pidValue > 1, !expectedExec.isEmpty, expectedStart > 0 else { return }
+        let pid = pid_t(pidValue)
+        var pathBuf = [CChar](repeating: 0, count: 4096)
+        let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+        guard len > 0 else { return }
+        let actualPath = String(cString: pathBuf)
+        let expectedResolved = URL(fileURLWithPath: expectedExec).resolvingSymlinksInPath().path
+        let actualResolved = URL(fileURLWithPath: actualPath).resolvingSymlinksInPath().path
+        guard actualResolved == expectedResolved,
+              let actualStart = processStartTimeSeconds(pid: pid),
+              actualStart == expectedStart else {
+            return
+        }
+        kill(pid, SIGTERM)
+    }
+
+    /// Removes any `/macsuite-share` mount and orphaned `cloudflared` persisted from a previous crashed run.
+    /// Keeps the persisted mount record intact if unmount fails so the next launch can retry.
     /// Returns `true` if no mount existed or the mount is confirmed removed.
     @discardableResult
     static func cleanupOrphanedMountSync(defaults: UserDefaults = .standard) -> Bool {
+        cleanupOrphanedCloudflaredSync(defaults: defaults)
         guard let data = defaults.data(forKey: DefaultsKey.tailscaleShareActiveMount),
               let record = try? JSONDecoder().decode(TailscaleShareMountRecord.self, from: data) else {
             return true
@@ -194,7 +327,8 @@ final class TailscaleFileShareService: ObservableObject {
         }
     }
 
-    /// Creates a temporary Tailscale HTTPS URL for a file or folder and copies it to the clipboard.
+    /// Creates a temporary download URL for a file or folder via Cloudflare Quick Tunnel,
+    /// Tailscale Funnel/Serve, or LAN HTTP and copies it to the clipboard.
     func shareFile(url: URL,
                    scope: TailscaleShareScope,
                    ttl: TailscaleShareTTL,
@@ -202,6 +336,11 @@ final class TailscaleFileShareService: ObservableObject {
         guard !isBusy else { return }
         lastError = nil
         lastMessage = nil
+        funnelEnableURL = nil
+        lastFailedRequest = nil
+        busyStatusText = L10n.shared.language == .ko
+            ? (scope == .cloudflareQuick ? "Cloudflare 임시 터널 연결 중…" : "임시 공유 링크 생성 중…")
+            : (scope == .cloudflareQuick ? "Opening Cloudflare Quick Tunnel…" : "Creating temporary share link…")
         isBusy = true
         let expectedGen = currentShareGeneration()
 
@@ -307,13 +446,7 @@ final class TailscaleFileShareService: ObservableObject {
                                  expectedGeneration: UInt64) {
         let isKo = L10n.shared.language == .ko
         guard expectedGeneration == currentShareGeneration() else {
-            DispatchQueue.main.async { self.isBusy = false }
-            return
-        }
-        guard let cli = Self.resolveCLIPath() else {
-            finishWithError(isKo
-                            ? "Tailscale CLI를 찾지 못했습니다. Tailscale 앱 또는 brew install tailscale을 설치해 주세요."
-                            : "Tailscale CLI not found. Install Tailscale first.")
+            DispatchQueue.main.async { self.isBusy = false; self.busyStatusText = nil }
             return
         }
 
@@ -328,6 +461,9 @@ final class TailscaleFileShareService: ObservableObject {
         let displayName: String
         let isTempArchive: Bool
         if isDir.boolValue {
+            DispatchQueue.main.async {
+                self.busyStatusText = isKo ? "폴더를 ZIP으로 압축하는 중…" : "Archiving folder to ZIP…"
+            }
             guard let zipURL = Self.archiveFolderToCache(folderURL: url) else {
                 finishWithError(isKo ? "폴더 압축에 실패했습니다." : "Failed to archive folder.")
                 return
@@ -343,7 +479,7 @@ final class TailscaleFileShareService: ObservableObject {
 
         guard expectedGeneration == currentShareGeneration() else {
             if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
-            DispatchQueue.main.async { self.isBusy = false }
+            DispatchQueue.main.async { self.isBusy = false; self.busyStatusText = nil }
             return
         }
 
@@ -354,62 +490,131 @@ final class TailscaleFileShareService: ObservableObject {
             return
         }
 
-        // 2. Discover MagicDNS name (`Self.DNSName`) from `tailscale status --json`.
-        guard let statusData = Self.runProcessOutput(executable: cli, arguments: ["status", "--json"], timeout: 4.0).stdout,
-              let snapshot = TailscaleQuickSupport.parseStatusJSON(statusData),
-              let selfNode = snapshot.selfNode,
-              !selfNode.dnsName.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).isEmpty else {
-            if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
-            finishWithError(isKo
-                            ? "Tailscale MagicDNS 이름을 확인할 수 없습니다. Tailscale에 로그인되어 있는지 확인해 주세요."
-                            : "Could not read Tailscale MagicDNS hostname. Ensure Tailscale is connected.")
-            return
-        }
-        let dnsName = selfNode.dnsName.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let token = TailscaleFileShareSupport.generateSecureToken(byteCount: 16)
+        let shareURL: URL
+        var newActiveMount: TailscaleShareMountRecord? = activeMount
 
-        // 3. Ensure loopback HTTP server is listening.
-        guard let boundPort = ensureLoopbackServerRunningOnCLIQueue() else {
-            if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
-            finishWithError(isKo ? "로컬 파일 서버 시작에 실패했습니다." : "Failed to start local loopback file server.")
-            return
-        }
-
-        // 4. Mount or reuse our isolated `/macsuite-share` Tailscale Serve/Funnel route.
-        let mountResult = ensureTailscaleMountOnCLIQueue(cli: cli, requestedScope: scope, localPort: boundPort)
-        let mount: TailscaleShareMountRecord
-        switch mountResult {
-        case .success(let record):
-            mount = record
-        case .failure(let errorMsg):
-            if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
-            if currentShareCount() == 0 {
-                teardownServerAndMountOnCLIQueue()
+        switch scope {
+        case .cloudflareQuick:
+            guard let boundPort = ensureLoopbackServerRunningOnCLIQueue() else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                finishWithError(isKo ? "로컬 파일 서버 시작에 실패했습니다." : "Failed to start local loopback file server.")
+                return
             }
-            finishWithError(errorMsg)
-            return
+            switch ensureCloudflareQuickTunnelOnCLIQueue(localPort: boundPort) {
+            case .failure(let errMsg):
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                if currentShareCount() == 0 { teardownServerAndMountOnCLIQueue() }
+                finishWithError(errMsg)
+                return
+            case .success(let tunnelBase):
+                guard let built = TailscaleFileShareSupport.buildCloudflareShareURL(
+                    tunnelBaseURL: tunnelBase,
+                    token: token,
+                    fileName: displayName
+                ) else {
+                    if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                    finishWithError(isKo ? "Cloudflare 공유 URL 생성에 실패했습니다." : "Failed to build Cloudflare share URL.")
+                    return
+                }
+                shareURL = built
+            }
+
+        case .lan:
+            guard let boundLANPort = ensureLANListenerRunningOnCLIQueue(),
+                  let lanIP = Self.detectLocalLANIPv4() else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                if currentShareCount() == 0 { teardownServerAndMountOnCLIQueue() }
+                finishWithError(isKo
+                                ? "로컬 Wi-Fi/이더넷 IP 주소를 확인할 수 없습니다. 네트워크 연결을 확인해 주세요."
+                                : "Could not determine local LAN IPv4 address. Check your Wi-Fi or Ethernet connection.")
+                return
+            }
+            guard let built = TailscaleFileShareSupport.buildLANShareURL(
+                localIP: lanIP,
+                port: boundLANPort,
+                token: token,
+                fileName: displayName
+            ) else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                finishWithError(isKo ? "로컬 네트워크 공유 URL 생성에 실패했습니다." : "Failed to construct LAN share URL.")
+                return
+            }
+            shareURL = built
+
+        case .funnel, .tailnet:
+            guard let cli = Self.resolveCLIPath() else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                DispatchQueue.main.async {
+                    self.lastFailedRequest = (url, ttl, oneTimeOnly)
+                }
+                finishWithError(isKo
+                                ? "Tailscale CLI를 찾지 못했습니다. Tailscale 없이 공유하려면 ‘Cloudflare 공개’ 모드를 선택해 주세요."
+                                : "Tailscale CLI not found. Switch to ‘Cloudflare Public’ to share without Tailscale.")
+                return
+            }
+
+            guard let statusData = Self.runProcessOutput(executable: cli, arguments: ["status", "--json"], timeout: 4.0).stdout,
+                  let snapshot = TailscaleQuickSupport.parseStatusJSON(statusData),
+                  let selfNode = snapshot.selfNode,
+                  !selfNode.dnsName.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).isEmpty else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                DispatchQueue.main.async {
+                    self.lastFailedRequest = (url, ttl, oneTimeOnly)
+                }
+                finishWithError(isKo
+                                ? "Tailscale MagicDNS 이름을 확인할 수 없습니다. Tailscale 로그인 상태를 확인하거나 ‘Cloudflare 공개’ 모드를 사용해 주세요."
+                                : "Could not read Tailscale MagicDNS hostname. Check Tailscale login or switch to Cloudflare Public.")
+                return
+            }
+            let dnsName = selfNode.dnsName.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+
+            guard let boundPort = ensureLoopbackServerRunningOnCLIQueue() else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                finishWithError(isKo ? "로컬 파일 서버 시작에 실패했습니다." : "Failed to start local loopback file server.")
+                return
+            }
+
+            let mountResult = ensureTailscaleMountOnCLIQueue(cli: cli, requestedScope: scope, localPort: boundPort)
+            let mount: TailscaleShareMountRecord
+            switch mountResult {
+            case .success(let record):
+                mount = record
+                newActiveMount = record
+            case .failure(let errorMsg, let enableURL):
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                if currentShareCount() == 0 {
+                    teardownServerAndMountOnCLIQueue()
+                }
+                DispatchQueue.main.async {
+                    self.funnelEnableURL = enableURL
+                    self.lastFailedRequest = (url, ttl, oneTimeOnly)
+                }
+                finishWithError(errorMsg)
+                return
+            }
+
+            guard let built = TailscaleFileShareSupport.buildShareURL(
+                dnsName: dnsName,
+                httpsPort: mount.httpsPort,
+                token: token,
+                fileName: displayName,
+                mountPath: mount.mountPath
+            ) else {
+                if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
+                finishWithError(isKo ? "공유 URL 생성에 실패했습니다." : "Failed to construct share URL.")
+                return
+            }
+            shareURL = built
         }
 
-        // Abort cleanly if stopAll/shutdown fired while CLI was mounting.
+        // Abort cleanly if stopAll/shutdown fired while tunnel/CLI was initializing.
         guard expectedGeneration == currentShareGeneration() else {
             if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
             if currentShareCount() == 0 {
                 teardownServerAndMountOnCLIQueue()
             }
-            DispatchQueue.main.async { self.isBusy = false }
-            return
-        }
-
-        // 5. Register 128-bit cryptographic token + build HTTPS link.
-        let token = TailscaleFileShareSupport.generateSecureToken(byteCount: 16)
-        guard let shareURL = TailscaleFileShareSupport.buildShareURL(
-            dnsName: dnsName,
-            httpsPort: mount.httpsPort,
-            token: token,
-            fileName: displayName,
-            mountPath: mount.mountPath
-        ) else {
-            if isTempArchive { try? FileManager.default.removeItem(at: servedURL) }
-            finishWithError(isKo ? "공유 URL 생성에 실패했습니다." : "Failed to construct share URL.")
+            DispatchQueue.main.async { self.isBusy = false; self.busyStatusText = nil }
             return
         }
 
@@ -422,7 +627,7 @@ final class TailscaleFileShareService: ObservableObject {
             isTemporaryArchive: isTempArchive,
             fileSize: fileSize,
             shareURL: shareURL,
-            scope: mount.scope,
+            scope: scope,
             createdAt: now,
             expiresAt: ttl.expirationDate(from: now),
             oneTimeOnly: oneTimeOnly,
@@ -443,32 +648,316 @@ final class TailscaleFileShareService: ObservableObject {
             if currentShareCount() == 0 {
                 teardownServerAndMountOnCLIQueue()
             }
-            DispatchQueue.main.async { self.isBusy = false }
+            DispatchQueue.main.async { self.isBusy = false; self.busyStatusText = nil }
             return
         }
 
         DispatchQueue.main.async {
             self.isBusy = false
-            self.activeMount = mount
+            self.busyStatusText = nil
+            self.activeMount = newActiveMount
             self.startExpiryTimerIfNeeded()
             self.publishSnapshot()
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(shareURL.absoluteString, forType: .string)
+            let scopeName = scope.label(korean: isKo)
             if ttl.isUnlimited {
                 self.lastMessage = isKo
-                    ? "임시 Tailscale 링크를 생성하고 클립보드에 복사했습니다 (수동 중지 전까지 유지)."
-                    : "Created temporary Tailscale link and copied it to clipboard (active until manually stopped)."
+                    ? "\(scopeName) 임시 링크를 생성해 클립보드에 복사했습니다 (수동 중지 전까지 유지)."
+                    : "Created \(scopeName) link and copied it to clipboard (active until stopped)."
             } else {
                 self.lastMessage = isKo
-                    ? "임시 Tailscale 링크를 생성하고 클립보드에 복사했습니다 (\(ttl.label(korean: true)) 후 자동 만료)."
-                    : "Created temporary Tailscale link and copied it to clipboard (expires in \(ttl.label(korean: false)))."
+                    ? "\(scopeName) 임시 링크를 생성해 클립보드에 복사했습니다 (\(ttl.label(korean: true)) 후 자동 만료)."
+                    : "Created \(scopeName) link and copied it to clipboard (expires in \(ttl.label(korean: false)))."
             }
         }
     }
 
     private enum MountOutcome {
         case success(TailscaleShareMountRecord)
+        case failure(String, enableURL: URL?)
+    }
+
+    private enum CloudflareTunnelOutcome {
+        case success(URL)
         case failure(String)
+    }
+
+    /// Starts or reuses a `cloudflared` Quick Tunnel (`https://<random>.trycloudflare.com`),
+    /// waiting for both URL output and `"Registered tunnel connection"` (automatically falling back
+    /// from QUIC to `--protocol http2` on restricted corporate/hospital networks).
+    private func ensureCloudflareQuickTunnelOnCLIQueue(localPort: UInt16) -> CloudflareTunnelOutcome {
+        let isKo = L10n.shared.language == .ko
+        if let proc = cloudflaredProcess, proc.isRunning,
+           let base = cloudflaredBaseURL, cloudflaredTargetPort == localPort {
+            return .success(base)
+        }
+        stopCloudflareTunnelOnCLIQueue()
+
+        guard let cfBin = Self.resolveCloudflaredPath() else {
+            return .failure(isKo
+                            ? "cloudflared가 설치되어 있지 않습니다. 터미널에서 `brew install cloudflared`를 실행하거나 ‘로컬 Wi-Fi (LAN)’ 모드를 사용해 주세요."
+                            : "cloudflared is not installed. Run `brew install cloudflared` or switch to Local Wi-Fi (LAN) mode.")
+        }
+        DispatchQueue.main.async { self.cloudflaredPath = cfBin }
+
+        let attempts: [(forceHTTP2: Bool, label: String)] = [
+            (false, isKo ? "Cloudflare Quick Tunnel 연결 중…" : "Opening Cloudflare Quick Tunnel…"),
+            (true, isKo ? "QUIC 차단 감지 · HTTP/2 모드로 재연결 중…" : "Retrying Cloudflare Quick Tunnel over HTTP/2…"),
+        ]
+
+        for attempt in attempts {
+            DispatchQueue.main.async { self.busyStatusText = attempt.label }
+            if let tunnelURL = launchCloudflaredAttempt(executable: cfBin, localPort: localPort, forceHTTP2: attempt.forceHTTP2) {
+                return .success(tunnelURL)
+            }
+            stopCloudflareTunnelOnCLIQueue()
+        }
+
+        return .failure(isKo
+                        ? "Cloudflare Quick Tunnel 연결에 실패했습니다. 인터넷 연결을 확인하거나 ‘로컬 Wi-Fi (LAN)’ 모드를 시도해 주세요."
+                        : "Could not establish Cloudflare Quick Tunnel. Check your internet connection or try Local Wi-Fi (LAN) mode.")
+    }
+
+    private func launchCloudflaredAttempt(executable: String, localPort: UInt16, forceHTTP2: Bool) -> URL? {
+        // Point `--config` at an isolated empty temp file so user's `~/.cloudflared/config.yml` never breaks quick tunnels.
+        let emptyConfig = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macsuite-cf-empty-\(UUID().uuidString).yml")
+        try? Data().write(to: emptyConfig, options: .atomic)
+        cloudflaredEmptyConfigURL = emptyConfig
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = TailscaleFileShareSupport.cloudflaredArguments(
+            localPort: localPort,
+            emptyConfigPath: emptyConfig.path,
+            forceHTTP2: forceHTTP2
+        )
+        let logPipe = Pipe()
+        proc.standardOutput = logPipe
+        proc.standardError = logPipe
+        proc.standardInput = FileHandle.nullDevice
+
+        let readySem = DispatchSemaphore(value: 0)
+        let parseLock = NSLock()
+        var discoveredURL: URL?
+        var connectionRegistered = false
+        var signaled = false
+        var lineBuf = Data()
+
+        func signalOnce() {
+            if !signaled {
+                signaled = true
+                readySem.signal()
+            }
+        }
+
+        logPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                parseLock.lock()
+                signalOnce()
+                parseLock.unlock()
+                return
+            }
+            parseLock.lock()
+            lineBuf.append(chunk)
+            while let nl = lineBuf.firstIndex(of: 0x0A) {
+                let lineData = lineBuf.subdata(in: 0..<nl)
+                lineBuf.removeSubrange(0...nl)
+                let line = String(decoding: lineData, as: UTF8.self)
+                if discoveredURL == nil, let url = TailscaleFileShareSupport.extractCloudflaredQuickTunnelURL(fromLogLine: line) {
+                    discoveredURL = url
+                }
+                if TailscaleFileShareSupport.isCloudflaredConnectionRegistered(inLogLine: line) {
+                    connectionRegistered = true
+                }
+                if discoveredURL != nil && connectionRegistered {
+                    signalOnce()
+                }
+            }
+            parseLock.unlock()
+        }
+
+        proc.terminationHandler = { _ in
+            parseLock.lock()
+            signalOnce()
+            parseLock.unlock()
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            logPipe.fileHandleForReading.readabilityHandler = nil
+            try? FileManager.default.removeItem(at: emptyConfig)
+            cloudflaredEmptyConfigURL = nil
+            return nil
+        }
+
+        cloudflaredProcess = proc
+        cloudflaredLogPipe = logPipe
+        cloudflaredTargetPort = localPort
+        UserDefaults.standard.set(Int(proc.processIdentifier), forKey: DefaultsKey.fileShareCloudflaredPID)
+        UserDefaults.standard.set(executable, forKey: DefaultsKey.fileShareCloudflaredExec)
+        if let startSec = Self.processStartTimeSeconds(pid: proc.processIdentifier) {
+            UserDefaults.standard.set(NSNumber(value: startSec), forKey: DefaultsKey.fileShareCloudflaredStartTime)
+        }
+        cloudflaredGuard = CloudflaredProcessGuard(
+            targetPID: proc.processIdentifier,
+            expectedExec: executable,
+            configMarker: emptyConfig.lastPathComponent
+        )
+
+        _ = readySem.wait(timeout: .now() + 14.0)
+        // Keep draining stdout/stderr until EOF so cloudflared can never block on a full 64 KB pipe buffer during long shares.
+        logPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            }
+        }
+
+        parseLock.lock()
+        let finalURL = discoveredURL
+        let registered = connectionRegistered
+        parseLock.unlock()
+
+        guard proc.isRunning, let tunnelURL = finalURL, registered else {
+            return nil
+        }
+
+        // Wait briefly for edge DNS/TLS propagation (probe root; our server answers 404 once reachable).
+        let probeDeadline = Date().addingTimeInterval(4.0)
+        let probeConfig = URLSessionConfiguration.ephemeral
+        probeConfig.timeoutIntervalForRequest = 2.0
+        let probeSession = URLSession(configuration: probeConfig)
+        defer { probeSession.invalidateAndCancel() }
+        while Date() < probeDeadline && proc.isRunning {
+            let pSem = DispatchSemaphore(value: 0)
+            var reached = false
+            var req = URLRequest(url: tunnelURL)
+            req.httpMethod = "HEAD"
+            probeSession.dataTask(with: req) { _, resp, _ in
+                if resp is HTTPURLResponse { reached = true }
+                pSem.signal()
+            }.resume()
+            _ = pSem.wait(timeout: .now() + 2.2)
+            if reached { break }
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+
+        guard proc.isRunning else { return nil }
+        cloudflaredBaseURL = tunnelURL
+        return tunnelURL
+    }
+
+    private func stopCloudflareTunnelOnCLIQueue() {
+        if let proc = cloudflaredProcess {
+            if proc.isRunning {
+                proc.terminate()
+                let deadline = Date().addingTimeInterval(1.0)
+                while proc.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                if proc.isRunning {
+                    kill(proc.processIdentifier, SIGKILL)
+                }
+            }
+            cloudflaredProcess = nil
+        }
+        cloudflaredLogPipe?.fileHandleForReading.readabilityHandler = nil
+        try? cloudflaredLogPipe?.fileHandleForReading.close()
+        cloudflaredLogPipe = nil
+        cloudflaredBaseURL = nil
+        cloudflaredTargetPort = 0
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.fileShareCloudflaredPID)
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.fileShareCloudflaredExec)
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.fileShareCloudflaredStartTime)
+        if let g = cloudflaredGuard {
+            cloudflaredGuard = nil
+            g.stop(alreadyStopped: true)
+        }
+        if let cfg = cloudflaredEmptyConfigURL {
+            cloudflaredEmptyConfigURL = nil
+            try? FileManager.default.removeItem(at: cfg)
+        }
+    }
+
+    private func ensureLANListenerRunningOnCLIQueue() -> UInt16? {
+        if lanListener != nil, lanPort > 0 {
+            return lanPort
+        }
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        guard let newListener = try? NWListener(using: params) else { return nil }
+        let readySem = DispatchSemaphore(value: 0)
+        var boundPort: UInt16 = 0
+        var signaled = false
+
+        newListener.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                boundPort = newListener.port?.rawValue ?? 0
+                if !signaled { signaled = true; readySem.signal() }
+            case .failed, .cancelled:
+                if !signaled { signaled = true; readySem.signal() }
+            default:
+                break
+            }
+        }
+        newListener.newConnectionHandler = { [weak self] connection in
+            self?.handleIncomingConnection(connection, isLANListener: true)
+        }
+        newListener.start(queue: serverQueue)
+
+        guard readySem.wait(timeout: .now() + 3.0) == .success, boundPort > 0 else {
+            newListener.cancel()
+            return nil
+        }
+        lanListener = newListener
+        lanPort = boundPort
+        return boundPort
+    }
+
+    private func stopLANListenerOnCLIQueue() {
+        lanListener?.cancel()
+        lanListener = nil
+        lanPort = 0
+    }
+
+    private static func detectLocalLANIPv4() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+
+        var preferred: String?
+        var fallback: String?
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = cursor {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && !isLoopback,
+               let sa = current.pointee.ifa_addr,
+               sa.pointee.sa_family == UInt8(AF_INET) {
+                var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &hostBuf, socklen_t(hostBuf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    let ip = String(cString: hostBuf)
+                    let name = String(cString: current.pointee.ifa_name)
+                    if !ip.hasPrefix("169.254.") && !ip.hasPrefix("100.") {
+                        if name == "en0" || name == "en1" {
+                            preferred = ip
+                            break
+                        } else if fallback == nil {
+                            fallback = ip
+                        }
+                    }
+                }
+            }
+            cursor = current.pointee.ifa_next
+        }
+        return preferred ?? fallback
     }
 
     private func ensureTailscaleMountOnCLIQueue(cli: String,
@@ -483,18 +972,21 @@ final class TailscaleFileShareService: ObservableObject {
             if currentShareCount() > 0 {
                 return .failure(isKo
                                 ? "현재 \(live.scope == .funnel ? "외부 공개(Funnel)" : "Tailnet 전용") 공유 링크가 활성화되어 있습니다. 공유 범위를 바꾸려면 기존 링크를 먼저 중지해 주세요."
-                                : "Active \(live.scope == .funnel ? "Public Funnel" : "Tailnet-only") links are running. Stop existing links before switching share scope.")
+                                : "Active \(live.scope == .funnel ? "Public Funnel" : "Tailnet-only") links are running. Stop existing links before switching share scope.",
+                                enableURL: nil)
             }
             guard unmountOnlyOnCLIQueue(cli: cli, record: live) else {
                 return .failure(isKo
                                 ? "이전 Tailscale 공유 마운트 해제에 실패해 새 마운트를 중단했습니다. Tailscale 연결을 확인한 뒤 다시 시도해 주세요."
-                                : "Failed to unmount previous Tailscale share; aborting new mount so recovery state is preserved.")
+                                : "Failed to unmount previous Tailscale share; aborting new mount so recovery state is preserved.",
+                                enableURL: nil)
             }
         } else if let stale = loadCurrentMount() {
             guard unmountOnlyOnCLIQueue(cli: cli, record: stale) else {
                 return .failure(isKo
                                 ? "이전 실행에서 남은 Tailscale 공유 마운트 해제에 실패했습니다. 잠시 후 다시 시도해 주세요."
-                                : "Failed to clean up a previous Tailscale share mount; aborting so recovery state is preserved.")
+                                : "Failed to clean up a previous Tailscale share mount; aborting so recovery state is preserved.",
+                                enableURL: nil)
             }
         }
 
@@ -502,7 +994,8 @@ final class TailscaleFileShareService: ObservableObject {
         guard statusOut.status == 0, let statusJSON = statusOut.stdout else {
             return .failure(isKo
                             ? "기존 Tailscale Serve 상태를 확인할 수 없어 안전을 위해 공유를 중단했습니다. Tailscale 연결 상태를 확인해 주세요."
-                            : "Could not read current Tailscale Serve status; refusing to mount so existing routes stay protected.")
+                            : "Could not read current Tailscale Serve status; refusing to mount so existing routes stay protected.",
+                            enableURL: nil)
         }
 
         let persistedOwner = loadCurrentMount()
@@ -511,8 +1004,9 @@ final class TailscaleFileShareService: ObservableObject {
             ownedRecord: persistedOwner
         ) else {
             return .failure(isKo
-                            ? "Tailscale Funnel/Serve에 사용할 빈 HTTPS 포트(8443, 10000, 443)가 모두 사용 중입니다."
-                            : "All Tailscale Funnel/Serve HTTPS ports (8443, 10000, 443) are already in use.")
+                            ? "Tailscale Funnel/Serve에 사용할 빈 HTTPS 포트(8443, 10000, 443)가 모두 사용 중입니다. ‘Cloudflare 공개’ 모드를 사용해 주세요."
+                            : "All Tailscale Funnel/Serve HTTPS ports (8443, 10000, 443) are busy. Switch to Cloudflare Public mode.",
+                            enableURL: nil)
         }
 
         let args = TailscaleFileShareSupport.mountArguments(
@@ -523,16 +1017,24 @@ final class TailscaleFileShareService: ObservableObject {
         )
         let res = Self.runProcessOutput(executable: cli, arguments: args, timeout: 10.0)
         guard res.status == 0 else {
-            let errText = String(decoding: res.stderr ?? Data(), as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let stdoutText = String(decoding: res.stdout ?? Data(), as: UTF8.self)
+            let stderrText = String(decoding: res.stderr ?? Data(), as: UTF8.self)
+            let combined = (stdoutText + "\n" + stderrText).trimmingCharacters(in: .whitespacesAndNewlines)
+            let enableURL = TailscaleFileShareSupport.extractTailscaleFunnelEnableURL(fromOutput: combined)
             if requestedScope == .funnel {
-                return .failure(isKo
-                                ? "Tailscale Funnel을 켤 수 없습니다. Tailscale 관리 콘솔에서 Funnel·HTTPS가 허용되어 있는지 확인하거나 ‘Tailnet 전용’ 모드를 선택해 주세요. (\(errText.prefix(160)))"
-                                : "Could not enable Tailscale Funnel. Enable Funnel & HTTPS in your Tailscale admin console or switch to Tailnet-only mode. (\(errText.prefix(160)))")
+                let msg = enableURL != nil
+                    ? (isKo
+                       ? "Tailscale 계정에서 Funnel이 아직 켜져 있지 않습니다. 아래 버튼으로 Funnel을 켜거나, Tailscale 없이 ‘Cloudflare 공개’로 바로 공유할 수 있습니다."
+                       : "Tailscale Funnel is not enabled on your tailnet yet. Open the Funnel activation link below, or share immediately via Cloudflare Public without Tailscale.")
+                    : (isKo
+                       ? "Tailscale Funnel을 열 수 없습니다. 아래 버튼으로 Tailscale 없이 ‘Cloudflare 공개’로 바로 공유해 보세요. (\(combined.prefix(160)))"
+                       : "Could not open Tailscale Funnel. Try sharing immediately via Cloudflare Public without Tailscale. (\(combined.prefix(160)))")
+                return .failure(msg, enableURL: enableURL)
             }
             return .failure(isKo
-                            ? "Tailscale Serve 설정에 실패했습니다. HTTPS 인증서 기능이 켜져 있는지 확인해 주세요. (\(errText.prefix(160)))"
-                            : "Could not configure Tailscale Serve. Ensure HTTPS certificates are enabled on your tailnet. (\(errText.prefix(160)))")
+                            ? "Tailscale Serve 설정에 실패했습니다. HTTPS 인증서 기능이 켜져 있는지 확인해 주세요. (\(combined.prefix(160)))"
+                            : "Could not configure Tailscale Serve. Ensure HTTPS certificates are enabled on your tailnet. (\(combined.prefix(160)))",
+                            enableURL: nil)
         }
 
         let record = TailscaleShareMountRecord(
@@ -581,6 +1083,8 @@ final class TailscaleFileShareService: ObservableObject {
     }
 
     private func teardownServerAndMountOnCLIQueue() {
+        stopCloudflareTunnelOnCLIQueue()
+        stopLANListenerOnCLIQueue()
         stopLoopbackServerOnCLIQueue()
         if let record = mountedRecord ?? loadCurrentMount() {
             if let cli = Self.resolveCLIPath() {
@@ -628,7 +1132,7 @@ final class TailscaleFileShareService: ObservableObject {
             }
         }
         newListener.newConnectionHandler = { [weak self] connection in
-            self?.handleIncomingConnection(connection)
+            self?.handleIncomingConnection(connection, isLANListener: false)
         }
         newListener.start(queue: serverQueue)
 
@@ -647,7 +1151,7 @@ final class TailscaleFileShareService: ObservableObject {
         localPort = 0
     }
 
-    private func handleIncomingConnection(_ connection: NWConnection) {
+    private func handleIncomingConnection(_ connection: NWConnection, isLANListener: Bool) {
         if activeConnections >= Self.maxConcurrentConnections {
             connection.start(queue: serverQueue)
             sendSimpleResponse(connection: connection, status: "503 Service Unavailable", body: "Too many connections\n")
@@ -679,10 +1183,10 @@ final class TailscaleFileShareService: ObservableObject {
             }
         }
         connection.start(queue: serverQueue)
-        readHTTPRequestHeaders(connection: connection, buffer: Data(), timeoutWork: timeoutWork)
+        readHTTPRequestHeaders(connection: connection, buffer: Data(), timeoutWork: timeoutWork, isLANListener: isLANListener)
     }
 
-    private func readHTTPRequestHeaders(connection: NWConnection, buffer: Data, timeoutWork: DispatchWorkItem) {
+    private func readHTTPRequestHeaders(connection: NWConnection, buffer: Data, timeoutWork: DispatchWorkItem, isLANListener: Bool) {
         let maxHeaderBytes = 16 * 1024
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
             guard let self else {
@@ -704,14 +1208,14 @@ final class TailscaleFileShareService: ObservableObject {
             }
             if accumulated.range(of: Data("\r\n\r\n".utf8)) != nil || isComplete {
                 timeoutWork.cancel()
-                self.dispatchHTTPRequest(connection: connection, rawHeaders: accumulated)
+                self.dispatchHTTPRequest(connection: connection, rawHeaders: accumulated, isLANListener: isLANListener)
             } else {
-                self.readHTTPRequestHeaders(connection: connection, buffer: accumulated, timeoutWork: timeoutWork)
+                self.readHTTPRequestHeaders(connection: connection, buffer: accumulated, timeoutWork: timeoutWork, isLANListener: isLANListener)
             }
         }
     }
 
-    private func dispatchHTTPRequest(connection: NWConnection, rawHeaders: Data) {
+    private func dispatchHTTPRequest(connection: NWConnection, rawHeaders: Data, isLANListener: Bool) {
         guard let req = TailscaleFileShareSupport.parseHTTPRequest(rawHeaders) else {
             sendSimpleResponse(connection: connection, status: "400 Bad Request", body: "Bad Request\n")
             return
@@ -733,7 +1237,7 @@ final class TailscaleFileShareService: ObservableObject {
         let isHead = (req.method == "HEAD")
         let rangeHeader = req.headers["range"]
 
-        // Atomic lookup + expiry + strict one-time claim under lock.
+        // Atomic lookup + scope isolation + expiry + strict one-time claim under lock.
         // For `oneTimeOnly`, ANY GET (regardless of Range header) consumes the token so
         // `Range: bytes=1-` can never bypass the one-time limit.
         let lookup: (item: TailscaleSharedFileItem?, expired: Bool, claimedDownload: Bool) = {
@@ -741,6 +1245,10 @@ final class TailscaleFileShareService: ObservableObject {
             defer { stateLock.unlock() }
             guard let matchedKey = shareTable.keys.first(where: { TailscaleFileShareSupport.constantTimeEquals($0, token) }),
                   var item = shareTable[matchedKey] else {
+                return (nil, false, false)
+            }
+            // Enforce listener scope isolation: LAN-only shares are never served via Cloudflare/Tailscale, and vice versa.
+            if isLANListener ? (item.scope != .lan) : (item.scope == .lan) {
                 return (nil, false, false)
             }
             if item.isExpired {

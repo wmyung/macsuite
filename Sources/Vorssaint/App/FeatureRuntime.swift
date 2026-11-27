@@ -394,6 +394,12 @@ final class FeatureRuntime: ObservableObject {
                 WorldRadioService.shared.stop()
             }
         },
+        .aiPlaylistDJ: {
+            if !AppFeature.aiPlaylistDJ.isAvailable {
+                AIPlaylistService.shared.stop()
+            }
+        },
+        .qrCodeGenerator: {},
         .tailscaleFileShare: {
             if !AppFeature.tailscaleFileShare.isAvailable && !AppFeature.tailscaleQuick.isAvailable {
                 TailscaleFileShareService.shared.stopAll()

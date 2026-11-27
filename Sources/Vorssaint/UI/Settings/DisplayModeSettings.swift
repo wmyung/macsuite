@@ -107,10 +107,100 @@ struct DisplayModeSettings: View {
                     .background(Color.secondary.opacity(0.14), in: Capsule())
                 Spacer()
                 if let cur = display.currentMode {
-                    Text(cur.shortSummary)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(cur.shortSummary)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        if display.currentRotation != .deg0 {
+                            Text(display.currentRotation.shortLabel)
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.16), in: Capsule())
+                        }
+                    }
                 }
+            }
+
+            Divider()
+
+            let isKo = l10n.language == .ko
+            SettingsRow(
+                symbol: "rotate.right",
+                title: strings.rotationLabel,
+                caption: display.canRotate
+                    ? (isKo ? "변경 후 15초 내 유지하지 않으면 자동으로 원래 방향으로 복원됩니다." : "Reverts automatically after 15 seconds unless confirmed.")
+                    : (isKo ? "이 모니터는 macOS 화면 회전을 지원하지 않습니다." : "This display does not report rotation support in macOS.")
+            ) {
+                HStack(spacing: 6) {
+                    Picker("", selection: Binding(
+                        get: { display.currentRotation },
+                        set: { angle in
+                            if angle != display.currentRotation {
+                                service.applyRotation(angle, to: display.displayID)
+                            }
+                        }
+                    )) {
+                        ForEach(DisplayRotationAngle.allCases) { angle in
+                            Text(angle.shortLabel).tag(angle)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 196)
+                    .disabled(!display.canRotate)
+
+                    Button {
+                        service.rotateClockwise(displayID: display.displayID)
+                    } label: {
+                        Image(systemName: "rotate.right")
+                    }
+                    .controlSize(.small)
+                    .disabled(!display.canRotate)
+                    .help(isKo ? "시계 방향 90° 회전" : "Rotate 90° clockwise")
+                }
+            }
+
+            if display.canRotate {
+                DisclosureGroup(isKo ? "이 모니터 회전 단축키 설정" : "Rotation shortcuts for this monitor") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(DisplayRotationShortcutAction.allCases) { action in
+                            let bound = service.shortcut(for: display.monitorKey, action: action)
+                            HStack(spacing: 10) {
+                                Text(action.label(korean: isKo))
+                                    .font(.callout)
+                                Spacer()
+                                ShortcutRecorderButton(
+                                    shortcut: bound ?? GlobalShortcut.keepAwakeDefault,
+                                    isEnabled: true,
+                                    waitingTitle: isKo ? "단축키 입력…" : "Press keys…",
+                                    requiresModifier: true,
+                                    emptyTitle: bound == nil ? (isKo ? "단축키 없음" : "None") : nil,
+                                    clearAction: bound != nil ? {
+                                        service.setRotationShortcut(
+                                            nil,
+                                            monitorKey: display.monitorKey,
+                                            monitorName: display.name,
+                                            action: action
+                                        )
+                                    } : nil,
+                                    invalidAction: {},
+                                    captureAction: { newShortcut in
+                                        service.setRotationShortcut(
+                                            newShortcut,
+                                            monitorKey: display.monitorKey,
+                                            monitorName: display.name,
+                                            action: action
+                                        )
+                                    }
+                                )
+                                .frame(width: 148)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.callout)
             }
 
             if !choices.isEmpty {

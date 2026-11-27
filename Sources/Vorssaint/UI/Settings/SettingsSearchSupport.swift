@@ -539,6 +539,41 @@ enum SettingsWindowSupport {
         return (contained(settings), contained(tour))
     }
 
+    /// Restores the Settings window to its last user-chosen origin & size whenever
+    /// it meaningfully intersects any attached screen, instead of teleporting or
+    /// re-centering across monitors. Falls back to centering on `fallbackVisible`
+    /// only on first launch or when a previously used monitor is disconnected.
+    static func restoredFrame(savedOrigin: CGPoint?,
+                              size: CGSize,
+                              attachedVisibleFrames: [CGRect],
+                              fallbackVisible: CGRect) -> CGRect {
+        let clampedW = max(CGFloat(minContentWidth), size.width)
+        let clampedH = max(CGFloat(minContentHeight), size.height)
+        if let savedOrigin {
+            let candidate = CGRect(x: savedOrigin.x, y: savedOrigin.y, width: clampedW, height: clampedH)
+            for visible in attachedVisibleFrames {
+                let overlap = visible.intersection(candidate)
+                if !overlap.isNull && overlap.width >= 120 && overlap.height >= 80 {
+                    // Keep the user's exact origin while ensuring the title bar remains reachable.
+                    let w = min(clampedW, max(CGFloat(minContentWidth), visible.width - 20))
+                    let h = min(clampedH, max(CGFloat(minContentHeight), visible.height - 20))
+                    let clampedX = min(max(candidate.minX, visible.minX - w + 120), visible.maxX - 120)
+                    let clampedY = min(max(candidate.minY, visible.minY - h + 80), visible.maxY - h)
+                    return CGRect(x: clampedX, y: clampedY, width: w, height: h).integral
+                }
+            }
+        }
+        let margin: CGFloat = 40
+        let w = min(clampedW, max(1, fallbackVisible.width - margin))
+        let h = min(clampedH, max(1, fallbackVisible.height - margin))
+        return CGRect(
+            x: fallbackVisible.midX - w / 2,
+            y: fallbackVisible.midY - h / 2,
+            width: w,
+            height: h
+        ).integral
+    }
+
     static func panelPlacement(preferredFrame: CGRect,
                                panelFrame: CGRect,
                                visibleFrame: CGRect) -> (frame: CGRect, closesPanel: Bool) {

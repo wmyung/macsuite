@@ -77,5 +77,40 @@ enum YouTubeDownloaderTests {
         let fileMarker = YouTubeDownloaderSupport.parseMarker("MACSUITE_FILE:/tmp/out.mp4")
         suite.expect(fileMarker?.kind == "file" && fileMarker?.value == "/tmp/out.mp4",
                      "parses output file marker cleanly")
+
+        // 5. Full playlist auto-detection, explicit --progress template, and structured MACSUITE_PROG parser
+        let playlistURL = YouTubeDownloaderSupport.validatedURL(from: "https://www.youtube.com/playlist?list=PL1234567890")!
+        suite.expect(YouTubeDownloaderSupport.isPlaylistURL(playlistURL)
+                     && YouTubeDownloaderSupport.hasPlaylistParameter(playlistURL),
+                     "detects dedicated /playlist?list= URLs")
+        let playlistArgs = YouTubeDownloaderSupport.buildArguments(
+            url: playlistURL,
+            mode: .video,
+            videoQuality: .p1080,
+            audioFormat: .m4a,
+            allowPlaylist: false,
+            outputDirectory: "/tmp/dl",
+            ffmpegDirectory: nil
+        )
+        suite.expect(playlistArgs.contains("--yes-playlist")
+                     && playlistArgs.contains("--ignore-errors")
+                     && playlistArgs.contains("--progress")
+                     && playlistArgs.contains("--progress-template")
+                     && !playlistArgs.contains("--no-playlist"),
+                     "dedicated /playlist URL automatically enables full playlist download with explicit --progress")
+
+        let mixURL = YouTubeDownloaderSupport.validatedURL(from: "https://www.youtube.com/watch?v=abc123&list=RDabc123")!
+        suite.expect(YouTubeDownloaderSupport.isAutoMixPlaylistURL(mixURL),
+                     "identifies infinite auto-mix list=RD... URLs for bounded cap")
+
+        let structProg = YouTubeDownloaderSupport.parseProgressLine("MACSUITE_PROG:3|12| 62.5%| 4.2MiB/s| 00:08")
+        suite.expect(structProg?.playlistIndex == 3
+                     && structProg?.playlistCount == 12
+                     && abs((structProg?.fraction ?? 0) - 0.625) < 0.001,
+                     "parses structured MACSUITE_PROG playlist index, count, percentage, speed, and ETA")
+
+        let itemHeader = YouTubeDownloaderSupport.parseProgressLine("[download] Downloading item 5 of 12")
+        suite.expect(itemHeader?.playlistIndex == 5 && itemHeader?.playlistCount == 12,
+                     "parses yt-dlp playlist item header")
     }
 }

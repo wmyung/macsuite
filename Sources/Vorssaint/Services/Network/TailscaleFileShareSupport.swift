@@ -5,20 +5,37 @@ import Foundation
 import Security
 
 enum TailscaleShareScope: String, CaseIterable, Identifiable, Codable {
+    /// Public HTTPS URL via Cloudflare Quick Tunnel (`cloudflared tunnel --url`, NO Tailscale needed!).
+    case cloudflareQuick
     /// Public HTTPS URL via `tailscale funnel` (anyone on the internet can download).
     case funnel
     /// Tailnet-only HTTPS URL via `tailscale serve` (devices/users in your Tailnet only).
     case tailnet
+    /// Local Wi-Fi / LAN plain HTTP URL (same network, zero internet dependencies).
+    case lan
 
     var id: String { rawValue }
 
     static func sanitized(_ raw: String?) -> TailscaleShareScope {
-        guard let raw, let scope = TailscaleShareScope(rawValue: raw) else { return .funnel }
+        guard let raw, let scope = TailscaleShareScope(rawValue: raw) else { return .cloudflareQuick }
         return scope
     }
 
     var cliSubcommand: String {
         self == .funnel ? "funnel" : "serve"
+    }
+
+    var usesTailscale: Bool {
+        self == .funnel || self == .tailnet
+    }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .cloudflareQuick: return korean ? "Cloudflare 공개 (추천)" : "Cloudflare Public (Recommended)"
+        case .funnel: return korean ? "Tailscale Funnel (공개)" : "Tailscale Funnel (Public)"
+        case .tailnet: return korean ? "Tailnet 전용" : "Tailnet Only"
+        case .lan: return korean ? "로컬 Wi-Fi (LAN)" : "Local Wi-Fi (LAN)"
+        }
     }
 }
 
@@ -254,6 +271,113 @@ enum TailscaleFileShareSupport {
             "--set-path=\(mountPath)",
             "off",
         ]
+    }
+
+    /// Builds zero-shell arguments for `cloudflared` Quick Tunnel.
+    /// Points `--config` at an empty temp file so any user `~/.cloudflared/config.yml` cannot interfere.
+    static func cloudflaredArguments(localPort: UInt16,
+                                     emptyConfigPath: String,
+                                     forceHTTP2: Bool = false) -> [String] {
+        var args = [
+            "tunnel",
+            "--no-autoupdate",
+            "--config", emptyConfigPath,
+            "--url", "http://127.0.0.1:\(localPort)",
+        ]
+        if forceHTTP2 {
+            args.append(contentsOf: ["--protocol", "http2"])
+        }
+        return args
+    }
+
+    /// Extracts a validated Quick Tunnel URL (`https://<subdomain>.trycloudflare.com`) from `cloudflared` logs.
+    /// Strictly rejects `api.trycloudflare.com` (which appears in cloudflared error logs) and any path/query suffix.
+    static func extractCloudflaredQuickTunnelURL(fromLogLine line: String) -> URL? {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"https://[a-z0-9][a-z0-9-]*\.trycloudflare\.com\b"#,
+            options: [.caseInsensitive]
+        ) else {
+            return nil
+        }
+        let ns = line as NSString
+        let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
+        for match in matches {
+            let raw = ns.substring(with: match.range).lowercased()
+            guard let url = URL(string: raw),
+                  url.scheme == "https",
+                  let host = url.host?.lowercased(),
+                  host.hasSuffix(".trycloudflare.com") else {
+                continue
+            }
+            let subdomain = String(host.dropLast(".trycloudflare.com".count))
+            guard !subdomain.isEmpty,
+                  subdomain != "api",
+                  !subdomain.contains("."),
+                  subdomain.unicodeScalars.allSatisfy({ ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "-" }) else {
+                continue
+            }
+            return url
+        }
+        return nil
+    }
+
+    /// Returns true when `cloudflared` logs confirm an active edge tunnel registration.
+    static func isCloudflaredConnectionRegistered(inLogLine line: String) -> Bool {
+        line.localizedCaseInsensitiveContains("Registered tunnel connection")
+    }
+
+    /// Extracts Tailscale's Funnel enablement link (`https://login.tailscale.com/f/funnel...`)
+    /// from combined stdout+stderr output when Funnel is not yet enabled on the tailnet.
+    static func extractTailscaleFunnelEnableURL(fromOutput text: String) -> URL? {
+        guard let range = text.range(
+            of: #"https://login\.tailscale\.com/f/funnel[^\s"'<>)]*"#,
+            options: .regularExpression
+        ) else {
+            return nil
+        }
+        let raw = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:"))
+        guard let url = URL(string: raw),
+              url.scheme == "https",
+              url.host?.lowercased() == "login.tailscale.com" else {
+            return nil
+        }
+        return url
+    }
+
+    /// Builds a download URL hosted behind a Cloudflare Quick Tunnel.
+    static func buildCloudflareShareURL(tunnelBaseURL: URL,
+                                        token: String,
+                                        fileName: String,
+                                        mountPath: String = mountPath) -> URL? {
+        guard let host = tunnelBaseURL.host?.lowercased(),
+              extractCloudflaredQuickTunnelURL(fromLogLine: "https://\(host)") != nil,
+              !token.isEmpty else {
+            return nil
+        }
+        let safeFile = sanitizeDisplayFileName(fileName)
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%")
+        let encodedName = safeFile.addingPercentEncoding(withAllowedCharacters: allowed) ?? "download"
+        let cleanMount = mountPath.hasPrefix("/") ? mountPath : "/\(mountPath)"
+        return URL(string: "https://\(host)\(cleanMount)/\(token)/\(encodedName)")
+    }
+
+    /// Builds a same-network plain HTTP download URL (`http://<local-ip>:<port>/macsuite-share/<token>/<file>`).
+    static func buildLANShareURL(localIP: String,
+                                 port: UInt16,
+                                 token: String,
+                                 fileName: String,
+                                 mountPath: String = mountPath) -> URL? {
+        let host = localIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, port > 0, !token.isEmpty else { return nil }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return nil }
+        let safeFile = sanitizeDisplayFileName(fileName)
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%")
+        let encodedName = safeFile.addingPercentEncoding(withAllowedCharacters: allowed) ?? "download"
+        let cleanMount = mountPath.hasPrefix("/") ? mountPath : "/\(mountPath)"
+        return URL(string: "http://\(host):\(port)\(cleanMount)/\(token)/\(encodedName)")
     }
 
     /// Builds the external HTTPS download URL for a shared file.

@@ -273,6 +273,7 @@ final class PDFFileToolsService: ObservableObject {
                     if let page = doc.page(at: pageIdx) {
                         outDoc.insert(page, at: i)
                     }
+                    self.updateProgress(Double(i + 1) / Double(max(1, indices.count)), gen: gen)
                 }
                 if self.isStale(gen) { return }
                 let target = PDFFileToolsSupport.uniqueOutputURL(in: outDir, stem: "\(stem)_extracted", ext: "pdf")
@@ -330,6 +331,7 @@ final class PDFFileToolsService: ObservableObject {
                     if let page = doc.page(at: pageIdx) {
                         outDoc.insert(page, at: i)
                     }
+                    self.updateProgress(Double(i + 1) / Double(max(1, kept.count)), gen: gen)
                 }
                 if self.isStale(gen) { return }
                 let target = PDFFileToolsSupport.uniqueOutputURL(in: outDir, stem: "\(stem)_edited", ext: "pdf")
@@ -356,6 +358,7 @@ final class PDFFileToolsService: ObservableObject {
                         page.rotation = (page.rotation + rotateDegrees) % 360
                     }
                     outDoc.insert(page, at: outDoc.pageCount)
+                    self.updateProgress(Double(pageIdx + 1) / Double(max(1, total)), gen: gen)
                 }
                 if self.isStale(gen) { return }
                 let target = PDFFileToolsSupport.uniqueOutputURL(in: outDir, stem: "\(stem)_rotated", ext: "pdf")
@@ -576,7 +579,13 @@ final class PDFFileToolsService: ObservableObject {
 
     private func convertDocument(src: URL, dest: URL, target: FileConversionFormat, gen: UInt64) throws {
         let ext = src.pathExtension.lowercased()
+        let isHWP = (ext == "hwp" || ext == "hwpx")
         let isMarkdown = (ext == "md" || ext == "markdown")
+
+        if isHWP {
+            try convertHWPDocument(src: src, dest: dest, target: target, gen: gen)
+            return
+        }
 
         // If source is Markdown, render to temporary HTML first (pure Swift, zero shell).
         var workingSource = src
@@ -587,7 +596,7 @@ final class PDFFileToolsService: ObservableObject {
 
         if isMarkdown {
             let mdText = try String(contentsOf: src, encoding: .utf8)
-            if target == .txt {
+            if target == .txt || target == .md {
                 try mdText.write(to: dest, atomically: true, encoding: .utf8)
                 return
             }
@@ -611,6 +620,16 @@ final class PDFFileToolsService: ObservableObject {
             return
         }
 
+        if target == .md {
+            // Convert any non-HWP document into plain text via textutil and save as .md.
+            try runAllowlistedProcess(
+                executable: "/usr/bin/textutil",
+                arguments: ["-convert", "txt", "-output", dest.path, "--", workingSource.path],
+                gen: gen
+            )
+            return
+        }
+
         let textutilFormat: String
         switch target {
         case .docx: textutilFormat = "docx"
@@ -625,6 +644,101 @@ final class PDFFileToolsService: ObservableObject {
             arguments: ["-convert", textutilFormat, "-output", dest.path, "--", workingSource.path],
             gen: gen
         )
+    }
+
+    private func convertHWPDocument(src: URL, dest: URL, target: FileConversionFormat, gen: UInt64) throws {
+        let rawData = try Data(contentsOf: src)
+        let title = src.deletingPathExtension().lastPathComponent
+
+        do {
+            let extracted = try HWPDocumentSupport.extract(from: rawData, title: title)
+            switch target {
+            case .txt:
+                try extracted.plainText().write(to: dest, atomically: true, encoding: .utf8)
+            case .md:
+                try extracted.markdown().write(to: dest, atomically: true, encoding: .utf8)
+            case .html:
+                try extracted.safeHTML().write(to: dest, atomically: true, encoding: .utf8)
+            case .pdf:
+                try writeAttributedStringToA4PDF(extracted.attributedString(), dest: dest)
+            case .rtf:
+                let attr = extracted.attributedString()
+                let data = try attr.data(
+                    from: NSRange(location: 0, length: attr.length),
+                    documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+                )
+                try data.write(to: dest, options: .atomic)
+            case .docx:
+                let attr = extracted.attributedString()
+                let data = try attr.data(
+                    from: NSRange(location: 0, length: attr.length),
+                    documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML]
+                )
+                try data.write(to: dest, options: .atomic)
+            default:
+                throw simpleError("Unsupported HWP target format: \(target.rawValue)")
+            }
+        } catch HWPDocumentSupport.HWPError.legacyHWP97 {
+            try convertLegacyHWP97WithLibreOffice(src: src, dest: dest, target: target, gen: gen)
+        }
+    }
+
+    private func convertLegacyHWP97WithLibreOffice(src: URL, dest: URL, target: FileConversionFormat, gen: UInt64) throws {
+        let candidates = [
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            "/opt/homebrew/bin/soffice",
+            "/usr/local/bin/soffice",
+        ]
+        guard let soffice = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            throw HWPDocumentSupport.HWPError.legacyHWP97
+        }
+        let libreTarget: String
+        switch target {
+        case .pdf: libreTarget = "pdf"
+        case .docx: libreTarget = "docx"
+        case .rtf: libreTarget = "rtf"
+        case .html: libreTarget = "html"
+        case .txt, .md: libreTarget = "txt"
+        default: throw simpleError("Unsupported legacy HWP target \(target.rawValue)")
+        }
+
+        let workDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macsuite-lo-\(UUID().uuidString)", isDirectory: true)
+        let profileDir = workDir.appendingPathComponent("profile", isDirectory: true)
+        let outDir = workDir.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let result = BoundedProcessRunner.run(
+            soffice,
+            [
+                "-env:UserInstallation=\(profileDir.absoluteString)",
+                "--headless",
+                "--norestore",
+                "--nodefault",
+                "--convert-to", libreTarget,
+                "--outdir", outDir.path,
+                src.path,
+            ],
+            timeout: 45,
+            maxOutputBytes: 64 * 1024
+        )
+        if isStale(gen) { throw simpleError("Cancelled") }
+        guard !result.timedOut, result.status == 0 else {
+            throw simpleError("LibreOffice HWP97 변환에 실패했습니다.")
+        }
+        let expectedStem = src.deletingPathExtension().lastPathComponent
+        let produced = (try? FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil))?
+            .first(where: { $0.deletingPathExtension().lastPathComponent == expectedStem })
+            ?? (try? FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil))?.first
+        guard let produced else {
+            throw simpleError("LibreOffice 변환 결과 파일을 찾지 못했습니다.")
+        }
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try? FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.moveItem(at: produced, to: dest)
     }
 
     private func renderDocumentToPDF(src: URL, dest: URL, tempFiles: inout [URL], gen: UInt64) throws {

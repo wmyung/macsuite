@@ -166,8 +166,22 @@ struct KeyboardDeviceDescriptor: Codable, Equatable, Hashable, Identifiable {
     let isBuiltIn: Bool
     let productName: String
 
+    private static func isPlaceholderProductName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if trimmed.caseInsensitiveCompare("Built-in Keyboard") == .orderedSame
+            || trimmed.caseInsensitiveCompare("External Keyboard") == .orderedSame {
+            return true
+        }
+        if trimmed.hasPrefix("Imported Device ") {
+            return true
+        }
+        return trimmed.hasPrefix("Keyboard (") && trimmed.hasSuffix(")")
+    }
+
     func matches(vendorID: Int?, productID: Int?, isBuiltIn: Bool, productName: String) -> Bool {
-        let nameCompatible = self.productName.isEmpty || productName.isEmpty
+        let nameCompatible = Self.isPlaceholderProductName(self.productName)
+            || Self.isPlaceholderProductName(productName)
             || self.productName.caseInsensitiveCompare(productName) == .orderedSame
         if self.isBuiltIn && isBuiltIn {
             if let sv = self.vendorID, let sp = self.productID, let dv = vendorID, let dp = productID {
@@ -178,7 +192,7 @@ struct KeyboardDeviceDescriptor: Codable, Equatable, Hashable, Identifiable {
         if let sv = self.vendorID, let sp = self.productID, let dv = vendorID, let dp = productID {
             return sv == dv && sp == dp && nameCompatible
         }
-        return !self.productName.isEmpty
+        return !Self.isPlaceholderProductName(self.productName)
             && self.productName.caseInsensitiveCompare(productName) == .orderedSame
     }
 }

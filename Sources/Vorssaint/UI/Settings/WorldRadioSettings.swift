@@ -14,11 +14,9 @@ struct WorldRadioSettings: View {
     @ObservedObject private var service = WorldRadioService.shared
 
     @AppStorage(DefaultsKey.worldRadioAutoplay) private var autoplay = true
-    @State private var globeLat: Double = 35.0
-    @State private var globeLon: Double = 127.0
-    @State private var globeZoom: Double = 1.25
-    @State private var dragStartLat: Double?
-    @State private var dragStartLon: Double?
+    @AppStorage(DefaultsKey.worldRadioAutoTuneOnSpin) private var autoTuneOnSpin = false
+    @StateObject private var globeController = WorldRadioGlobeController()
+    @State private var previewPlace: WorldRadioPlace?
     @State private var activeTab: WorldRadioBrowserTab = .city
     @State private var searchQuery = ""
 
@@ -50,15 +48,30 @@ struct WorldRadioSettings: View {
                 // Interactive 3D Globe Card
                 SettingsCard(title: strings.globeSection) {
                     ZStack(alignment: .topTrailing) {
-                        globeCanvas
-                            .frame(height: 310)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        WorldRadioInteractiveGlobeView(
+                            geoMap: service.geoMap,
+                            places: service.places,
+                            selectedPlaceID: service.selectedPlace?.id,
+                            autoTuneOnSpin: autoTuneOnSpin,
+                            controller: globeController,
+                            onPreviewChanged: { place in
+                                previewPlace = place
+                            },
+                            onCityTapped: { tapped in
+                                service.selectPlace(tapped, autoplay: autoplay)
+                            },
+                            onAutoTuneSettled: { settled in
+                                service.selectPlace(settled, autoplay: autoplay)
+                            }
+                        )
+                        .frame(height: 360)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         // Top-right globe zoom & random controls
-                        VStack(spacing: 6) {
+                        VStack(alignment: .trailing, spacing: 6) {
                             Button {
                                 service.jumpToRandomCity(autoplay: autoplay)
-                                if let p = service.selectedPlace { focusGlobe(on: p, zoom: max(globeZoom, 2.2)) }
+                                if let p = service.selectedPlace { focusGlobe(on: p, zoom: 2.6) }
                             } label: {
                                 Label(strings.randomButton, systemImage: "shuffle")
                                     .font(.caption.weight(.medium))
@@ -68,23 +81,53 @@ struct WorldRadioSettings: View {
 
                             HStack(spacing: 4) {
                                 Button {
-                                    withAnimation(.easeOut(duration: 0.15)) {
-                                        globeZoom = min(8.0, globeZoom * 1.35)
-                                    }
+                                    globeController.zoomBy(factor: 1.65)
                                 } label: { Image(systemName: "plus") }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                                .help(isKo ? "확대 (스크롤/핀치 가능)" : "Zoom in (scroll or pinch)")
 
                                 Button {
-                                    withAnimation(.easeOut(duration: 0.15)) {
-                                        globeZoom = max(0.85, globeZoom / 1.35)
-                                    }
+                                    globeController.zoomBy(factor: 1.0 / 1.65)
                                 } label: { Image(systemName: "minus") }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                                .help(isKo ? "축소" : "Zoom out")
+
+                                Button {
+                                    globeController.resetView()
+                                } label: { Image(systemName: "globe.asia.australia") }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(isKo ? "기본 시점으로" : "Reset globe view")
                             }
                         }
                         .padding(10)
+
+                        // Bottom-center non-intrusive reticle city preview pill (never interrupts playback!)
+                        if let hovered = previewPlace, hovered.id != service.selectedPlace?.id {
+                            HStack(spacing: 8) {
+                                Text("\(WorldRadioSupport.flagEmoji(for: hovered.countryCode)) \(hovered.name)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(isKo ? "방송 \(hovered.stations.count)개" : "\(hovered.stations.count) st.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.75))
+                                Button(isKo ? "이 도시 듣기" : "Tune in") {
+                                    focusGlobe(on: hovered, zoom: 2.8)
+                                    service.selectPlace(hovered, autoplay: true)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.74), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, 10)
+                        }
 
                         if service.isLoadingDirectory {
                             HStack(spacing: 6) {
@@ -101,13 +144,21 @@ struct WorldRadioSettings: View {
                         }
                     }
 
+                    Text(isKo
+                         ? "드래그로 지구본을 돌려도 재생 중인 라디오는 바뀌지 않습니다 · 스크롤/핀치로 확대·축소 · 도시 점 클릭 시 청취"
+                         : "Spin freely without changing your current station · Scroll/pinch to zoom · Click any city dot to tune in")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
                     // Live Now Playing transport bar
                     nowPlayingBar(isKo: isKo)
 
                     Divider()
 
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
                         Toggle(strings.autoplayLabel, isOn: $autoplay)
+                            .font(.caption)
+                        Toggle(isKo ? "돌릴 때 자동 튜닝" : "Auto-tune on spin", isOn: $autoTuneOnSpin)
                             .font(.caption)
                         Spacer()
                         HStack(spacing: 6) {
@@ -125,7 +176,7 @@ struct WorldRadioSettings: View {
                             }
                             .menuStyle(.borderedButton)
                             .controlSize(.small)
-                            .frame(width: 96)
+                            .frame(width: 90)
                         }
                         Button(strings.refreshButton) {
                             service.ensureDirectoryLoaded(forceRefresh: true)
@@ -176,197 +227,13 @@ struct WorldRadioSettings: View {
         .onAppear {
             service.ensureDirectoryLoaded()
             if let p = service.selectedPlace {
-                globeLat = p.lat
-                globeLon = p.lon
+                globeController.flyTo(lat: p.lat, lon: p.lon, zoom: nil)
             }
         }
-    }
-
-    // MARK: - 3D Orthographic Globe Canvas
-
-    private var globeCanvas: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(size.width, size.height) * 0.43 * globeZoom
-
-            Canvas { context, canvasSize in
-                // Deep night sky backdrop
-                let bg = Gradient(colors: [
-                    Color(red: 0.02, green: 0.04, blue: 0.08),
-                    Color(red: 0.04, green: 0.08, blue: 0.15),
-                ])
-                context.fill(
-                    Path(CGRect(origin: .zero, size: canvasSize)),
-                    with: .linearGradient(bg, startPoint: .zero, endPoint: CGPoint(x: 0, y: canvasSize.height))
-                )
-
-                // Subtle deterministic starfield
-                for i in 0..<72 {
-                    let sx = CGFloat((i * 197 + 41) % max(1, Int(canvasSize.width)))
-                    let sy = CGFloat((i * 113 + 29) % max(1, Int(canvasSize.height)))
-                    let starSize: CGFloat = (i % 5 == 0) ? 1.8 : 1.1
-                    context.fill(
-                        Path(ellipseIn: CGRect(x: sx, y: sy, width: starSize, height: starSize)),
-                        with: .color(.white.opacity(i % 3 == 0 ? 0.55 : 0.28))
-                    )
-                }
-
-                let globeRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-                let globePath = Path(ellipseIn: globeRect)
-
-                // Ocean sphere gradient + atmospheric rim
-                let ocean = Gradient(colors: [
-                    Color(red: 0.06, green: 0.15, blue: 0.28),
-                    Color(red: 0.03, green: 0.09, blue: 0.18),
-                ])
-                context.fill(
-                    globePath,
-                    with: .radialGradient(ocean,
-                                          center: CGPoint(x: center.x - radius * 0.25, y: center.y - radius * 0.25),
-                                          startRadius: 4,
-                                          endRadius: radius * 1.15)
-                )
-                context.stroke(globePath, with: .color(Color.cyan.opacity(0.38)), lineWidth: 1.4)
-
-                // Landmasses & country borders clipped to globe sphere
-                var clipped = context
-                clipped.clip(to: globePath)
-                let basis = WorldRadioGlobeBasis(latDeg: globeLat, lonDeg: globeLon)
-
-                if let map = service.geoMap {
-                    var landPath = Path()
-                    for ring in map.landRings {
-                        var started = false
-                        for v in ring {
-                            if let pt = basis.project(ux: v.x, uy: v.y, uz: v.z, center: center, radius: radius) {
-                                if !started {
-                                    landPath.move(to: pt)
-                                    started = true
-                                } else {
-                                    landPath.addLine(to: pt)
-                                }
-                            } else {
-                                started = false
-                            }
-                        }
-                    }
-                    clipped.fill(landPath, with: .color(Color(red: 0.11, green: 0.24, blue: 0.22)))
-                    clipped.stroke(landPath, with: .color(Color(red: 0.22, green: 0.48, blue: 0.40).opacity(0.65)), lineWidth: 0.7)
-
-                    var borderPath = Path()
-                    for ring in map.borderRings {
-                        var started = false
-                        for v in ring {
-                            if let pt = basis.project(ux: v.x, uy: v.y, uz: v.z, center: center, radius: radius) {
-                                if !started {
-                                    borderPath.move(to: pt)
-                                    started = true
-                                } else {
-                                    borderPath.addLine(to: pt)
-                                }
-                            } else {
-                                started = false
-                            }
-                        }
-                    }
-                    clipped.stroke(borderPath, with: .color(.white.opacity(0.14)), lineWidth: 0.5)
-                }
-
-                // Glowing emerald city dots
-                let selectedID = service.selectedPlace?.id
-                for place in service.places {
-                    guard let pt = basis.project(ux: place.ux, uy: place.uy, uz: place.uz, center: center, radius: radius) else {
-                        continue
-                    }
-                    let isSelected = (place.id == selectedID)
-                    let dotR: CGFloat = isSelected
-                        ? 5.0
-                        : min(4.2, max(1.9, CGFloat(1.6 + log2(Double(place.stations.count + 1)) * 0.55)))
-                    let dotRect = CGRect(x: pt.x - dotR, y: pt.y - dotR, width: dotR * 2, height: dotR * 2)
-                    if isSelected {
-                        clipped.fill(
-                            Path(ellipseIn: dotRect.insetBy(dx: -4, dy: -4)),
-                            with: .color(Color.yellow.opacity(0.32))
-                        )
-                        clipped.fill(Path(ellipseIn: dotRect), with: .color(.yellow))
-                    } else {
-                        clipped.fill(Path(ellipseIn: dotRect), with: .color(Color(red: 0.22, green: 0.94, blue: 0.56).opacity(0.88)))
-                    }
-                }
-
-                // Center tuning reticle
-                let reticle = Path(ellipseIn: CGRect(x: center.x - 13, y: center.y - 13, width: 26, height: 26))
-                context.stroke(reticle, with: .color(.white.opacity(0.8)), lineWidth: 1.2)
-                context.fill(
-                    Path(ellipseIn: CGRect(x: center.x - 2, y: center.y - 2, width: 4, height: 4)),
-                    with: .color(.white.opacity(0.9))
-                )
-            }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if dragStartLat == nil {
-                            dragStartLat = globeLat
-                            dragStartLon = globeLon
-                        }
-                        guard let startLat = dragStartLat, let startLon = dragStartLon else { return }
-                        let scale = 90.0 / max(radius, 80.0)
-                        globeLon = startLon - Double(value.translation.width) * scale
-                        globeLat = min(82.0, max(-82.0, startLat + Double(value.translation.height) * scale))
-                    }
-                    .onEnded { value in
-                        defer {
-                            dragStartLat = nil
-                            dragStartLon = nil
-                        }
-                        let dist = hypot(value.translation.width, value.translation.height)
-                        if dist < 5 {
-                            // Direct tap on a visible city dot
-                            if let tapped = hitTestPlace(at: value.location, center: center, radius: radius) {
-                                focusGlobe(on: tapped, zoom: max(globeZoom, 2.0))
-                                service.selectPlace(tapped, autoplay: autoplay)
-                            }
-                        } else {
-                            // Snap to city nearest the center reticle
-                            let tolerance = max(2.5, 14.0 / globeZoom)
-                            if let nearest = WorldRadioSupport.nearestPlace(
-                                toLat: globeLat,
-                                lon: globeLon,
-                                in: service.places,
-                                maxAngleDeg: tolerance
-                            ) {
-                                service.selectPlace(nearest, autoplay: autoplay)
-                            }
-                        }
-                    }
-            )
-        }
-    }
-
-    private func hitTestPlace(at point: CGPoint, center: CGPoint, radius: Double) -> WorldRadioPlace? {
-        let basis = WorldRadioGlobeBasis(latDeg: globeLat, lonDeg: globeLon)
-        var best: WorldRadioPlace?
-        var bestDist = 18.0
-        for place in service.places {
-            guard let pt = basis.project(ux: place.ux, uy: place.uy, uz: place.uz, center: center, radius: radius) else {
-                continue
-            }
-            let d = hypot(Double(pt.x - point.x), Double(pt.y - point.y))
-            if d < bestDist {
-                bestDist = d
-                best = place
-            }
-        }
-        return best
     }
 
     private func focusGlobe(on place: WorldRadioPlace, zoom: Double? = nil) {
-        withAnimation(.easeInOut(duration: 0.25)) {
-            globeLat = place.lat
-            globeLon = place.lon
-            if let zoom { globeZoom = min(8.0, max(0.85, zoom)) }
-        }
+        globeController.flyTo(lat: place.lat, lon: place.lon, zoom: zoom)
     }
 
     // MARK: - Now Playing Bar
@@ -630,8 +497,7 @@ struct WorldRadioSettings: View {
                                 tags: "", url: fav.url, codec: "", bitrate: 0, isHLS: false, popularity: 0
                             )
                             service.play(station: station)
-                            globeLat = fav.lat
-                            globeLon = fav.lon
+                            globeController.flyTo(lat: fav.lat, lon: fav.lon, zoom: 2.6)
                         } label: {
                             Image(systemName: isPlaying ? "speaker.wave.2.fill" : "play.fill")
                         }
@@ -662,8 +528,7 @@ struct WorldRadioSettings: View {
             Button {
                 service.play(station: station, in: place)
                 if place == nil {
-                    globeLat = station.lat
-                    globeLon = station.lon
+                    globeController.flyTo(lat: station.lat, lon: station.lon, zoom: 2.6)
                 }
             } label: {
                 HStack(spacing: 8) {

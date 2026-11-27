@@ -110,5 +110,35 @@ enum AITokenBarTests {
         let barImg = AITokenBarSupport.renderBarsImage(summaries: summaries, display: .remaining, isDarkMenuBar: true)
         suite.expect(barImg.size.width > 80 && barImg.size.height == 18 && !barImg.isTemplate,
                      "renderBarsImage draws non-template dual-bar image for active providers")
+
+        // 4. Merging extra Codex profile limits and fallback badge when no limits exist yet
+        var emptySnap = AgentUsageSnapshot()
+        emptySnap.loaded = true
+        emptySnap.now = now
+        let extraCodex = AgentLimits(
+            provider: .codex,
+            windows: [
+                AgentLimitWindow(id: "extra5h", kind: .session, minutes: 300, scope: nil, usedPercent: 35, resetsAt: now.addingTimeInterval(3600)),
+            ],
+            observedAt: now,
+            source: .account
+        )
+        let merged = AITokenBarSupport.summarize(
+            snapshot: emptySnap,
+            now: now,
+            enabledProviders: [.codex],
+            extraCodexLimits: [extraCodex]
+        )
+        suite.expect(merged.count == 1 && merged[0].provider == .codex && merged[0].sessionWindow?.usedPercent == 35,
+                     "summarize merges extraCodexLimits from CodexProfileLimitsService when primary snapshot has none")
+
+        let fallbackImg = AITokenBarSupport.renderBarsImage(
+            summaries: [],
+            display: .remaining,
+            isDarkMenuBar: true,
+            fallbackText: "AI …"
+        )
+        suite.expect(fallbackImg.size.width >= 30 && fallbackImg.size.height == 18,
+                     "renderBarsImage draws visible fallback label when limits are still loading")
     }
 }

@@ -68,9 +68,12 @@ final class CodexProfileLimitsService: ObservableObject {
         self.loginShellPath = loginShellPath
     }
 
-    /// Only while an account card can show: a hidden Limits card asks nothing.
+    /// Active whenever either the Notch Limits card OR the standalone Menu Bar AI Token Bar shows Codex.
     var isEnabled: Bool {
-        NotchAgentSupport.usageTrackingActive(in: defaults) && NotchAgentSupport.showsCodexAccounts(in: defaults)
+        let providers = NotchAgentSupport.providers(in: defaults)
+        guard providers.contains(.codex) else { return false }
+        if AITokenBarSupport.isEnabled(in: defaults) { return true }
+        return NotchAgentSupport.usageTrackingActive(in: defaults) && NotchAgentSupport.showsCodexAccounts(in: defaults)
     }
 
     /// Follows the saved homes and whether Codex is on. Asks only what is

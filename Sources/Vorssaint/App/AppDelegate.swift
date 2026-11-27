@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         installSigtermHandler()
         startBundleDeletionWatchdog()
         TailscaleFileShareService.cleanupOrphanedMountAtLaunch()
+        DisplayModeService.shared.recoverPendingRotationAtLaunch()
         UnifiedHIDRemapManager.recoverPendingAtLaunch()
         Self.boundAccessibilityWaits()
         // Pay the first AppKit process lookup before an input callback needs
@@ -361,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             YouTubeDownloaderService.shared.cancel()
             PDFFileToolsService.shared.cancel()
             WorldRadioService.shared.stop()
+            AIPlaylistService.shared.stop()
             MicMuteService.shared.unmuteForTeardown()
             try? SMAppService.mainApp.unregister()
             NSApp.terminate(nil)
@@ -446,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
+        AIPlaylistService.shared.stop()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.
         AudioInputDeviceManager.shared.stop()
@@ -2036,7 +2039,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         settingsWindow?.title = L10n.shared.s.settingsTitle
         if let window = settingsWindow {
-            positionSettingsWindow(window, force: createdWindow, on: targetScreen)
+            let hasSavedOrigin = UserDefaults.standard.bool(forKey: DefaultsKey.settingsWindowHasOrigin)
+            if createdWindow {
+                positionSettingsWindow(window, force: true, hasSavedOrigin: hasSavedOrigin, on: targetScreen)
+            } else {
+                // Keep an existing Settings window pinned exactly where the user placed it.
+                // Only rescue it if every attached screen was disconnected / it fell off-screen.
+                let onAnyScreen = NSScreen.screens.contains { screen in
+                    let overlap = screen.visibleFrame.intersection(window.frame)
+                    return !overlap.isNull && overlap.width >= 120 && overlap.height >= 80
+                }
+                if !onAnyScreen {
+                    positionSettingsWindow(window, force: true, hasSavedOrigin: false, on: targetScreen)
+                }
+                // If the menu bar popover overlaps the Settings window, close the popover cleanly
+                // rather than shoving the Settings window around the screen.
+                if popover.isShown,
+                   let popoverFrame = popover.contentViewController?.view.window?.frame,
+                   window.frame.intersects(popoverFrame) {
+                    closePopover()
+                }
+            }
         }
         if !settingsKeepsAppRegular {
             settingsKeepsAppRegular = true
@@ -2050,50 +2073,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         SecureInputMonitor.shared.setSettingsWindowOpen(true)
         SettingsWindowVisibility.shared.set(true)
         NotificationCenter.default.post(name: LaunchAtLoginSupport.settingsRefreshRequested, object: nil)
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.settingsWindow else { return }
-            self.positionSettingsWindow(window, force: false, on: targetScreen)
-        }
     }
 
-    private func positionSettingsWindow(_ window: NSWindow, force: Bool, on targetScreen: NSScreen? = nil) {
+    private func positionSettingsWindow(_ window: NSWindow,
+                                        force: Bool,
+                                        hasSavedOrigin: Bool = false,
+                                        on targetScreen: NSScreen? = nil) {
         window.contentView?.layoutSubtreeIfNeeded()
         let popoverWindow = popover.isShown ? popover.contentViewController?.view.window : nil
         let screen = targetScreen.flatMap { $0.isStillAttached ? $0 : nil } ?? popoverWindow?.screen ?? window.screen
         let visible = screen?.visibleFrame ?? NSScreen.pointerVisibleFrame
-        let shouldCenter = force || screen?.displayID != window.screen?.displayID || !visible.intersects(window.frame)
-        let margin: CGFloat = 40
-        let availableWidth = max(1, visible.width - margin)
-        let availableHeight = max(1, visible.height - margin)
+        let attachedVisible = NSScreen.screens.map(\.visibleFrame)
+        let savedOrigin: CGPoint? = hasSavedOrigin
+            ? CGPoint(
+                x: UserDefaults.standard.double(forKey: DefaultsKey.settingsWindowX),
+                y: UserDefaults.standard.double(forKey: DefaultsKey.settingsWindowY)
+            )
+            : nil
+
         let minFrame = window.frameRect(forContentRect: NSRect(
             x: 0, y: 0,
             width: SettingsWindowSupport.minContentWidth,
             height: SettingsWindowSupport.minContentHeight
         )).size
-        let width = min(max(window.frame.width, minFrame.width), availableWidth)
-        let height = min(max(window.frame.height, minFrame.height), availableHeight)
-        var frame = shouldCenter
-            ? NSRect(x: visible.midX - width / 2,
-                     y: visible.midY - height / 2,
-                     width: width,
-                     height: height)
-            : NSRect(x: window.frame.minX,
-                     y: window.frame.minY,
-                     width: width,
-                     height: height)
+        let targetSize = CGSize(
+            width: max(window.frame.width, minFrame.width),
+            height: max(window.frame.height, minFrame.height)
+        )
+        var frame = SettingsWindowSupport.restoredFrame(
+            savedOrigin: savedOrigin,
+            size: targetSize,
+            attachedVisibleFrames: attachedVisible,
+            fallbackVisible: visible
+        )
 
+        // Only avoid the popover on first-ever placement (no saved origin).
+        // If the user already placed Settings somewhere, close overlapping popover instead of moving Settings.
         if let popoverFrame = popoverWindow?.frame,
-           visible.intersects(popoverFrame),
            frame.intersects(popoverFrame) {
-            let placement = SettingsWindowSupport.panelPlacement(
-                preferredFrame: frame, panelFrame: popoverFrame, visibleFrame: visible)
-            frame = placement.frame
-            if placement.closesPanel {
+            if savedOrigin == nil, visible.intersects(popoverFrame) {
+                let placement = SettingsWindowSupport.panelPlacement(
+                    preferredFrame: frame, panelFrame: popoverFrame, visibleFrame: visible)
+                frame = placement.frame
+                if placement.closesPanel {
+                    closePopover()
+                }
+            } else {
                 closePopover()
             }
-        } else if shouldCenter {
-            frame.origin.x = min(max(frame.origin.x, visible.minX + margin / 2), visible.maxX - width - margin / 2)
-            frame.origin.y = min(max(frame.origin.y, visible.minY + margin / 2), visible.maxY - height - margin / 2)
         }
         window.setFrame(frame.integral, display: false)
     }
@@ -2748,6 +2775,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return frameSize
     }
 
+    func windowDidMove(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        saveSettingsWindowSize(window)
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
         saveSettingsWindowSize(window)
@@ -2759,14 +2791,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         SettingsWindowVisibility.shared.set(window.isVisible && window.occlusionState.contains(.visible))
     }
 
-    /// Remembers the user-chosen Settings size (as content size, so the
-    /// restore is title bar independent).
+    /// Remembers the user-chosen Settings size and origin so the window stays pinned
+    /// where the user placed it across menu-bar clicks, monitor switches, and relaunches.
     private func saveSettingsWindowSize(_ window: NSWindow) {
         guard let size = window.contentView?.frame.size else { return }
         guard SettingsWindowSupport.isValidContentSize(width: Double(size.width),
                                                       height: Double(size.height)) else { return }
-        UserDefaults.standard.set(Double(size.width), forKey: DefaultsKey.settingsWindowWidth)
-        UserDefaults.standard.set(Double(size.height), forKey: DefaultsKey.settingsWindowHeight)
+        let defaults = UserDefaults.standard
+        defaults.set(Double(size.width), forKey: DefaultsKey.settingsWindowWidth)
+        defaults.set(Double(size.height), forKey: DefaultsKey.settingsWindowHeight)
+        defaults.set(Double(window.frame.origin.x), forKey: DefaultsKey.settingsWindowX)
+        defaults.set(Double(window.frame.origin.y), forKey: DefaultsKey.settingsWindowY)
+        defaults.set(true, forKey: DefaultsKey.settingsWindowHasOrigin)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

@@ -28,6 +28,12 @@ enum PDFFileToolsTests {
                      "detects HEIC as image")
         suite.expect(PDFFileToolsSupport.detectCategory(forExtension: "md") == .document,
                      "detects Markdown as document")
+        suite.expect(PDFFileToolsSupport.detectCategory(forExtension: "hwp") == .document
+                     && PDFFileToolsSupport.detectCategory(forExtension: "HWPX") == .document,
+                     "detects HWP and HWPX as document")
+        let hwpTargets = PDFFileToolsSupport.supportedTargets(forExtension: "hwp")
+        suite.expect(hwpTargets.contains(.pdf) && hwpTargets.contains(.docx) && hwpTargets.contains(.md) && hwpTargets.contains(.txt),
+                     "supports converting HWP/HWPX into PDF, DOCX, RTF, HTML, TXT, and MD")
         suite.expect(PDFFileToolsSupport.detectCategory(forExtension: "csv") == .data,
                      "detects CSV as structured data")
         suite.expect(PDFFileToolsSupport.detectCategory(forExtension: "mkv") == .audioVideo,

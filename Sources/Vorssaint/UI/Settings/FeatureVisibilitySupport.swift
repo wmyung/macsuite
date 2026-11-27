@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -375,6 +375,7 @@ extension AppFeature {
         case .urlCleaner: return FeatureSettingsDestination(.urlCleaner)
         case .diskImageInstaller: return FeatureSettingsDestination(.features)
         case .tailscaleFileShare: return FeatureSettingsDestination(.tailscaleFileShare)
+        case .qrCodeGenerator: return FeatureSettingsDestination(.qrCodeGenerator)
 
         case .mixer:
             return FeatureSettingsDestination(.general, sectionAnchor: .mixer)
@@ -423,6 +424,7 @@ extension AppFeature {
         case .pdfFileTools: return FeatureSettingsDestination(.pdfFileTools)
         case .aiTokenBar: return FeatureSettingsDestination(.aiTokenBar)
         case .worldRadio: return FeatureSettingsDestination(.worldRadio)
+        case .aiPlaylistDJ: return FeatureSettingsDestination(.aiPlaylistDJ)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
         case .screenshot:
@@ -497,10 +499,12 @@ enum FeatureVisibilitySupport {
         case .bluetoothAudio: return [.bluetoothAudio]
         case .tailscaleQuick: return [.tailscaleQuick]
         case .tailscaleFileShare: return [.tailscaleFileShare]
+        case .qrCodeGenerator: return [.qrCodeGenerator]
         case .youtubeDownloader: return [.youtubeDownloader]
         case .pdfFileTools: return [.pdfFileTools]
         case .aiTokenBar: return [.aiTokenBar]
         case .worldRadio: return [.worldRadio]
+        case .aiPlaylistDJ: return [.aiPlaylistDJ]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .tailIME: return [.tailIME]

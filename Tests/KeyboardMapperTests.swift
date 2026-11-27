@@ -171,5 +171,122 @@ enum KeyboardMapperTests {
         } else {
             suite.expect(false, "arbitrary shell_command must be marked unsupported")
         }
+
+        // 5. Specificity ordering, placeholder device matching, software_function.open_application,
+        //    Korean Won -> backtick, Shift+Backspace -> Forward Delete, and built-in Recommended Preset
+        let ctrlShiftCmdW = KeyboardShortcutRule(
+            name: "CtrlShiftCmdW",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_W), modifiers: [.control, .shift, .command]),
+            optionalAnyModifiers: true,
+            action: .openFolder(path: "~/Desktop", displayName: "Desktop")
+        )
+        let shiftCmdW = KeyboardShortcutRule(
+            name: "ShiftCmdW",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_W), modifiers: [.shift, .command]),
+            optionalAnyModifiers: true,
+            action: .openFolder(path: "~/Downloads", displayName: "Downloads")
+        )
+        let matchedSpecific = KeyboardMapperSupport.matchShortcutRule(
+            keyCode: Int64(kVK_ANSI_W),
+            modifiers: [.control, .shift, .command],
+            rules: [shiftCmdW, ctrlShiftCmdW]
+        )
+        suite.expect(matchedSpecific?.id == ctrlShiftCmdW.id,
+                     "more specific modifier combination beats shorter optionalAnyModifiers rule")
+
+        let importedPlaceholder = KeyboardDeviceDescriptor(vendorID: 0x05AC, productID: 0x0281, isBuiltIn: true, productName: "Imported Device 0x05AC:0x0281")
+        suite.expect(importedPlaceholder.matches(vendorID: builtIn.vendorID, productID: builtIn.productID, isBuiltIn: builtIn.isBuiltIn, productName: builtIn.productName),
+                     "imported Karabiner placeholder device matches real hardware by vendor/product/isBuiltIn")
+
+        let wonEdit = KeyboardMapperSupport.translateInPlaceKeyEdit(
+            keyCode: Int64(kVK_ANSI_Grave),
+            rawFlags: [],
+            homeEndEnabled: false,
+            koreanWonToBacktickEnabled: true,
+            isKoreanInputSource: true,
+            shiftBackspaceForwardDeleteEnabled: false,
+            frontmostBundleID: "com.apple.Notes"
+        )
+        let wonOptEdit = KeyboardMapperSupport.translateInPlaceKeyEdit(
+            keyCode: Int64(kVK_ANSI_Grave),
+            rawFlags: .maskAlternate,
+            homeEndEnabled: false,
+            koreanWonToBacktickEnabled: true,
+            isKoreanInputSource: true,
+            shiftBackspaceForwardDeleteEnabled: false,
+            frontmostBundleID: "com.apple.Notes"
+        )
+        let wonEnglish = KeyboardMapperSupport.translateInPlaceKeyEdit(
+            keyCode: Int64(kVK_ANSI_Grave),
+            rawFlags: [],
+            homeEndEnabled: false,
+            koreanWonToBacktickEnabled: true,
+            isKoreanInputSource: false,
+            shiftBackspaceForwardDeleteEnabled: false,
+            frontmostBundleID: "com.apple.Notes"
+        )
+        suite.expect(wonEdit?.flags.contains(.maskAlternate) == true
+                     && wonOptEdit?.flags.contains(.maskAlternate) == false
+                     && wonEnglish == nil,
+                     "Korean Won -> backtick swaps Option flag on keyCode 50 only in Korean IME")
+
+        let shiftBsEdit = KeyboardMapperSupport.translateInPlaceKeyEdit(
+            keyCode: Int64(kVK_Delete),
+            rawFlags: .maskShift,
+            homeEndEnabled: false,
+            koreanWonToBacktickEnabled: false,
+            isKoreanInputSource: false,
+            shiftBackspaceForwardDeleteEnabled: true,
+            frontmostBundleID: "com.apple.Notes"
+        )
+        suite.expect(shiftBsEdit?.keyCode == Int64(kVK_ForwardDelete) && shiftBsEdit?.flags.contains(.maskShift) == false,
+                     "Shift+Backspace translates cleanly to Forward Delete")
+
+        let preset = KarabinerImportSupport.builtInRecommendedPreset()
+        suite.expect(preset.enablesHomeEndNavigation && !preset.hidItems.isEmpty && !preset.shortcutItems.isEmpty,
+                     "built-in Recommended Productivity Preset contains generalized HID & shortcut rules")
+        suite.expect(!preset.shortcutItems.contains(where: { item in
+            if case let .openFolder(path, _) = item.shortcutRule?.action {
+                return path.contains("/Users/")
+            }
+            return false
+        }), "built-in Recommended Preset contains zero hardcoded personal /Users paths")
+
+        // 6. Carbon eligibility (.sendShortcut stays on CGEventTap to prevent infinite loops)
+        //    and unified Carbon-vs-optional:any specificity ordering
+        let sendShortcutRule = KeyboardShortcutRule(
+            name: "Remap A->B",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_A), modifiers: [.command]),
+            optionalAnyModifiers: false,
+            action: .sendShortcut(storageValue: "command:11")
+        )
+        let exactLaunchRule = KeyboardShortcutRule(
+            name: "Exact Cmd+Shift+W",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_W), modifiers: [.shift, .command]),
+            optionalAnyModifiers: false,
+            action: .openFolder(path: "~/Desktop", displayName: "Desktop")
+        )
+        let wildcardCmdW = KeyboardShortcutRule(
+            name: "Wildcard Cmd+W",
+            shortcut: GlobalShortcut(keyCode: Int64(kVK_ANSI_W), modifiers: [.command]),
+            optionalAnyModifiers: true,
+            action: .openFolder(path: "~/Downloads", displayName: "Downloads")
+        )
+        suite.expect(!KeyboardMapperSupport.canUseCarbonHotKey(rule: sendShortcutRule)
+                     && KeyboardMapperSupport.canUseCarbonHotKey(rule: exactLaunchRule)
+                     && !KeyboardMapperSupport.canUseCarbonHotKey(rule: wildcardCmdW),
+                     "Carbon hotkey registration excludes .sendShortcut and optional:any rules")
+
+        let compiledMix = [
+            CompiledShortcutRule(rule: wildcardCmdW, handledByCarbon: false)!,
+            CompiledShortcutRule(rule: exactLaunchRule, handledByCarbon: true)!,
+        ]
+        let winShiftCmdW = KeyboardMapperSupport.matchCompiledRule(
+            keyCode: Int64(kVK_ANSI_W),
+            modifiers: [.shift, .command],
+            rules: compiledMix
+        )
+        suite.expect(winShiftCmdW?.id == exactLaunchRule.id && winShiftCmdW?.handledByCarbon == true,
+                     "exact Carbon-handled rule beats optional:any tap rule so tap passes it through to Carbon")
     }
 }

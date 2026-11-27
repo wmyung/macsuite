@@ -18,6 +18,41 @@ struct DisplayModeStrings {
     let revertBannerFormat: String
     let keepButton: String
     let revertNowButton: String
+    let rotationLabel: String
+
+    init(
+        pageTitle: String,
+        hubDescription: String,
+        refreshButton: String,
+        noDisplays: String,
+        builtInTag: String,
+        externalTag: String,
+        hiDPILabel: String,
+        standardLabel: String,
+        refreshRateLabel: String,
+        resolutionLabel: String,
+        showStandardModes: String,
+        revertBannerFormat: String,
+        keepButton: String,
+        revertNowButton: String,
+        rotationLabel: String = "Screen rotation"
+    ) {
+        self.pageTitle = pageTitle
+        self.hubDescription = hubDescription
+        self.refreshButton = refreshButton
+        self.noDisplays = noDisplays
+        self.builtInTag = builtInTag
+        self.externalTag = externalTag
+        self.hiDPILabel = hiDPILabel
+        self.standardLabel = standardLabel
+        self.refreshRateLabel = refreshRateLabel
+        self.resolutionLabel = resolutionLabel
+        self.showStandardModes = showStandardModes
+        self.revertBannerFormat = revertBannerFormat
+        self.keepButton = keepButton
+        self.revertNowButton = revertNowButton
+        self.rotationLabel = rotationLabel
+    }
 }
 
 extension FeatureStrings {
@@ -38,7 +73,8 @@ extension FeatureStrings {
                 showStandardModes: "비-HiDPI(일반) 해상도도 표시",
                 revertBannerFormat: "새 디스플레이 설정을 유지할까요? %d초 후 자동으로 이전 해상도로 복구됩니다.",
                 keepButton: "유지",
-                revertNowButton: "지금 복구"
+                revertNowButton: "지금 복구",
+                rotationLabel: "화면 회전"
             )
         case .ja:
             return DisplayModeStrings(

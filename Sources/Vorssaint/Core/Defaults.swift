@@ -327,6 +327,9 @@ enum DefaultsKey {
     static let whatsAppOrganizerLastFailed = "whatsAppOrganizerLastFailed"
     static let settingsWindowWidth = "settingsWindowWidth"     // last user-chosen content size (0 = unset)
     static let settingsWindowHeight = "settingsWindowHeight"
+    static let settingsWindowX = "settingsWindowX"             // last user-chosen frame origin
+    static let settingsWindowY = "settingsWindowY"
+    static let settingsWindowHasOrigin = "settingsWindowHasOrigin"
     static let shelfItems = "shelfItems"                  // Data: [ShelfPersistedItem] JSON
     static let urlCleanerEnabled = "urlCleanerEnabled"
     static let urlCleanerCustomParameters = "urlCleanerCustomParameters"
@@ -1099,15 +1102,42 @@ enum DefaultsKey {
     // Worldwide Radio
     static let worldRadioVolume = "worldRadioVolume"
     static let worldRadioAutoplay = "worldRadioAutoplay"
+    static let worldRadioAutoTuneOnSpin = "worldRadioAutoTuneOnSpin"
+    static let worldRadioViewLat = "worldRadioViewLat"
+    static let worldRadioViewLon = "worldRadioViewLon"
+    static let worldRadioViewZoom = "worldRadioViewZoom"
     static let worldRadioFavorites = "worldRadioFavorites"
     static let worldRadioLastStationURL = "worldRadioLastStationURL"
 
     // Keyboard Mapper & Per-Keyboard HID Remapper
     static let keyboardMapperEnabled = "keyboardMapperEnabled"
     static let keyboardMapperHomeEndEnabled = "keyboardMapperHomeEndEnabled"
+    static let keyboardMapperKoreanWonToBacktick = "keyboardMapperKoreanWonToBacktick"
+    static let keyboardMapperShiftBackspaceForwardDelete = "keyboardMapperShiftBackspaceForwardDelete"
     static let keyboardMapperHIDEnabled = "keyboardMapperHIDEnabled"
     static let keyboardMapperShortcutRules = "keyboardMapperShortcutRules"
     static let keyboardMapperHIDRules = "keyboardMapperHIDRules"
+
+    // Display Rotation & Per-Monitor Shortcuts
+    static let displayRotationShortcuts = "displayRotationShortcuts"
+    static let displayRotationPendingRevert = "displayRotationPendingRevert"
+
+    // File Share Cloudflare Quick Tunnel Recovery
+    static let fileShareCloudflaredPID = "fileShareCloudflaredPID"
+    static let fileShareCloudflaredExec = "fileShareCloudflaredExec"
+    static let fileShareCloudflaredStartTime = "fileShareCloudflaredStartTime"
+
+    // QR Code Generator
+    static let qrCodeCorrectionLevel = "qrCodeCorrectionLevel"
+    static let qrCodeExportSize = "qrCodeExportSize"
+    static let qrCodeRecentEntries = "qrCodeRecentEntries"
+
+    // AI YouTube Playlist Player
+    static let aiPlaylistPreferredEngine = "aiPlaylistPreferredEngine"
+    static let aiPlaylistOllamaModel = "aiPlaylistOllamaModel"
+    static let aiPlaylistTrackCount = "aiPlaylistTrackCount"
+    static let aiPlaylistVolume = "aiPlaylistVolume"
+    static let aiPlaylistSavedLists = "aiPlaylistSavedLists"
 
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
@@ -2189,7 +2219,7 @@ enum Defaults {
         DefaultsKey.bluetoothAudioPreferredMicUID: "",
         DefaultsKey.bluetoothAudioFavoriteAddress: "",
         DefaultsKey.tailscaleDefaultSSHUser: "",
-        DefaultsKey.tailscaleShareDefaultScope: "funnel",
+        DefaultsKey.tailscaleShareDefaultScope: "cloudflareQuick",
         DefaultsKey.tailscaleShareDefaultTTLMinutes: 60,
         DefaultsKey.tailscaleShareDefaultOneTime: false,
         DefaultsKey.youtubeDownloadDirectory: "",
@@ -2202,10 +2232,22 @@ enum Defaults {
         DefaultsKey.aiTokenBarStyle: AITokenBarDisplayStyle.bars.rawValue,
         DefaultsKey.worldRadioVolume: 0.75,
         DefaultsKey.worldRadioAutoplay: true,
+        DefaultsKey.worldRadioAutoTuneOnSpin: false,
+        DefaultsKey.worldRadioViewLat: 35.0,
+        DefaultsKey.worldRadioViewLon: 127.0,
+        DefaultsKey.worldRadioViewZoom: 1.25,
         DefaultsKey.worldRadioLastStationURL: "",
         DefaultsKey.keyboardMapperEnabled: false,
         DefaultsKey.keyboardMapperHomeEndEnabled: false,
+        DefaultsKey.keyboardMapperKoreanWonToBacktick: false,
+        DefaultsKey.keyboardMapperShiftBackspaceForwardDelete: false,
         DefaultsKey.keyboardMapperHIDEnabled: false,
+        DefaultsKey.qrCodeCorrectionLevel: "M",
+        DefaultsKey.qrCodeExportSize: 1024,
+        DefaultsKey.aiPlaylistPreferredEngine: "auto",
+        DefaultsKey.aiPlaylistOllamaModel: "",
+        DefaultsKey.aiPlaylistTrackCount: 15,
+        DefaultsKey.aiPlaylistVolume: 0.8,
     ]
 
     static func register() {

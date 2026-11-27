@@ -244,10 +244,12 @@ enum SettingsDirectory {
         let bluetoothAudio = FeatureStrings.bluetoothAudio(language)
         let tailscaleQuick = FeatureStrings.tailscaleQuick(language)
         let tailscaleFileShare = FeatureStrings.tailscaleFileShare(language)
+        let qrCodeGenerator = FeatureStrings.qrCodeGenerator(language)
         let youtubeDownloader = FeatureStrings.youtubeDownloader(language)
         let pdfFileTools = FeatureStrings.pdfFileTools(language)
         let aiTokenBar = FeatureStrings.aiTokenBar(language)
         let worldRadio = FeatureStrings.worldRadio(language)
+        let aiPlaylistDJ = FeatureStrings.aiPlaylistDJ(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
         let bluetooth = FeatureStrings.bluetoothSleep(language)
@@ -548,8 +550,19 @@ enum SettingsDirectory {
                                                  tailscaleFileShare.ttlLabel,
                                                  tailscaleFileShare.oneTimeLabel,
                                                  tailscaleFileShare.activeLinksSection,
-                                                 "Tailscale", "Funnel", "Serve", "QR",
+                                                 "Cloudflare", "Tailscale", "Funnel", "Serve", "LAN", "QR",
                                                  "파일 공유", "임시 공유", "임시 주소", "임시 링크", "무제한"]),
+                SettingsDirectoryItem(page: .qrCodeGenerator,
+                                      title: qrCodeGenerator.pageTitle,
+                                      icon: "qrcode",
+                                      keywords: [qrCodeGenerator.inputSection,
+                                                 qrCodeGenerator.copyImageButton,
+                                                 qrCodeGenerator.savePNGButton,
+                                                 qrCodeGenerator.optionsSection,
+                                                 qrCodeGenerator.correctionLabel,
+                                                 qrCodeGenerator.sizeLabel,
+                                                 qrCodeGenerator.recentSection,
+                                                 "QR", "QR Code", "URL", "Link", "PNG", "큐알", "QR코드", "링크"]),
             ]),
             // Everything about the apps installed on the Mac lives together:
             // what is out of date, what is junk and what should go.
@@ -674,6 +687,7 @@ enum SettingsDirectory {
                                       keywords: [displayMode.hiDPILabel,
                                                  displayMode.resolutionLabel,
                                                  displayMode.refreshRateLabel,
+                                                 displayMode.rotationLabel,
                                                  displayMode.showStandardModes,
                                                  "HiDPI", "Hz", "Retina", "External Display"]),
                 SettingsDirectoryItem(page: .bluetoothAudio,
@@ -765,11 +779,30 @@ enum SettingsDirectory {
                                                  worldRadio.tabSearch,
                                                  worldRadio.tabFavorites,
                                                  "Radio", "World Radio", "Radio Browser", "FM", "지구본", "전세계 라디오", "라디오"]),
+                SettingsDirectoryItem(page: .aiPlaylistDJ,
+                                      title: aiPlaylistDJ.pageTitle,
+                                      icon: "music.note.list",
+                                      keywords: [aiPlaylistDJ.keywordSection,
+                                                 aiPlaylistDJ.engineLabel,
+                                                 aiPlaylistDJ.ollamaModelLabel,
+                                                 aiPlaylistDJ.trackCountLabel,
+                                                 aiPlaylistDJ.nowPlayingSection,
+                                                 aiPlaylistDJ.queueSection,
+                                                 aiPlaylistDJ.savedSection,
+                                                 "YouTube", "Playlist", "AI", "Music", "Codex", "Claude", "Ollama", "Apple Intelligence",
+                                                 "유튜브", "플레이리스트", "재생목록", "음악", "선곡"]),
                 SettingsDirectoryItem(page: .keyboardMapper,
                                       title: keyboardMapper.pageTitle,
                                       icon: "keyboard.badge.ellipsis",
-                                      keywords: [keyboardMapper.enableLabel,
+                                      keywords: [keyboardMapper.popularTogglesSection,
+                                                 keyboardMapper.enableLabel,
                                                  keyboardMapper.homeEndLabel,
+                                                 keyboardMapper.koreanWonBacktickLabel,
+                                                 keyboardMapper.shiftBackspaceDeleteLabel,
+                                                 keyboardMapper.backslashDeleteLabel,
+                                                 keyboardMapper.fnCmdSwapLabel,
+                                                 keyboardMapper.rightCmdKoreanLabel,
+                                                 keyboardMapper.capsLockQuickLabel,
                                                  keyboardMapper.addShortcutSection,
                                                  keyboardMapper.hidEnableLabel,
                                                  keyboardMapper.addHIDRuleSection,

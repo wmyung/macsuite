@@ -33,8 +33,8 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
         case .essential:
             return [.mixer, .keepAwake,
                     .tailIME, .keyboardMapper, .batteryLimit, .musicBlock, .menuBarOrganizer,
-                    .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare,
-                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio,
+                    .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator,
+                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
                     .monitorCPU, .monitorGPU, .monitorMemory,
                     .monitorNetwork, .monitorDisk, .monitorPower]
         case .windows:
@@ -157,7 +157,7 @@ extension AppFeature {
              .quickToggles, .quitApps, .colorPicker,
              .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
              .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .fanControl,
-             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .youtubeDownloader, .pdfFileTools, .worldRadio:
+             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ:
             return .idle
         case .appUpdates:
             // The list is on demand; only a background schedule keeps a timer.

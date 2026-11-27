@@ -116,5 +116,19 @@ enum WorldRadioTests {
         // 5. All offline fallback stations pass HTTPS validation
         suite.expect(WorldRadioSupport.fallbackStations.allSatisfy { WorldRadioSupport.isValidStreamURL($0.url) },
                      "all offline fallback radio stations use valid HTTPS stream URLs")
+
+        // 6. Horizon-clamped projection & near-land filtering
+        let clampedBack = basis.projectHorizonClamped(ux: antipode.x, uy: antipode.y, uz: antipode.z, center: CGPoint(x: 100, y: 100), radius: 80)
+        let distFromCenter = hypot(clampedBack.x - 100, clampedBack.y - 100)
+        suite.expect(abs(distFromCenter - 80.0) < 0.1,
+                     "horizon-clamped projection snaps far-hemisphere polygon vertices onto limb circle")
+
+        if let geoData = try? Data(contentsOf: URL(fileURLWithPath: "Resources/radio-geo-v1.json")),
+           let geo = WorldRadioSupport.decodeGeoMap(from: geoData) {
+            suite.expect(geo.isNearLand(lat: 37.5665, lon: 126.9780),
+                         "Seoul coordinates pass near-land check")
+            suite.expect(!geo.isNearLand(lat: -48.8767, lon: -123.3933),
+                         "Point Nemo open ocean fails near-land check")
+        }
     }
 }

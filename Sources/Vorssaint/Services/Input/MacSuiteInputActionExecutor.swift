@@ -53,7 +53,7 @@ enum MacSuiteInputActionExecutor {
             triggerMissionControl()
 
         case let .sendShortcut(storageValue):
-            if let shortcut = GlobalShortcut(storageValue: storageValue) {
+            if let shortcut = GlobalShortcut(storageValue: storageValue, requiringModifier: false) {
                 postKeyCombo(keyCode: CGKeyCode(shortcut.keyCode), flags: shortcut.modifiers.cgFlags)
             }
 
@@ -85,38 +85,54 @@ enum MacSuiteInputActionExecutor {
             return
         }
 
+        // Always prefer `NSWorkspace.openApplication(at:configuration:)` with `activates = true`:
+        // on macOS 14+, cooperative activation can refuse `NSRunningApplication.activate` from an
+        // accessory menu bar app, whereas `openApplication` sends the system reopen event, switching
+        // Spaces, restoring minimized windows, and creating a window if the app has none open.
+        if let appURL = resolveApplicationURL(bundleID: trimmedBundle, appName: appName) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+            return
+        }
+
         if !trimmedBundle.isEmpty,
            let running = NSRunningApplication.runningApplications(withBundleIdentifier: trimmedBundle).first {
             running.unhide()
             running.activate(options: [.activateAllWindows])
-            return
         }
+    }
 
-        if !trimmedBundle.isEmpty,
-           let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmedBundle) {
-            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
-            return
+    static func isApplicationInstalled(bundleID: String, appName: String) -> Bool {
+        resolveApplicationURL(bundleID: bundleID, appName: appName) != nil
+    }
+
+    static func resolveApplicationURL(bundleID: String, appName: String) -> URL? {
+        let trimmedBundle = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBundle.isEmpty {
+            if let runningURL = NSRunningApplication.runningApplications(withBundleIdentifier: trimmedBundle).first?.bundleURL {
+                return runningURL
+            }
+            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmedBundle) {
+                return appURL
+            }
         }
-
-        // Fallback lookup by display name inside standard Application folders.
         let cleanName = appName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanName.isEmpty else { return }
+        guard !cleanName.isEmpty else { return nil }
         let searchDirs = [
             "/Applications",
             "/System/Applications",
             "/System/Applications/Utilities",
             (NSHomeDirectory() as NSString).appendingPathComponent("Applications"),
         ]
+        let fileName = cleanName.hasSuffix(".app") ? cleanName : "\(cleanName).app"
         for dir in searchDirs {
-            let candidate = (dir as NSString).appendingPathComponent(cleanName.hasSuffix(".app") ? cleanName : "\(cleanName).app")
+            let candidate = (dir as NSString).appendingPathComponent(fileName)
             if FileManager.default.fileExists(atPath: candidate) {
-                NSWorkspace.shared.openApplication(
-                    at: URL(fileURLWithPath: candidate),
-                    configuration: NSWorkspace.OpenConfiguration()
-                )
-                return
+                return URL(fileURLWithPath: candidate)
             }
         }
+        return nil
     }
 
     private static func runAppCommand(_ kind: MacSuiteAppCommandKind) {

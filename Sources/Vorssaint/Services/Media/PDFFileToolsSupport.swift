@@ -41,7 +41,7 @@ enum FileConversionCategory: String, Equatable {
 
 enum FileConversionFormat: String, CaseIterable, Identifiable {
     case png, jpeg, heic, tiff, bmp, pdf
-    case docx, rtf, html, txt
+    case docx, rtf, html, txt, md
     case json, csv, tsv, plist
     case mp4, mov, mp3, m4a, wav, flac
 
@@ -68,7 +68,7 @@ enum FileConversionFormat: String, CaseIterable, Identifiable {
 /// CSV/JSON/TSV conversion, Markdown-to-HTML rendering, and safe file naming.
 enum PDFFileToolsSupport {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"]
-    static let documentExtensions: Set<String> = ["docx", "doc", "rtf", "html", "htm", "txt", "md", "markdown"]
+    static let documentExtensions: Set<String> = ["docx", "doc", "rtf", "html", "htm", "txt", "md", "markdown", "hwp", "hwpx"]
     static let dataExtensions: Set<String> = ["csv", "tsv", "json", "plist"]
     static let mediaExtensions: Set<String> = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "m4a", "mp3", "wav", "flac", "ogg", "aac"]
 
@@ -144,7 +144,7 @@ enum PDFFileToolsSupport {
         case .image:
             return [.png, .jpeg, .heic, .tiff, .bmp, .pdf]
         case .document:
-            return [.pdf, .docx, .rtf, .html, .txt]
+            return [.pdf, .docx, .rtf, .html, .txt, .md]
         case .data:
             if lower == "plist" {
                 return [.json]

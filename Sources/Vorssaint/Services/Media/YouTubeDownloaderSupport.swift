@@ -67,6 +67,23 @@ enum YouTubeAudioFormat: String, CaseIterable, Identifiable {
 struct YouTubeDownloadProgress: Equatable {
     let fraction: Double?
     let detail: String
+    let playlistIndex: Int?
+    let playlistCount: Int?
+    let phase: String?
+
+    init(
+        fraction: Double?,
+        detail: String,
+        playlistIndex: Int? = nil,
+        playlistCount: Int? = nil,
+        phase: String? = nil
+    ) {
+        self.fraction = fraction
+        self.detail = detail
+        self.playlistIndex = playlistIndex
+        self.playlistCount = playlistCount
+        self.phase = phase
+    }
 }
 
 /// Pure, testable URL validation, checksum parsing, argument construction, and
@@ -134,6 +151,28 @@ enum YouTubeDownloaderSupport {
         return url
     }
 
+    /// Returns `true` when the URL is a dedicated `/playlist?list=...` page (no single `v=` video).
+    static func isPlaylistURL(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        let hasList = components.queryItems?.contains(where: { $0.name == "list" && !($0.value ?? "").isEmpty }) == true
+        return components.path.lowercased() == "/playlist" && hasList
+    }
+
+    /// Returns `true` when any `list=` query parameter is present (either `/playlist` or `/watch?v=...&list=...`).
+    static func hasPlaylistParameter(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return components.queryItems?.contains(where: { $0.name == "list" && !($0.value ?? "").isEmpty }) == true
+    }
+
+    /// Returns `true` for YouTube auto-generated infinite radio mixes (`list=RD...` except curated `RDCLAK...`).
+    static func isAutoMixPlaylistURL(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let list = components.queryItems?.first(where: { $0.name == "list" })?.value else {
+            return false
+        }
+        return list.hasPrefix("RD") && !list.hasPrefix("RDCLAK")
+    }
+
     /// Builds argv passed directly to `Process` (no shell). Always places `--`
     /// immediately before the validated URL so nothing can be interpreted as a flag.
     static func buildArguments(
@@ -145,19 +184,32 @@ enum YouTubeDownloaderSupport {
         outputDirectory: String,
         ffmpegDirectory: String?
     ) -> [String] {
+        // Dedicated `/playlist?list=` links ALWAYS download the full playlist; `/watch?v=...&list=...`
+        // follows the user's `allowPlaylist` toggle (capped cleanly so auto-mixes never run forever).
+        let effectiveAllowPlaylist = allowPlaylist || isPlaylistURL(url)
+        let outputTemplate = effectiveAllowPlaylist
+            ? "%(playlist_title,playlist_id).80s/%(playlist_index)03d - %(title).100s [%(id)s].%(ext)s"
+            : "%(title).120s [%(id)s].%(ext)s"
+
         var args: [String] = [
             "--ignore-config",
             "--newline",
             "--no-color",
             "--no-mtime",
             "--restrict-filenames",
+            // `--print` implicitly enables `--quiet` in yt-dlp unless `--progress` is explicitly set.
+            "--progress",
+            "--progress-template",
+            "download:MACSUITE_PROG:%(info.playlist_index)s|%(info.n_entries)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
             "--print", "before_dl:MACSUITE_TITLE:%(title)s",
             "--print", "after_move:MACSUITE_FILE:%(filepath)s",
             "-P", outputDirectory,
-            "-o", "%(title).120s [%(id)s].%(ext)s",
+            "-o", outputTemplate,
         ]
 
-        if !allowPlaylist {
+        if effectiveAllowPlaylist {
+            args.append(contentsOf: ["--yes-playlist", "--ignore-errors", "-I", isAutoMixPlaylistURL(url) ? "1:50" : "1:200"])
+        } else {
             args.append("--no-playlist")
         }
 
@@ -206,9 +258,71 @@ enum YouTubeDownloaderSupport {
         return args
     }
 
-    /// Parses a single line of `yt-dlp --newline` output for progress percentage, speed, and ETA.
+    /// Parses structured `MACSUITE_PROG:index|count|pct|speed|eta` lines, playlist item counters,
+    /// post-processing phase transitions, and standard `[download]` progress lines.
     static func parseProgressLine(_ line: String) -> YouTubeDownloadProgress? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.hasPrefix("MACSUITE_PROG:") {
+            let payload = String(trimmed.dropFirst("MACSUITE_PROG:".count))
+            let fields = payload.split(separator: "|", omittingEmptySubsequences: false)
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard fields.count >= 5 else { return nil }
+            let idx = Int(fields[0])
+            let count = Int(fields[1])
+            let pctRaw = fields[2]
+            var fraction: Double?
+            if let pctRange = pctRaw.range(of: #"[0-9]+(?:\.[0-9]+)?"#, options: .regularExpression),
+               let pct = Double(pctRaw[pctRange]) {
+                fraction = min(max(pct / 100.0, 0), 1)
+            }
+            var parts: [String] = []
+            if let f = fraction {
+                parts.append(String(format: "%.1f%%", locale: Locale(identifier: "en_US_POSIX"), f * 100.0))
+            }
+            let speed = fields[3]
+            if !speed.isEmpty && speed != "NA" && speed != "N/A" && speed != "Unknown B/s" {
+                parts.append(speed)
+            }
+            let eta = fields[4]
+            if !eta.isEmpty && eta != "NA" && eta != "N/A" && eta != "Unknown" {
+                parts.append("ETA \(eta)")
+            }
+            let detail = parts.isEmpty ? "다운로드 중…" : parts.joined(separator: " · ")
+            return YouTubeDownloadProgress(
+                fraction: fraction,
+                detail: detail,
+                playlistIndex: idx,
+                playlistCount: count,
+                phase: "download"
+            )
+        }
+
+        // Playlist progress header emitted by yt-dlp: "[download] Downloading item 3 of 12"
+        if trimmed.hasPrefix("[download] Downloading item ") {
+            let nums = trimmed.components(separatedBy: CharacterSet.decimalDigits.inverted)
+                .compactMap { Int($0) }
+            if nums.count >= 2 {
+                return YouTubeDownloadProgress(
+                    fraction: 0,
+                    detail: "\(nums[0]) / \(nums[1])",
+                    playlistIndex: nums[0],
+                    playlistCount: nums[1],
+                    phase: "download"
+                )
+            }
+        }
+
+        if trimmed.hasPrefix("[Merger]") || trimmed.hasPrefix("[ExtractAudio]") || trimmed.hasPrefix("[Fixup") {
+            return YouTubeDownloadProgress(
+                fraction: 0.99,
+                detail: trimmed,
+                playlistIndex: nil,
+                playlistCount: nil,
+                phase: "postprocess"
+            )
+        }
+
         guard trimmed.hasPrefix("[download]") else { return nil }
         guard let pctRange = trimmed.range(of: #"[0-9]+(?:\.[0-9]+)?%"#, options: .regularExpression) else {
             return nil
@@ -218,7 +332,7 @@ enum YouTubeDownloaderSupport {
         let clamped = min(max(pct / 100.0, 0), 1)
         let detail = trimmed.replacingOccurrences(of: "[download]", with: "")
             .trimmingCharacters(in: .whitespaces)
-        return YouTubeDownloadProgress(fraction: clamped, detail: detail)
+        return YouTubeDownloadProgress(fraction: clamped, detail: detail, phase: "download")
     }
 
     /// Extracts our structured markers (`MACSUITE_TITLE:` / `MACSUITE_FILE:`) from stdout lines.

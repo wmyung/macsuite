@@ -20,7 +20,7 @@ enum AppFeature: String, CaseIterable {
          mouseClickDebounce, keyboardDebounce, textSnippets, superKey, quitWindowProtection, tailIME, keyboardMapper
     // Clipboard and files
     case clipboardHistory, pastePlain, finderCutPaste, finderRename, shelf, urlCleaner,
-         diskImageInstaller, tailscaleFileShare
+         diskImageInstaller, tailscaleFileShare, qrCodeGenerator
     // Sound
     case mixer, soundOutputSwitcher, audioPriority, micMute, musicBlock, bluetoothAudio
     // Energy and display
@@ -28,7 +28,7 @@ enum AppFeature: String, CaseIterable {
     // Tools
     case quickLauncher, quickToggles, quitApps, colorPicker, screenOCR, cleaningMode, mediaTools,
          cleaner, uninstaller, homebrew, appUpdates, screenshot, cameraPreview, radialMenu, scratchpad,
-         commandBar, screenRecorder, wallpaper, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio
+         commandBar, screenRecorder, wallpaper, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ
     // Dynamic Island, then its extensions
     case notch, notchCalendar, notchNotifications, notchGestures, notchTimer, notchAccessories, notchLyrics,
          notchQueue, notchLiveEqualizer, notchDownloads, notchAgents, notchWatch, notchMascot
@@ -107,7 +107,7 @@ extension AppFeature {
              .keyboardDebounce, .textSnippets, .superKey, .quitWindowProtection, .mouseClickDebounce, .tailIME, .keyboardMapper:
             return .mouseKeyboard
         case .clipboardHistory, .pastePlain, .finderCutPaste, .finderRename, .shelf, .urlCleaner,
-             .diskImageInstaller, .tailscaleFileShare:
+             .diskImageInstaller, .tailscaleFileShare, .qrCodeGenerator:
             return .clipboardFiles
         case .mixer, .soundOutputSwitcher, .audioPriority, .micMute, .musicBlock, .bluetoothAudio:
             return .sound
@@ -116,7 +116,7 @@ extension AppFeature {
         case .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
              .scratchpad, .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager, .menuBarOrganizer,
-             .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio:
+             .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ:
             return .tools
         case .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
@@ -166,6 +166,7 @@ extension AppFeature {
         case .urlCleaner: return "link"
         case .diskImageInstaller: return "externaldrive.badge.plus"
         case .tailscaleFileShare: return "link.badge.plus"
+        case .qrCodeGenerator: return "qrcode"
         case .mixer: return "speaker.wave.2"
         case .soundOutputSwitcher: return "hifispeaker"
         case .audioPriority: return "list.number"
@@ -217,6 +218,7 @@ extension AppFeature {
         case .pdfFileTools: return "doc.on.doc"
         case .aiTokenBar: return "gauge.with.dots.needle.67percent"
         case .worldRadio: return "globe.asia.australia.fill"
+        case .aiPlaylistDJ: return "music.note.list"
         case .monitorCPU: return "cpu"
         case .monitorGPU: return "rectangle.connected.to.line.below"
         case .monitorMemory: return "memorychip"
@@ -308,10 +310,10 @@ extension AppFeature {
         case .brightness: return [DefaultsKey.brightnessControlEnabled]
         case .extraBrightness: return [DefaultsKey.extraBrightnessEnabled]
         case .bluetoothSleep: return [DefaultsKey.bluetoothSleepEnabled]
-        case .windowLayout, .diskImageInstaller, .tailscaleFileShare, .mixer, .micMute, .bluetoothAudio, .keepAwake, .displayMode,
+        case .windowLayout, .diskImageInstaller, .tailscaleFileShare, .qrCodeGenerator, .mixer, .micMute, .bluetoothAudio, .keepAwake, .displayMode,
              .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .scratchpad,
-             .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .worldRadio,
+             .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,
              .connectedDevices, .fanControl:
             return []
@@ -406,11 +408,11 @@ extension AppFeature {
         case .menuBarOrganizer: return [.accessibility]
         case .tailIME, .keyboardMapper: return [.accessibility]
         case .monitorCPU, .monitorMemory, .monitorDisk, .monitorPower: return [.notifications]
-        case .clipboardHistory, .shelf, .urlCleaner, .tailscaleFileShare,
+        case .clipboardHistory, .shelf, .urlCleaner, .tailscaleFileShare, .qrCodeGenerator,
              .soundOutputSwitcher, .audioPriority, .bluetoothAudio,
              .batteryLimit, .extraBrightness, .displayMode, .bluetoothSleep, .quickLauncher, .colorPicker, .micMute, .mediaTools,
              .scratchpad, .wallpaper, .monitorGPU, .monitorNetwork, .connectedDevices, .fanControl, .killProcess,
-             .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio,
+             .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
              // Each app gets the ordinary quit request it would from its own menu.
              .quitApps:
             return []
@@ -424,7 +426,7 @@ extension AppFeature {
         switch self {
         case .keepAwake, .brightness, .radialMenu, .quickToggles, .cleaner,
              .uninstaller, .homebrew, .appUpdates, .mixer, .cameraPreview,
-             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .tailscaleQuick, .tailscaleFileShare, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio:
+             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ:
             return []
         default:
             return permissions.filter { $0 == .accessibility || $0 == .screenRecording }
@@ -499,12 +501,12 @@ extension AppFeature {
              .scrollInverter, .smoothScroll, .mouseAcceleration, .mouseNavigation, .mouseButtonShortcuts,
              .middleClick, .mouseClickDebounce, .keyboardDebounce, .textSnippets, .superKey,
              .quitWindowProtection, .tailIME, .keyboardMapper,
-             .clipboardHistory, .pastePlain, .finderCutPaste, .finderRename, .shelf, .urlCleaner, .tailscaleFileShare,
+             .clipboardHistory, .pastePlain, .finderCutPaste, .finderRename, .shelf, .urlCleaner, .tailscaleFileShare, .qrCodeGenerator,
              .mixer, .soundOutputSwitcher, .micMute, .musicBlock, .bluetoothAudio,
              .keepAwake, .batteryLimit, .brightness, .extraBrightness, .displayMode, .bluetoothSleep,
              .quickLauncher, .quickToggles, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio,
+             .scratchpad, .commandBar, .screenRecorder, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
              .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,

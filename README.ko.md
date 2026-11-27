@@ -1,15 +1,15 @@
 # MacSuite
 
-**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 카라비너 없는 단축키·키보드별 키 변경, 로지옵션 없는 범용 마우스·블루투스 컨트롤러·엄지 휠 확대, Rectangle 호환 18종 창 제어, 미리보기 PDF 페이지 편집·범용 파일 변환, 3D 지구본 전세계 라디오, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, HiDPI/주사율 전환, 블루투스 이어폰·마이크 고정, Tailscale 퀵 패널·무제한 임시 파일 공유, 유튜브 다운로더까지 92개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
+**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 카라비너 없는 하이브리드 단축키·원클릭 토글·`.zip` 백업 가져오기, 로지옵션 없는 범용 마우스·블루투스 컨트롤러, Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전(0°/90°/180°/270°)·단축키 & HiDPI/주사율, Tailscale 없이도 보내는 Cloudflare Quick Tunnel·Wi-Fi 임시 파일 공유, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 94개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
 
 [English](README.md) | **한국어**
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#소스에서-직접-빌드)
-[![Modules](https://img.shields.io/badge/modular%20hub-92%20tools-blue)](#주요-기능-상세-안내)
+[![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.2.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.2.0)
+[![Download](https://img.shields.io/badge/Release-v1.3.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.3.0)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.2.0`)
+## 설치파일 바로 다운로드 (`v1.3.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.2.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.2.0/MacSuite-1.2.0.dmg)** | `24.9 MB` | `224cef9e26d092b9602d5a89cfe3d65a555773e990c3e3fb2ad20a18d2044284` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.2.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.2.0/MacSuite-1.2.0-arm64.zip)** | `24.9 MB` | `b29079bfbfb86124210ed54c30d32e0321ad3a80576687f6e7dafe1f58c24fde` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.2.0/SHA256SUMS.txt)** | `176 B` | [v1.2.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.2.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.3.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.3.0/MacSuite-1.3.0.dmg)** | `25.4 MB` | `abf46a811bd5c6f6cbfadb0a2eda346e5907167311eced5e19290dcb51dfaa34` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.3.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.3.0/MacSuite-1.3.0-arm64.zip)** | `25.3 MB` | `d09876a20ea0c527886b7681147c40f2c5719137daa5ebc29b8ade07b8779ed3` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.3.0/SHA256SUMS.txt)** | `176 B` | [v1.3.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.3.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.2.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.2.0/MacSuite-1.2.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.3.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.3.0/MacSuite-1.3.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·키체인·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -47,18 +47,19 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 | 기능 영역 | 대체하는 기존 앱 | MacSuite 구현 방식 및 범위 |
 |---|---|---|
-| **메뉴바 AI 토큰 · 한도 게이지** | `CodexBar`, `ClaudeBar` | **Dynamic Island 없이도 독립 실행**: Claude·Codex·Cursor·OpenCode·GitHub Copilot 세션(5h)/주간(7d) 이중 게이지 바, 퍼센트·토큰·비용·리셋 카운트다운 팝오버 |
-| **단축키 · 키보드별 키 변경 · 한영키** | `Karabiner-Elements` *(일반 설정)* | 앱·폴더·창 전역 단축키(`optional: any`), Home/End 줄 이동, 키보드별 `IOHIDServiceClient` 멀티 키 변경(`Fn / Globe`, 좌우 모디파이어, Caps Lock, `\→⌦`, F13~F20), 원클릭 한영키 프리셋, 읽기 전용 `karabiner.json` 미리보기 가져오기 *(가상 드라이버 기반 복합 레이어/동시누름 규칙 제외)* |
+| **메뉴바 AI 토큰 · 한도 게이지** | `CodexBar`, `ClaudeBar` | **Dynamic Island 없이도 독립 실행**: Claude + 기본/프로필 Codex 실시간 한도 폴링, 퍼센트+이중 색상 게이지 바, 라이트/다크 자동 대비, 인증 진단 팝오버 |
+| **AI 유튜브 플레이리스트 플레이어** | 웹 AI 음악 플레이리스트 앱 | 디제잉 음성 멘트 없이 키워드만 입력하면 **Codex CLI · Claude Code CLI · Apple 온디바이스 로컬 AI(`FoundationModels`) · Ollama · YouTube 직접 검색**으로 선곡해 `AVPlayer`로 연속 재생 (전세계 라디오와 자동 음원 전환) |
+| **단축키 · 원클릭 토글 · 키보드별 키 변경** | `Karabiner-Elements` *(일반 설정)* | Carbon `RegisterEventHotKey` + 전용 백그라운드 `CGEventTap` 하이브리드 엔진, 인기 원클릭 토글(Home/End, 한글 `₩→\``, `Shift+Backspace→⌦`, `\→⌦`, `Fn↔⌘`, `우측 ⌘→한/영`, Caps Lock), 내장 추천 프리셋, 읽기 전용 `.json`·`.zip` 카라비너 백업 가져오기 |
 | **범용 마우스 · 블루투스 컨트롤러** | `Logi Options+`, `BetterMouse`, `LinearMouse` *(버튼·휠)* | 가운데 클릭(버튼 2)·버튼 3~31·범용 블루투스/USB HID 컨트롤러·Logitech HID++ 2.0 유저스페이스(Logi Bolt/USB), 버튼으로 **18종 창 배치 직접 실행**, **누른 채 드래그로 창 이동/크기 조절**, **엄지 휠 연속 문서·웹 확대/축소** |
 | **18종 창 배치 · 스냅 제어** | `Rectangle`, `Magnet`, `Moom` | `높이 최대화`, `작게`, `크게`, `거의 최대화`, `복원`, 절반/4분할/3분할/6분할/모니터 이동 등 18종+ 전체 내장, 원클릭 Rectangle 프리셋, 읽기 전용 `com.knollsoft.Rectangle.plist` 가져오기, 가장자리 드래그 스냅 |
-| **미리보기 PDF 편집 · 파일 변환** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute` *(기본)* | **페이지 썸네일 그리드에서 드래그 순서 변경·회전·복제·삭제·다중 PDF 삽입·40단계 실행 취소/다시 실행**, 합치기/분할/PDF↔이미지, 이미지·DOCX/RTF/HTML/MD/PDF·CSV/JSON/TSV/PLIST·`ffmpeg` 로컬 일괄 변환 |
-| **3D 지구본 전세계 라디오** | `Radio Garden`, 웹 라디오 앱 | Natural Earth 3D 지구본, Radio Browser HTTPS 방송국, 도시 클러스터링, 한국어/영어 국가·장르 검색, 즐겨찾기, 랜덤 도시 점프, 수면 타이머, 백그라운드 `AVPlayer` 스트리밍 |
-| **Tailscale 임시 파일 공유 & 퀵 패널** | `tailscale serve/funnel` CLI, 임시 파일 공유 웹 | **설정 › 파일 › 임시 파일 공유**에서 드래그&드롭으로 **최대 30일·무제한(수동 중지 전까지)** HTTPS 임시 공유 링크(Funnel 공개 / Tailnet 전용, 1회 다운로드, QR) + 피어 IP/SSH/VNC/Ping/Exit Node |
-| **유튜브 영상 · 음성 다운로더** | `Downie`, `yt-dlp` CLI 래퍼 | 유튜브 URL로 MP4 영상(최고/4K/1080p/720p/480p)·오디오(M4A/MP3/WAV) 저장, 공식 `yt-dlp_macos` SHA-256 검증 원클릭 설치 |
+| **미리보기 PDF 편집 · 파일 변환 (HWP/HWPX 포함)** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute`, 한글 뷰어 | **페이지 썸네일 그리드에서 드래그 순서 변경·회전·복제·삭제·다중 PDF 삽입·40단계 실행 취소/다시 실행**, 합치기/분할/PDF↔이미지, **순수 Swift HWP v5 / HWPX → PDF·DOCX·RTF·HTML·TXT·MD 변환**(구형 HWP97은 LibreOffice 자동 폴백), 이미지·문서·데이터·`ffmpeg` 로컬 일괄 변환 |
+| **3D 지구본 전세계 라디오** | `Radio Garden`, 웹 라디오 앱 | Natural Earth 정사영 3D 지구본(지평선 클램핑 대륙·대기 글로우·`0.75x~40x` 부드러운 확대/축소·관성 회전), **지구본을 돌려도 재생 중인 방송이 바뀌지 않는 비파괴 탐색**, 한국어/영어 검색, 즐겨찾기, 수면 타이머 |
+| **임시 파일 공유 (Cloudflare/Wi-Fi/Tailscale) & 오프라인 QR** | `browser-file-delivery`, 임시 파일 공유 웹, QR 웹 사이트 | **설정 › 파일 › 임시 파일 공유**: Tailscale 없이 누구나 브라우저로 받는 **Cloudflare Quick Tunnel(기본)** · 같은 네트워크 **Wi-Fi/LAN 직접 공유** · Tailscale Funnel/Serve(최대 **무제한**) + **100% 오프라인 QR 코드 생성기**(복사·PNG 저장) |
+| **유튜브 다운로더 (재생목록 전체 + 진행바)** | `Downie`, `yt-dlp` CLI 래퍼 | MP4 영상(최고/4K/1080p/720p/480p)·오디오(M4A/MP3/WAV) 및 **유튜브 재생목록 전체(번호순 폴더)** 다운로드, 실시간 `%`·속도·ETA·전체 재생목록 진행바 표시 |
 | **초저지연 한영 전환 & 원격 동기화** | `TailIME.app`, `gksdud`, `Input Source Pro` | 별도 앱 없이 기본 내장, `keyDown` 즉시 전환, 앱별 자동 한영 전환·기억, 커서 옆 `가`/`A` 표시기, Tailscale Mac ↔ Mac/Windows 암호화 원격 동기화 |
 | **배터리 충전 제한 (SMC)** | `AlDente Pro`, `battery` CLI | `SMAppService` 특권 데몬 내장: 50~95% 상한, MagSafe LED 연동, 배터리 온도 **열 보호**, **매일 예약 100% 충전**, **4단계 캘리브레이션** |
 | **메뉴바 오거나이저 (노치 대응)** | `Bartender`, `Ice`, `Hidden Bar` | 권한 없는 기본 모드 + Enhanced 플로팅 팝업 바 + 노치 아이콘 간격 프리셋 + 내장/외장 모니터별 자동 접기/펼치기 |
-| **디스플레이 HiDPI · 주사율** | `BetterDisplay` *(해상도/Hz 기본)* | 내장·외장 디스플레이 HiDPI·표준 해상도·주사율(Hz) 원클릭 전환 + **15초 자동 복구 안전장치** |
+| **디스플레이 HiDPI · 주사율 · 모니터별 회전** | `BetterDisplay` *(해상도/Hz/회전)* | 내장·외장 모니터별 HiDPI·해상도·주사율(Hz) 및 **0°/90°/180°/270° 화면 회전 + 모니터별 전역 회전 단축키**, 회전된 화면 위 플로팅 확인 창 + **15초 자동 복구·크래시 복원** |
 | **블루투스 이어폰 & 마이크 고정** | `AirBuddy`, `ToothFairy` | AirPods 및 Sony·Bose·Galaxy Buds·Beats 등 표준 블루투스 오디오(`0x04`) 원클릭 연결/해제 + **마이크 고정(SCO 음질 저하 완화)** |
 | **Apple Music 실행 차단** | `noTunes` | Always-Block 활성화 중 Apple Music / iTunes 실행 즉시 종료(손쉬운 사용 권한 불필요) |
 | **창 전환 · Dock · 클립보드 · 셸프** | `AltTab`, `DockDoor`, `Maccy`, `Dropover` | 썸네일 창 전환기, Dock 창 미리보기, 클립보드 히스토리·서식 없는 붙여넣기, 텍스트 스니펫, 드래그 파일 셸프 |
@@ -68,7 +69,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.2.0`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.3.0`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |
@@ -81,45 +82,47 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 주요 기능 상세 안내
 
-### 1. 메뉴바 AI 토큰 · 한도 게이지 (`설정 › 도구 › AI 토큰 바`) — *v1.2.0 신규*
+### 1. 메뉴바 AI 토큰 · 한도 게이지 (`설정 › 도구 › AI 토큰 바`) — *v1.3.0 개선*
 - **Dynamic Island 없이도 독립 실행**되는 `CodexBar` / `ClaudeBar` 스타일의 실시간 메뉴바 상태 표시기입니다.
-- **지원 프로바이더**: Claude, Codex, Cursor, OpenCode, GitHub Copilot의 로컬 세션 로그와 계정 한도 정보를 자동 집계합니다.
+- **지원 프로바이더**: Claude, Codex(기본 `~/.codex` + 다중 프로필 실시간 한도 폴링), Cursor, OpenCode, GitHub Copilot의 로컬 세션 로그와 계정 한도 정보를 자동 집계합니다.
 - **4가지 메뉴바 표시 스타일**:
-  - **이중 게이지 바(`bars`)**: 프로바이더별 세션(5h) 상단 바 + 주간(7d) 하단 바를 색상 단계(녹색 / 주황 65%+ / 빨강 85%+)로 표시
+  - **이중 게이지 바(`bars`)**: 프로바이더별 퍼센트 + 세션(5h) 상단 바·주간(7d) 하단 바를 라이트/다크 자동 대비 색상 단계(녹색 / 주황 65%+ / 빨강 85%+)로 표시
   - **퍼센트(`percent`)**: `CL 72% · CX 88%` 형태로 남은 양 또는 사용량 표시
   - **오늘 토큰/비용(`tokens`)**: 오늘 누적 토큰 수와 추정 API 비용 표시
   - **압축 카운트다운(`compact`)**: 가장 한도에 가까운 프로바이더의 퍼센트와 리셋 남은 시간(`2h14m`) 표시
-- 메뉴바 항목을 클릭하면 **오늘 / 7일 / 30일** 탭, 프로바이더별 세션·주간 게이지, 주요 모델별 토큰/비용, 실시간 작업 중인 세션 수를 팝오버로 확인할 수 있습니다.
+- 메뉴바 항목을 클릭하면 **오늘 / 7일 / 30일** 탭, 프로바이더별 세션·주간 게이지, Codex 프로필 목록, 인증 진단, 주요 모델별 토큰/비용, 실시간 작업 중인 세션 수를 팝오버로 확인할 수 있습니다.
 
-### 2. 미리보기 페이지 단위 PDF 편집기 & 범용 파일 변환 (`설정 › 도구 › PDF 편집 · 파일 변환`) — *v1.2.0 확장*
+### 2. 미리보기 페이지 단위 PDF 편집기 & 범용 파일 변환 (+ HWP/HWPX) (`설정 › 도구 › PDF 편집 · 파일 변환`) — *v1.3.0 확장*
 - **페이지 미리보기 비주얼 편집(기본 탭)**:
   - PDF를 끌어다 놓으면 각 페이지를 썸네일 그리드로 비동기 렌더링해 한눈에 보면서 편집합니다.
   - **드래그&드롭 순서 변경**, 좌/우 이동, 시계/반시계 90° 회전, 페이지 복제, 페이지 삭제, 순서 뒤집기, 다중 선택 일괄 회전·삭제·선택 페이지만 추출을 지원합니다.
   - **다른 PDF 페이지 추가 삽입**으로 여러 PDF의 페이지를 시각적으로 섞어 배치할 수 있으며, **최대 40단계 실행 취소(Undo)/다시 실행(Redo)**과 원본 파일을 건드리지 않는 새 파일 저장을 제공합니다.
-- **PDF 도구 & 범용 로컬 파일 변환**:
+- **PDF 도구 & 범용 로컬 파일 변환 (페이지·파일별 실시간 진행바)**:
   - 다중 PDF 합치기, N페이지씩 분할, 페이지 범위 추출·삭제·일괄 회전, PDF ↔ PNG/JPEG 변환.
-  - 이미지(`PNG/JPEG/HEIC/TIFF/BMP/PDF`), 문서(`DOCX/RTF/HTML/Markdown/TXT ↔ PDF`), 데이터(`CSV/TSV/JSON/PLIST`), 오디오/비디오(`ffmpeg`) 일괄 로컬 변환.
+  - **순수 Swift HWP v5 / HWPX → PDF·DOCX·RTF·HTML·TXT·Markdown(`.md`) 오프라인 변환**(구형 HWP 97은 LibreOffice 자동 폴백), 이미지(`PNG/JPEG/HEIC/TIFF/BMP/PDF`), 문서(`DOCX/RTF/HTML/Markdown/TXT ↔ PDF`), 데이터(`CSV/TSV/JSON/PLIST`), 오디오/비디오(`ffmpeg`) 일괄 로컬 변환.
 
-### 3. 파일 임시 공유 — 파일 메뉴 전용 페이지 & 최대 무제한 만료 (`설정 › 파일 › 임시 파일 공유`) — *v1.2.0 확장*
-- **설정 › 파일** 메뉴 아래에 독립 페이지로 배치되었으며(Tailscale 퀵 패널에서도 접근 가능), 파일이나 폴더를 끌어다 놓기만 하면 128비트 랜덤 토큰이 붙은 **HTTPS 임시 다운로드 주소**를 생성해 클립보드에 복사합니다.
-- **공유 범위**: 외부 사람 누구나 받을 수 있는 **공개(`Tailscale Funnel`)** 또는 내 Tailnet 기기만 접근 가능한 **Tailnet 전용(`Tailscale Serve`)**.
+### 3. 파일 임시 공유 — Cloudflare Quick Tunnel · Wi-Fi/LAN · Tailscale (`설정 › 파일 › 임시 파일 공유`) — *v1.3.0 확장*
+- **설정 › 파일** 메뉴 아래에 독립 페이지로 배치되었으며(Tailscale 퀵 패널에서도 접근 가능), 파일이나 폴더를 끌어다 놓기만 하면 128비트 랜덤 토큰이 붙은 임시 다운로드 주소를 생성해 클립보드에 복사합니다.
+- **공유 방식**:
+  - **공개 · Cloudflare Quick Tunnel (기본, Tailscale 불필요)**: 보내는 사람·받는 사람 모두 Tailscale 없이 브라우저로 즉시 내려받는 공개 HTTPS 주소(`trycloudflare.com`) 생성 (고아 프로세스 자동 정리, QUIC → HTTP/2 자동 폴백).
+  - **같은 Wi-Fi / LAN 직접 공유**: 외부 터널 없이 로컬 네트워크에서 바로 전송.
+  - **Tailscale Funnel / Serve**: 공개 또는 내 Tailnet 전용 HTTPS 공유, Funnel 활성화 링크 자동 안내 및 원클릭 Cloudflare 전환.
 - **유연한 만료 시간**: `15분` · `1시간` · `6시간` · `24시간` · **`3일` · `7일` · `30일` · `무제한 (수동 중지 전까지)`** 중에서 선택할 수 있습니다.
-- **보안 및 격리**: 1회 다운로드 후 자동 만료 옵션, 휴대폰 전송용 로컬 QR 코드, 카카오톡/슬랙 등 메신저 링크 미리보기 봇 차단, 기존 Tailscale Serve/Funnel 포트를 절대 덮어쓰지 않는 Fail-Closed 포트 격리 및 종료 시 자동 해제.
+- **보안 및 편의**: 1회 다운로드 후 자동 만료 옵션, 로컬 QR 코드(클립보드 복사·PNG 저장), 카카오톡/슬랙 등 메신저 링크 미리보기 봇 차단, Fail-Closed 포트 격리 및 종료 시 자동 해제.
 
-### 4. 3D 지구본 전세계 라디오 (`설정 › 도구 › 전세계 라디오`) — *v1.2.0 신규*
-- 번들된 Natural Earth 세계 지도(`radio-geo-v1.json`) 기반 **인터랙티브 3D 정사영 지구본**을 마우스로 드래그해 회전하고 휠로 확대/축소하며 전세계 도시의 HTTPS 라디오 방송국을 탐색할 수 있습니다.
+### 4. 3D 지구본 전세계 라디오 (`설정 › 도구 › 전세계 라디오`) — *v1.3.0 개선*
+- 번들된 Natural Earth 세계 지도(`radio-geo-v1.json`) 기반 **인터랙티브 3D 정사영 지구본**: 지평선 클램핑 대륙 채우기, 대기 글로우, `0.75x~40x` 부드러운 휠/핀치/더블클릭 확대·축소, 관성 회전, 그리고 **지구본을 돌려 탐색해도 현재 재생 중인 방송이 끊기지 않는 비파괴 탐색**(중앙 십자선 도시 미리보기 + "이 도시 듣기" 버튼)을 제공합니다.
 - **도시 클러스터링 & 다국어 검색**: Radio Browser 공개 HTTPS 디렉터리를 로컬 캐시와 함께 불러오며, 한국어/영어 국가 별칭(`한국`, `일본`, `프랑스`, `jazz`, `classical`, `lofi` 등)과 장르·도시명으로 즉시 검색합니다.
-- **편의 기능**: 백그라운드 `AVPlayer` 실시간 스트리밍, 현재 곡 메타데이터 표시, 즐겨찾기, 랜덤 도시 점프, **수면 타이머(15/30/60분)**, 볼륨·음소거 제어, 그리고 **메뉴 패널 퀵 스트립**에서 바로 재생/일시정지·다음 방송국 전환을 지원합니다.
+- **편의 기능**: 백그라운드 `AVPlayer` 실시간 스트리밍(AI 유튜브 플레이리스트와 자동 음원 전환), 현재 곡 메타데이터 표시, 즐겨찾기, 랜덤 도시 점프, **수면 타이머(15/30/60분)**, 볼륨·음소거 제어, **메뉴 패널 퀵 스트립** 조작.
 
-### 5. 단축키 · 키보드별 키 변경 · 원클릭 한영키 (`설정 › 도구 › 단축키 · 키 변경`) — *v1.2.0 신규*
-- **전역 작업 단축키**: 어떤 앱·폴더·창 배치·Terminal 새 창·텍스트 편집기 새 문서·미디어·한영 전환도 원하는 전역 단축키로 즉시 실행합니다. `추가 모디파이어 허용(optional: any)` 옵션과 앱 열기/활성화 vs 열기/숨기기 토글 선택을 지원합니다.
-- **Home / End 줄 이동**: macOS에서도 `Home`/`End`(+ `Shift` 범위 선택)를 줄 처음(`⌘←`)·줄 끝(`⌘→`)으로 자동 변환하며, Terminal/iTerm2/Ghostty/Warp 등 터미널 앱은 자동 제외합니다.
+### 5. 단축키 · 인기 원클릭 토글 · 키보드별 키 변경 · `.zip` 가져오기 (`설정 › 도구 › 단축키 · 키 변경`) — *v1.3.0 개선*
+- **Carbon + 전용 백그라운드 `CGEventTap` 하이브리드 단축키 엔진**: 어떤 앱·폴더·창 배치·Terminal 새 창·텍스트 편집기 새 문서·미디어·한영 전환도 안정적으로 실행합니다. 복합 모디파이어 우선순위(`⌃⇧⌘W` > `⇧⌘W`), `추가 모디파이어 허용(optional: any)`, 잠자기 복귀·워치독 자동 재장전, 앱 열기/활성화 vs 열기/숨기기 토글을 지원합니다.
+- **인기 카라비너 설정 원클릭 토글 & 내장 추천 프리셋**: **Home / End(+ Shift) 줄 이동**(터미널 자동 제외), **한글 입력 시 `₩ → \``(백틱)**, **`Shift + Backspace → ⌦`**, **`\ → ⌦`**, **`Fn ↔ 왼쪽 ⌘`**, **`오른쪽 ⌘ → 한/영`**, **Caps Lock 빠른 역할(`기본 / Escape / Control / 한/영`)**을 토글 한 번으로 켜고 끌 수 있으며, 내장 추천 생산성 프리셋도 원클릭으로 불러올 수 있습니다.
 - **키보드별 물리 HID 키 변경**: 전역 기본 규칙 + 물리 키보드별 예외 규칙(내장 키보드와 외장 키보드를 다르게 지정 가능, 동일 키 지정 시 전역 규칙 취소)으로 `Fn / Globe (0xFF00000003)`, 좌/우 Command·Option·Control·Shift, Caps Lock, `\ → ⌦`, `F13–F20`을 리매핑합니다.
   - Karabiner-Elements 실행 시 충돌 방지를 위해 자동 일시 중지하며, TailIME·SuperKey와 배타적 파일 락(`flock`) 및 기준선 인계로 상호 충돌을 방지합니다.
   - 키보드 연결/해제(핫플러그)·잠자기 복귀 시 자동 재적용하며, 종료·강제 종료(`kill -9`)·앱 삭제·제거 시 커널 파이프 복구 가드로 MacSuite가 변경한 키만 원래대로 되돌립니다.
   - *참고: Apple Silicon 키보드의 `Fn / Globe` HID 매핑 동작은 키보드 모델·macOS 버전에 따라 차이가 있을 수 있으므로 Karabiner를 끈 상태에서 실기 확인을 권장합니다.*
-- **원클릭 한영키 프리셋**: `오른쪽 Command (추천)`, `Caps Lock`, `오른쪽 Option`, `Shift + Space`, `Control + Space`, `F18 외부 연동` 중 한 번 클릭으로 TailIME과 HID 매핑을 동시에 세팅합니다.
-- **읽기 전용 `karabiner.json` 미리보기 가져오기**: 기존 `~/.config/karabiner/karabiner.json`을 읽기 전용으로만 분석해(명령어 실행 0회, 원본 파일 수정 0회) 변환 가능 항목·중복 충돌·미지원 규칙을 미리 보여주고 선택한 항목만 가져옵니다.
+- **읽기 전용 `karabiner.json` & `.zip` 백업 미리보기 가져오기**: 기존 `karabiner.json` 또는 카라비너 `.zip` 백업 파일을 디스크에 풀지 않고 메모리에서 읽기 전용으로 분석해(명령어 실행 0회, 원본 파일 수정 0회) 변환 가능 항목·중복 충돌·미지원 규칙을 미리 보여주고 선택한 항목만 가져옵니다.
 
 ### 6. 범용 마우스 · 블루투스 컨트롤러 & 엄지 휠 확대 (`설정 › 창과 제어 › 마우스`) — *v1.2.0 확장*
 - **어떤 마우스·블루투스 컨트롤러든 버튼 배정**:
@@ -147,10 +150,16 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 - **블루투스 이어폰 & 마이크 고정**: AirPods 및 Sony·Bose·Galaxy Buds·Beats 등 표준 블루투스 오디오(`0x04`) 원클릭 연결/해제 + 마이크 고정.
 - **Apple Music 차단 (`noTunes`)**: Always-Block 활성화 중 손쉬운 사용 권한 없이 Apple Music/iTunes 실행 즉시 종료.
 
-### 10. 유튜브 다운로더 & 92개 모듈형 유틸리티 허브
-- **유튜브 다운로더**: URL 붙여넣기로 MP4 영상·M4A/MP3/WAV 음성 저장, SHA-256 검증 공식 `yt-dlp_macos` 원클릭 설치.
-- **모듈형 허브 (총 92개 모듈)**: 앱별 볼륨 믹서, CPU/GPU/메모리/네트워크/디스크/전력 모니터, SMC 팬 제어, 창 전환기, Dock 미리보기, 클립보드 히스토리, 텍스트 스니펫, 파일 셸프, 스크린샷·OCR·화면 녹화/GIF, Command Bar, Radial Menu, 클리너, 앱 제거기, Homebrew 관리, Keep Awake, Dynamic Island 등.
-- **안전한 삭제 및 자동 복구**: 강제 종료(`kill -9`), 실행 중 앱 휴지통 이동, 또는 완전 제거 시 커널 파이프 HID 가드·배타적 파일 락·번들 삭제 감시기가 키보드 HID 매핑, Logitech HID++ 상태, Tailscale 공유 마운트, 메뉴바 간격, SMC 배터리/팬 상태, 로그인 항목, 키체인 항목을 깔끔하게 복구합니다.
+### 10. AI 유튜브 플레이리스트 · 오프라인 QR 코드 · 모니터별 화면 회전 · HWP/HWPX 변환 — *v1.3.0 신규*
+- **AI 유튜브 플레이리스트 (`설정 › 도구 › AI 유튜브 플레이리스트`)**: 디제잉 음성 멘트 없이 키워드·분위기(예: `비 오는 밤 재즈`, `코딩 집중 로파이`)만 입력하면 **자동 추천 / Codex CLI / Claude Code CLI / Apple 온디바이스 AI(`FoundationModels`) / 로컬 Ollama / YouTube 직접 검색** 중 선택한 엔진이 곡을 선곡하고 `AVPlayer`로 연속 재생합니다. 전세계 라디오와 자동으로 겹치지 않도록 음원을 전환합니다.
+- **오프라인 QR 코드 생성기 (`설정 › 파일 › QR 코드 생성기`)**: 링크나 텍스트를 외부 전송 없이 `CoreImage`로 `512/1024/2048px` 고해상도 QR 코드로 생성해 클립보드 복사·PNG 저장합니다.
+- **모니터별 화면 회전 (`0°/90°/180°/270°`) & 전역 회전 단축키 (`설정 › 에너지와 디스플레이 › 디스플레이 해상도 · HiDPI`)**: 모니터마다 독립적으로 화면을 회전하고, 모니터별 회전 단축키를 등록할 수 있습니다. 회전된 모니터 중앙에 플로팅 확인 창이 표시되며 15초 내 유지하지 않거나 크래시 시 자동으로 원래 방향으로 복원됩니다.
+- **순수 Swift HWP v5 / HWPX 변환 & Cloudflare Quick Tunnel 파일 공유**: PDF 편집·파일 변환에서 `.hwp`/`.hwpx` 문서를 **PDF·DOCX·RTF·HTML·TXT·Markdown**으로 로컬 변환(구형 HWP97은 LibreOffice 자동 폴백)하며, 임시 파일 공유에서 **Cloudflare Quick Tunnel**과 **로컬 Wi-Fi/LAN 공유**를 지원해 Tailscale 미설치 사용자와도 바로 파일을 주고받을 수 있습니다.
+
+### 11. 유튜브 전체 재생목록 다운로더 & 94개 모듈형 유틸리티 허브
+- **유튜브 다운로더**: URL 붙여넣기로 MP4 영상·M4A/MP3/WAV 음성 및 **재생목록 전체(번호순 하위 폴더)**를 다운로드하며, 실시간 `%`·속도·ETA·전체 재생목록 진행바와 SHA-256 검증 공식 `yt-dlp_macos` 원클릭 설치를 지원합니다.
+- **모듈형 허브 (총 94개 모듈)**: 앱별 볼륨 믹서, CPU/GPU/메모리/네트워크/디스크/전력 모니터, SMC 팬 제어, 창 전환기, Dock 미리보기, 클립보드 히스토리, 텍스트 스니펫, 파일 셸프, 스크린샷·OCR·화면 녹화/GIF, Command Bar, Radial Menu, 클리너, 앱 제거기, Homebrew 관리, Keep Awake, Dynamic Island 등.
+- **안전한 삭제 및 자동 복구**: 강제 종료(`kill -9`), 실행 중 앱 휴지통 이동, 또는 완전 제거 시 커널 파이프 HID 가드·배타적 파일 락·번들 삭제 감시기가 키보드 HID 매핑, Logitech HID++ 상태, Cloudflare/Tailscale 공유 프로세스·마운트, 메뉴바 간격, SMC 배터리/팬 상태, 로그인 항목, 키체인 항목을 깔끔하게 복구합니다.
 
 ---
 

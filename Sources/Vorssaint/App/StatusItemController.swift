@@ -903,7 +903,17 @@ final class StatusItemController {
     private func bindAITokenBarIfEnabled() {
         guard !aiTokenBarBindingsInstalled, AITokenBarSupport.isEnabled() else { return }
         aiTokenBarBindingsInstalled = true
+        AgentUsageService.shared.syncWithPreferences()
         AgentUsageService.shared.$snapshot
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncAITokenBarItem() }
+            .store(in: &cancellables)
+        AgentUsageService.shared.$claudeAccountChecking
+            .combineLatest(AgentUsageService.shared.$codexAccountChecking)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncAITokenBarItem() }
+            .store(in: &cancellables)
+        CodexProfileLimitsService.shared.$states
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncAITokenBarItem() }
             .store(in: &cancellables)
@@ -937,20 +947,34 @@ final class StatusItemController {
         let display = NotchAgentSupport.limitDisplay(in: defaults)
         let focus = NotchAgentSupport.limitFocus(in: defaults)
         let providers = NotchAgentSupport.providers(in: defaults)
-        let snapshot = AgentUsageService.shared.snapshot
+        let usage = AgentUsageService.shared
+        let snapshot = usage.snapshot
+        let extraCodexLimits = CodexProfileLimitsService.shared.states.compactMap { $0.currentLimits(at: now) }
         let summaries = AITokenBarSupport.summarize(
             snapshot: snapshot,
             now: now,
             enabledProviders: providers,
-            focus: focus
+            focus: focus,
+            extraCodexLimits: extraCodexLimits
         )
 
         if style == .bars {
             let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let todayTok = snapshot.usage(.today).total.tokens.total
+            let fallbackText: String = {
+                if todayTok > 0 {
+                    return "AI \(AITokenBarSupport.compactTokenCount(todayTok))"
+                }
+                if usage.claudeAccountChecking || usage.codexAccountChecking {
+                    return "AI …"
+                }
+                return "AI"
+            }()
             let image = AITokenBarSupport.renderBarsImage(
                 summaries: summaries,
                 display: display,
-                isDarkMenuBar: isDark
+                isDarkMenuBar: isDark,
+                fallbackText: fallbackText
             )
             button.image = image
             button.imagePosition = .imageOnly

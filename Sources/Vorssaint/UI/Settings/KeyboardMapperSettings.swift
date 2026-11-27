@@ -4,6 +4,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
+import UniformTypeIdentifiers
 
 private enum KeyboardMapperTab: String, CaseIterable, Identifiable {
     case shortcuts, hidRemap, koreanKey
@@ -28,6 +29,8 @@ struct KeyboardMapperSettings: View {
 
     @AppStorage(DefaultsKey.keyboardMapperEnabled) private var enabled = false
     @AppStorage(DefaultsKey.keyboardMapperHomeEndEnabled) private var homeEndEnabled = false
+    @AppStorage(DefaultsKey.keyboardMapperKoreanWonToBacktick) private var koreanWonToBacktick = false
+    @AppStorage(DefaultsKey.keyboardMapperShiftBackspaceForwardDelete) private var shiftBackspaceForwardDelete = false
     @AppStorage(DefaultsKey.keyboardMapperHIDEnabled) private var hidEnabled = false
 
     @State private var activeTab: KeyboardMapperTab = .shortcuts
@@ -69,11 +72,54 @@ struct KeyboardMapperSettings: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button(strings.importKarabinerButton) {
-                        openKarabinerImporter()
+                    HStack(spacing: 6) {
+                        Button(isKo ? "추천 프리셋" : "Recommended Preset") {
+                            openRecommendedPreset()
+                        }
+                        .controlSize(.small)
+
+                        Menu(strings.importKarabinerButton) {
+                            if FileManager.default.fileExists(atPath: KarabinerImportSupport.defaultConfigPath) {
+                                Button(isKo ? "이 Mac의 karabiner.json 열기" : "Open ~/.config/karabiner/karabiner.json") {
+                                    let running = HIDRemapper.isKarabinerRunning()
+                                    if let preview = KarabinerImportSupport.loadDefault(karabinerRunning: running) {
+                                        karabinerPreview = preview
+                                    }
+                                }
+                            }
+                            Button(isKo ? "백업 파일 선택 (.json / .zip)…" : "Choose File (.json / .zip)…") {
+                                openKarabinerFilePicker()
+                            }
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
+
+                // Live hybrid engine health pill
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill((service.isTapRunning || service.carbonRegisteredCount > 0) ? Color.green : Color.secondary)
+                        .frame(width: 7, height: 7)
+                    Text(isKo
+                         ? "단축키 엔진: Carbon \(service.carbonRegisteredCount)개 · 이벤트 탭 \(service.isTapRunning ? "실행 중" : "대기")"
+                         : "Engine: \(service.carbonRegisteredCount) Carbon · Event tap \(service.isTapRunning ? "running" : "idle")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if case let .app(secureApp, _) = SecureInputMonitor.shared.holder {
+                        Text(isKo ? "· 보안 입력 활성(\(secureApp))" : "· Secure Input (\(secureApp))")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else if SecureInputMonitor.shared.holder != .off {
+                        Text(isKo ? "· 보안 입력 활성 중" : "· Secure Input active")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 if !permissions.accessibility {
                     SettingsCard {
@@ -128,7 +174,7 @@ struct KeyboardMapperSettings: View {
 
     private func shortcutsTab(isKo: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsCard {
+            SettingsCard(title: strings.popularTogglesSection) {
                 SettingsRow(symbol: "command", title: strings.enableLabel, caption: strings.enableCaption) {
                     Toggle(strings.enableLabel, isOn: $enabled)
                         .labelsHidden()
@@ -145,10 +191,89 @@ struct KeyboardMapperSettings: View {
                             caption: strings.homeEndCaption) {
                     Toggle(strings.homeEndLabel, isOn: $homeEndEnabled)
                         .labelsHidden()
-                        .disabled(!enabled)
-                        .onChange(of: homeEndEnabled) { _, _ in
+                        .onChange(of: homeEndEnabled) { _, on in
+                            if on && !enabled { enabled = true }
                             service.syncWithPreferences()
                         }
+                }
+
+                SettingsRow(symbol: "character.textbox",
+                            title: strings.koreanWonBacktickLabel,
+                            caption: isKo
+                                ? "한글 상태에서도 ₩ 키로 마크다운/코드 백틱(`)을 바로 입력합니다 (⌥₩ = ₩, ⇧₩ = ~, 영어 그대로)."
+                                : "Types backtick (`) when pressing ₩ in Korean input (⌥₩ types ₩, ⇧₩ stays ~).") {
+                    Toggle("", isOn: $koreanWonToBacktick)
+                        .labelsHidden()
+                        .onChange(of: koreanWonToBacktick) { _, on in
+                            if on && !enabled { enabled = true }
+                            service.syncWithPreferences()
+                        }
+                }
+
+                SettingsRow(symbol: "delete.forward",
+                            title: strings.shiftBackspaceDeleteLabel,
+                            caption: isKo
+                                ? "Fn 키 없이 Shift + Backspace로 커서 앞 글자를 삭제합니다."
+                                : "Deletes forward with Shift + Backspace without pressing Fn.") {
+                    Toggle("", isOn: $shiftBackspaceForwardDelete)
+                        .labelsHidden()
+                        .onChange(of: shiftBackspaceForwardDelete) { _, on in
+                            if on && !enabled { enabled = true }
+                            service.syncWithPreferences()
+                        }
+                }
+
+                Divider()
+
+                SettingsRow(symbol: "delete.right",
+                            title: strings.backslashDeleteLabel,
+                            caption: isKo
+                                ? "Enter 위 \\ 키를 전용 앞으로 삭제 키로 사용합니다 (물리 키보드 HID)."
+                                : "Remaps Backslash (\\) to Forward Delete at the HID layer.") {
+                    Toggle("", isOn: Binding(
+                        get: { service.isBackslashForwardDeleteEnabled },
+                        set: { service.setBackslashForwardDelete($0) }
+                    ))
+                    .labelsHidden()
+                }
+
+                SettingsRow(symbol: "globe",
+                            title: strings.fnCmdSwapLabel,
+                            caption: isKo
+                                ? "MacBook / Magic Keyboard에서 왼쪽 하단 Fn과 Command 위치를 서로 바꿉니다."
+                                : "Swaps Fn (Globe) and Left Command on physical keyboards.") {
+                    Toggle("", isOn: Binding(
+                        get: { service.isFnLeftCommandSwapEnabled },
+                        set: { service.setFnLeftCommandSwap($0) }
+                    ))
+                    .labelsHidden()
+                }
+
+                SettingsRow(symbol: "character.bubble",
+                            title: strings.rightCmdKoreanLabel,
+                            caption: isKo
+                                ? "오른쪽 ⌘ 단독 누름으로 즉시 한영 전환 (왼쪽 ⌘ 단축키는 그대로 유지)."
+                                : "Instant Korean/English switch with Right Command.") {
+                    Toggle("", isOn: Binding(
+                        get: { service.isRightCommandKoreanEnabled },
+                        set: { service.setRightCommandKorean($0) }
+                    ))
+                    .labelsHidden()
+                }
+
+                SettingsRow(symbol: "capslock",
+                            title: strings.capsLockQuickLabel) {
+                    Picker("", selection: Binding(
+                        get: { service.capsLockQuickMode },
+                        set: { service.setCapsLockQuickMode($0) }
+                    )) {
+                        ForEach(CapsLockQuickMode.allCases) { mode in
+                            Text(mode.label(korean: isKo)).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 170)
                 }
             }
 
@@ -561,16 +686,22 @@ struct KeyboardMapperSettings: View {
         }
     }
 
-    private func openKarabinerImporter() {
+    private func openRecommendedPreset() {
         let running = HIDRemapper.isKarabinerRunning()
-        if let preview = KarabinerImportSupport.loadDefault(karabinerRunning: running) {
-            karabinerPreview = preview
-            return
-        }
+        karabinerPreview = KarabinerImportSupport.builtInRecommendedPreset(
+            karabinerRunning: running,
+            isInstalledApp: { bundleID, appName in
+                MacSuiteInputActionExecutor.isApplicationInstalled(bundleID: bundleID, appName: appName)
+            }
+        )
+    }
+
+    private func openKarabinerFilePicker() {
+        let running = HIDRemapper.isKarabinerRunning()
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.json]
+        panel.allowedContentTypes = [.json, .zip]
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url,
            let preview = KarabinerImportSupport.load(at: url, karabinerRunning: running) {

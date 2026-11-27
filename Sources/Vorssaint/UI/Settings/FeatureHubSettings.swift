@@ -1216,10 +1216,12 @@ extension AppFeature {
         case .bluetoothAudio: return FeatureStrings.bluetoothAudio(language).pageTitle
         case .tailscaleQuick: return FeatureStrings.tailscaleQuick(language).pageTitle
         case .tailscaleFileShare: return FeatureStrings.tailscaleFileShare(language).pageTitle
+        case .qrCodeGenerator: return FeatureStrings.qrCodeGenerator(language).pageTitle
         case .youtubeDownloader: return FeatureStrings.youtubeDownloader(language).pageTitle
         case .pdfFileTools: return FeatureStrings.pdfFileTools(language).pageTitle
         case .aiTokenBar: return FeatureStrings.aiTokenBar(language).pageTitle
         case .worldRadio: return FeatureStrings.worldRadio(language).pageTitle
+        case .aiPlaylistDJ: return FeatureStrings.aiPlaylistDJ(language).pageTitle
         case .keyboardMapper: return FeatureStrings.keyboardMapper(language).pageTitle
         case .homebrew: return s.homebrewName
         case .appUpdates: return FeatureStrings.appUpdates(language).pageTitle
@@ -1321,10 +1323,12 @@ extension AppFeature {
         case .bluetoothAudio: return FeatureStrings.bluetoothAudio(L10n.shared.language).hubDescription
         case .tailscaleQuick: return FeatureStrings.tailscaleQuick(L10n.shared.language).hubDescription
         case .tailscaleFileShare: return FeatureStrings.tailscaleFileShare(L10n.shared.language).hubDescription
+        case .qrCodeGenerator: return FeatureStrings.qrCodeGenerator(L10n.shared.language).hubDescription
         case .youtubeDownloader: return FeatureStrings.youtubeDownloader(L10n.shared.language).hubDescription
         case .pdfFileTools: return FeatureStrings.pdfFileTools(L10n.shared.language).hubDescription
         case .aiTokenBar: return FeatureStrings.aiTokenBar(L10n.shared.language).hubDescription
         case .worldRadio: return FeatureStrings.worldRadio(L10n.shared.language).hubDescription
+        case .aiPlaylistDJ: return FeatureStrings.aiPlaylistDJ(L10n.shared.language).hubDescription
         case .keyboardMapper: return FeatureStrings.keyboardMapper(L10n.shared.language).hubDescription
         case .homebrew: return hub.descHomebrew
         case .appUpdates: return FeatureStrings.appUpdates(L10n.shared.language).hubDescription

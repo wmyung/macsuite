@@ -55,10 +55,73 @@ struct WorldRadioCountrySummary: Identifiable, Equatable {
     let topPlace: WorldRadioPlace
 }
 
-/// Decoded Natural Earth globe geometry (unit sphere 3D polylines).
+/// Decoded Natural Earth globe geometry (unit sphere 3D polylines + 10° lon/lat spatial index for near-land filtering).
+struct WorldRadioLonLatRing {
+    /// Interleaved `[lon0, lat0, lon1, lat1, ...]` in degrees.
+    let coords: [Double]
+    let minLon: Double
+    let maxLon: Double
+    let minLat: Double
+    let maxLat: Double
+}
+
 struct WorldRadioGeoMap {
     let landRings: [[SIMD3<Double>]]
     let borderRings: [[SIMD3<Double>]]
+    let landGrid: [String: [WorldRadioLonLatRing]]
+
+    init(landRings: [[SIMD3<Double>]],
+         borderRings: [[SIMD3<Double>]],
+         landGrid: [String: [WorldRadioLonLatRing]] = [:]) {
+        self.landRings = landRings
+        self.borderRings = borderRings
+        self.landGrid = landGrid
+    }
+
+    /// Point-in-land check matching `games/apps/radio/app.js` (0.4° coastal tolerance).
+    func isNearLand(lat: Double, lon: Double) -> Bool {
+        guard !landGrid.isEmpty else { return true }
+        if isOnLand(lat: lat, lon: lon) { return true }
+        let d = 0.4
+        let dl = d / max(cos(lat * Double.pi / 180.0), 0.2)
+        return isOnLand(lat: lat + d, lon: lon)
+            || isOnLand(lat: lat - d, lon: lon)
+            || isOnLand(lat: lat, lon: lon + dl)
+            || isOnLand(lat: lat, lon: lon - dl)
+            || isOnLand(lat: lat + d, lon: lon + dl)
+            || isOnLand(lat: lat + d, lon: lon - dl)
+            || isOnLand(lat: lat - d, lon: lon + dl)
+            || isOnLand(lat: lat - d, lon: lon - dl)
+    }
+
+    private func isOnLand(lat: Double, lon rawLon: Double) -> Bool {
+        var lon = rawLon
+        if lon > 180 { lon -= 360 }
+        if lon < -180 { lon += 360 }
+        let key = "\(Int(floor(lon / 10.0))),\(Int(floor(lat / 10.0)))"
+        guard let rings = landGrid[key] else { return false }
+        var inside = false
+        for ring in rings {
+            if lon < ring.minLon || lon > ring.maxLon || lat < ring.minLat || lat > ring.maxLat { continue }
+            let a = ring.coords
+            guard a.count >= 4 else { continue }
+            var j = a.count - 2
+            var i = 0
+            while i < a.count {
+                let yi = a[i + 1]
+                let yj = a[j + 1]
+                if (yi > lat) != (yj > lat) {
+                    let denom = (yj - yi)
+                    if denom != 0, lon < ((a[j] - a[i]) * (lat - yi)) / denom + a[i] {
+                        inside.toggle()
+                    }
+                }
+                j = i
+                i += 2
+            }
+        }
+        return inside
+    }
 }
 
 struct WorldRadioGlobeBasis {
@@ -95,6 +158,34 @@ struct WorldRadioGlobeBasis {
         guard dot >= 0 else { return nil }
         let px = ux * ex + uy * ey + uz * ez
         let py = ux * nx + uy * ny + uz * nz
+        return CGPoint(x: center.x + px * radius, y: center.y - py * radius)
+    }
+
+    /// Projects with front-facing depth (`dot`) for depth-shaded city dots.
+    func projectWithDepth(ux: Double, uy: Double, uz: Double, center: CGPoint, radius: Double, minDot: Double = 0.05) -> (point: CGPoint, depth: Double)? {
+        let dot = ux * cx + uy * cy + uz * cz
+        guard dot > minDot else { return nil }
+        let px = ux * ex + uy * ey + uz * ez
+        let py = ux * nx + uy * ny + uz * nz
+        return (CGPoint(x: center.x + px * radius, y: center.y - py * radius), dot)
+    }
+
+    /// Projects a polygon vertex clamping far-hemisphere points smoothly onto the horizon rim
+    /// so landmass polygons fill cleanly with `even-odd` winding (matching `games/apps/radio/app.js`).
+    func projectHorizonClamped(ux: Double, uy: Double, uz: Double, center: CGPoint, radius: Double) -> CGPoint {
+        var px = ux * ex + uy * ey + uz * ez
+        var py = ux * nx + uy * ny + uz * nz
+        let dot = ux * cx + uy * cy + uz * cz
+        if dot < 0 {
+            let m = hypot(px, py)
+            if m > 1e-9 {
+                px /= m
+                py /= m
+            } else {
+                px = 1.0
+                py = 0.0
+            }
+        }
         return CGPoint(x: center.x + px * radius, y: center.y - py * radius)
     }
 }
@@ -289,9 +380,15 @@ enum WorldRadioSupport {
     }
 
     /// Clusters stations into ~0.2° geographic city dots (matching games/apps/radio/app.js).
-    static func buildPlaces(from stations: [WorldRadioStation], korean: Bool) -> [WorldRadioPlace] {
+    /// When `geoMap` is provided, filters out erroneous mid-ocean coordinates once at load time.
+    static func buildPlaces(from stations: [WorldRadioStation],
+                            korean: Bool,
+                            geoMap: WorldRadioGeoMap? = nil) -> [WorldRadioPlace] {
         var groups: [String: [WorldRadioStation]] = [:]
         for s in stations {
+            if let geoMap, !geoMap.isNearLand(lat: s.lat, lon: s.lon) {
+                continue
+            }
             let key = "\(Int((s.lat * 5.0).rounded())),\(Int((s.lon * 5.0).rounded()))"
             groups[key, default: []].append(s)
         }
@@ -407,7 +504,8 @@ enum WorldRadioSupport {
         return places.last
     }
 
-    /// Decodes delta-encoded Natural Earth `radio-geo-v1.json` rings into 3D unit-sphere vectors.
+    /// Decodes delta-encoded Natural Earth `radio-geo-v1.json` rings into 3D unit-sphere vectors
+    /// and a 10° lon/lat spatial index for fast near-land station filtering.
     static func decodeGeoMap(from data: Data) -> WorldRadioGeoMap? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
@@ -415,28 +513,66 @@ enum WorldRadioSupport {
         let q = doubleValue(root["q"]) ?? 20.0
         guard q > 0 else { return nil }
 
-        func decodeRings(_ raw: Any?) -> [[SIMD3<Double>]] {
+        var landGrid: [String: [WorldRadioLonLatRing]] = [:]
+
+        func decodeRings(_ raw: Any?, indexGrid: Bool) -> [[SIMD3<Double>]] {
             guard let rings = raw as? [[NSNumber]] else { return [] }
             return rings.compactMap { ring in
                 guard ring.count >= 4 else { return nil }
                 var pts: [SIMD3<Double>] = []
                 pts.reserveCapacity(ring.count / 2)
+                var ll: [Double] = []
+                if indexGrid { ll.reserveCapacity(ring.count) }
                 var x = 0.0
                 var y = 0.0
+                var minLon = 1e9, maxLon = -1e9, minLat = 1e9, maxLat = -1e9
                 var i = 0
                 while i + 1 < ring.count {
                     x += ring[i].doubleValue
                     y += ring[i + 1].doubleValue
-                    pts.append(unitVector(latDeg: y / q, lonDeg: x / q))
+                    let lon = x / q
+                    let lat = y / q
+                    pts.append(unitVector(latDeg: lat, lonDeg: lon))
+                    if indexGrid {
+                        ll.append(lon)
+                        ll.append(lat)
+                        if lon < minLon { minLon = lon }
+                        if lon > maxLon { maxLon = lon }
+                        if lat < minLat { minLat = lat }
+                        if lat > maxLat { maxLat = lat }
+                    }
                     i += 2
+                }
+                if indexGrid && ll.count >= 4 {
+                    let llRing = WorldRadioLonLatRing(
+                        coords: ll,
+                        minLon: minLon,
+                        maxLon: maxLon,
+                        minLat: minLat,
+                        maxLat: maxLat
+                    )
+                    let gx0 = Int(floor(minLon / 10.0))
+                    let gx1 = Int(floor(maxLon / 10.0))
+                    let gy0 = Int(floor(minLat / 10.0))
+                    let gy1 = Int(floor(maxLat / 10.0))
+                    if gx0 <= gx1 && gy0 <= gy1 {
+                        for gx in gx0...gx1 {
+                            for gy in gy0...gy1 {
+                                landGrid["\(gx),\(gy)", default: []].append(llRing)
+                            }
+                        }
+                    }
                 }
                 return pts
             }
         }
 
+        let land = decodeRings(root["land"], indexGrid: true)
+        let borders = decodeRings(root["borders"], indexGrid: false)
         return WorldRadioGeoMap(
-            landRings: decodeRings(root["land"]),
-            borderRings: decodeRings(root["borders"])
+            landRings: land,
+            borderRings: borders,
+            landGrid: landGrid
         )
     }
 

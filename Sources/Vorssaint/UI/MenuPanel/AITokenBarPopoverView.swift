@@ -24,13 +24,16 @@ struct AITokenBarPopoverView: View {
         let isKo = l10n.language == .ko
         let now = Date()
         let providers = NotchAgentSupport.providers()
+        let extraCodexLimits = codexAccounts.states.compactMap { $0.currentLimits(at: now) }
         let summaries = AITokenBarSupport.summarize(
             snapshot: usage.snapshot,
             now: now,
             enabledProviders: providers,
-            focus: limitFocus
+            focus: limitFocus,
+            extraCodexLimits: extraCodexLimits
         )
         let periodUsage = usage.snapshot.usage(selectedPeriod)
+        let isRefreshing = usage.claudeAccountChecking || usage.codexAccountChecking || codexAccounts.states.contains(where: \.checking)
 
         VStack(alignment: .leading, spacing: 12) {
             // Header
@@ -39,10 +42,15 @@ struct AITokenBarPopoverView: View {
                     .foregroundStyle(Color.accentColor)
                 Text(strings.pageTitle)
                     .font(.headline)
+                if isRefreshing {
+                    ProgressView().controlSize(.mini)
+                }
                 Spacer()
                 Button {
-                    usage.pageDidAppear(preview: true)
-                    codexAccounts.pageDidAppear(preview: true)
+                    usage.syncWithPreferences()
+                    usage.checkClaudeAccount()
+                    usage.refreshCodexLimits(force: true)
+                    codexAccounts.refresh(force: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -85,12 +93,29 @@ struct AITokenBarPopoverView: View {
 
             Divider()
 
-            if summaries.isEmpty {
+            if let diag = diagnosticBannerText(isKo: isKo) {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(diag)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if summaries.isEmpty && codexAccounts.states.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "sparkle.magnifyingglass")
+                    Image(systemName: isRefreshing ? "arrow.triangle.2.circlepath" : "sparkle.magnifyingglass")
                         .font(.title2)
                         .foregroundStyle(.secondary)
-                    Text(strings.noDataCaption)
+                    Text(isRefreshing
+                         ? (isKo ? "Claude · Codex 한도 및 로컬 사용량을 불러오는 중입니다…" : "Fetching Claude & Codex limits and local usage…")
+                         : strings.noDataCaption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -102,6 +127,12 @@ struct AITokenBarPopoverView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(summaries) { item in
                             providerCard(item, now: now, periodUsage: periodUsage, isKo: isKo)
+                        }
+
+                        if !codexAccounts.states.isEmpty {
+                            ForEach(codexAccounts.states) { account in
+                                codexProfileCard(account, now: now, isKo: isKo)
+                            }
                         }
 
                         if !periodUsage.models.isEmpty {
@@ -132,15 +163,104 @@ struct AITokenBarPopoverView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: 380)
             }
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: 350)
         .onAppear {
-            usage.pageDidAppear(preview: true)
-            codexAccounts.pageDidAppear(preview: true)
+            usage.syncWithPreferences()
+            usage.pageDidAppear(preview: false)
+            codexAccounts.pageDidAppear(preview: false)
+            codexAccounts.refresh(force: false)
         }
+        .onDisappear {
+            usage.pageDidDisappear()
+            codexAccounts.pageDidDisappear()
+        }
+    }
+
+    private func diagnosticBannerText(isKo: Bool) -> String? {
+        var notes: [String] = []
+        if let cf = usage.claudeAccountFailure {
+            switch cf {
+            case .needsSignIn:
+                notes.append(isKo ? "Claude CLI 로그인 필요" : "Claude CLI sign-in needed")
+            case .missing:
+                notes.append(isKo ? "Claude CLI 미발견 (로컬 로그만 표시)" : "Claude CLI not found (local logs only)")
+            case .outdated:
+                notes.append(isKo ? "Claude CLI 업데이트 필요" : "Claude CLI update required")
+            case .unreachable:
+                notes.append(isKo ? "Claude 한도 서버 응답 지연" : "Claude limits temporarily unreachable")
+            }
+        }
+        if let xf = usage.codexAccountFailure {
+            switch xf {
+            case .needsSignIn:
+                notes.append(isKo ? "Codex ChatGPT 계정 로그인 필요" : "Codex ChatGPT sign-in needed")
+            case .missing:
+                notes.append(isKo ? "Codex CLI/앱 미발견 (로컬 로그만 표시)" : "Codex CLI/app not found (local logs only)")
+            case .outdated:
+                notes.append(isKo ? "Codex CLI 업데이트 필요" : "Codex CLI update required")
+            case .unreachable, .refused:
+                notes.append(isKo ? "Codex 한도 조회 일시 실패" : "Codex limits temporarily unavailable")
+            }
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: " · ")
+    }
+
+    private func codexProfileCard(_ state: CodexProfileLimitsState, now: Date, isKo: Bool) -> some View {
+        let limits = state.currentLimits(at: now)
+        let windows = (limits?.windows ?? []).map { AgentLimitSupport.current($0, at: now) }
+        let session = windows.first { $0.kind == .session && $0.scope == nil } ?? windows.first { $0.kind == .session }
+        let weekly = windows.filter { $0.kind != .session }.max { $0.usedPercent < $1.usedPercent }
+        let dummySummary = AITokenBarProviderSummary(
+            provider: .codex,
+            shortCode: "CX",
+            sessionWindow: session,
+            weeklyWindow: weekly,
+            bindingWindow: session ?? weekly,
+            todayTokens: 0,
+            todayCost: 0,
+            liveCount: 0,
+            severity: .normal
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: AgentProvider.codex.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("Codex · \(state.profile.name)")
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                if let plan = state.plan {
+                    Text(plan)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
+                Spacer()
+                if state.checking {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            if let session {
+                quotaRow(title: strings.sessionWindowLabel, window: session, item: dummySummary, now: now, isKo: isKo)
+            }
+            if let weekly {
+                quotaRow(title: strings.weeklyWindowLabel, window: weekly, item: dummySummary, now: now, isKo: isKo)
+            }
+            if session == nil && weekly == nil {
+                Text(state.checking
+                     ? (isKo ? "한도 조회 중…" : "Checking limits…")
+                     : (isKo ? "한도 정보 없음 (새로고침을 눌러 다시 조회하세요)" : "No quota windows yet (click refresh)"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func providerCard(_ item: AITokenBarProviderSummary,

@@ -627,6 +627,13 @@ struct PDFFileToolsSettings: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(service.state.isBusy || convertURLs.isEmpty || availableTargets.isEmpty)
             }
+
+            Text(l10n.language == .ko
+                 ? "지원 형식: 문서(HWP·HWPX·DOCX·DOC·RTF·HTML·TXT·MD → PDF/DOCX/RTF/HTML/TXT/MD), 이미지(PNG/JPG/HEIC/TIFF/BMP/WEBP → PDF 등), 데이터(CSV/TSV/JSON/PLIST), 미디어(ffmpeg 설치 시 MP4/MOV/MP3/M4A/WAV/FLAC)."
+                 : "Supported: Documents (HWP, HWPX, DOCX, DOC, RTF, HTML, TXT, MD -> PDF/DOCX/RTF/HTML/TXT/MD), Images, Data (CSV/TSV/JSON/PLIST), and Media (with ffmpeg).")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -643,11 +650,20 @@ struct PDFFileToolsSettings: View {
                     ProgressView().controlSize(.small)
                     Text(label).font(.caption.weight(.medium))
                     Spacer()
+                    if let progress {
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
                     Button(strings.cancelButton) { service.cancel() }
                         .controlSize(.small)
                 }
                 if let progress {
                     ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
                 }
             }
             .padding(10)

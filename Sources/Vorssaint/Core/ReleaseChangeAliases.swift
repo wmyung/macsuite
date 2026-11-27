@@ -102,7 +102,8 @@ enum ReleaseChangeAliases {
         case .urlCleaner: return ["clean url", "url cleaner", "url cleaning"]
         case .diskImageInstaller: return ["disk image installer", "disk images", "disk image",
             "disk image installation"]
-        case .tailscaleFileShare: return ["temporary file share", "tailscale funnel", "share link", "file share"]
+        case .tailscaleFileShare: return ["temporary file share", "tailscale funnel", "share link", "file share", "cloudflare quick tunnel", "lan file share"]
+        case .qrCodeGenerator: return ["qr code", "qr generator", "link qr", "qrcode"]
         case .mixer: return ["volume mixer", "sound mixer", "mixer", "per-app audio output", "per-app output",
             "app's volume"]
         case .soundOutputSwitcher: return ["output switcher", "sound output switcher"]
@@ -145,13 +146,14 @@ enum ReleaseChangeAliases {
         case .killProcess: return ["kill process", "force kill", "process tree"]
         case .portManager: return ["port manager"]
         case .menuBarOrganizer: return ["menu bar organizer", "enhanced mode", "hidden menu bar icons", "floating menu bar"]
-        case .displayMode: return ["display resolution", "hidpi", "refresh rate", "external display scaling"]
+        case .displayMode: return ["display resolution", "hidpi", "refresh rate", "external display scaling", "display rotation", "screen rotation"]
         case .bluetoothAudio: return ["bluetooth earphones", "airpods", "mic lock", "microphone lock"]
         case .tailscaleQuick: return ["tailscale", "exit node", "tailnet", "quick ssh"]
-        case .youtubeDownloader: return ["youtube", "video download", "audio download", "yt-dlp", "mp3", "mp4"]
-        case .pdfFileTools: return ["pdf merge", "pdf split", "file converter", "docx", "heic", "csv", "json", "visual pdf"]
+        case .youtubeDownloader: return ["youtube", "video download", "audio download", "yt-dlp", "mp3", "mp4", "youtube playlist"]
+        case .pdfFileTools: return ["pdf merge", "pdf split", "file converter", "docx", "heic", "csv", "json", "visual pdf", "hwp", "hwpx"]
         case .aiTokenBar: return ["ai token bar", "codexbar", "token menu bar", "quota bar"]
         case .worldRadio: return ["world radio", "radio browser", "3d globe radio", "internet radio"]
+        case .aiPlaylistDJ: return ["ai youtube playlist", "ai playlist", "keyword playlist", "foundation models"]
         case .notch: return ["dynamic island", "island", "islands", "notch", "volume keys", "volume key",
             "mute key", "volume feedback", "volume indicator", "volume notice", "new track indicator",
             "displays without a notch", "displays without a camera cutout"]

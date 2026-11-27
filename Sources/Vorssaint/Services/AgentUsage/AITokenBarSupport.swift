@@ -105,12 +105,20 @@ enum AITokenBarSupport {
     static func summarize(snapshot: AgentUsageSnapshot,
                           now: Date,
                           enabledProviders: [AgentProvider],
-                          focus: NotchAgentLimitFocus = .mostUsed) -> [AITokenBarProviderSummary] {
+                          focus: NotchAgentLimitFocus = .mostUsed,
+                          extraCodexLimits: [AgentLimits] = []) -> [AITokenBarProviderSummary] {
         let today = snapshot.usage(.today)
         var result: [AITokenBarProviderSummary] = []
 
         for provider in enabledProviders {
-            let limits = snapshot.limits[provider]
+            let limits: AgentLimits?
+            if let direct = snapshot.limits[provider] {
+                limits = direct
+            } else if provider == .codex {
+                limits = extraCodexLimits.first(where: { !$0.windows.isEmpty })
+            } else {
+                limits = nil
+            }
             let windows = (limits?.windows ?? []).map { AgentLimitSupport.current($0, at: now) }
             let session = windows.first { $0.kind == .session && $0.scope == nil }
                 ?? windows.first { $0.kind == .session }
@@ -196,39 +204,68 @@ enum AITokenBarSupport {
         }
     }
 
-    /// Renders CodexBar-style stacked dual-bar quota gauges directly into an `NSImage` for `NSStatusItem`.
+    /// Renders CodexBar-style provider code + percentage + stacked dual-bar quota gauges
+    /// directly into a dynamic-appearance `NSImage` for `NSStatusItem`.
+    /// When no quota windows are available yet, renders a crisp token-count / loading pill instead
+    /// of an uninformative bare icon, and resolves `NSColor.labelColor` on every draw so Light/Dark
+    /// menu bar switches repaint immediately.
     static func renderBarsImage(summaries: [AITokenBarProviderSummary],
                                 display: NotchAgentLimitDisplay,
-                                isDarkMenuBar: Bool = true) -> NSImage {
+                                isDarkMenuBar: Bool = true,
+                                fallbackText: String? = nil) -> NSImage {
+        _ = isDarkMenuBar
         let shown = Array(summaries.filter { $0.bindingWindow != nil || $0.sessionWindow != nil || $0.weeklyWindow != nil }.prefix(3))
         let height: CGFloat = 18
         if shown.isEmpty {
+            let label = (fallbackText?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            if let label {
+                let font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+                let textWidth = ceil((label as NSString).size(withAttributes: [.font: font]).width)
+                let size = NSSize(width: max(36, textWidth + 6), height: height)
+                let image = NSImage(size: size, flipped: false) { _ in
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: font,
+                        .foregroundColor: NSColor.labelColor,
+                    ]
+                    (label as NSString).draw(at: NSPoint(x: 3, y: 2.5), withAttributes: attrs)
+                    return true
+                }
+                image.isTemplate = false
+                return image
+            }
             let symbol = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "AI Token Bar")
                 ?? NSImage(size: NSSize(width: 16, height: 16))
             symbol.isTemplate = true
             return symbol
         }
 
-        let segmentWidth: CGFloat = 42
-        let segmentGap: CGFloat = 6
+        let segmentWidth: CGFloat = 68
+        let segmentGap: CGFloat = 8
         let totalWidth = CGFloat(shown.count) * segmentWidth + CGFloat(max(0, shown.count - 1)) * segmentGap
         let size = NSSize(width: totalWidth, height: height)
 
         let image = NSImage(size: size, flipped: false) { _ in
-            let textColor: NSColor = isDarkMenuBar ? .white : .black
-            let trackColor: NSColor = textColor.withAlphaComponent(0.24)
-            let labelAttrs: [NSAttributedString.Key: Any] = [
+            let textColor = NSColor.labelColor
+            let trackColor = textColor.withAlphaComponent(0.24)
+            let codeAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold),
                 .foregroundColor: textColor,
+            ]
+            let pctAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
+                .foregroundColor: textColor.withAlphaComponent(0.92),
             ]
 
             for (idx, item) in shown.enumerated() {
                 let x0 = CGFloat(idx) * (segmentWidth + segmentGap)
-                let labelStr = NSString(string: item.shortCode)
-                labelStr.draw(at: NSPoint(x: x0, y: 3), withAttributes: labelAttrs)
+                let primaryWin = item.bindingWindow ?? item.sessionWindow ?? item.weeklyWindow
+                let pctVal = primaryWin.map { item.displayedPercent(for: $0, display: display) } ?? 0
 
-                let barX = x0 + 16
-                let barW: CGFloat = 24
+                NSString(string: item.shortCode).draw(at: NSPoint(x: x0, y: 3), withAttributes: codeAttrs)
+                NSString(string: "\(pctVal)%").draw(at: NSPoint(x: x0 + 15, y: 3), withAttributes: pctAttrs)
+
+                let barX = x0 + 44
+                let barW: CGFloat = 22
                 let topFraction: Double = {
                     if let s = item.sessionWindow ?? item.bindingWindow {
                         return display == .remaining ? s.remainingFraction : s.usedFraction

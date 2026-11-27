@@ -386,7 +386,7 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub catalog
 
-        suite.expect(AppFeature.allCases.count == 92, "feature catalog has 92 features")
+        suite.expect(AppFeature.allCases.count == 94, "feature catalog has 94 features")
         suite.expect(Set(AppFeature.allCases.map(\.rawValue)).count == AppFeature.allCases.count,
                "feature ids are unique")
         suite.expect(AppFeature.allCases.map(\.rawValue) == [
@@ -394,12 +394,12 @@ enum FeatureCatalogTests {
             "scrollInverter", "scrollHorizontal", "scrollZoom", "focusFollowsMouse", "smoothScroll", "linearScroll", "scrollSpeed", "mouseAcceleration", "mouseNavigation", "mouseButtonShortcuts", "middleClick",
             "mouseClickDebounce", "keyboardDebounce", "textSnippets", "superKey", "quitWindowProtection", "tailIME", "keyboardMapper",
             "clipboardHistory", "pastePlain", "finderCutPaste", "finderRename", "shelf", "urlCleaner",
-            "diskImageInstaller", "tailscaleFileShare",
+            "diskImageInstaller", "tailscaleFileShare", "qrCodeGenerator",
             "mixer", "soundOutputSwitcher", "audioPriority", "micMute", "musicBlock", "bluetoothAudio",
             "keepAwake", "batteryLimit", "brightness", "extraBrightness", "displayMode", "bluetoothSleep",
             "quickLauncher", "quickToggles", "quitApps", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
             "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview",
-            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "killProcess", "portManager", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
+            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "killProcess", "portManager", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",
             "connectedDevices", "fanControl",
         ], "feature ids are stable (they persist inside availability keys)")
@@ -569,12 +569,12 @@ enum FeatureCatalogTests {
             "scrollInverter", "smoothScroll", "mouseAcceleration", "mouseNavigation", "mouseButtonShortcuts",
             "middleClick", "mouseClickDebounce", "keyboardDebounce", "textSnippets", "superKey",
             "quitWindowProtection", "tailIME", "keyboardMapper",
-            "clipboardHistory", "pastePlain", "finderCutPaste", "finderRename", "shelf", "urlCleaner", "tailscaleFileShare",
+            "clipboardHistory", "pastePlain", "finderCutPaste", "finderRename", "shelf", "urlCleaner", "tailscaleFileShare", "qrCodeGenerator",
             "mixer", "soundOutputSwitcher", "micMute", "musicBlock", "bluetoothAudio",
             "keepAwake", "batteryLimit", "brightness", "extraBrightness", "displayMode", "bluetoothSleep",
             "quickLauncher", "quickToggles", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
             "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview", "radialMenu",
-            "scratchpad", "commandBar", "screenRecorder", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio",
+            "scratchpad", "commandBar", "screenRecorder", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ",
             "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories",
             "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",
