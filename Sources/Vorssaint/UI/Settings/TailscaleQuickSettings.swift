@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 MacSuite Contributors
+
+import SwiftUI
+
+/// Settings page for Tailscale Quick Panel (peers, IP copy, SSH, Screen Sharing, Ping, Exit Node).
+struct TailscaleQuickSettings: View {
+    @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var service = TailscaleQuickService.shared
+    @AppStorage(DefaultsKey.tailscaleDefaultSSHUser) private var defaultSSHUser = ""
+
+    private var strings: TailscaleQuickStrings { FeatureStrings.tailscaleQuick(l10n.language) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(strings.pageTitle).font(.title2.bold())
+                        Text(strings.hubDescription)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button(strings.refreshButton) { service.refresh() }
+                        .disabled(service.isRefreshing)
+                }
+
+                if let msg = service.statusMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                selfCard
+                peersCard
+            }
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            .padding(22)
+        }
+        .onAppear { service.refresh() }
+    }
+
+    private var selfCard: some View {
+        SettingsCard(title: strings.selfDeviceSection) {
+            if let me = service.snapshot.selfNode {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(me.online ? Color.green : Color.secondary)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(me.hostName).font(.headline)
+                        if let ip = me.preferredIP {
+                            Text(ip).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if let ip = me.preferredIP {
+                        Button(strings.copyIPButton) { service.copyIP(ip) }
+                            .controlSize(.small)
+                    }
+                }
+
+                if !service.snapshot.exitNodeCandidates.isEmpty {
+                    Divider()
+                    SettingsRow(symbol: "arrow.triangle.branch", title: strings.exitNodeLabel) {
+                        Picker(strings.exitNodeLabel, selection: Binding(
+                            get: { service.snapshot.activeExitNode?.preferredIP ?? "" },
+                            set: { val in service.setExitNode(peerIP: val.isEmpty ? nil : val) }
+                        )) {
+                            Text(strings.exitNodeNone).tag("")
+                            ForEach(service.snapshot.exitNodeCandidates) { peer in
+                                if let ip = peer.preferredIP {
+                                    Text("\(peer.hostName) (\(ip))").tag(ip)
+                                }
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(maxWidth: 240)
+                    }
+                }
+
+                Divider()
+                SettingsRow(symbol: "terminal", title: strings.defaultSSHUserLabel) {
+                    TextField("ubuntu", text: $defaultSSHUser)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 160)
+                }
+            } else {
+                Text(strings.notConnected)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var peersCard: some View {
+        SettingsCard(title: strings.peersSection) {
+            if service.snapshot.peers.isEmpty {
+                Text(strings.noPeers)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(service.snapshot.peers.enumerated()), id: \.element.id) { idx, peer in
+                        if idx > 0 { Divider() }
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(peer.online ? Color.green : Color.secondary.opacity(0.45))
+                                    .frame(width: 7, height: 7)
+                                Text(peer.hostName).font(.callout.weight(.semibold))
+                                Text(peer.os)
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.secondary.opacity(0.14), in: Capsule())
+                                if let ip = peer.preferredIP {
+                                    Text(ip)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(peer.online ? strings.onlineBadge : strings.offlineBadge)
+                                    .font(.caption2)
+                                    .foregroundStyle(peer.online ? .green : .secondary)
+                            }
+                            if let ping = service.pingResults[peer.id] {
+                                Text(ping)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let ip = peer.preferredIP {
+                                HStack(spacing: 6) {
+                                    Button(strings.copyIPButton) { service.copyIP(ip) }
+                                    Button(strings.sshButton) { service.openSSH(to: peer, user: defaultSSHUser) }
+                                    if peer.os.lowercased().contains("mac") {
+                                        Button(strings.screenShareButton) { service.openScreenSharing(to: peer) }
+                                    }
+                                    Button(strings.pingButton) { service.pingPeer(peer) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

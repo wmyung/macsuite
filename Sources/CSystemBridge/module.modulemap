@@ -1,0 +1,4 @@
+module CSystemBridge {
+    header "include/CSystemBridge.h"
+    export *
+}

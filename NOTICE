@@ -1,0 +1,62 @@
+MacSuite — Third-Party Licenses, Copyright Notices, and Attribution
+===================================================================
+
+MacSuite is licensed under the GNU General Public License, version 3 or later
+(GPL-3.0-or-later). See the LICENSE file for the complete license text.
+
+1. MacSuite Original Code & Modifications
+   Copyright (C) 2026 MacSuite Contributors
+   License: GPL-3.0-or-later
+   Includes independent integrations and modules:
+   - Privileged SMAppService SMC Battery Charge Limit daemon & policy
+     (charge cap, hysteresis, heat protection, scheduled Top-Up, calibration)
+   - Menu Bar Organizer (Normal & Enhanced AXExtrasMenuBar modes, spacing, display rules)
+   - Always-Block Apple Music / iTunes launch protection
+   - Display Mode (HiDPI, resolution, refresh rate switcher with auto-revert safety)
+   - Bluetooth Audio Quick Connect & Microphone Lock (all Bluetooth earphones/headphones)
+   - Tailscale Quick Panel & Exit Node switcher
+   - Original MacSuite geometric app icon, brand mark, and Dynamic Island tour animation
+
+2. Modular Utility Framework (Upstream Base)
+   Derived from vorssaint/vorssaint-utils (commit 0f0fdd91)
+   Copyright (C) 2026 Vorssaint
+   License: GPL-3.0-or-later
+   Notice of modification: Modified in November 2026 to rebrand independently as
+   MacSuite (bundle ID com.wmyung.macsuite), remove upstream branding/update feeds,
+   add dynamic XPC code-signing validation, and integrate additional macOS modules.
+   MacSuite is an independent fork and is not endorsed by or affiliated with Vorssaint.
+
+3. TailIME Engine (Korean/English Fast Switch & Tailscale Remote IME Sync)
+   Derived from wmyung/tailime
+   Copyright (c) 2026 wmyung
+   Original License: MIT License (also included in MacSuite by the copyright holder
+   under GPL-3.0-or-later). The original MIT permission notice follows:
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+4. cgif (GIF Encoder Library)
+   Location: Sources/RecorderGIFCodec/vendor/cgif/
+   Copyright (C) 2021-2026 Daniel Löbl <dloebl.2000@gmail.com>
+   License: MIT License (see Sources/RecorderGIFCodec/vendor/cgif/LICENSE)
+
+5. Clean-Room Inspirations (No Source Code Copied)
+   - Apple Silicon SMC battery charge limit UX inspired by actuallymentor/battery (MIT).
+   - Always-block Apple Music protection UX inspired by tombonez/noTunes (MIT).
+   - Menu bar organizer Normal & Enhanced concepts inspired by common macOS menu bar
+     utilities; all source code and UI strings are independently authored.

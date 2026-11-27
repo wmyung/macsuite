@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 MacSuite Contributors
+
+import Foundation
+
+enum BatteryLimitTests {
+    static func run(_ suite: TestSuite) {
+        // MARK: Configuration sanitization & validation
+        let defaultCfg = BatteryLimitConfiguration.default
+        suite.expect(defaultCfg.limitPercent == 80, "default charge limit is 80%")
+        suite.expect(defaultCfg.hysteresisPercent == 5, "default hysteresis is 5%")
+        suite.expect(defaultCfg.resumePercent == 75, "default resume threshold is 75%")
+        suite.expect(BatteryLimitPolicy.validConfiguration(defaultCfg), "default config is valid")
+
+        let outOfRangeLow = BatteryLimitConfiguration(
+            enabled: true, limitPercent: 20, hysteresisPercent: -5, controlMagSafeLED: true, mode: .maintain
+        )
+        suite.expect(!BatteryLimitPolicy.validConfiguration(outOfRangeLow), "20% limit is rejected by validation")
+        suite.expect(outOfRangeLow.sanitized.limitPercent == 50, "sanitized clamps low limit to 50%")
+        suite.expect(outOfRangeLow.sanitized.hysteresisPercent == 0, "sanitized clamps negative hysteresis to 0%")
+
+        let outOfRangeHigh = BatteryLimitConfiguration(
+            enabled: true, limitPercent: 99, hysteresisPercent: 30, controlMagSafeLED: false, mode: .forceDischarge
+        )
+        suite.expect(!BatteryLimitPolicy.validConfiguration(outOfRangeHigh), "99% limit is rejected by validation")
+        suite.expect(outOfRangeHigh.sanitized.limitPercent == 95, "sanitized clamps high limit to 95%")
+        suite.expect(outOfRangeHigh.sanitized.hysteresisPercent == 20, "sanitized clamps high hysteresis to 20%")
+
+        let disabledDischarge = BatteryLimitConfiguration(
+            enabled: false, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .forceDischarge
+        )
+        suite.expect(disabledDischarge.sanitized.mode == .maintain, "disabled config forces mode back to maintain")
+
+        // MARK: Policy state machine
+        let maintain80 = BatteryLimitConfiguration(
+            enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .maintain
+        )
+
+        // Reaching or exceeding 80% inhibits charging
+        let atCap = BatteryLimitPolicy.decideAction(
+            config: maintain80, currentPercent: 80, externalConnected: true,
+            currentlyInhibiting: false, currentlyDischarging: false
+        )
+        suite.expect(atCap.action == .inhibitCharging && atCap.nextMode == .maintain,
+                     "at 80% limit pauses charging")
+
+        // Deadband (76%..79%) preserves current inhibit state (hysteresis)
+        let inDeadband = BatteryLimitPolicy.decideAction(
+            config: maintain80, currentPercent: 78, externalConnected: true,
+            currentlyInhibiting: true, currentlyDischarging: false
+        )
+        suite.expect(inDeadband.action == .noChange && inDeadband.nextMode == .maintain,
+                     "inside hysteresis deadband preserves state without thrashing")
+
+        // Dropping to resume threshold (75%) resumes charging
+        let atResume = BatteryLimitPolicy.decideAction(
+            config: maintain80, currentPercent: 75, externalConnected: true,
+            currentlyInhibiting: true, currentlyDischarging: false
+        )
+        suite.expect(atResume.action == .allowCharging && atResume.nextMode == .maintain,
+                     "at 75% resume threshold re-enables charging")
+
+        // Disabled config makes no periodic writes (avoids fighting third-party limiters)
+        let disabledDecision = BatteryLimitPolicy.decideAction(
+            config: disabledDischarge, currentPercent: 90, externalConnected: true,
+            currentlyInhibiting: true, currentlyDischarging: true
+        )
+        suite.expect(disabledDecision.action == .noChange && disabledDecision.nextMode == .maintain,
+                     "disabled policy stays idle on periodic ticks")
+
+        // Top-up to 100% allows charging below 100 and auto-returns to maintain at 100
+        let topUp = BatteryLimitConfiguration(
+            enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .topUpToFull
+        )
+        let topUpMid = BatteryLimitPolicy.decideAction(
+            config: topUp, currentPercent: 92, externalConnected: true,
+            currentlyInhibiting: false, currentlyDischarging: false
+        )
+        suite.expect(topUpMid.action == .allowCharging && topUpMid.nextMode == .topUpToFull,
+                     "top-up keeps charging at 92%")
+        let topUpFull = BatteryLimitPolicy.decideAction(
+            config: topUp, currentPercent: 100, externalConnected: true,
+            currentlyInhibiting: false, currentlyDischarging: false
+        )
+        suite.expect(topUpFull.action == .inhibitCharging && topUpFull.nextMode == .maintain,
+                     "top-up auto-returns to maintain mode at 100%")
+
+        // Force discharge runs above target and stops immediately at target or hard 15% floor
+        let forceDischarge = BatteryLimitConfiguration(
+            enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .forceDischarge
+        )
+        let dischargeAbove = BatteryLimitPolicy.decideAction(
+            config: forceDischarge, currentPercent: 90, externalConnected: true,
+            currentlyInhibiting: false, currentlyDischarging: false
+        )
+        suite.expect(dischargeAbove.action == .forceDischarge && dischargeAbove.nextMode == .forceDischarge,
+                     "force discharge activates above limit when plugged in")
+
+        let dischargeReached = BatteryLimitPolicy.decideAction(
+            config: forceDischarge, currentPercent: 80, externalConnected: true,
+            currentlyInhibiting: false, currentlyDischarging: true
+        )
+        suite.expect(dischargeReached.action == .inhibitCharging && dischargeReached.nextMode == .maintain,
+                     "force discharge stops and holds limit once target reached")
+
+        let dischargeFloor = BatteryLimitPolicy.decideAction(
+            config: forceDischarge, currentPercent: 15, externalConnected: true,
+            currentlyInhibiting: false, currentlyDischarging: true
+        )
+        suite.expect(dischargeFloor.action == .allowCharging && dischargeFloor.nextMode == .maintain,
+                     "hard 15% safety floor cancels force discharge and restores charging")
+
+        let dischargeUnplugged = BatteryLimitPolicy.decideAction(
+            config: forceDischarge, currentPercent: 90, externalConnected: false,
+            currentlyInhibiting: false, currentlyDischarging: true
+        )
+        suite.expect(dischargeUnplugged.nextMode == .maintain,
+                     "unplugging exits force discharge mode cleanly")
+
+        // MARK: MagSafe LED mapping
+        suite.expect(BatteryLimitPolicy.desiredLEDColor(
+            config: maintain80, action: .inhibitCharging, currentlyInhibiting: false, currentlyDischarging: false
+        ) == .green, "inhibit charging shows green MagSafe LED")
+        suite.expect(BatteryLimitPolicy.desiredLEDColor(
+            config: maintain80, action: .allowCharging, currentlyInhibiting: true, currentlyDischarging: false
+        ) == .orange, "charging shows orange MagSafe LED")
+        suite.expect(BatteryLimitPolicy.desiredLEDColor(
+            config: maintain80, action: .forceDischarge, currentlyInhibiting: false, currentlyDischarging: false
+        ) == .off, "force discharge turns MagSafe LED off")
+        var noLED = maintain80
+        noLED.controlMagSafeLED = false
+        suite.expect(BatteryLimitPolicy.desiredLEDColor(
+            config: noLED, action: .inhibitCharging, currentlyInhibiting: true, currentlyDischarging: false
+        ) == .auto, "disabled MagSafe LED control restores auto")
+
+        // MARK: Whitelisted SMC byte codecs
+        let chteInhibit = BatteryLimitPolicy.chargingBytes(family: .tahoeCHTE, inhibit: true)
+        suite.expect(chteInhibit.count == 1 && chteInhibit[0].key == "CHTE" && chteInhibit[0].bytes == [0x01, 0x00, 0x00, 0x00],
+                     "CHTE inhibit payload is 4-byte 0x01000000")
+        suite.expect(BatteryLimitPolicy.isChargingInhibited(family: .tahoeCHTE, bytes: [0x01, 0x00, 0x00, 0x00]) == true,
+                     "CHTE inhibit readback decodes true")
+        suite.expect(BatteryLimitPolicy.isChargingInhibited(family: .tahoeCHTE, bytes: [0x00, 0x00, 0x00, 0x00]) == false,
+                     "CHTE allow readback decodes false")
+        suite.expect(BatteryLimitPolicy.isChargingInhibited(family: .tahoeCHTE, bytes: [0x01]) == nil,
+                     "CHTE rejects wrong byte length")
+
+        let ch0bInhibit = BatteryLimitPolicy.chargingBytes(family: .legacyCH0B, inhibit: true)
+        suite.expect(ch0bInhibit.map(\.key) == ["CH0B", "CH0C"] && ch0bInhibit[0].bytes == [0x02],
+                     "legacy CH0B/CH0C inhibit payload is 0x02")
+        suite.expect(BatteryLimitPolicy.isChargingInhibited(family: .legacyCH0B, bytes: [0x02]) == true,
+                     "CH0B inhibit readback decodes true")
+        suite.expect(BatteryLimitPolicy.isChargingInhibited(family: .legacyCH0B, bytes: [0x00]) == false,
+                     "CH0B allow readback decodes false")
+
+        suite.expect(BatteryLimitPolicy.dischargeBytes(family: .chie, forceDischarge: true).first?.bytes == [0x08],
+                     "CHIE force discharge payload is 0x08")
+        suite.expect(BatteryLimitPolicy.dischargeBytes(family: .ch0j, forceDischarge: true).first?.bytes == [0x01],
+                     "CH0J force discharge payload is 0x01")
+        suite.expect(BatteryLimitPolicy.dischargeBytes(family: .ch0i, forceDischarge: true).first?.bytes == [0x01],
+                     "CH0I force discharge payload is 0x01")
+        suite.expect(BatteryLimitPolicy.magSafeLEDBytes(color: .green) == [0x03], "ACLC green is 0x03")
+        suite.expect(BatteryLimitPolicy.magSafeLEDBytes(color: .orange) == [0x04], "ACLC orange is 0x04")
+        suite.expect(BatteryLimitPolicy.magSafeLEDBytes(color: .auto) == [0x00], "ACLC auto is 0x00")
+
+        // MARK: IPC serialization round-trip
+        let encoded = BatteryLimitIPC.encode(maintain80)
+        suite.expect(encoded != nil, "BatteryLimitIPC encodes valid configuration")
+        if let encoded {
+            suite.expect(BatteryLimitIPC.decodeConfiguration(encoded) == maintain80,
+                         "BatteryLimitIPC decodes identical configuration")
+        }
+        let oversized = Data(repeating: 0x20, count: BatteryLimitIPC.maxPayloadBytes + 1)
+        suite.expect(BatteryLimitIPC.decodeConfiguration(oversized) == nil,
+                     "BatteryLimitIPC rejects oversized payload")
+
+        // MARK: Conflict detector
+        let conflicts = BatteryLimitConflictDetector.detect(
+            runningBundleIDs: ["co.palokaj.battery", "com.apphousekitchen.aldente-pro"],
+            fileExists: { _ in false }
+        )
+        suite.expect(conflicts.contains("battery (actuallymentor)") && conflicts.contains("AlDente"),
+                     "conflict detector identifies competing battery limiters by bundle ID")
+        let plistConflict = BatteryLimitConflictDetector.detect(
+            runningBundleIDs: [],
+            fileExists: { $0.hasSuffix("Library/LaunchAgents/battery.plist") }
+        )
+        suite.expect(plistConflict == ["battery (actuallymentor)"],
+                     "conflict detector detects background battery.plist launch agent")
+
+        // MARK: Heat Protection (hysteresis + cancelling force discharge)
+        let hotCharging = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 60,
+            externalConnected: true,
+            currentlyInhibiting: false,
+            currentlyDischarging: false,
+            batteryTemperatureC: 39.0,
+            previouslyHeatPaused: false,
+            nowEpoch: 1000
+        )
+        suite.expect(hotCharging.action == .inhibitCharging && hotCharging.heatProtectionActive,
+                     "heat protection inhibits charging when temp >= maxCelsius (38C)")
+
+        let coolingDeadband = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 60,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: 37.0,
+            previouslyHeatPaused: true,
+            nowEpoch: 1030
+        )
+        suite.expect(coolingDeadband.action == .inhibitCharging && coolingDeadband.heatProtectionActive,
+                     "heat protection stays paused inside 2C cooling deadband (37C > 36C)")
+
+        let cooledDown = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 60,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: 35.5,
+            previouslyHeatPaused: true,
+            nowEpoch: 1060
+        )
+        suite.expect(cooledDown.action == .allowCharging && !cooledDown.heatProtectionActive,
+                     "heat protection resumes charging once cooled below 36C")
+
+        let unreadableWhileHot = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 60,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: nil,
+            previouslyHeatPaused: true,
+            nowEpoch: 1090
+        )
+        suite.expect(unreadableWhileHot.action == .inhibitCharging && unreadableWhileHot.heatProtectionActive,
+                     "heat protection stays paused (fail-safe) if temperature sensor briefly returns nil")
+
+        let hotDischarge = BatteryLimitPolicy.evaluate(
+            config: BatteryLimitConfiguration(enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .forceDischarge),
+            currentPercent: 90,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: true,
+            batteryTemperatureC: 40.0,
+            previouslyHeatPaused: false,
+            nowEpoch: 1000
+        )
+        suite.expect(hotDischarge.action == .inhibitCharging && hotDischarge.nextMode == .maintain && hotDischarge.heatProtectionActive,
+                     "heat protection cancels force discharge immediately when battery overheats")
+
+        // MARK: Scheduled daily Top-Up
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let scheduledCfg = BatteryLimitConfiguration(
+            enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .maintain,
+            scheduledTopUpEnabled: true, scheduledTopUpMinutes: 7 * 60, lastScheduledTopUpDay: nil
+        )
+        let at0703 = cal.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 7, minute: 3))!
+        let trig = BatteryLimitPolicy.shouldTriggerScheduledTopUp(config: scheduledCfg, now: at0703, calendar: cal)
+        suite.expect(trig.shouldTrigger && trig.dayKey == "2026-11-27",
+                     "scheduled Top-Up triggers inside the 10-minute window")
+        var alreadyRanCfg = scheduledCfg
+        alreadyRanCfg.lastScheduledTopUpDay = "2026-11-27"
+        suite.expect(!BatteryLimitPolicy.shouldTriggerScheduledTopUp(config: alreadyRanCfg, now: at0703, calendar: cal).shouldTrigger,
+                     "scheduled Top-Up never re-triggers on the same day")
+
+        // MARK: 4-Stage Calibration State Machine
+        let calStep1 = BatteryLimitConfiguration(enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .calibrationChargeFirst)
+        let toStep2 = BatteryLimitPolicy.evaluate(config: calStep1, currentPercent: 100, externalConnected: true, currentlyInhibiting: false, currentlyDischarging: false, batteryTemperatureC: 30, previouslyHeatPaused: false, nowEpoch: 100)
+        suite.expect(toStep2.nextMode == .calibrationDischarge && toStep2.action == .forceDischarge,
+                     "calibration step 1->2 starts discharge at 100%")
+
+        let calStep2 = BatteryLimitConfiguration(enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .calibrationDischarge)
+        let toStep3 = BatteryLimitPolicy.evaluate(config: calStep2, currentPercent: 15, externalConnected: true, currentlyInhibiting: true, currentlyDischarging: true, batteryTemperatureC: 30, previouslyHeatPaused: false, nowEpoch: 500)
+        suite.expect(toStep3.nextMode == .calibrationChargeFinal && toStep3.action == .allowCharging,
+                     "calibration step 2->3 stops discharge at 15% safety floor and charges back to 100%")
+
+        let calStep3 = BatteryLimitConfiguration(enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .calibrationChargeFinal)
+        let toStep4 = BatteryLimitPolicy.evaluate(config: calStep3, currentPercent: 100, externalConnected: true, currentlyInhibiting: false, currentlyDischarging: false, batteryTemperatureC: 30, previouslyHeatPaused: false, nowEpoch: 1000)
+        suite.expect(toStep4.nextMode == .calibrationHoldFull && toStep4.calibrationHoldStartedEpoch == 1000,
+                     "calibration step 3->4 starts 1-hour 100% hold timer")
+
+        let calStep4 = BatteryLimitConfiguration(enabled: true, limitPercent: 80, hysteresisPercent: 5, controlMagSafeLED: true, mode: .calibrationHoldFull, calibrationHoldStartedEpoch: 1000)
+        let holdDone = BatteryLimitPolicy.evaluate(config: calStep4, currentPercent: 100, externalConnected: true, currentlyInhibiting: false, currentlyDischarging: false, batteryTemperatureC: 30, previouslyHeatPaused: false, nowEpoch: 1000 + 3600)
+        suite.expect(holdDone.nextMode == .maintain && holdDone.action == .inhibitCharging,
+                     "calibration step 4 completes after 1 hour and returns to 80% maintain")
+    }
+}

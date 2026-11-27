@@ -1,0 +1,1117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 MacSuite Contributors
+
+import AppKit
+import ApplicationServices
+import Carbon
+import CSystemBridge
+import Foundation
+
+struct TailIMEPendingPairRequest: Identifiable, Equatable {
+    let id = UUID()
+    let peerName: String
+    let sourceIP: String
+    let sasCode: String
+}
+
+/// FeatureRuntime-managed orchestrator for the integrated TailIME engine.
+/// Provides full Korean/English fast switching, Karabiner/HID support, Tailscale UDP
+/// encrypted remote sync (macOS & Windows peers), and `tailime-ctl` CFMessagePort IPC,
+/// while supporting clean mid-session start/stop without process-global side effects.
+final class TailIMEService: ObservableObject {
+    static let shared = TailIMEService()
+
+    @Published private(set) var isRunning = false
+    @Published private(set) var isPaused = false
+    @Published private(set) var currentLanguage: InputLanguage = .english
+    @Published private(set) var currentSourceName: String = ""
+    @Published private(set) var accessibilityGranted: Bool = AXIsProcessTrusted()
+    @Published private(set) var hidTapActive = false
+    @Published private(set) var sessionTapActive = false
+    @Published private(set) var boundUDPAddresses: [String] = []
+    @Published private(set) var keychainLoading = false
+    @Published private(set) var keychainErrorStatus: OSStatus?
+    @Published private(set) var identityPersistent = false
+    @Published private(set) var deviceID: String = ""
+    @Published private(set) var karabinerSummary: String = ""
+    @Published private(set) var activeTriggers: [TriggerSpec] = []
+    @Published private(set) var settings: AppSettings = AppSettings()
+    @Published private(set) var tailscaleSnapshot = TailscaleStatusSnapshot(selfNode: nil, peers: [])
+    @Published private(set) var peerStates: [String: RemotePeerRuntimeState] = [:]
+    @Published private(set) var trustedPeers: [TrustedPeerRecord] = []
+    @Published private(set) var remoteContext = ActiveRemoteContext()
+    @Published private(set) var secureInputAppName: String?
+    @Published private(set) var conflictingApps: [String] = []
+    @Published private(set) var standaloneTailIMEConflict = false
+    @Published private(set) var superKeyConflict = false
+    @Published private(set) var isRecordingTrigger = false
+    @Published private(set) var statusBannerMessage: String?
+    @Published private(set) var pendingPairRequest: TailIMEPendingPairRequest?
+    @Published private(set) var diagnosticLog: [String] = []
+
+    private let syntheticMarker = Int64.random(in: 1...Int64.max)
+    private let settingsStore = SettingsStore()
+    private let hidRemapper = HIDRemapper()
+    private let hudController = HUDPanelController()
+    private let cursorIndicator = CursorIMEIndicatorController()
+    private let statusBarController = TailIMEStatusBarController()
+
+    private var rememberedLanguageByBundle: [String: InputLanguage] = [:]
+    private var lastActiveBundleID: String = ""
+    private var lastAutoSwitchBundleID: String = ""
+    private var lastShownIndicatorLanguage: InputLanguage?
+
+    private var identity: CryptoIdentity = CryptoIdentity.generateEphemeral()
+    private let keychainQueue = DispatchQueue(label: "com.wmyung.macsuite.tailime.keychain", qos: .userInitiated)
+    private lazy var localEngine = LocalSwitchEngine(syntheticMarker: syntheticMarker)
+    private lazy var tapController = EventTapController(syntheticMarker: syntheticMarker)
+    private lazy var udpEndpoint = TailscaleUDPEndpoint(port: settingsStore.settings.udpPort)
+    private lazy var remoteCoordinator = RemoteCoordinator(
+        identity: identity,
+        identityPersistent: identityPersistent,
+        settingsStore: settingsStore,
+        localEngine: localEngine,
+        tapController: tapController,
+        udpEndpoint: udpEndpoint
+    )
+    private lazy var sessionWatcher = RemoteSessionWatcher(
+        settingsProvider: { [weak self] in self?.settingsStore.settings ?? AppSettings() },
+        snapshotProvider: { [weak self] in self?.remoteCoordinator.currentTailscaleSnapshot ?? TailscaleStatusSnapshot(selfNode: nil, peers: []) }
+    )
+    private var controlServer: LocalControlServer?
+    private var karabinerDiscovery = KarabinerDiscoveryResult(profileName: nil, detectedTriggers: [])
+    private var currentLocalHoldGen: UInt64 = 0
+    private var currentSessionHoldGen: UInt64 = 0
+
+    private var isWired = false
+    private var engineActive = false
+    private var lastReconciledSuperKeyConflict: Bool?
+    private var tailscaleTimer: Timer?
+    private var healthTimer: Timer?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var pendingPairDecisionHandler: ((Bool) -> Void)?
+    private var lastIncomingPairPromptAt: Date = .distantPast
+
+    private init() {
+        settings = settingsStore.settings
+        trustedPeers = settingsStore.trustedPeers
+        deviceID = identity.deviceID
+    }
+
+    private var shouldRun: Bool {
+        AppFeature.tailIME.isAvailable && UserDefaults.standard.bool(forKey: DefaultsKey.tailIMEEnabled)
+    }
+
+    var showMenuBarBadge: Bool {
+        UserDefaults.standard.bool(forKey: DefaultsKey.tailIMEShowMenuBarBadge)
+    }
+
+    func syncWithPreferences() {
+        if shouldRun {
+            if !isRunning {
+                start()
+            } else {
+                statusBarController.setVisible(showMenuBarBadge)
+                if engineActive {
+                    reconcileHIDRemapper()
+                    if AXIsProcessTrusted() && !hidTapActive {
+                        tapController.start()
+                    }
+                }
+                refreshPublishedState()
+            }
+        } else if isRunning {
+            stop()
+        }
+    }
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+
+        if !isWired {
+            wireEverything()
+            isWired = true
+        }
+
+        // Detect standalone TailIME.app holding the CLI Mach port (zero CFMessagePort leak).
+        // Never start MacSuite's event tap or HID remapper while standalone TailIME owns input!
+        if tailime_mach_service_exists(LocalControlServer.portName) {
+            standaloneTailIMEConflict = true
+            engineActive = false
+            startTimers()
+            statusBarController.setVisible(showMenuBarBadge)
+            refreshPublishedState()
+            return
+        }
+
+        standaloneTailIMEConflict = false
+        startEngineServices()
+        startTimers()
+        statusBarController.setVisible(showMenuBarBadge)
+        refreshPublishedState()
+    }
+
+    private func startEngineServices() {
+        guard isRunning, !engineActive else { return }
+        engineActive = true
+
+        startLocalControlServer()
+        settingsStore.startWatchingKarabinerDirectory()
+        localEngine.startObservingInputSourceNotifications()
+        reloadTriggersAndKarabiner()
+
+        udpEndpoint.start()
+        sessionWatcher.start()
+        refreshTailscaleAsync(probePaired: false)
+
+        if AXIsProcessTrusted() {
+            tapController.start()
+        }
+
+        setupSystemNotifications()
+        reconcileHIDRemapper()
+        loadKeychainIdentityAsync(activateForPrompt: false)
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        engineActive = false
+
+        tailscaleTimer?.invalidate()
+        tailscaleTimer = nil
+        healthTimer?.invalidate()
+        healthTimer = nil
+        removeSystemNotifications()
+
+        settingsStore.stopWatchingKarabinerDirectory()
+        localEngine.stopObservingInputSourceNotifications()
+        remoteCoordinator.stop()
+        tapController.stop()
+        udpEndpoint.stop()
+        sessionWatcher.stop()
+        controlServer?.stop()
+        controlServer = nil
+        hidRemapper.restoreAll()
+        cursorIndicator.hide()
+        statusBarController.setVisible(false)
+
+        if let decision = pendingPairDecisionHandler {
+            pendingPairDecisionHandler = nil
+            pendingPairRequest = nil
+            decision(false)
+        }
+
+        hidTapActive = false
+        sessionTapActive = false
+        boundUDPAddresses = []
+        isRecordingTrigger = false
+        standaloneTailIMEConflict = false
+        lastReconciledSuperKeyConflict = nil
+    }
+
+    // MARK: - User Actions (Settings / Menu Panel)
+
+    func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        settingsStore.updateSettings(mutate)
+    }
+
+    func toggleLocalLanguage() {
+        handleLocalTrigger()
+    }
+
+    func togglePause() {
+        isPaused.toggle()
+        tapController.updateSnapshot { $0.paused = self.isPaused }
+        reconcileHIDRemapper()
+        refreshPublishedState()
+    }
+
+    func setRecordingTrigger(_ recording: Bool) {
+        isRecordingTrigger = recording
+        tapController.updateSnapshot { $0.isRecordingTrigger = recording }
+    }
+
+    func removeTrigger(id: String) {
+        settingsStore.updateSettings { s in
+            s.userTriggers.removeAll { $0.id == id }
+        }
+    }
+
+    func selectPinnedPeer(_ peerID: String?) {
+        settingsStore.updateSettings { $0.pinnedPeerID = peerID }
+    }
+
+    func refreshTailscale(probePaired: Bool = true) {
+        refreshTailscaleAsync(probePaired: probePaired) { [weak self] msg in
+            self?.statusBannerMessage = msg
+        }
+    }
+
+    func initiatePairing(withIP ip: String) {
+        let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard TailscaleIPValidator.isTailscaleIP(trimmed) else {
+            statusBannerMessage = "유효한 Tailscale IP(100.64.0.0/10 또는 fd7a:115c:a1e0::/48)가 아닙니다."
+            return
+        }
+        guard identityPersistent else {
+            statusBannerMessage = "키체인 신원 키가 잠겨 있습니다. 먼저 키체인 다시 읽기를 눌러 주세요."
+            return
+        }
+        remoteCoordinator.initiatePairing(withPeerIP: trimmed, isReply: false)
+        statusBannerMessage = "\(trimmed)에 페어링 요청을 전송했습니다. 상대 기기에서 6자리 SAS 코드를 확인하세요."
+    }
+
+    func exportPairingToken() -> String? {
+        guard identityPersistent else {
+            statusBannerMessage = "키체인 신원 키를 먼저 잠금 해제해야 합니다."
+            return nil
+        }
+        let ip = remoteCoordinator.currentTailscaleSnapshot.selfNode?.ipv4
+            ?? TailscaleDiscovery.discoverLocalTailscaleIPs().ipv4
+        guard let token = identity.exportPairingToken(
+            hostName: remoteCoordinator.hostDisplayName,
+            tailscaleIP: ip,
+            port: settingsStore.settings.udpPort
+        ) else {
+            statusBannerMessage = "페어링 토큰 생성에 실패했습니다."
+            return nil
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(token, forType: .string)
+        statusBannerMessage = "페어링 토큰을 클립보드에 복사했습니다."
+        return token
+    }
+
+    func importPairingToken(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rec = remoteCoordinator.importPairingToken(trimmed) {
+            statusBannerMessage = "'\(rec.name)' 기기를 신뢰 목록에 추가했습니다."
+            refreshPublishedState()
+        } else {
+            statusBannerMessage = "유효하지 않은 TKP1 페어링 토큰입니다."
+        }
+    }
+
+    func removeTrustedPeer(deviceID: String) {
+        settingsStore.removeTrustedPeer(deviceID: deviceID)
+    }
+
+    func respondToPendingPair(approve: Bool) {
+        guard let handler = pendingPairDecisionHandler else { return }
+        pendingPairDecisionHandler = nil
+        pendingPairRequest = nil
+        handler(approve)
+    }
+
+    func retryKeychainUnlock() {
+        loadKeychainIdentityAsync(activateForPrompt: true)
+    }
+
+    /// One-time non-destructive copy of an existing standalone TailIME Keychain key into MacSuite.
+    func importLegacyTailIMEIdentity() {
+        guard !keychainLoading else { return }
+        keychainLoading = true
+        NSApp.activate()
+        keychainQueue.async { [weak self] in
+            let result = CryptoIdentity.importLegacyTailIMEIdentity()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.keychainLoading = false
+                switch result {
+                case .loaded(let loaded), .created(let loaded):
+                    self.identity = loaded
+                    self.identityPersistent = true
+                    self.keychainErrorStatus = nil
+                    self.remoteCoordinator.updateIdentity(loaded, persistent: true)
+                    self.statusBannerMessage = "기존 TailIME 키체인 신원을 MacSuite로 가져왔습니다 (\(loaded.deviceID.prefix(8)))."
+                case .keychainLocked(let status):
+                    self.keychainErrorStatus = status
+                    self.statusBannerMessage = "기존 TailIME 키체인 접근이 거부되었습니다 (OSStatus \(status))."
+                case .saveFailed(let status):
+                    if status == errSecItemNotFound {
+                        self.statusBannerMessage = "기존 단독 TailIME 키체인 항목을 찾지 못했습니다."
+                    } else if status == errSecDuplicateItem {
+                        self.statusBannerMessage = "이미 MacSuite 전용 키체인 신원이 존재하여 기존 페어링 보호를 위해 덮어쓰지 않았습니다."
+                    } else {
+                        self.statusBannerMessage = "키체인 가져오기 실패 (OSStatus \(status))."
+                    }
+                }
+                self.refreshPublishedState()
+            }
+        }
+    }
+
+    func wakeTextInputSwitcher() {
+        localEngine.switcherWaker.checkAndWarmAsync(force: true)
+        statusBannerMessage = "TextInputSwitcher 서비스를 재활성화했습니다."
+    }
+
+    func setDiagnosticsLive(_ visible: Bool) {
+        tapController.updateSnapshot { $0.diagnosticsMonitorOpen = visible }
+    }
+
+    /// Gracefully terminates any running standalone `TailIME.app` so MacSuite's
+    /// built-in engine takes over immediately without needing a separate app.
+    func adoptFromStandaloneTailIME() {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let standaloneApps = NSWorkspace.shared.runningApplications.filter { app in
+            app.processIdentifier != myPID
+                && ((app.bundleIdentifier?.lowercased() == "com.tailime.app")
+                    || (app.localizedName?.lowercased() == "tailime"))
+        }
+        for app in standaloneApps {
+            _ = app.terminate()
+        }
+        statusBannerMessage = standaloneApps.isEmpty
+            ? "단독 TailIME 프로세스를 확인하고 내장 엔진을 시작합니다."
+            : "단독 TailIME 종료를 요청했습니다. 곧 MacSuite 내장 엔진으로 자동 전환됩니다."
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.isRunning else { return }
+            if self.standaloneTailIMEConflict && !tailime_mach_service_exists(LocalControlServer.portName) {
+                self.standaloneTailIMEConflict = false
+                self.startEngineServices()
+                self.refreshPublishedState()
+                self.statusBannerMessage = "MacSuite 내장 TailIME 엔진으로 전환 완료했습니다."
+            }
+        }
+    }
+
+    func addOrUpdateAppRule(bundleID: String, appName: String, targetLanguage: InputLanguage) {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, targetLanguage == .korean || targetLanguage == .english else { return }
+        let display = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = display.isEmpty ? trimmed : display
+        settingsStore.updateSettings { s in
+            if let idx = s.appAutoSwitchRules.firstIndex(where: { $0.bundleIdentifier.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                s.appAutoSwitchRules[idx].targetLanguage = targetLanguage
+                s.appAutoSwitchRules[idx].appName = finalName
+            } else {
+                s.appAutoSwitchRules.append(AppAutoSwitchRule(bundleIdentifier: trimmed, appName: finalName, targetLanguage: targetLanguage))
+            }
+        }
+    }
+
+    func removeAppRule(bundleID: String) {
+        settingsStore.updateSettings { s in
+            s.appAutoSwitchRules.removeAll { $0.bundleIdentifier.caseInsensitiveCompare(bundleID) == .orderedSame }
+        }
+    }
+
+    func resetDefaultAppRules() {
+        settingsStore.updateSettings { s in
+            s.appAutoSwitchRules = AppAutoSwitchRule.defaults
+        }
+    }
+
+    func runningSelectableApps() -> [(bundleID: String, name: String)] {
+        let ownBundle = Bundle.main.bundleIdentifier?.lowercased() ?? ""
+        var seen = Set<String>()
+        var result: [(String, String)] = []
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            guard let bid = app.bundleIdentifier, !bid.isEmpty else { continue }
+            let lower = bid.lowercased()
+            guard lower != ownBundle, seen.insert(lower).inserted else { continue }
+            result.append((bid, app.localizedName ?? bid))
+        }
+        return result.sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
+    }
+
+    // MARK: - Wiring
+
+    private func wireEverything() {
+        settingsStore.onSettingsChanged = { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.isRunning else { return }
+                self.udpEndpoint.updatePort(self.settingsStore.settings.udpPort)
+                self.reloadTriggersAndKarabiner()
+                self.reconcileHIDRemapper()
+                self.sessionWatcher.refreshNow(reattachAX: false)
+                self.refreshPublishedState()
+            }
+        }
+
+        settingsStore.onTrustedPeersChanged = { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.isRunning else { return }
+                self.remoteCoordinator.syncKeysToEndpoint()
+                self.refreshPublishedState()
+            }
+        }
+
+        settingsStore.onKarabinerConfigChanged = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.isRunning else { return }
+                self.reloadTriggersAndKarabiner()
+                self.refreshPublishedState()
+            }
+        }
+
+        localEngine.onInputSourceChanged = { [weak self] info in
+            guard let self, self.isRunning else { return }
+            self.tapController.updateSnapshot { $0.localIsKorean = (info.language == .korean) }
+            if self.currentLocalHoldGen != 0 {
+                let gen = self.currentLocalHoldGen
+                self.currentLocalHoldGen = 0
+                self.tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: gen)
+            }
+            if self.currentSessionHoldGen != 0 {
+                let sgen = self.currentSessionHoldGen
+                self.currentSessionHoldGen = 0
+                self.tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: sgen)
+            }
+            if let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased(),
+               !frontBundle.isEmpty,
+               info.language == .korean || info.language == .english {
+                self.rememberedLanguageByBundle[frontBundle] = info.language
+            }
+            if self.settingsStore.settings.showCursorIndicator,
+               self.engineActive,
+               !self.isPaused,
+               !self.sessionWatcher.currentContext.hasActiveRemoteSession,
+               (info.language == .korean || info.language == .english),
+               info.language != self.lastShownIndicatorLanguage {
+                self.lastShownIndicatorLanguage = info.language
+                self.cursorIndicator.show(language: info.language)
+            }
+            self.remoteCoordinator.handleLocalSourceChangedWhileRemoteFocused(info)
+            self.remoteCoordinator.broadcastLocalStateChange(info)
+            self.refreshPublishedState()
+        }
+
+        tapController.onTapStatusChanged = { [weak self] hidOK, sessOK in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hidTapActive = hidOK
+                self.sessionTapActive = sessOK
+                self.refreshPublishedState()
+            }
+        }
+
+        tapController.onLocalTriggerFired = { [weak self] spec, _, holdGen, fromSessionTap in
+            DispatchQueue.main.async {
+                self?.handleLocalTrigger(spec: spec, holdGen: holdGen, fromSessionTap: fromSessionTap)
+            }
+        }
+
+        tapController.onRemoteTriggerFired = { [weak self] spec, isOwned, context, holdGen, injectedCarrier in
+            DispatchQueue.main.async {
+                self?.remoteCoordinator.handleRemoteTrigger(
+                    spec: spec,
+                    isOwned: isOwned,
+                    context: context,
+                    holdGen: holdGen,
+                    alreadyInjectedCarrierKeyCode: injectedCarrier
+                )
+            }
+        }
+
+        tapController.onEscapeToEnglish = { [weak self] in
+            DispatchQueue.main.async {
+                self?.localEngine.switchTo(language: .english, allowHotkeyPulse: true)
+            }
+        }
+
+        tapController.onRecordedTrigger = { [weak self] spec in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.setRecordingTrigger(false)
+                self.settingsStore.updateSettings { s in
+                    if !s.userTriggers.contains(where: { $0.id == spec.id }) {
+                        s.userTriggers.append(spec)
+                    }
+                }
+            }
+        }
+
+        tapController.onDiagnosticEvent = { [weak self] line in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.diagnosticLog.append(line)
+                if self.diagnosticLog.count > 40 {
+                    self.diagnosticLog.removeFirst(self.diagnosticLog.count - 40)
+                }
+            }
+        }
+
+        sessionWatcher.onContextChanged = { [weak self] context in
+            guard let self, self.isRunning else { return }
+            self.tapController.updateSnapshot { $0.remoteContext = context }
+            self.remoteCoordinator.handleRemoteContextChanged(context)
+            self.refreshPublishedState()
+        }
+
+        udpEndpoint.onBindStatusChanged = { [weak self] addrs in
+            DispatchQueue.main.async {
+                self?.boundUDPAddresses = addrs
+                self?.refreshPublishedState()
+            }
+        }
+
+        remoteCoordinator.onStateUpdated = { [weak self] in
+            self?.refreshPublishedState()
+        }
+
+        remoteCoordinator.onIncomingPairConfirmation = { [weak self] peerName, srcIP, sas, decision in
+            DispatchQueue.main.async {
+                guard let self, self.engineActive else { decision(false); return }
+                let now = Date()
+                // Global rate limit against unpaired tailnet prompt flooding; never steal window focus.
+                if self.pendingPairRequest != nil || now.timeIntervalSince(self.lastIncomingPairPromptAt) < 30 {
+                    decision(false)
+                    return
+                }
+                self.lastIncomingPairPromptAt = now
+                self.pendingPairDecisionHandler = decision
+                self.pendingPairRequest = TailIMEPendingPairRequest(peerName: peerName, sourceIP: srcIP, sasCode: sas)
+                self.statusBannerMessage = "\(peerName) (\(srcIP))에서 페어링 요청이 도착했습니다. SAS 코드(\(sas)) 확인 후 승인하세요."
+            }
+        }
+
+        remoteCoordinator.onRemoteSwitchedHUD = { [weak self] host, lang, rtt, isFallback in
+            self?.hudController.showRemoteSwitch(hostName: host, language: lang, rttMs: rtt, isFallback: isFallback)
+        }
+
+        remoteCoordinator.onRemoteSwitchFailedHUD = { [weak self] host, detail in
+            self?.hudController.showRemoteFailure(hostName: host, detail: detail)
+        }
+
+        // Optional status bar badge callbacks
+        statusBarController.onToggleLocalLanguage = { [weak self] in self?.handleLocalTrigger() }
+        statusBarController.onTogglePause = { [weak self] in self?.togglePause() }
+        statusBarController.onSelectPinnedPeer = { [weak self] id in self?.selectPinnedPeer(id) }
+        statusBarController.onOpenSettings = { _ in
+            if let delegate = NSApp.delegate as? AppDelegate {
+                delegate.openSettings(to: FeatureSettingsDestination(.tailIME))
+            }
+        }
+        statusBarController.onRequestAccessibility = {
+            Permissions.shared.openAccessibilitySettings()
+        }
+        statusBarController.onRetryKeychain = { [weak self] in self?.retryKeychainUnlock() }
+        statusBarController.onRefreshTailscale = { [weak self] in self?.refreshTailscale(probePaired: true) }
+        statusBarController.onQuit = { [weak self] in
+            // Disable/pause TailIME rather than terminating MacSuite!
+            UserDefaults.standard.set(false, forKey: DefaultsKey.tailIMEEnabled)
+            self?.syncWithPreferences()
+        }
+    }
+
+    // MARK: - Local Fast Switch
+
+    private func handleLocalTrigger(spec: TriggerSpec? = nil, holdGen: UInt64 = 0, fromSessionTap: Bool = false) {
+        let s = settingsStore.settings
+        if holdGen != 0 {
+            if fromSessionTap {
+                currentSessionHoldGen = holdGen
+            } else {
+                currentLocalHoldGen = holdGen
+            }
+        }
+
+        let finishHold: (InputSourceInfo?) -> Void = { [weak self] info in
+            guard let self else { return }
+            if self.currentLocalHoldGen != 0 {
+                let gen = self.currentLocalHoldGen
+                self.currentLocalHoldGen = 0
+                self.tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: gen)
+            }
+            if self.currentSessionHoldGen != 0 {
+                let sgen = self.currentSessionHoldGen
+                self.currentSessionHoldGen = 0
+                self.tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: sgen)
+            }
+            if let info, self.settingsStore.settings.showLocalHUD {
+                self.hudController.showLocalSwitch(language: info.language)
+            }
+        }
+
+        if spec?.origin == .systemHotkey && localEngine.enabledKeyboardSources().count > 2 {
+            localEngine.pulseNativePreviousSource(completion: finishHold)
+            return
+        }
+
+        let targetLang = localEngine.toggleKoreanEnglish(allowHotkeyPulse: true, completion: finishHold)
+        if s.showCursorIndicator && (targetLang == .korean || targetLang == .english) {
+            lastShownIndicatorLanguage = targetLang
+            cursorIndicator.show(language: targetLang)
+        }
+        if s.showLocalHUD {
+            hudController.showLocalSwitch(language: targetLang)
+        }
+    }
+
+    // MARK: - Reload & Health Checks
+
+    private func reloadTriggersAndKarabiner() {
+        let s = settingsStore.settings
+        let hotkeys = localEngine.reloadSystemHotkeys()
+        karabinerDiscovery = KarabinerConfigParser.loadDefault()
+
+        activeTriggers = TriggerResolver.resolveActiveTriggers(
+            settings: s,
+            systemHotkeys: hotkeys,
+            karabiner: karabinerDiscovery
+        )
+        let safeCarrier = TriggerResolver.safeCarrierPair(
+            preferred: s.carrierPair,
+            avoidingTriggers: activeTriggers,
+            systemHotkeys: hotkeys
+        )
+        let isKo = (localEngine.currentInputSource()?.language == .korean)
+
+        tapController.updateSnapshot { snap in
+            snap.enabled = s.enabled
+            snap.paused = self.isPaused
+            snap.activeTriggers = self.activeTriggers
+            snap.carrierPair = safeCarrier
+            snap.localIsKorean = isKo
+            snap.localHoldGateEnabled = s.localHoldGateEnabled
+            snap.swapBackquoteInKorean = s.swapBackquoteInKorean
+            snap.escapeToEnglish = s.escapeToEnglish
+        }
+        remoteCoordinator.syncTapRemoteHintSnapshot()
+    }
+
+    private func reconcileHIDRemapper() {
+        let s = settingsStore.settings
+        let conflict = AppFeature.superKey.isAvailable
+            && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
+        superKeyConflict = conflict
+        lastReconciledSuperKeyConflict = conflict
+        _ = hidRemapper.reconcile(
+            enabled: isRunning && engineActive && !standaloneTailIMEConflict && s.enabled && !isPaused && s.optionalHIDRemapEnabled && !conflict,
+            sourceUsage: s.optionalHIDSourceUsage,
+            targetKeyCode: s.optionalHIDTargetKeyCode
+        )
+    }
+
+    private func refreshTailscaleAsync(probePaired: Bool, onComplete: ((String) -> Void)? = nil) {
+        let trusted = settingsStore.trustedPeers
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let cliSnap = TailscaleDiscovery.fetchStatusSync()
+            let localIPs = TailscaleDiscovery.discoverLocalTailscaleIPs()
+            let enriched = TailscaleDiscovery.enrichSnapshot(
+                cliSnap,
+                localIPs: localIPs,
+                trustedPeers: trusted
+            )
+            DispatchQueue.main.async {
+                guard let self, self.isRunning else { return }
+                self.remoteCoordinator.updateTailscaleSnapshot(enriched)
+                if probePaired {
+                    self.remoteCoordinator.probeAllPairedMacPeers()
+                }
+                self.sessionWatcher.refreshNow(reattachAX: false)
+                self.refreshPublishedState()
+
+                if let onComplete {
+                    let desktopCount = enriched.desktopPeers.count
+                    if cliSnap != nil {
+                        onComplete("Tailscale 기기 \(desktopCount)대 감지 완료")
+                    } else if let selfV4 = enriched.selfNode?.ipv4 {
+                        onComplete("Tailscale utun IP(\(selfV4)) 자동 바인딩 완료 (직접 IP 또는 토큰으로 연결 가능)")
+                    } else {
+                        onComplete("Tailscale 네트워크(utun)가 감지되지 않았습니다.")
+                    }
+                }
+            }
+        }
+    }
+
+    private func setupSystemNotifications() {
+        removeSystemNotifications()
+        let nc = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [
+            nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                guard let self, self.isRunning, self.engineActive, !self.isPaused, !self.standaloneTailIMEConflict else { return }
+                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      let bundleID = app.bundleIdentifier, !bundleID.isEmpty else { return }
+                self.handleFrontmostAppActivated(bundleID: bundleID)
+            },
+            nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isRunning else { return }
+                self.localEngine.switcherWaker.checkAndWarmAsync(force: true)
+                self.refreshTailscaleAsync(probePaired: true)
+            },
+            nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.tapController.flushHoldGateAsync(reason: .systemSleep, discard: false)
+                self?.tapController.flushSessionHoldGateAsync(reason: .systemSleep, discard: false)
+            },
+            nc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.tapController.flushHoldGateAsync(reason: .systemSleep, discard: false)
+                self?.tapController.flushSessionHoldGateAsync(reason: .systemSleep, discard: false)
+                self?.udpEndpoint.setConsoleSessionActive(false)
+            },
+            nc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isRunning else { return }
+                self.udpEndpoint.setConsoleSessionActive(true)
+                self.localEngine.switcherWaker.checkAndWarmAsync(force: true)
+            },
+        ]
+    }
+
+    private func removeSystemNotifications() {
+        let nc = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers { nc.removeObserver(obs) }
+        workspaceObservers.removeAll()
+    }
+
+    private func handleFrontmostAppActivated(bundleID: String) {
+        let lower = bundleID.lowercased()
+        let prevBundle = lastActiveBundleID
+        lastActiveBundleID = lower
+        // Save previous app's language before switching if remember-per-app is enabled.
+        if !prevBundle.isEmpty,
+           prevBundle != lower,
+           let prevLang = localEngine.currentInputSource()?.language,
+           prevLang == .korean || prevLang == .english {
+            rememberedLanguageByBundle[prevBundle] = prevLang
+        }
+
+        guard !IsSecureEventInputEnabled(),
+              !sessionWatcher.currentContext.hasActiveRemoteSession else { return }
+
+        let s = settingsStore.settings
+        guard s.enabled else { return }
+        guard let target = AppAutoSwitchResolver.targetLanguage(
+            forBundleID: bundleID,
+            settings: s,
+            rememberedByBundle: rememberedLanguageByBundle
+        ) else { return }
+
+        let currentLang = localEngine.currentInputSource()?.language
+        guard currentLang != target else { return }
+        lastAutoSwitchBundleID = lower
+        localEngine.switchTo(language: target, allowHotkeyPulse: true)
+        if s.showCursorIndicator {
+            lastShownIndicatorLanguage = target
+            cursorIndicator.show(language: target)
+        }
+    }
+
+    private func startTimers() {
+        let tsTimer = Timer(timeInterval: 30.0, repeats: true) { [weak self] _ in
+            self?.refreshTailscaleAsync(probePaired: false)
+        }
+        tsTimer.tolerance = 5.0
+        RunLoop.main.add(tsTimer, forMode: .common)
+        tailscaleTimer = tsTimer
+
+        let hTimer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.runHealthCheck()
+        }
+        hTimer.tolerance = 0.5
+        RunLoop.main.add(hTimer, forMode: .common)
+        healthTimer = hTimer
+    }
+
+    private func runHealthCheck() {
+        guard isRunning else { return }
+
+        // If standalone TailIME.app exited, automatically claim control and start MacSuite's engine.
+        if standaloneTailIMEConflict {
+            if !tailime_mach_service_exists(LocalControlServer.portName) {
+                standaloneTailIMEConflict = false
+                startEngineServices()
+                refreshPublishedState()
+            }
+            return
+        }
+
+        let trusted = AXIsProcessTrusted()
+        if trusted && !hidTapActive && engineActive {
+            tapController.start()
+        }
+
+        // Keep Super Key conflict guard live even if Super Key was toggled after TailIME started
+        // (compare against lastReconciledSuperKeyConflict so refreshPublishedState cannot mask a change).
+        let nowSuperKeyConflict = AppFeature.superKey.isAvailable
+            && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
+        if lastReconciledSuperKeyConflict != nowSuperKeyConflict {
+            reconcileHIDRemapper()
+        }
+
+        let onConsole: Bool
+        if let dict = CGSessionCopyCurrentDictionary() as? [String: Any],
+           let val = dict[kCGSessionOnConsoleKey as String] as? Bool {
+            onConsole = val
+        } else {
+            onConsole = true
+        }
+        udpEndpoint.setConsoleSessionActive(onConsole)
+
+        let secureOn = IsSecureEventInputEnabled()
+        let prevSecure = secureInputAppName
+        if secureOn {
+            tapController.flushHoldGateAsync(reason: .secureInput, discard: false)
+            tapController.flushSessionHoldGateAsync(reason: .secureInput, discard: false)
+            let pid = tailime_secure_input_pid()
+            if pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
+                secureInputAppName = app.localizedName ?? "PID \(pid)"
+            } else {
+                secureInputAppName = "시스템 암호 입력"
+            }
+        } else {
+            secureInputAppName = nil
+        }
+
+        if prevSecure != secureInputAppName || accessibilityGranted != trusted {
+            refreshPublishedState()
+        }
+    }
+
+    private func loadKeychainIdentityAsync(activateForPrompt: Bool) {
+        guard !keychainLoading else {
+            if activateForPrompt { NSApp.activate() }
+            return
+        }
+        keychainLoading = true
+        if activateForPrompt { NSApp.activate() }
+        refreshPublishedState()
+
+        keychainQueue.async { [weak self] in
+            let result = CryptoIdentity.loadOrCreateDetailed(service: CryptoIdentity.macSuiteKeychainService)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.keychainLoading = false
+                switch result {
+                case .loaded(let loaded), .created(let loaded):
+                    self.identity = loaded
+                    self.identityPersistent = true
+                    self.keychainErrorStatus = nil
+                    self.remoteCoordinator.updateIdentity(loaded, persistent: true)
+                case .keychainLocked(let status), .saveFailed(let status):
+                    self.identityPersistent = false
+                    self.keychainErrorStatus = status
+                    self.remoteCoordinator.updateIdentity(self.identity, persistent: false)
+                }
+                self.refreshPublishedState()
+            }
+        }
+    }
+
+    // MARK: - Local CLI IPC Server (`tailime-ctl` 100% compatible)
+
+    private func startLocalControlServer() {
+        controlServer?.stop()
+        let server = LocalControlServer { [weak self] req in
+            guard let self, self.isRunning else { return ["ok": false, "error": "tailime disabled"] }
+            let cmd = (req["cmd"] as? String) ?? ""
+            switch cmd {
+            case "status":
+                let cur = self.localEngine.currentInputSource()
+                let ctx = self.sessionWatcher.currentContext
+                let tapSnap = self.tapController.currentSnapshot()
+                let conflicts = self.detectConflictingIMEApps()
+                return [
+                    "ok": true,
+                    "version": "1.1.0-macsuite",
+                    "enabled": self.settingsStore.settings.enabled,
+                    "paused": self.isPaused,
+                    "accessibility": AXIsProcessTrusted(),
+                    "hidTap": self.hidTapActive,
+                    "sessionTap": self.sessionTapActive,
+                    "identityPersistent": self.identityPersistent,
+                    "keychainLoading": self.keychainLoading,
+                    "keychainError": self.keychainErrorStatus.map(Int.init) ?? 0,
+                    "localSource": cur?.id ?? "",
+                    "localLang": cur?.language.rawValue ?? "unknown",
+                    "triggers": self.activeTriggers.map(\.label),
+                    "boundUDP": self.boundUDPAddresses,
+                    "remoteFocused": ctx.hasActiveRemoteSession,
+                    "remotePeer": ctx.resolvedPeer?.hostName ?? "",
+                    "remoteBundle": ctx.bundleID,
+                    "remoteResolution": ctx.resolutionSource,
+                    "remoteIsLobby": ctx.isLobbyWindow,
+                    "remoteCandidateIPs": ctx.candidatePeerIPs,
+                    "hasActivePairedController": tapSnap.hasActivePairedController,
+                    "conflictingApps": conflicts,
+                    "trustedPeerCount": self.settingsStore.trustedPeers.count,
+                ]
+            case "toggle":
+                self.handleLocalTrigger()
+                return ["ok": true]
+            case "set":
+                guard let langStr = req["lang"] as? String,
+                      let lang = InputLanguage(rawValue: langStr) else {
+                    return ["ok": false, "error": "lang must be 'ko' or 'en'"]
+                }
+                self.localEngine.switchTo(language: lang, allowHotkeyPulse: true)
+                return ["ok": true, "target": lang.rawValue]
+            case "pause":
+                self.isPaused = true
+                self.tapController.updateSnapshot { $0.paused = true }
+                self.reconcileHIDRemapper()
+                self.refreshPublishedState()
+                return ["ok": true, "paused": true]
+            case "resume":
+                self.isPaused = false
+                self.tapController.updateSnapshot { $0.paused = false }
+                self.reconcileHIDRemapper()
+                self.refreshPublishedState()
+                return ["ok": true, "paused": false]
+            case "peers":
+                let list = self.remoteCoordinator.currentTailscaleSnapshot.peers.map { p -> [String: Any] in
+                    let ip = p.preferredIP ?? ""
+                    let st = self.remoteCoordinator.peerStates[ip]
+                    return [
+                        "hostName": p.hostName,
+                        "os": p.os,
+                        "ip": ip,
+                        "online": p.online,
+                        "direct": p.isDirectPath,
+                        "daemonReachable": st?.daemonReachable ?? false,
+                        "lang": st?.currentLanguage.rawValue ?? "unknown",
+                    ]
+                }
+                return ["ok": true, "peers": list]
+            case "pair-export":
+                guard self.identityPersistent else {
+                    return ["ok": false, "error": "keychain access denied (status \(self.keychainErrorStatus ?? 0))"]
+                }
+                let ip = self.remoteCoordinator.currentTailscaleSnapshot.selfNode?.ipv4
+                    ?? TailscaleDiscovery.discoverLocalTailscaleIPs().ipv4
+                if let token = self.identity.exportPairingToken(
+                    hostName: self.remoteCoordinator.hostDisplayName,
+                    tailscaleIP: ip,
+                    port: self.settingsStore.settings.udpPort
+                ) {
+                    return ["ok": true, "token": token]
+                }
+                return ["ok": false, "error": "failed to export token"]
+            case "pair-import":
+                guard let token = req["token"] as? String,
+                      let payload = CryptoIdentity.decodePairingToken(token) else {
+                    return ["ok": false, "error": "invalid pairing token"]
+                }
+                guard let sas = self.identity.confirmationCode(peerPublicKeyBase64: payload.publicKeyBase64) else {
+                    return ["ok": false, "error": "cannot derive SAS for token"]
+                }
+                // Security: require explicit interactive UI confirmation in MacSuite Settings
+                // rather than silently trusting a peer from an unauthenticated local Mach port call.
+                let now = Date()
+                if self.pendingPairRequest != nil || now.timeIntervalSince(self.lastIncomingPairPromptAt) < 10 {
+                    return ["ok": false, "error": "another pairing confirmation is already pending"]
+                }
+                self.lastIncomingPairPromptAt = now
+                self.pendingPairDecisionHandler = { [weak self] approved in
+                    guard approved, let self else { return }
+                    _ = self.remoteCoordinator.importPairingToken(token)
+                    self.refreshPublishedState()
+                }
+                self.pendingPairRequest = TailIMEPendingPairRequest(
+                    peerName: payload.name,
+                    sourceIP: payload.tailscaleIP ?? "CLI token",
+                    sasCode: sas
+                )
+                return ["ok": true, "pendingApproval": true, "peer": payload.name, "sas": sas]
+            case "remote-set":
+                guard self.identityPersistent else {
+                    return ["ok": false, "error": "keychain access denied"]
+                }
+                guard let targetIP = req["ip"] as? String,
+                      let langStr = req["lang"] as? String,
+                      let lang = InputLanguage(rawValue: langStr) else {
+                    return ["ok": false, "error": "ip and lang ('ko'|'en') required"]
+                }
+                guard let sent = self.remoteCoordinator.sendManualRemoteSet(targetQuery: targetIP, targetLang: lang) else {
+                    return ["ok": false, "error": "peer not paired"]
+                }
+                return ["ok": true, "peer": sent.peerName, "ip": sent.ip, "target": lang.rawValue]
+            case "quit":
+                // Embedded inside MacSuite: disable the TailIME feature rather than terminating MacSuite!
+                DispatchQueue.main.async {
+                    UserDefaults.standard.set(false, forKey: DefaultsKey.tailIMEEnabled)
+                    self.syncWithPreferences()
+                }
+                return ["ok": true]
+            default:
+                return ["ok": false, "error": "unknown command: \(cmd)"]
+            }
+        }
+        server.start()
+        controlServer = server
+    }
+
+    private func detectConflictingIMEApps() -> [String] {
+        let knownConflicts: [(needle: String, displayName: String)] = [
+            ("com.tailime.app", "TailIME (standalone)"),
+            ("gksdud", "gksdud"),
+            ("hangulsync", "HangulSync"),
+            ("input source pro", "Input Source Pro"),
+            ("inputsourcepro", "Input Source Pro"),
+            ("kawa", "Kawa"),
+        ]
+        var found: [String] = []
+        var seen: Set<String> = []
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        for app in NSWorkspace.shared.runningApplications where app.processIdentifier != myPID {
+            let name = (app.localizedName ?? "").lowercased()
+            let bundle = (app.bundleIdentifier ?? "").lowercased()
+            for (needle, display) in knownConflicts {
+                if name.contains(needle) || bundle.contains(needle) {
+                    if seen.insert(display).inserted {
+                        found.append(display)
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    private func refreshPublishedState() {
+        let cur = localEngine.currentInputSource()
+        let ctx = sessionWatcher.currentContext
+        let s = settingsStore.settings
+        let conflicts = detectConflictingIMEApps()
+
+        currentLanguage = cur?.language ?? .other
+        currentSourceName = cur?.localizedName ?? cur?.id ?? "Unknown"
+        accessibilityGranted = AXIsProcessTrusted()
+        settings = s
+        deviceID = identity.deviceID
+        tailscaleSnapshot = remoteCoordinator.currentTailscaleSnapshot
+        peerStates = remoteCoordinator.peerStates
+        trustedPeers = settingsStore.trustedPeers
+        remoteContext = ctx
+        conflictingApps = conflicts
+        superKeyConflict = AppFeature.superKey.isAvailable
+            && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
+
+        if let profile = karabinerDiscovery.profileName {
+            let count = karabinerDiscovery.detectedTriggers.count
+            karabinerSummary = "\(profile) (\(count))"
+        } else {
+            karabinerSummary = "Not detected"
+        }
+
+        let activeSummary = activeTriggers.isEmpty
+            ? "None"
+            : activeTriggers.map(\.label).joined(separator: ", ")
+        let peerState: RemotePeerRuntimeState? = {
+            if let ip = ctx.resolvedPeer?.preferredIP {
+                return remoteCoordinator.peerStates[ip]
+            }
+            return nil
+        }()
+        let presentation = StatusBarPresentation(
+            localLanguage: currentLanguage,
+            localSourceName: currentSourceName,
+            enabled: s.enabled,
+            paused: isPaused,
+            accessibilityGranted: accessibilityGranted,
+            keychainErrorStatus: keychainErrorStatus,
+            secureInputAppName: secureInputAppName,
+            conflictingApps: conflicts,
+            remoteContext: ctx,
+            remotePeerState: peerState,
+            tailscalePeers: tailscaleSnapshot.desktopPeers,
+            pinnedPeerID: s.pinnedPeerID,
+            activeTriggersSummary: activeSummary
+        )
+        statusBarController.update(presentation)
+    }
+}
