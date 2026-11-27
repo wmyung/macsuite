@@ -254,17 +254,6 @@ struct BrandMark: View {
     }
 }
 
-struct DiscordMark: View {
-    var width: CGFloat
-
-    var body: some View {
-        Image(systemName: "bubble.left.and.bubble.right.fill")
-            .resizable()
-            .aspectRatio(contentMode: .fit)
-            .frame(width: width)
-    }
-}
-
 /// Squircle badge with the mark on the space gradient — the app's face in the
 /// About tab and onboarding.
 struct BrandBadge: View {

@@ -53,6 +53,26 @@ struct TailIMESettings: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else if service.legacyIdentityMismatch {
+                    HStack(spacing: 10) {
+                        Image(systemName: "key.fill")
+                            .foregroundStyle(.orange)
+                        Text(l10n.language == .ko
+                             ? "기존 단독 TailIME의 페어링 목록을 가져왔지만 암호화 키가 달라 원격 한영 전환이 차단되고 있습니다. 기존 키를 가져오면 재페어링 없이 바로 연결됩니다."
+                             : "Trusted peers were imported from standalone TailIME, but MacSuite generated a new key. Import your legacy TailIME key to reconnect without re-pairing.")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(l10n.language == .ko ? "기존 TailIME 키 가져오기" : "Import Legacy Key") {
+                            service.importLegacyTailIMEIdentity()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(service.keychainLoading)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 if service.superKeyConflict {

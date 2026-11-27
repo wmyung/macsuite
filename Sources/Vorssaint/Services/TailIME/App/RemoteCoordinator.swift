@@ -38,6 +38,7 @@ final class RemoteCoordinator {
         let targetDeviceID: String
         let targetIP: String
         let sentAt: TimeInterval
+        let sentWallClock: Date
         let completion: ((Result<(host: String, rttMs: Double, lang: InputLanguage), Error>) -> Void)?
     }
     private var pendingPings: [UInt64: PendingPing] = [:]
@@ -76,6 +77,7 @@ final class RemoteCoordinator {
 
     // Pending incoming pairing prompts (prevent duplicate alerts from UDP retries)
     private var activePairingPromptDeviceIDs: Set<String> = []
+    private var lastPairingResponseAtByIP: [String: Date] = [:]
     private var lastKnownRemoteLanguageByIP: [String: InputLanguage] = [:]
 
     var onStateUpdated: (() -> Void)?
@@ -660,6 +662,7 @@ final class RemoteCoordinator {
             targetDeviceID: trusted.deviceID,
             targetIP: ip,
             sentAt: now,
+            sentWallClock: Date(),
             completion: completion
         )
 
@@ -681,6 +684,13 @@ final class RemoteCoordinator {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, let pending = self.pendingPings.removeValue(forKey: seq) else { return }
+            if var state = self.peerStates[pending.targetIP],
+               state.daemonReachable,
+               (state.lastSeenAt ?? .distantPast) < pending.sentWallClock {
+                state.daemonReachable = false
+                self.peerStates[pending.targetIP] = state
+                self.onStateUpdated?()
+            }
             pending.completion?(.failure(NSError(
                 domain: "TailIME",
                 code: 408,
@@ -828,14 +838,17 @@ final class RemoteCoordinator {
             )
             self.udpEndpoint.send(message: hello, toIP: trimmedIP, key: nil)
         }
+        let startedAt = Date()
         sendHello()
         // For user-initiated pairing, retry twice (+0.45s, +1.1s) so a cold WireGuard/DERP tunnel
-        // never drops the pairing handshake silently on the first click!
+        // never drops the pairing handshake silently on the first click — even when re-pairing an IP
+        // that previously had a stale migrated entry.
         if !isReply {
             for delay in [0.45, 1.1] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
-                    if self.settingsStore.trustedPeer(matchingIP: trimmedIP) == nil {
+                    let respondedSinceStart = (self.lastPairingResponseAtByIP[trimmedIP] ?? .distantPast) >= startedAt
+                    if !respondedSinceStart {
                         sendHello()
                     }
                 }
@@ -923,6 +936,7 @@ final class RemoteCoordinator {
 
         // Security rule: ONLY update a trusted peer's saved IP, OS & reachable status after constant-time HMAC authentication succeeds!
         if incoming.packet.authenticated {
+            settingsStore.markPeerAuthenticated(deviceID: msg.senderDeviceID)
             settingsStore.updateTrustedPeerIP(deviceID: msg.senderDeviceID, ip: srcIP, os: msg.senderOS)
             var st = peerStates[srcIP] ?? RemotePeerRuntimeState(
                 peerID: msg.senderDeviceID,
@@ -948,6 +962,7 @@ final class RemoteCoordinator {
 
         case .pairAck:
             guard incoming.packet.authenticated else { return }
+            lastPairingResponseAtByIP[srcIP] = Date()
             pingPeer(ip: srcIP, completion: nil)
 
         case .ping:
@@ -1261,6 +1276,7 @@ final class RemoteCoordinator {
               msg.senderDeviceID != identity.deviceID else {
             return
         }
+        lastPairingResponseAtByIP[srcIP] = Date()
 
         // Already trusted with the exact same public key -> reply with authenticated pairAck WITHOUT mutating stored IP!
         if let existing = settingsStore.trustedPeer(deviceID: msg.senderDeviceID),

@@ -979,5 +979,113 @@ enum TailIMETests {
             try check(edgeOrigin.x + CursorIndicatorGeometry.panelSize.width <= 1440, "Clamps within right edge")
             try check(edgeOrigin.y + CursorIndicatorGeometry.panelSize.height <= 875, "Clamps within top edge")
         }
+
+        test(suite, "Legacy TailIME Keychain identity import supports explicit overwrite & preserves legacy item") {
+            let legacyKey = Curve25519.KeyAgreement.PrivateKey()
+            let freshKey = Curve25519.KeyAgreement.PrivateKey()
+            var targetStorage: Data? = freshKey.rawRepresentation
+
+            // Default overwriteExisting=false refuses to overwrite a distinct key
+            let blocked = CryptoIdentity.importLegacyIdentityWithStore(
+                readLegacy: { .found(legacyKey.rawRepresentation) },
+                readTarget: { targetStorage.map { .found($0) } ?? .notFound },
+                addTarget: { targetStorage = $0; return errSecSuccess },
+                updateTarget: { targetStorage = $0; return errSecSuccess },
+                overwriteExisting: false
+            )
+            try check(!blocked.isPersistent && blocked.errorStatus == errSecDuplicateItem,
+                      "overwriteExisting=false must reject replacing a distinct key")
+            try checkEqual(targetStorage, freshKey.rawRepresentation, "Target key stays untouched when overwriteExisting=false")
+
+            // Explicit overwriteExisting=true replaces auto-generated MacSuite key with legacy TailIME identity
+            let imported = CryptoIdentity.importLegacyIdentityWithStore(
+                readLegacy: { .found(legacyKey.rawRepresentation) },
+                readTarget: { targetStorage.map { .found($0) } ?? .notFound },
+                addTarget: { targetStorage = $0; return errSecSuccess },
+                updateTarget: { targetStorage = $0; return errSecSuccess },
+                overwriteExisting: true
+            )
+            let expectedID = CryptoIdentity(privateKey: legacyKey).deviceID
+            try check(imported.isPersistent && imported.identity?.deviceID == expectedID,
+                      "overwriteExisting=true must load the legacy TailIME deviceID")
+            try checkEqual(targetStorage, legacyKey.rawRepresentation,
+                           "Target Keychain item must hold the imported legacy key bytes")
+        }
+
+        test(suite, "SettingsStore legacy mismatch detection, verification clearing & stale IP peer eviction") {
+            let mainDomain = "com.vorssaint.tests.tailime.\(UUID().uuidString)"
+            let legacyDomain = "com.vorssaint.tests.legacy.\(UUID().uuidString)"
+            let mainDefaults = UserDefaults(suiteName: mainDomain)!
+            let legacyDefaults = UserDefaults(suiteName: legacyDomain)!
+            defer {
+                mainDefaults.removePersistentDomain(forName: mainDomain)
+                legacyDefaults.removePersistentDomain(forName: legacyDomain)
+            }
+
+            let oldKey = CryptoIdentity.generateEphemeral()
+            let newKey = CryptoIdentity.generateEphemeral()
+            let otherKey = CryptoIdentity.generateEphemeral()
+            let legacyPeer = TrustedPeerRecord(
+                deviceID: oldKey.deviceID,
+                name: "workstation-1",
+                publicKeyBase64: oldKey.publicKeyBase64,
+                lastKnownIP: "100.64.0.10",
+                os: "macOS"
+            )
+            let encodedLegacy = try JSONEncoder().encode([legacyPeer])
+            legacyDefaults.set(encodedLegacy, forKey: "TailIME.TrustedPeers.v1")
+
+            let store = SettingsStore(defaults: mainDefaults, legacyDefaults: legacyDefaults)
+            try checkEqual(store.trustedPeers.count, 1, "Migrates legacy trusted peers")
+            try check(store.hasLegacyIdentityMismatch,
+                      "Detects legacy key mismatch when standalone TailIME peers were migrated without verification")
+            try check(!store.hasAnyVerifiedNonLegacyPeer,
+                      "No peer has authenticated with MacSuite key yet")
+
+            // Authenticating a DIFFERENT (non-legacy) peer must NOT hide the unverified legacy peer mismatch!
+            let otherPeer = TrustedPeerRecord(
+                deviceID: otherKey.deviceID,
+                name: "windows-box",
+                publicKeyBase64: otherKey.publicKeyBase64,
+                lastKnownIP: "100.64.0.30",
+                os: "windows"
+            )
+            store.saveTrustedPeer(otherPeer)
+            try check(store.hasAnyVerifiedNonLegacyPeer,
+                      "Even before verifiedPeerIDs is populated, any non-legacy peer in MacSuite protects against silent overwrite")
+            store.markPeerAuthenticated(deviceID: otherKey.deviceID)
+            try check(store.hasLegacyIdentityMismatch,
+                      "Unrelated non-legacy peer authenticating must NOT clear legacy peer mismatch")
+            try check(store.hasAnyVerifiedNonLegacyPeer,
+                      "Tracks active MacSuite-key peer so overwrite requires confirmation")
+
+            // Saving a newly paired identity on the same Tailscale IP evicts the stale record
+            let rePairedPeer = TrustedPeerRecord(
+                deviceID: newKey.deviceID,
+                name: "workstation-1",
+                publicKeyBase64: newKey.publicKeyBase64,
+                lastKnownIP: "100.64.0.10",
+                os: "macOS"
+            )
+            store.saveTrustedPeer(rePairedPeer)
+            try checkEqual(store.trustedPeers.count, 2, "Evicts stale deviceID for same Tailscale IP while keeping other peers")
+            try checkEqual(store.trustedPeer(matchingIP: "100.64.0.10")?.deviceID, newKey.deviceID,
+                           "Lookup by IP unambiguously resolves the newly paired deviceID")
+            try check(store.trustedPeer(deviceID: oldKey.deviceID) == nil,
+                      "Superseded old deviceID must be removed")
+            try check(!store.hasLegacyIdentityMismatch,
+                      "Replacing the legacy peer with a newly paired identity clears the legacy mismatch")
+
+            // Test importing legacy identity directly on a fresh store with an unverified legacy peer
+            let freshMainDomain = "com.vorssaint.tests.tailime.import.\(UUID().uuidString)"
+            let freshMainDefaults = UserDefaults(suiteName: freshMainDomain)!
+            defer { freshMainDefaults.removePersistentDomain(forName: freshMainDomain) }
+            let store2 = SettingsStore(defaults: freshMainDefaults, legacyDefaults: legacyDefaults)
+            try check(store2.hasLegacyIdentityMismatch, "Fresh migrated store reports legacy mismatch")
+            store2.markLegacyIdentityImported()
+            try check(!store2.hasLegacyIdentityMismatch, "Importing legacy Keychain identity clears mismatch")
+            let reloaded = SettingsStore(defaults: freshMainDefaults, legacyDefaults: legacyDefaults)
+            try check(!reloaded.hasLegacyIdentityMismatch, "Legacy-imported state persists across relaunch")
+        }
     }
 }

@@ -5,12 +5,17 @@ import Foundation
 final class SettingsStore {
     private static let settingsKey = "TailIME.AppSettings.v1"
     private static let trustedPeersKey = "TailIME.TrustedPeers.v1"
+    private static let legacyIdentityImportedKey = "TailIME.LegacyIdentityImported.v1"
+    private static let verifiedPeerIDsKey = "TailIME.VerifiedPeerIDs.v1"
 
     private let defaults: UserDefaults
+    private let legacyDefaults: UserDefaults?
     private let lock = NSLock()
 
     private var _settings: AppSettings
     private var _trustedPeers: [String: TrustedPeerRecord] // deviceID -> record
+    private var _legacyIdentityImported: Bool
+    private var _verifiedPeerIDs: Set<String>
 
     private var karabinerDirFD: Int32 = -1
     private var karabinerWatcher: DispatchSourceFileSystemObject?
@@ -19,9 +24,12 @@ final class SettingsStore {
     var onTrustedPeersChanged: (([TrustedPeerRecord]) -> Void)?
     var onKarabinerConfigChanged: (() -> Void)?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         legacyDefaults: UserDefaults? = UserDefaults(suiteName: "com.tailime.app")) {
         self.defaults = defaults
-        let legacyDefaults = UserDefaults(suiteName: "com.tailime.app")
+        self.legacyDefaults = legacyDefaults
+        self._legacyIdentityImported = defaults.bool(forKey: Self.legacyIdentityImportedKey)
+        self._verifiedPeerIDs = Set(defaults.stringArray(forKey: Self.verifiedPeerIDsKey) ?? [])
 
         if let data = defaults.data(forKey: Self.settingsKey),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
@@ -44,6 +52,64 @@ final class SettingsStore {
         } else {
             self._trustedPeers = [:]
         }
+    }
+
+    private func readLegacyTrustedPeers() -> [TrustedPeerRecord] {
+        guard let legacyData = legacyDefaults?.data(forKey: Self.trustedPeersKey),
+              let legacyList = try? JSONDecoder().decode([TrustedPeerRecord].self, from: legacyData) else {
+            return []
+        }
+        return legacyList
+    }
+
+    /// True when at least one peer imported from standalone TailIME (`com.tailime.app`)
+    /// is still in MacSuite's trusted peer list and has never authenticated with MacSuite's
+    /// current Keychain identity (and the legacy TailIME Keychain identity has not been imported).
+    var hasLegacyIdentityMismatch: Bool {
+        lock.lock()
+        let imported = _legacyIdentityImported
+        let currentIDs = Set(_trustedPeers.keys)
+        let verifiedIDs = _verifiedPeerIDs
+        lock.unlock()
+        guard !imported, !currentIDs.isEmpty else { return false }
+        let legacyIDs = Set(readLegacyTrustedPeers().map(\.deviceID))
+        let unverifiedLegacyPeers = currentIDs.intersection(legacyIDs).subtracting(verifiedIDs)
+        return !unverifiedLegacyPeers.isEmpty
+    }
+
+    /// True if any currently trusted peer either authenticated with MacSuite's current
+    /// (non-legacy) identity OR was added independently of standalone TailIME (meaning
+    /// an existing MacSuite installation paired it before `verifiedPeerIDs` existed).
+    var hasAnyVerifiedNonLegacyPeer: Bool {
+        lock.lock()
+        let imported = _legacyIdentityImported
+        let currentIDs = Set(_trustedPeers.keys)
+        let verifiedIDs = _verifiedPeerIDs
+        lock.unlock()
+        guard !imported, !currentIDs.isEmpty else { return false }
+        if !currentIDs.intersection(verifiedIDs).isEmpty { return true }
+        let legacyIDs = Set(readLegacyTrustedPeers().map(\.deviceID))
+        return !currentIDs.subtracting(legacyIDs).isEmpty
+    }
+
+    func markPeerAuthenticated(deviceID: String) {
+        guard !deviceID.isEmpty else { return }
+        lock.lock()
+        let inserted = _verifiedPeerIDs.insert(deviceID).inserted
+        let snapshot = Array(_verifiedPeerIDs)
+        lock.unlock()
+        if inserted {
+            defaults.set(snapshot, forKey: Self.verifiedPeerIDsKey)
+        }
+    }
+
+    func markLegacyIdentityImported() {
+        lock.lock()
+        _legacyIdentityImported = true
+        _verifiedPeerIDs.removeAll()
+        lock.unlock()
+        defaults.set(true, forKey: Self.legacyIdentityImportedKey)
+        defaults.removeObject(forKey: Self.verifiedPeerIDsKey)
     }
 
     deinit {
@@ -90,6 +156,29 @@ final class SettingsStore {
     func saveTrustedPeer(_ record: TrustedPeerRecord) {
         let list: [TrustedPeerRecord]
         lock.lock()
+        // If re-pairing a node that rotated its Curve25519 identity on the same Tailscale IP,
+        // evict the superseded stale record so `trustedPeer(matchingIP:)` never picks a dead key.
+        if let rawIP = record.lastKnownIP?.trimmingCharacters(in: .whitespacesAndNewlines),
+           TailscaleIPValidator.isTailscaleIP(rawIP) {
+            let normalizedIP = rawIP.lowercased()
+            let staleIDs = _trustedPeers.compactMap { id, existing -> String? in
+                guard id != record.deviceID,
+                      existing.lastKnownIP?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedIP else {
+                    return nil
+                }
+                return id
+            }
+            var removedAnyVerified = false
+            for staleID in staleIDs {
+                _trustedPeers.removeValue(forKey: staleID)
+                if _verifiedPeerIDs.remove(staleID) != nil {
+                    removedAnyVerified = true
+                }
+            }
+            if removedAnyVerified {
+                defaults.set(Array(_verifiedPeerIDs), forKey: Self.verifiedPeerIDsKey)
+            }
+        }
         _trustedPeers[record.deviceID] = record
         list = Array(_trustedPeers.values)
         if let data = try? JSONEncoder().encode(list) {
@@ -103,9 +192,14 @@ final class SettingsStore {
         let list: [TrustedPeerRecord]
         lock.lock()
         _trustedPeers.removeValue(forKey: deviceID)
+        let removedVerified = _verifiedPeerIDs.remove(deviceID) != nil
+        let verifiedSnapshot = Array(_verifiedPeerIDs)
         list = Array(_trustedPeers.values)
         if let data = try? JSONEncoder().encode(list) {
             defaults.set(data, forKey: Self.trustedPeersKey)
+        }
+        if removedVerified {
+            defaults.set(verifiedSnapshot, forKey: Self.verifiedPeerIDsKey)
         }
         lock.unlock()
         onTrustedPeersChanged?(list)

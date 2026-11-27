@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-86%20tools-blue)](#주요-기능)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.1.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.0)
+[![Download](https://img.shields.io/badge/Release-v1.1.1-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.1.1)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.1.0`)
+## 설치파일 바로 다운로드 (`v1.1.1`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.1.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.0/MacSuite-1.1.0.dmg)** | 24.8 MB | `a078a10d7e4c4172a56016bbf74c43fbb0779470458fc93db5d2ffbaa5e92cd8` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.1.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.0/MacSuite-1.1.0-arm64.zip)** | 24.7 MB | `88d04a444efd6f763c0eea316861aa2f32496f1bacac6c578c7065039dd28f8d` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.0/SHA256SUMS.txt)** | 176 B | [v1.1.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.1.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.1.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1.dmg)** | 24.7 MB | `c8dfcf21037c545b3a6ed3aa5aa2d1f32e4a3572aa78dbace5acb92965d21814` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.1.1-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1-arm64.zip)** | 24.7 MB | `78c9e911b23cd64719b4ed88ff8046327fccb5a63e22c7e18915b2e203aab705` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.1.1/SHA256SUMS.txt)** | 176 B | [v1.1.1 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.1.1) |
 
 ### 3단계 설치 방법
-1. **[MacSuite-1.1.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.0/MacSuite-1.1.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.1.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.1.1/MacSuite-1.1.1.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바 아이콘 하나로 바로 동작합니다.
 3. 메뉴 패널에서 **설정 › 기능(Features)**을 열어 원하는 모듈만 선택해 사용하세요.
 

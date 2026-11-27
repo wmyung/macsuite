@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.1.1: fixed standalone `TailIME.app` → `MacSuite` Keychain identity migration (`importLegacyTailIMEIdentity` now replaces MacSuite's auto-generated key on explicit import, detects legacy peer/key mismatch with a 1-click import banner in Settings and the Menu Panel quick strip, auto-imports when switching from standalone `TailIME.app`, evicts superseded stale peer records on the same Tailscale IP when re-pairing, auto-opens TailIME Settings on incoming SAS pair requests, and clears stale reachable status on ping timeout).
+
+### Removed
+- Removed all feedback forms, opinion/review prompts, Buy Me a Coffee donation UI, post-update support invitations, and unused community/social links (`SupportSettings`, `FeedbackView`, `FeedbackService`, `UpdateSupportIntroView`, `SUPPORT.md`).
+
 ### Added
 - MacSuite v1.1.0 (independent GPL-3.0-or-later fork of Vorssaint 3.4.5): integrated TailIME natively inside MacSuite with per-app auto language switching, per-app language memory, a translucent `가`/`A` caret indicator, and a unified Menu Panel quick strip.
 - Battery Charge Limit SMC daemon with charge cap (50-95%), hysteresis, MagSafe LED sync, Top-Up to 100%, Force Discharge with sleep safety, battery temperature heat protection, daily scheduled Top-Up, and 4-stage calibration.

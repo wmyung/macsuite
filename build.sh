@@ -634,6 +634,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Network/TailscaleQuickSupport.swift
         Sources/Vorssaint/Core/TailscaleQuickStrings.swift
         Sources/Vorssaint/Services/TailIME/App/CursorIMEIndicator.swift
+        Sources/Vorssaint/Services/TailIME/App/SettingsStore.swift
         Sources/Vorssaint/Services/Display/BrightnessSupport.swift
         Sources/Vorssaint/Services/Display/MonitorVolumeKeySettings.swift
         Sources/Vorssaint/Services/Display/LidDimmingSupport.swift

@@ -77,28 +77,16 @@ struct UpdateShowcaseIntroView: View {
 
     @StateObject private var mediaLoader = UpdateShowcaseMediaLoader()
     @ObservedObject private var l10n = L10n.shared
-    @State private var step: Step = .demo
-
-    private enum Step {
-        case demo
-        case support
-    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if step == .demo {
-                showcaseStep
-            } else {
-                supportStep
+        showcaseStep
+            .frame(width: 680, height: 600)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .onAppear { mediaLoader.load() }
+            .onDisappear {
+                mediaLoader.cancel()
+                mediaLoader.cleanupCache()
             }
-        }
-        .frame(width: 680, height: 600)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { mediaLoader.load() }
-        .onDisappear {
-            mediaLoader.cancel()
-            mediaLoader.cleanupCache()
-        }
     }
 
     private var showcaseStep: some View {
@@ -129,138 +117,15 @@ struct UpdateShowcaseIntroView: View {
             Divider()
 
             HStack {
-                Button(l10n.s.supportIntroLaterButton) {
-                    onClose()
-                }
-                .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(l10n.s.obContinue) {
-                    step = .support
+                Button(l10n.s.supportIntroDoneButton) {
+                    onClose()
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
             .padding(16)
         }
-    }
-
-    private var supportStep: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            supportContent
-                .padding(.horizontal, 34)
-                .padding(.vertical, 30)
-            Spacer(minLength: 0)
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button(l10n.s.supportIntroLaterButton) {
-                    onClose()
-                }
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.large)
-            }
-            .padding(16)
-        }
-    }
-
-    private var supportContent: some View {
-        UpdateSupportContent()
-    }
-}
-
-/// A one-time note for the launch after update, separate from release notes.
-struct UpdateSupportIntroView: View {
-    var onFinish: () -> Void
-
-    @ObservedObject private var l10n = L10n.shared
-
-    var body: some View {
-        VStack(spacing: 18) {
-            UpdateSupportContent()
-
-            HStack {
-                Spacer()
-                Button(l10n.s.supportIntroDoneButton, action: onFinish)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.bordered)
-                    .tint(.secondary)
-            }
-        }
-        .padding(.horizontal, 28)
-        .padding(.top, 24)
-        .padding(.bottom, 18)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-}
-
-private struct UpdateSupportContent: View {
-    @ObservedObject private var l10n = L10n.shared
-    @Environment(\.openURL) private var openURL
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var donateThanksText: String {
-        let thanks = l10n.s.donateThanks
-        return colorScheme == .dark
-            ? thanks.replacingOccurrences(of: "🖤", with: "🤍")
-            : thanks
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(Theme.spaceGradient)
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .accessibilityHidden(true)
-
-                Text(l10n.s.supportIntroTitle)
-                    .font(.system(size: 20, weight: .bold))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Text(l10n.s.supportIntroMessage)
-                .font(.system(size: 13.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 12) {
-                Button {
-                    openURL(AppInfo.coffeeURL)
-                } label: {
-                    Label(l10n.s.supportIntroCoffeeButton,
-                          systemImage: "cup.and.saucer.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button {
-                    openURL(AppInfo.repositoryURL)
-                } label: {
-                    Label(l10n.s.supportIntroStarHint, systemImage: "star")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(l10n.s.supportIntroStarButton)
-                .accessibilityLabel(l10n.s.supportIntroStarButton)
-            }
-
-            Text(donateThanksText)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

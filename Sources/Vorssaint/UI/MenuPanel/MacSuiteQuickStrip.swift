@@ -48,6 +48,27 @@ struct MacSuiteQuickStrip: View {
                     .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
+                if AppFeature.tailIME.isAvailable && tailIME.legacyIdentityMismatch && !tailIME.standaloneTailIMEConflict {
+                    HStack(spacing: 6) {
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.orange)
+                        Text(l10n.language == .ko ? "기존 TailIME 키 가져오기 필요" : "Import legacy TailIME key")
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                        Spacer()
+                        Button(l10n.language == .ko ? "가져오기" : "Import") {
+                            tailIME.importLegacyTailIMEIdentity()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        .disabled(tailIME.keychainLoading)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 HStack(spacing: 6) {
                     if AppFeature.tailIME.isAvailable {
                         tailIMEChip

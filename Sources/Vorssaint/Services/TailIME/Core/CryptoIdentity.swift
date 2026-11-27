@@ -113,16 +113,33 @@ public struct CryptoIdentity: Sendable {
         account: String = defaultKeychainAccount,
         overwriteExisting: Bool = false
     ) -> IdentityLoadResult {
-        switch readKeychainItemDetailed(service: defaultKeychainService, account: account) {
+        importLegacyIdentityWithStore(
+            readLegacy: { readKeychainItemDetailed(service: defaultKeychainService, account: account) },
+            readTarget: { readKeychainItemDetailed(service: targetService, account: account) },
+            addTarget: { addKeychainItem($0, service: targetService, account: account) },
+            updateTarget: { updateKeychainItem($0, service: targetService, account: account) },
+            overwriteExisting: overwriteExisting
+        )
+    }
+
+    /// Pure testable state machine backing `importLegacyTailIMEIdentity`.
+    public static func importLegacyIdentityWithStore(
+        readLegacy: () -> KeychainReadOutcome,
+        readTarget: () -> KeychainReadOutcome,
+        addTarget: (Data) -> OSStatus,
+        updateTarget: (Data) -> OSStatus,
+        overwriteExisting: Bool
+    ) -> IdentityLoadResult {
+        switch readLegacy() {
         case .found(let raw):
             guard let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw) else {
                 return .saveFailed(errSecDecode)
             }
             let identity = CryptoIdentity(privateKey: key)
             let status: OSStatus
-            switch readKeychainItemDetailed(service: targetService, account: account) {
+            switch readTarget() {
             case .notFound:
-                status = addKeychainItem(raw, service: targetService, account: account)
+                status = addTarget(raw)
             case .found(let existingRaw):
                 if existingRaw == raw {
                     return .loaded(identity)
@@ -130,7 +147,7 @@ public struct CryptoIdentity: Sendable {
                 guard overwriteExisting else {
                     return .saveFailed(errSecDuplicateItem)
                 }
-                status = updateKeychainItem(raw, service: targetService, account: account)
+                status = updateTarget(raw)
             case .accessDenied(let st):
                 return .keychainLocked(st)
             }

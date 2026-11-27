@@ -43,6 +43,7 @@ final class TailIMEService: ObservableObject {
     @Published private(set) var secureInputAppName: String?
     @Published private(set) var conflictingApps: [String] = []
     @Published private(set) var standaloneTailIMEConflict = false
+    @Published private(set) var legacyIdentityMismatch = false
     @Published private(set) var superKeyConflict = false
     @Published private(set) var isRecordingTrigger = false
     @Published private(set) var statusBannerMessage: String?
@@ -85,6 +86,7 @@ final class TailIMEService: ObservableObject {
 
     private var isWired = false
     private var engineActive = false
+    private var pendingAutoImportLegacyIdentity = false
     private var lastReconciledSuperKeyConflict: Bool?
     private var tailscaleTimer: Timer?
     private var healthTimer: Timer?
@@ -95,6 +97,7 @@ final class TailIMEService: ObservableObject {
     private init() {
         settings = settingsStore.settings
         trustedPeers = settingsStore.trustedPeers
+        legacyIdentityMismatch = settingsStore.hasLegacyIdentityMismatch
         deviceID = identity.deviceID
     }
 
@@ -152,7 +155,7 @@ final class TailIMEService: ObservableObject {
         refreshPublishedState()
     }
 
-    private func startEngineServices() {
+    private func startEngineServices(autoImportLegacyIdentity: Bool = false) {
         guard isRunning, !engineActive else { return }
         engineActive = true
 
@@ -171,7 +174,11 @@ final class TailIMEService: ObservableObject {
 
         setupSystemNotifications()
         reconcileHIDRemapper()
-        loadKeychainIdentityAsync(activateForPrompt: false)
+        if autoImportLegacyIdentity {
+            importLegacyTailIMEIdentity(fallbackToLoadOnFailure: true)
+        } else {
+            loadKeychainIdentityAsync(activateForPrompt: false)
+        }
     }
 
     func stop() {
@@ -309,13 +316,35 @@ final class TailIMEService: ObservableObject {
         loadKeychainIdentityAsync(activateForPrompt: true)
     }
 
-    /// One-time non-destructive copy of an existing standalone TailIME Keychain key into MacSuite.
-    func importLegacyTailIMEIdentity() {
+    /// Non-destructive copy of an existing standalone TailIME Keychain key into MacSuite
+    /// (never mutates standalone TailIME's Keychain item). Protects active MacSuite-only
+    /// pairings: automatic transition skips overwriting when peers already authenticated
+    /// with MacSuite's current key, and manual clicks prompt before overwriting.
+    func importLegacyTailIMEIdentity(fallbackToLoadOnFailure: Bool = false) {
         guard !keychainLoading else { return }
+
+        if settingsStore.hasAnyVerifiedNonLegacyPeer {
+            if fallbackToLoadOnFailure {
+                // Never silently overwrite a MacSuite key already used by paired peers during auto-transition.
+                loadKeychainIdentityAsync(activateForPrompt: false)
+                statusBannerMessage = "현재 MacSuite 키로 이미 연결된 기기가 있어 기존 키 자동 가져오기를 건너뛰었습니다. 필요 시 설정에서 직접 가져오세요."
+                refreshPublishedState()
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "기존 TailIME 키로 덮어쓰시겠습니까?"
+            alert.informativeText = "현재 MacSuite 키로 이미 연결된 기기가 있습니다. 기존 단독 TailIME 키를 가져오면 현재 MacSuite 키로 페어링된 기기는 재페어링이 필요합니다."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "기존 키 가져오기")
+            alert.addButton(withTitle: "취소")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+
         keychainLoading = true
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         keychainQueue.async { [weak self] in
-            let result = CryptoIdentity.importLegacyTailIMEIdentity()
+            let result = CryptoIdentity.importLegacyTailIMEIdentity(overwriteExisting: true)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.keychainLoading = false
@@ -324,18 +353,25 @@ final class TailIMEService: ObservableObject {
                     self.identity = loaded
                     self.identityPersistent = true
                     self.keychainErrorStatus = nil
+                    self.settingsStore.markLegacyIdentityImported()
+                    self.legacyIdentityMismatch = false
                     self.remoteCoordinator.updateIdentity(loaded, persistent: true)
-                    self.statusBannerMessage = "기존 TailIME 키체인 신원을 MacSuite로 가져왔습니다 (\(loaded.deviceID.prefix(8)))."
+                    self.refreshTailscaleAsync(probePaired: false)
+                    self.statusBannerMessage = "기존 TailIME 키체인 신원을 MacSuite로 가져왔습니다 (\(loaded.deviceID.prefix(8))). 상대 기기와 연결을 확인합니다."
                 case .keychainLocked(let status):
                     self.keychainErrorStatus = status
                     self.statusBannerMessage = "기존 TailIME 키체인 접근이 거부되었습니다 (OSStatus \(status))."
+                    if fallbackToLoadOnFailure {
+                        self.loadKeychainIdentityAsync(activateForPrompt: false)
+                    }
                 case .saveFailed(let status):
                     if status == errSecItemNotFound {
                         self.statusBannerMessage = "기존 단독 TailIME 키체인 항목을 찾지 못했습니다."
-                    } else if status == errSecDuplicateItem {
-                        self.statusBannerMessage = "이미 MacSuite 전용 키체인 신원이 존재하여 기존 페어링 보호를 위해 덮어쓰지 않았습니다."
                     } else {
                         self.statusBannerMessage = "키체인 가져오기 실패 (OSStatus \(status))."
+                    }
+                    if fallbackToLoadOnFailure {
+                        self.loadKeychainIdentityAsync(activateForPrompt: false)
                     }
                 }
                 self.refreshPublishedState()
@@ -361,6 +397,7 @@ final class TailIMEService: ObservableObject {
                 && ((app.bundleIdentifier?.lowercased() == "com.tailime.app")
                     || (app.localizedName?.lowercased() == "tailime"))
         }
+        pendingAutoImportLegacyIdentity = settingsStore.hasLegacyIdentityMismatch
         for app in standaloneApps {
             _ = app.terminate()
         }
@@ -372,9 +409,13 @@ final class TailIMEService: ObservableObject {
             guard let self, self.isRunning else { return }
             if self.standaloneTailIMEConflict && !tailime_mach_service_exists(LocalControlServer.portName) {
                 self.standaloneTailIMEConflict = false
-                self.startEngineServices()
+                let shouldImportLegacy = self.pendingAutoImportLegacyIdentity || self.settingsStore.hasLegacyIdentityMismatch
+                self.pendingAutoImportLegacyIdentity = false
+                self.statusBannerMessage = shouldImportLegacy
+                    ? "MacSuite 내장 TailIME 엔진으로 전환하고 기존 TailIME 키를 가져오는 중입니다."
+                    : "MacSuite 내장 TailIME 엔진으로 전환 완료했습니다."
+                self.startEngineServices(autoImportLegacyIdentity: shouldImportLegacy)
                 self.refreshPublishedState()
-                self.statusBannerMessage = "MacSuite 내장 TailIME 엔진으로 전환 완료했습니다."
             }
         }
     }
@@ -558,7 +599,7 @@ final class TailIMEService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.engineActive else { decision(false); return }
                 let now = Date()
-                // Global rate limit against unpaired tailnet prompt flooding; never steal window focus.
+                // Global rate limit against unpaired tailnet prompt flooding before surfacing Settings.
                 if self.pendingPairRequest != nil || now.timeIntervalSince(self.lastIncomingPairPromptAt) < 30 {
                     decision(false)
                     return
@@ -567,6 +608,10 @@ final class TailIMEService: ObservableObject {
                 self.pendingPairDecisionHandler = decision
                 self.pendingPairRequest = TailIMEPendingPairRequest(peerName: peerName, sourceIP: srcIP, sasCode: sas)
                 self.statusBannerMessage = "\(peerName) (\(srcIP))에서 페어링 요청이 도착했습니다. SAS 코드(\(sas)) 확인 후 승인하세요."
+                if let delegate = NSApp.delegate as? AppDelegate {
+                    delegate.openSettings(to: FeatureSettingsDestination(.tailIME))
+                }
+                NSApp.activate(ignoringOtherApps: true)
             }
         }
 
@@ -815,7 +860,9 @@ final class TailIMEService: ObservableObject {
         if standaloneTailIMEConflict {
             if !tailime_mach_service_exists(LocalControlServer.portName) {
                 standaloneTailIMEConflict = false
-                startEngineServices()
+                let shouldImportLegacy = pendingAutoImportLegacyIdentity
+                pendingAutoImportLegacyIdentity = false
+                startEngineServices(autoImportLegacyIdentity: shouldImportLegacy)
                 refreshPublishedState()
             }
             return
@@ -1076,6 +1123,7 @@ final class TailIMEService: ObservableObject {
         tailscaleSnapshot = remoteCoordinator.currentTailscaleSnapshot
         peerStates = remoteCoordinator.peerStates
         trustedPeers = settingsStore.trustedPeers
+        legacyIdentityMismatch = settingsStore.hasLegacyIdentityMismatch
         remoteContext = ctx
         conflictingApps = conflicts
         superKeyConflict = AppFeature.superKey.isAvailable

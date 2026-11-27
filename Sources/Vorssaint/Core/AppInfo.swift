@@ -10,9 +10,6 @@ enum AppInfo {
     static let copyright = "© 2026 MacSuite (based on Vorssaint, GPL-3.0-or-later)"
     static let websiteURL = URL(string: "https://github.com/wmyung/macsuite")!
     static let repositoryURL = URL(string: "https://github.com/wmyung/macsuite")!
-    static let coffeeURL = URL(string: "https://github.com/wmyung/macsuite")!
-    static let discordURL = URL(string: "https://github.com/wmyung/macsuite/discussions")!
-    static let socialURL = URL(string: "https://github.com/wmyung/macsuite")!
 
     /// The bundle version. The fallback only applies to the bare binary
     /// (e.g. `--selftest`), never the shipped app, which reads its Info.plist.
