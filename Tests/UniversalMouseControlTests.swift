@@ -90,9 +90,60 @@ enum UniversalMouseControlTests {
                      && dedup.shouldAccept(key: key, at: 1_060_000_000),
                      "deduplicator suppresses duplicate events inside 45ms window and accepts afterwards")
 
-        // 5. Generic public presets never contain personal paths
+        // 5. Generic public presets use standard mouse buttons only (zero Logitech HID++ CIDs)
         let prodPreset = MouseControlProfileSupport.presetRules(for: .multiButtonProductivity)
-        suite.expect(prodPreset.enableThumbZoom && prodPreset.rules.count == 5,
-                     "multiButtonProductivity preset includes 5 controls and enables thumb-wheel zoom")
+        suite.expect(prodPreset.enableThumbZoom
+                     && prodPreset.rules.count == 4
+                     && prodPreset.rules.allSatisfy({ $0.control.isStandardMouseControl }),
+                     "multiButtonProductivity preset uses 4 standard mouse controls without Logitech CID takeover")
+
+        // 6. v1.5.0 standard control classification & legacy mouseButtonShortcuts migration
+        suite.expect(MouseInputControl.mouseButton(2).isStandardMouseControl
+                     && MouseInputControl.sideWheelLeft.isStandardMouseControl
+                     && MouseInputControl.sideWheelRight.isStandardMouseControl
+                     && !MouseInputControl.logitechCID(0x00C3).isStandardMouseControl
+                     && !MouseInputControl.hidButton(usagePage: 0x0C, usage: 0xE9, label: "Vol+").isStandardMouseControl,
+                     "isStandardMouseControl separates standard CG buttons/side wheel from retired Logitech CID & raw HID")
+
+        let legacyMap: [Int64: GlobalShortcut] = [
+            3: GlobalShortcut(keyCode: 8, modifiers: [.command]),   // Back -> Cmd+C
+            4: GlobalShortcut(keyCode: 9, modifiers: [.command]),   // Forward -> Cmd+V (already claimed below)
+            MouseButtonShortcutSupport.sideWheelLeftInput: GlobalShortcut(keyCode: 30, modifiers: [.command]),
+        ]
+        let existingRule = MouseControlRule(control: .mouseButton(4), action: .missionControl, enabled: true)
+        let disabledBackRule = MouseControlRule(control: .mouseButton(3), action: .missionControl, enabled: false)
+        let migrated = MouseControlProfileSupport.migrateLegacyShortcuts(legacy: legacyMap, existingRules: [existingRule, disabledBackRule])
+        suite.expect(migrated.count == 4
+                     && migrated.contains(where: { $0.control == .mouseButton(4) && $0.action == .missionControl && $0.enabled })
+                     && migrated.contains(where: { $0.control == .mouseButton(3) && $0.action == .sendShortcut(storageValue: "command:8") && $0.enabled })
+                     && migrated.contains(where: { $0.control == .sideWheelLeft && $0.action == .sendShortcut(storageValue: "command:30") && $0.enabled }),
+                     "migrateLegacyShortcuts migrates legacy shortcuts even if a disabled draft rule exists, while preserving enabled mouseControlRules priority")
+
+        // One-time v1.5.0 defaults migration disables retired keyboardMapperHIDEnabled and migrates mouse shortcuts idempotently
+        let migSuiteName = "com.vorssaint.tests.v150-mig.\(UUID().uuidString)"
+        let migDefaults = UserDefaults(suiteName: migSuiteName)!
+        defer { migDefaults.removePersistentDomain(forName: migSuiteName) }
+        migDefaults.set(true, forKey: DefaultsKey.keyboardMapperHIDEnabled)
+        migDefaults.set(["3": "command:8"], forKey: DefaultsKey.mouseButtonShortcuts)
+        Defaults.migrateV150CompanionArchitecture(in: migDefaults)
+        let migratedRules = MouseControlProfileSupport.decodeRules(migDefaults.data(forKey: DefaultsKey.mouseControlRules))
+        suite.expect(!migDefaults.bool(forKey: DefaultsKey.keyboardMapperHIDEnabled)
+                     && migDefaults.bool(forKey: DefaultsKey.v150CompanionMigrated)
+                     && migratedRules.count == 1
+                     && migratedRules[0].control == .mouseButton(3)
+                     && (migDefaults.dictionary(forKey: DefaultsKey.mouseButtonShortcuts) as? [String: String])?["3"] == "command:8",
+                     "migrateV150CompanionArchitecture disables retired HID remapping, migrates legacy mouse rules, and keeps legacy dict read-only")
+
+        // Corrupt/unreadable existing mouseControlRules blob must NEVER be overwritten during v1.5.0 migration.
+        let corruptSuiteName = "com.vorssaint.tests.v150-corrupt.\(UUID().uuidString)"
+        let corruptDefaults = UserDefaults(suiteName: corruptSuiteName)!
+        defer { corruptDefaults.removePersistentDomain(forName: corruptSuiteName) }
+        let rawBlob = Data("{\"futureSchema\":true}".utf8)
+        corruptDefaults.set(rawBlob, forKey: DefaultsKey.mouseControlRules)
+        corruptDefaults.set(["3": "command:8"], forKey: DefaultsKey.mouseButtonShortcuts)
+        Defaults.migrateV150CompanionArchitecture(in: corruptDefaults)
+        suite.expect(corruptDefaults.data(forKey: DefaultsKey.mouseControlRules) == rawBlob
+                     && !corruptDefaults.bool(forKey: DefaultsKey.v150CompanionMigrated),
+                     "migrateV150CompanionArchitecture preserves unreadable mouseControlRules data without overwriting it")
     }
 }

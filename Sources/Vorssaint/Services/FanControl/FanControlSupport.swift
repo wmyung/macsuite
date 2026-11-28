@@ -219,6 +219,37 @@ enum FanControlPolicy {
         !keyExists || writeSucceeded
     }
 
+    enum HelperRemovalStatus: Equatable {
+        case notRegistered
+        case notFound
+        case requiresApproval
+        case enabled
+        case unknown
+    }
+
+    enum HelperRemovalPlan: Equatable {
+        case alreadyClean
+        case abort
+        case unregisterDirectly
+        case restoreThenUnregister
+    }
+
+    /// Determines how full-uninstall teardown handles the fan helper daemon.
+    /// Pending manual-fan recovery blocks silent removal unless the helper is
+    /// enabled and can confirm automatic restoration; unknown statuses fail closed.
+    static func removalPlan(status: HelperRemovalStatus, recoveryNeeded: Bool) -> HelperRemovalPlan {
+        switch status {
+        case .notRegistered, .notFound:
+            return recoveryNeeded ? .abort : .alreadyClean
+        case .requiresApproval:
+            return recoveryNeeded ? .abort : .unregisterDirectly
+        case .enabled:
+            return .restoreThenUnregister
+        case .unknown:
+            return .abort
+        }
+    }
+
     static func coolingTargetRPM(minimum: Double, maximum: Double,
                                  level: Int) -> Double? {
         guard validBounds(minimum: minimum, maximum: maximum),

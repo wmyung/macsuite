@@ -6,6 +6,7 @@ import ApplicationServices
 import Carbon
 import CSystemBridge
 import Foundation
+import IOKit
 
 struct TailIMEPendingPairRequest: Identifiable, Equatable {
     let id = UUID()
@@ -45,6 +46,9 @@ final class TailIMEService: ObservableObject {
     @Published private(set) var standaloneTailIMEConflict = false
     @Published private(set) var legacyIdentityMismatch = false
     @Published private(set) var superKeyConflict = false
+    @Published private(set) var karabinerRunning = false
+    @Published private(set) var hidRemapAppliedCount = 0
+    @Published private(set) var hidRemapStatusMessage = ""
     @Published private(set) var isRecordingTrigger = false
     @Published private(set) var statusBannerMessage: String?
     @Published private(set) var pendingPairRequest: TailIMEPendingPairRequest?
@@ -88,6 +92,13 @@ final class TailIMEService: ObservableObject {
     private var engineActive = false
     private var pendingAutoImportLegacyIdentity = false
     private var lastReconciledSuperKeyConflict: Bool?
+    private var lastReconciledKarabinerRunning: Bool?
+    private var consoleSessionActive = true
+    private var hidNotifyPort: IONotificationPortRef?
+    private var hidAddedIterator: io_iterator_t = 0
+    private var hidRemovedIterator: io_iterator_t = 0
+    private var hidReconcileFirstWork: DispatchWorkItem?
+    private var hidReconcileFollowupWork: DispatchWorkItem?
     private var tailscaleTimer: Timer?
     private var healthTimer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -158,6 +169,7 @@ final class TailIMEService: ObservableObject {
     private func startEngineServices(autoImportLegacyIdentity: Bool = false) {
         guard isRunning, !engineActive else { return }
         engineActive = true
+        consoleSessionActive = Self.readConsoleSessionActive()
 
         startLocalControlServer()
         settingsStore.startWatchingKarabinerDirectory()
@@ -173,6 +185,7 @@ final class TailIMEService: ObservableObject {
         }
 
         setupSystemNotifications()
+        startHIDHotplugMonitorIfNeeded()
         reconcileHIDRemapper()
         if autoImportLegacyIdentity {
             importLegacyTailIMEIdentity(fallbackToLoadOnFailure: true)
@@ -191,6 +204,7 @@ final class TailIMEService: ObservableObject {
         healthTimer?.invalidate()
         healthTimer = nil
         removeSystemNotifications()
+        stopHIDHotplugMonitor()
 
         settingsStore.stopWatchingKarabinerDirectory()
         localEngine.stopObservingInputSourceNotifications()
@@ -201,6 +215,8 @@ final class TailIMEService: ObservableObject {
         controlServer?.stop()
         controlServer = nil
         hidRemapper.restoreAll()
+        hidRemapAppliedCount = 0
+        hidRemapStatusMessage = ""
         cursorIndicator.hide()
         statusBarController.setVisible(false)
 
@@ -216,6 +232,7 @@ final class TailIMEService: ObservableObject {
         isRecordingTrigger = false
         standaloneTailIMEConflict = false
         lastReconciledSuperKeyConflict = nil
+        lastReconciledKarabinerRunning = nil
     }
 
     // MARK: - User Actions (Settings / Menu Panel)
@@ -798,17 +815,114 @@ final class TailIMEService: ObservableObject {
         remoteCoordinator.syncTapRemoteHintSnapshot()
     }
 
+    private static func readConsoleSessionActive() -> Bool {
+        if let dict = CGSessionCopyCurrentDictionary() as? [String: Any],
+           let val = dict[kCGSessionOnConsoleKey as String] as? Bool {
+            return val
+        }
+        return true
+    }
+
     private func reconcileHIDRemapper() {
         let s = settingsStore.settings
         let conflict = AppFeature.superKey.isAvailable
             && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
+        let karabinerNow = HIDRemapper.isKarabinerRunning()
         superKeyConflict = conflict
+        karabinerRunning = karabinerNow
         lastReconciledSuperKeyConflict = conflict
-        _ = hidRemapper.reconcile(
-            enabled: isRunning && engineActive && !standaloneTailIMEConflict && s.enabled && !isPaused && s.optionalHIDRemapEnabled && !conflict,
+        lastReconciledKarabinerRunning = karabinerNow
+        let wantsRemap = isRunning
+            && engineActive
+            && consoleSessionActive
+            && !standaloneTailIMEConflict
+            && s.enabled
+            && !isPaused
+            && s.optionalHIDRemapEnabled
+            && !conflict
+        let status = hidRemapper.reconcile(
+            enabled: wantsRemap,
             sourceUsage: s.optionalHIDSourceUsage,
             targetKeyCode: s.optionalHIDTargetKeyCode
         )
+        hidRemapAppliedCount = status.appliedCount
+        hidRemapStatusMessage = status.message
+    }
+
+    private func scheduleHIDReconcileRetries() {
+        guard settingsStore.settings.optionalHIDRemapEnabled else { return }
+        hidReconcileFirstWork?.cancel()
+        hidReconcileFollowupWork?.cancel()
+        let first = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning, self.engineActive else { return }
+            self.reconcileHIDRemapper()
+        }
+        let second = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning, self.engineActive else { return }
+            self.reconcileHIDRemapper()
+        }
+        hidReconcileFirstWork = first
+        hidReconcileFollowupWork = second
+        // Bluetooth Magic Keyboards and external USB keyboards often finish attaching 1.5-2.4s after wake/connect.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: first)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: second)
+    }
+
+    private static func drainIOIterator(_ iterator: io_iterator_t) {
+        while true {
+            let service = IOIteratorNext(iterator)
+            if service == 0 { break }
+            IOObjectRelease(service)
+        }
+    }
+
+    private func startHIDHotplugMonitorIfNeeded() {
+        guard hidNotifyPort == nil else { return }
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
+
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        let onChange: IOServiceMatchingCallback = { refcon, iterator in
+            TailIMEService.drainIOIterator(iterator)
+            guard let refcon else { return }
+            let svc = Unmanaged<TailIMEService>.fromOpaque(refcon).takeUnretainedValue()
+            svc.scheduleHIDReconcileRetries()
+        }
+
+        var addedIter: io_iterator_t = 0
+        if let matchAdd = IOServiceMatching("IOHIDEventService"),
+           IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, matchAdd, onChange, ctx, &addedIter) == KERN_SUCCESS {
+            Self.drainIOIterator(addedIter)
+            hidAddedIterator = addedIter
+        }
+
+        var removedIter: io_iterator_t = 0
+        if let matchRem = IOServiceMatching("IOHIDEventService"),
+           IOServiceAddMatchingNotification(port, kIOTerminatedNotification, matchRem, onChange, ctx, &removedIter) == KERN_SUCCESS {
+            Self.drainIOIterator(removedIter)
+            hidRemovedIterator = removedIter
+        }
+
+        hidNotifyPort = port
+    }
+
+    private func stopHIDHotplugMonitor() {
+        hidReconcileFirstWork?.cancel()
+        hidReconcileFirstWork = nil
+        hidReconcileFollowupWork?.cancel()
+        hidReconcileFollowupWork = nil
+        if hidAddedIterator != 0 {
+            IOObjectRelease(hidAddedIterator)
+            hidAddedIterator = 0
+        }
+        if hidRemovedIterator != 0 {
+            IOObjectRelease(hidRemovedIterator)
+            hidRemovedIterator = 0
+        }
+        if let port = hidNotifyPort {
+            IONotificationPortDestroy(port)
+            hidNotifyPort = nil
+        }
     }
 
     private func refreshTailscaleAsync(probePaired: Bool, onComplete: ((String) -> Void)? = nil) {
@@ -858,20 +972,26 @@ final class TailIMEService: ObservableObject {
                 guard let self, self.isRunning else { return }
                 self.localEngine.switcherWaker.checkAndWarmAsync(force: true)
                 self.refreshTailscaleAsync(probePaired: true)
+                self.scheduleHIDReconcileRetries()
             },
             nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.tapController.flushHoldGateAsync(reason: .systemSleep, discard: false)
                 self?.tapController.flushSessionHoldGateAsync(reason: .systemSleep, discard: false)
             },
             nc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.tapController.flushHoldGateAsync(reason: .systemSleep, discard: false)
-                self?.tapController.flushSessionHoldGateAsync(reason: .systemSleep, discard: false)
-                self?.udpEndpoint.setConsoleSessionActive(false)
+                guard let self else { return }
+                self.consoleSessionActive = false
+                self.tapController.flushHoldGateAsync(reason: .systemSleep, discard: false)
+                self.tapController.flushSessionHoldGateAsync(reason: .systemSleep, discard: false)
+                self.udpEndpoint.setConsoleSessionActive(false)
+                self.reconcileHIDRemapper()
             },
             nc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.isRunning else { return }
+                self.consoleSessionActive = true
                 self.udpEndpoint.setConsoleSessionActive(true)
                 self.localEngine.switcherWaker.checkAndWarmAsync(force: true)
+                self.scheduleHIDReconcileRetries()
             },
         ]
     }
@@ -951,20 +1071,20 @@ final class TailIMEService: ObservableObject {
             tapController.start()
         }
 
-        // Keep Super Key conflict guard live even if Super Key was toggled after TailIME started
-        // (compare against lastReconciledSuperKeyConflict so refreshPublishedState cannot mask a change).
+        // Keep Super Key & Karabiner conflict guards live even if toggled after TailIME started
+        // (so quitting or launching Karabiner automatically resumes or pauses standalone HID remapping).
         let nowSuperKeyConflict = AppFeature.superKey.isAvailable
             && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
-        if lastReconciledSuperKeyConflict != nowSuperKeyConflict {
+        let nowKarabinerRunning = HIDRemapper.isKarabinerRunning()
+        if lastReconciledSuperKeyConflict != nowSuperKeyConflict
+            || lastReconciledKarabinerRunning != nowKarabinerRunning {
             reconcileHIDRemapper()
         }
 
-        let onConsole: Bool
-        if let dict = CGSessionCopyCurrentDictionary() as? [String: Any],
-           let val = dict[kCGSessionOnConsoleKey as String] as? Bool {
-            onConsole = val
-        } else {
-            onConsole = true
+        let onConsole = Self.readConsoleSessionActive()
+        if consoleSessionActive != onConsole {
+            consoleSessionActive = onConsole
+            reconcileHIDRemapper()
         }
         udpEndpoint.setConsoleSessionActive(onConsole)
 

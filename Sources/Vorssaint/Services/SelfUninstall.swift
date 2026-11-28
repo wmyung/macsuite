@@ -187,7 +187,7 @@ enum SelfUninstall {
         TailIMEService.shared.stop()
         _ = HIDRemapper().restoreAll()
         KeyboardMapperService.shared.suspend()
-        MouseButtonShortcutService.shared.suspend()
+        _ = LogitechHIDPPService.recoverPendingAtLaunch()
         if AppFeature.displayMode.isAvailable {
             DisplayModeService.shared.stop()
         }
@@ -217,10 +217,9 @@ enum SelfUninstall {
     }
 
     private static func detachFanControl() -> Bool {
-        let fanOK = FanControlService.restoreAndUnregisterForRemoval()
-        let batteryOK = BatteryLimitService.restoreAndUnregisterForRemoval()
-        let tailscaleOK = TailscaleFileShareService.cleanupOrphanedMountSync()
-        return fanOK && batteryOK && tailscaleOK
+        guard TailscaleFileShareService.cleanupOrphanedMountSync() else { return false }
+        guard BatteryLimitService.restoreAndUnregisterForRemoval() else { return false }
+        return FanControlService.restoreAndUnregisterForRemoval()
     }
 
     private static func detachLoginItem() {
@@ -262,7 +261,16 @@ enum SelfUninstall {
     }
 
     private static func removeSudoersRuleIfPresent(then: @escaping (Bool) -> Void) {
-        guard Sudoers.ruleFilesPresent || Sudoers.isConfigured() else { then(true); return }
+        let needsRemoval: Bool
+        switch Sudoers.ruleFilesInspection {
+        case .present:
+            needsRemoval = true
+        case .absent:
+            needsRemoval = false
+        case .indeterminate:
+            needsRemoval = Sudoers.isConfigured()
+        }
+        guard needsRemoval else { then(true); return }
         Sudoers.remove(completion: then)            // shows the admin password prompt
     }
 
@@ -271,7 +279,7 @@ enum SelfUninstall {
     /// id is a constant, so there is nothing to inject.
     @discardableResult
     private static func resetTCC() -> Bool {
-        Shell.run("/usr/bin/tccutil", ["reset", "All", bundleID]).status == 0
+        Shell.run("/usr/bin/tccutil", ["reset", "All", bundleID], timeout: 15).status == 0
     }
 
     private static func removePreferences() {

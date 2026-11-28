@@ -33,10 +33,10 @@ final class MouseButtonShortcutService: ObservableObject {
     /// The last extra button or side-wheel direction that arrived while
     /// Settings was asking for one. Nil means nothing has arrived yet.
     @Published private(set) var lastInputSeen: Int64?
-    /// The last universal control (including Middle Click, Logitech HID++ CID, or Bluetooth HID button)
-    /// captured while the universal action mapper is listening.
+    /// The last standard mouse button or side wheel captured while the unified action mapper is listening.
     @Published private(set) var lastCapturedControl: MouseInputControl?
     @Published private(set) var controlRules: [MouseControlRule] = []
+    @Published private(set) var retiredLegacyRuleCount = 0
     @Published private(set) var thumbWheelZoom = ThumbWheelZoomSettings()
 
     /// True while the Settings capture row is listening for a press. The
@@ -159,37 +159,39 @@ final class MouseButtonShortcutService: ObservableObject {
         let defaults = UserDefaults.standard
         let enabled = AppFeature.mouseButtonShortcuts.isAvailable
             && defaults.bool(forKey: DefaultsKey.mouseButtonShortcutsEnabled)
-        mappings = MouseButtonShortcutSupport.decode(
-            defaults.dictionary(forKey: DefaultsKey.mouseButtonShortcuts) as? [String: String])
+        // Once v1.5.0 migration has copied legacy `mouseButtonShortcuts` into `mouseControlRules`,
+        // treat `controlRules` as the single source of truth so deleting/disabling a migrated rule
+        // never ghost-fires from the preserved read-only legacy dictionary.
+        if defaults.bool(forKey: DefaultsKey.v150CompanionMigrated) {
+            mappings = [:]
+        } else {
+            mappings = MouseButtonShortcutSupport.decode(
+                defaults.dictionary(forKey: DefaultsKey.mouseButtonShortcuts) as? [String: String])
+        }
         controlRules = MouseControlProfileSupport.decodeRules(defaults.data(forKey: DefaultsKey.mouseControlRules))
         thumbWheelZoom = MouseControlProfileSupport.decodeThumbZoom(defaults.data(forKey: DefaultsKey.mouseThumbWheelZoomSettings))
 
-        let activeUniversalRules = enabled ? controlRules.filter(\.enabled) : []
+        let retiredCount = controlRules.filter { $0.enabled && !$0.control.isStandardMouseControl }.count
+        if retiredLegacyRuleCount != retiredCount {
+            retiredLegacyRuleCount = retiredCount
+        }
+
+        let activeUniversalRules = enabled ? controlRules.filter { $0.enabled && $0.control.isStandardMouseControl } : []
         let hasUniversalSideWheel = activeUniversalRules.contains { $0.control == .sideWheelLeft || $0.control == .sideWheelRight }
         let wantsThumbZoom = enabled && thumbWheelZoom.enabled
         let hasWindowDragRule = activeUniversalRules.contains { $0.action.isHoldDragAction }
 
-        wantsSideWheelEvents = enabled && (isCapturing
-            || mappings[MouseButtonShortcutSupport.sideWheelLeftInput] != nil
+        wantsSideWheelEvents = isCapturing || (enabled && (
+            mappings[MouseButtonShortcutSupport.sideWheelLeftInput] != nil
             || mappings[MouseButtonShortcutSupport.sideWheelRightInput] != nil
             || hasUniversalSideWheel
-            || wantsThumbZoom)
+            || wantsThumbZoom))
         spacesButton = MouseButtonShortcutSupport.spacesGestureButton()
 
-        // Sync Logitech HID++ 2.0 user-space diversion (only for explicitly configured CIDs)
-        let desiredCIDs = Set(activeUniversalRules.compactMap(\.control.logitechCIDValue))
-        LogitechHIDPPService.shared.sync(enabled: enabled && SessionActivity.shared.isActive, desiredCIDs: desiredCIDs)
-
-        // Sync universal Bluetooth/USB HID controller monitor
-        let hasHIDControllerRules = activeUniversalRules.contains {
-            if case .hidButton = $0.control { return true }
-            return false
-        }
-        HIDControllerInputService.shared.sync(
-            enabled: AppFeature.mouseButtonShortcuts.isAvailable && SessionActivity.shared.isActive,
-            captureActive: isCapturingUniversalControl,
-            hasHIDRules: enabled && hasHIDControllerRules
-        )
+        // v1.5.0: Retire live Logitech HID++ firmware diversion and raw HID controller takeover
+        // so MacSuite never competes with Logi Options+ or vendor drivers.
+        LogitechHIDPPService.shared.stopAndRestore()
+        HIDControllerInputService.shared.stop()
 
         let canOwnTap = SessionActivitySupport.tapShouldRun(
             featureWanted: true,
@@ -682,7 +684,7 @@ final class MouseButtonShortcutService: ObservableObject {
     }
 
     private func hasActiveUniversalInputRules() -> Bool {
-        controlRules.contains(where: \.enabled) || thumbWheelZoom.enabled
+        controlRules.contains(where: { $0.enabled && $0.control.isStandardMouseControl }) || thumbWheelZoom.enabled
     }
 
     private func handleWindowDragKeyDown(_ event: CGEvent) -> Bool {

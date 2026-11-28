@@ -1,6 +1,6 @@
 # MacSuite
 
-**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 카라비너 없는 하이브리드 단축키·원클릭 토글·`.zip` 백업 가져오기, 로지옵션 없는 범용 마우스·블루투스 컨트롤러, Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전(0°/90°/180°/270°)·단축키 & HiDPI/주사율, Tailscale 없이도 보내는 Cloudflare Quick Tunnel·Wi-Fi 임시 파일 공유, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 94개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
+**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 카라비너 없이도 동작하는 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 전역 단축키·인기 토글 & Karabiner-Elements 공식 동반자 규칙 연동, 단순화된 표준 마우스 버튼·가로 휠 동작(Logi Options+와 충돌 없는 공존), Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전(0°/90°/180°/270°)·단축키 & HiDPI/주사율, Tailscale 없이도 보내는 Cloudflare Quick Tunnel·Wi-Fi 임시 파일 공유, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 94개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
 
 [English](README.md) | **한국어**
 
@@ -9,28 +9,28 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.4.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.4.0)
+[![Download](https://img.shields.io/badge/Release-v1.5.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.0)
 
 ---
 
-맥을 쾌적하게 세팅하려면 보통 유틸리티 앱을 10~15개씩 따로 설치하게 됩니다. `Karabiner-Elements`, `Logi Options+`, `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, PDF 편집기, 유튜브 다운로더까지—각각 메뉴바 아이콘을 차지하고, 백그라운드 데몬을 띄우고, 별도 권한과 유료 구독을 요구합니다.
+맥을 쾌적하게 세팅하려면 보통 유틸리티 앱을 10~15개씩 따로 설치하게 됩니다. `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, PDF 편집기, 유튜브 다운로더까지—각각 메뉴바 아이콘을 차지하고, 백그라운드 데몬을 띄우고, 별도 권한과 유료 구독을 요구합니다. `Karabiner-Elements`와 `Logi Options+` 같은 드라이버 레벨 도구와는 충돌 없이 깔끔하게 공존합니다.
 
 **MacSuite**는 이 모든 기능을 **Apple Silicon 네이티브 Swift/AppKit 앱 1개**로 통합했습니다. **설정 › 기능(Features)** 허브에서 **필요한 모듈만 켜서 설치**할 수 있어, 꺼 둔 모듈은 백그라운드 서비스도 메모리도 전혀 사용하지 않습니다.
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.4.0`)
+## 설치파일 바로 다운로드 (`v1.5.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.4.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0.dmg)** | `25.6 MB` | `36781b3d4420a3de8b0d34fba0324c088f9c9cf496644c2363af59c8144c6b5b` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.4.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0-arm64.zip)** | `25.5 MB` | `1c740ee489357fcb46ca65125477799a5562aa029a29c0c1b1d8a5dd147fda4e` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.4.0/SHA256SUMS.txt)** | `176 B` | [v1.4.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.4.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.5.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.0/MacSuite-1.5.0.dmg)** | `25.6 MB` | `5e146fde2ed591bd4607b0350fcc32bcaf6588280fc7528e2ab53020b4098a28` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.5.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.0/MacSuite-1.5.0-arm64.zip)** | `25.6 MB` | `daf99660abe694bbacbbae8e38576a4e6845b3e1e3fdd6d01525bb1f6560f9b1` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.0/SHA256SUMS.txt)** | `176 B` | [v1.5.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.5.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.4.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.5.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.0/MacSuite-1.5.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -49,8 +49,8 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 |---|---|---|
 | **메뉴바 AI 토큰 · 한도 게이지** | `CodexBar`, `ClaudeBar` | **Dynamic Island 없이도 독립 실행**: Claude + 기본/프로필 Codex 실시간 한도 폴링, 퍼센트+이중 색상 게이지 바, 라이트/다크 자동 대비, 인증 진단 팝오버 |
 | **AI 유튜브 플레이리스트 플레이어** | 웹 AI 음악 플레이리스트 앱 | 디제잉 음성 멘트 없이 키워드만 입력하면 **Codex CLI · Claude Code CLI · Apple 온디바이스 로컬 AI(`FoundationModels`) · Ollama · YouTube 직접 검색**으로 선곡해 `AVPlayer`로 연속 재생 (전세계 라디오와 자동 음원 전환) |
-| **단축키 · 원클릭 토글 · 키보드별 키 변경** | `Karabiner-Elements` *(일반 설정)* | Carbon `RegisterEventHotKey` + 전용 백그라운드 `CGEventTap` 하이브리드 엔진, 인기 원클릭 토글(Home/End, 한글 `₩→\``, `Shift+Backspace→⌦`, `\→⌦`, `Fn↔⌘`, `우측 ⌘→한/영`, Caps Lock), 내장 추천 프리셋, 읽기 전용 `.json`·`.zip` 카라비너 백업 가져오기 |
-| **범용 마우스 · 블루투스 컨트롤러** | `Logi Options+`, `BetterMouse`, `LinearMouse` *(버튼·휠)* | 가운데 클릭(버튼 2)·버튼 3~31·범용 블루투스/USB HID 컨트롤러·Logitech HID++ 2.0 유저스페이스(Logi Bolt/USB), 버튼으로 **18종 창 배치 직접 실행**, **누른 채 드래그로 창 이동/크기 조절**, **엄지 휠 연속 문서·웹 확대/축소** |
+| **단축키 · 인기 토글 · Karabiner 동반자** | 전역 단축키 런처 *(+ `Karabiner-Elements` 공식 연동)* | Carbon `RegisterEventHotKey` + 백그라운드 `CGEventTap` 단축키(충돌 감지 포함), 즉시 동작 인기 토글(Home/End, 한글 `₩→\``, `Shift+Backspace→⌦`), **Karabiner 없이도 동작하는 한영키 변경(`오른쪽 ⌘`·`Caps Lock`·`오른쪽 ⌥`)**, 저수준 키 변경은 `karabiner.json`을 건드리지 않고 공식 Complex Modifications 규칙 파일(`macsuite-popular-toggles.json`)로 생성해 불러오기 |
+| **단순화된 마우스 버튼 · 가로 휠 동작** | 표준 마우스 버튼 유틸리티 *(`Logi Options+`와 충돌 없이 공존)* | 2단계 통합 UI(버튼 누르기 → 동작 고르기)로 가운데 클릭·사이드 버튼·가로 휠에 **18종 창 배치**, **드래그 창 이동/크기 조절**, **Spaces 드래그**, **엄지 휠 연속 확대/축소**, 특정 앱 선택기까지 깔끔하게 구성 (`Logi Options+`의 로지텍 전용 펌웨어는 건드리지 않음) |
 | **18종 창 배치 · 스냅 제어** | `Rectangle`, `Magnet`, `Moom` | `높이 최대화`, `작게`, `크게`, `거의 최대화`, `복원`, 절반/4분할/3분할/6분할/모니터 이동 등 18종+ 전체 내장, 원클릭 Rectangle 프리셋, 읽기 전용 `com.knollsoft.Rectangle.plist` 가져오기, 가장자리 드래그 스냅 |
 | **미리보기 PDF 편집 · 파일 변환 (HWP/HWPX 포함)** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute`, 한글 뷰어 | **페이지 썸네일 그리드에서 드래그 순서 변경·회전·복제·삭제·다중 PDF 삽입·40단계 실행 취소/다시 실행**, 합치기/분할/PDF↔이미지, **순수 Swift HWP v5 / HWPX → PDF·DOCX·RTF·HTML·TXT·MD 변환**(구형 HWP97은 LibreOffice 자동 폴백), 이미지·문서·데이터·`ffmpeg` 로컬 일괄 변환 |
 | **3D 지구본 전세계 라디오** | `Radio Garden`, 웹 라디오 앱 | Natural Earth 정사영 3D 지구본(지평선 클램핑 대륙·대기 글로우·`0.75x~40x` 부드러운 확대/축소·관성 회전), **지구본을 돌려도 재생 중인 방송이 바뀌지 않는 비파괴 탐색**, 한국어/영어 검색, 즐겨찾기, 수면 타이머 |
@@ -69,7 +69,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.4.0`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.5.0`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

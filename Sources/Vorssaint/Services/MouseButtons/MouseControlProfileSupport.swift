@@ -43,6 +43,18 @@ enum MouseInputControl: Codable, Equatable, Hashable {
         return cid
     }
 
+    /// True for standard macOS mouse buttons (Middle/Back/Forward/Extra) and horizontal/side wheel.
+    /// Logitech HID++ CIDs and generic raw HID controller buttons are retired in v1.5.0 in favor
+    /// of vendor companion software (e.g. Logi Options+).
+    var isStandardMouseControl: Bool {
+        switch self {
+        case .mouseButton, .sideWheelLeft, .sideWheelRight:
+            return true
+        case .logitechCID, .hidButton:
+            return false
+        }
+    }
+
     func displayName(korean: Bool) -> String {
         switch self {
         case let .mouseButton(btn):
@@ -165,7 +177,43 @@ enum MouseControlProfileSupport {
         return rules.contains { $0.enabled && $0.control == .mouseButton(button) }
     }
 
-    /// Generic public presets usable by anyone (no hardcoded personal paths or serials).
+    /// Migrates legacy `mouseButtonShortcuts` dictionary entries (`button -> GlobalShortcut`)
+    /// into unified `MouseControlRule` entries without overriding existing rules on the same control.
+    static func migrateLegacyShortcuts(legacy: [Int64: GlobalShortcut],
+                                       existingRules: [MouseControlRule]) -> [MouseControlRule] {
+        guard !legacy.isEmpty else { return existingRules }
+        var result = existingRules
+        let sortedKeys = legacy.keys.sorted()
+        for rawInput in sortedKeys {
+            guard let shortcut = legacy[rawInput] else { continue }
+            let control: MouseInputControl?
+            if rawInput == MouseButtonShortcutSupport.sideWheelLeftInput {
+                control = .sideWheelLeft
+            } else if rawInput == MouseButtonShortcutSupport.sideWheelRightInput {
+                control = .sideWheelRight
+            } else if rawInput >= 2 && rawInput <= 31 {
+                control = .mouseButton(rawInput)
+            } else {
+                control = nil
+            }
+            guard let control else { continue }
+            let alreadyClaimed = result.contains { rule in
+                rule.enabled
+                    && rule.control == control
+                    && (rule.appBundleID?.isEmpty ?? true)
+                    && (rule.deviceNameFilter?.isEmpty ?? true)
+            }
+            guard !alreadyClaimed else { continue }
+            result.append(MouseControlRule(
+                control: control,
+                action: .sendShortcut(storageValue: shortcut.storageValue),
+                enabled: true
+            ))
+        }
+        return result
+    }
+
+    /// Generic public presets using standard mouse buttons only (never touching Logitech HID++ firmware).
     static func presetRules(for kind: MouseControlPresetKind) -> (rules: [MouseControlRule], enableThumbZoom: Bool) {
         switch kind {
         case .windowSideButtons:
@@ -182,11 +230,9 @@ enum MouseControlProfileSupport {
             return (
                 [
                     MouseControlRule(control: .mouseButton(2), action: .closeWindowOrTab(mode: .closeTabOrWindow)),
-                    MouseControlRule(control: .logitechCID(LogitechControlID.smartShiftTopButton.rawValue), action: .missionControl),
                     MouseControlRule(control: .mouseButton(4), action: .windowLayout(actionRawValue: WindowLayoutAction.leftHalf.rawValue)),
                     MouseControlRule(control: .mouseButton(3), action: .windowLayout(actionRawValue: WindowLayoutAction.rightHalf.rawValue)),
-                    MouseControlRule(control: .logitechCID(LogitechControlID.gestureThumbButton.rawValue),
-                                     action: .openFolder(path: "~/Desktop", displayName: "Desktop")),
+                    MouseControlRule(control: .mouseButton(5), action: .missionControl),
                 ],
                 true
             )

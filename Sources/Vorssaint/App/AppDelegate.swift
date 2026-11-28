@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         DisplayModeService.shared.recoverPendingRotationAtLaunch()
         UnifiedHIDRemapManager.recoverPendingAtLaunch()
         Defaults.migrateV140MouseAvailability(in: .standard)
+        Defaults.migrateV150CompanionArchitecture(in: .standard)
         Self.boundAccessibilityWaits()
         // Pay the first AppKit process lookup before an input callback needs
         // it. Each click still resolves the current process independently.

@@ -656,6 +656,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/KarabinerImportSupport.swift
+        Sources/Vorssaint/Services/KeyboardMapper/KarabinerCompanionSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/KeyboardMapperSupport.swift
         Sources/Vorssaint/Core/KeyboardMapperStrings.swift
         Sources/Vorssaint/Services/MouseButtons/ThumbWheelZoomSupport.swift

@@ -10,6 +10,8 @@ enum SelfUninstallContract {
     static var suspensionAllowed = true
     static var sleepRestoreAllowed = true
     static var detachAllowed = true
+    static var ruleFilesInspection: SudoersSupport.RuleFilesInspection = .present
+    static var sudoersConfigured = true
     static var ruleRemovalAllowed = true
     static var tccResetAllowed = true
     static var fanHelperWasRegistered = true
@@ -28,15 +30,20 @@ enum SelfUninstallContract {
         }
     }
     enum Sudoers {
-        static var ruleFilesPresent: Bool { true }
-        static func isConfigured() -> Bool { true }
+        static var ruleFilesInspection: SudoersSupport.RuleFilesInspection {
+            SelfUninstallContract.ruleFilesInspection
+        }
+        static func isConfigured() -> Bool {
+            events.append("sudoers-probe")
+            return sudoersConfigured
+        }
         static func remove(completion: @escaping (Bool) -> Void) {
             events.append("rule")
             DispatchQueue.main.async { completion(ruleRemovalAllowed) }
         }
     }
     enum Shell {
-        static func run(_ path: String, _ args: [String]) -> (status: Int32, output: String) {
+        static func run(_ path: String, _ args: [String], timeout: TimeInterval = 5) -> (status: Int32, output: String) {
             events.append("tccutil")
             return (tccResetAllowed ? 0 : 1, "")
         }
@@ -87,11 +94,16 @@ enum SelfUninstallContract {
     }
 
     static func run(_ suite: TestSuite) {
-        func reset(allowRule: Bool, spacesRestore: Bool = true) {
+        func reset(allowRule: Bool,
+                   spacesRestore: Bool = true,
+                   ruleFilesInspection: SudoersSupport.RuleFilesInspection = .present,
+                   sudoersConfigured: Bool = true) {
             events = []
             suspensionAllowed = true
             sleepRestoreAllowed = true
             detachAllowed = true
+            self.ruleFilesInspection = ruleFilesInspection
+            self.sudoersConfigured = sudoersConfigured
             ruleRemovalAllowed = allowRule
             tccResetAllowed = true
             fanHelperWasRegistered = true
@@ -225,5 +237,33 @@ enum SelfUninstallContract {
         suite.expect(failure == "stopped"
                         && events == ["suspend", "spaces", "refresh permissions", "resume features", "resume brightness"],
                      "a failed Space restore stops a full uninstall before sleep, the rule or anything else is touched, found \(events)")
+
+        // Regression: unrelated personal passwordless sudoers rules must NOT trigger a spurious
+        // admin password prompt or abort uninstall when /etc/sudoers.d inspection proves absence.
+        reset(allowRule: false, ruleFilesInspection: .absent, sudoersConfigured: true)
+        failure = nil
+        Host.uninstallCompletely { failure = $0 }
+        DispatchQueue.main.flush()
+        suite.expect(failure == nil
+                        && events == ["suspend", "spaces", "sleep", "fan registration", "fan", "tccutil", "login", "preferences", "trash"],
+                     "proven absence of MacSuite rule file skips admin rule removal even when unrelated sudoers allow pmset, found \(events)")
+
+        // When /etc/sudoers.d is unreadable (0750), fallback probe still triggers rule removal if configured.
+        reset(allowRule: true, ruleFilesInspection: .indeterminate, sudoersConfigured: true)
+        failure = nil
+        Host.uninstallCompletely { failure = $0 }
+        DispatchQueue.main.flush()
+        suite.expect(failure == nil
+                        && events == ["suspend", "spaces", "sleep", "sudoers-probe", "rule", "fan registration", "fan", "tccutil", "login", "preferences", "trash"],
+                     "indeterminate sudoers.d falls back to configured probe and removes rule, found \(events)")
+
+        // When /etc/sudoers.d is unreadable and probe returns false, skips rule removal.
+        reset(allowRule: false, ruleFilesInspection: .indeterminate, sudoersConfigured: false)
+        failure = nil
+        Host.uninstallCompletely { failure = $0 }
+        DispatchQueue.main.flush()
+        suite.expect(failure == nil
+                        && events == ["suspend", "spaces", "sleep", "sudoers-probe", "fan registration", "fan", "tccutil", "login", "preferences", "trash"],
+                     "indeterminate sudoers.d with probe false skips rule removal, found \(events)")
     }
 }

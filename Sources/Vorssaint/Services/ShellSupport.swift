@@ -149,11 +149,18 @@ enum Sudoers {
         }
     }
 
+    /// Inspects all app-owned sudoers rule paths via `lstat` to distinguish
+    /// confirmed presence (including broken symlinks), confirmed absence, and
+    /// unreadable-directory uncertainty (`EACCES` on `0750 /etc/sudoers.d`).
+    static var ruleFilesInspection: SudoersSupport.RuleFilesInspection {
+        SudoersSupport.inspectRuleFiles(at: [rulePath] + legacyRulePaths)
+    }
+
     /// Whether any rule file (current or legacy name) is visible on disk.
     /// Uninstall offers the removal prompt from this instead of `isConfigured`,
     /// so a rule that stopped working still gets cleaned up.
     static var ruleFilesPresent: Bool {
-        ([rulePath] + legacyRulePaths).contains { FileManager.default.fileExists(atPath: $0) }
+        ruleFilesInspection == .present
     }
 
     static func install(completion: @escaping (Bool) -> Void) {

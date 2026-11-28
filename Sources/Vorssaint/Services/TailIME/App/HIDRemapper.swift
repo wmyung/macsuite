@@ -139,7 +139,9 @@ final class HIDRemapper {
                 let productID = (IOHIDServiceClientCopyProperty(service, "ProductID" as CFString) as? NSNumber)?.intValue
                 let builtInProp = (IOHIDServiceClientCopyProperty(service, "Built-In" as CFString) as? NSNumber)?.boolValue ?? false
                 let transport = (IOHIDServiceClientCopyProperty(service, "Transport" as CFString) as? String) ?? ""
-                let isBuiltIn = builtInProp || transport.caseInsensitiveCompare("SPI") == .orderedSame
+                let isBuiltIn = builtInProp
+                    || transport.caseInsensitiveCompare("FIFO") == .orderedSame
+                    || transport.caseInsensitiveCompare("SPI") == .orderedSame
                     || product.localizedCaseInsensitiveContains("Apple Internal")
 
                 let regID = String(describing: IOHIDServiceClientGetRegistryID(service))
@@ -299,7 +301,9 @@ final class HIDRemapper {
                         let productID = (IOHIDServiceClientCopyProperty(service, "ProductID" as CFString) as? NSNumber)?.intValue
                         let builtInProp = (IOHIDServiceClientCopyProperty(service, "Built-In" as CFString) as? NSNumber)?.boolValue ?? false
                         let transport = (IOHIDServiceClientCopyProperty(service, "Transport" as CFString) as? String) ?? ""
-                        let isBuiltIn = builtInProp || transport.caseInsensitiveCompare("SPI") == .orderedSame
+                        let isBuiltIn = builtInProp
+                            || transport.caseInsensitiveCompare("FIFO") == .orderedSame
+                            || transport.caseInsensitiveCompare("SPI") == .orderedSame
                             || product.localizedCaseInsensitiveContains("Apple Internal")
                         physicalKeyboards.append(CandidateKeyboard(
                             service: service,

@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private enum KeyboardMapperTab: String, CaseIterable, Identifiable {
-    case shortcuts, hidRemap, koreanKey
+    case shortcuts, koreanKey
     var id: String { rawValue }
 }
 
@@ -16,22 +16,23 @@ private enum NewShortcutActionKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Unified Karabiner-replacement Settings view:
-/// 1) Global App / Folder / Window / Action Shortcuts + Home/End
-/// 2) Per-Keyboard HID Key Remapping (Fn, L/R Modifiers, CapsLock, \, F18/F19)
-/// 3) 1-Click Korean/English Trigger Setup + Read-Only Karabiner JSON Importer.
+/// Unified Keyboard Shortcuts, Karabiner-Elements Companion, and Standalone Korean/English Key view (v1.5.0).
+/// - Tab 1: Reliable global shortcuts (Carbon + CGEventTap with per-rule conflict detection),
+///          immediate MacSuite popular toggles (Home/End, ₩→`, Shift+Backspace→⌦), and
+///          Karabiner-Elements Companion popular toggle rules (generated cleanly as an asset file,
+///          never mutating `karabiner.json`).
+/// - Tab 2: 1-Click Korean/English key setup via TailIME — works smoothly WITHOUT Karabiner as well
+///          as in Karabiner F18 companion mode.
 struct KeyboardMapperSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var service = KeyboardMapperService.shared
-    @ObservedObject private var hidManager = UnifiedHIDRemapManager.shared
     @ObservedObject private var tailIME = TailIMEService.shared
 
     @AppStorage(DefaultsKey.keyboardMapperEnabled) private var enabled = false
     @AppStorage(DefaultsKey.keyboardMapperHomeEndEnabled) private var homeEndEnabled = false
     @AppStorage(DefaultsKey.keyboardMapperKoreanWonToBacktick) private var koreanWonToBacktick = false
     @AppStorage(DefaultsKey.keyboardMapperShiftBackspaceForwardDelete) private var shiftBackspaceForwardDelete = false
-    @AppStorage(DefaultsKey.keyboardMapperHIDEnabled) private var hidEnabled = false
 
     @State private var activeTab: KeyboardMapperTab = .shortcuts
 
@@ -49,12 +50,7 @@ struct KeyboardMapperSettings: View {
     @State private var draftMediaKind: MacSuiteMediaControlKind = .playPause
     @State private var recordError: String?
 
-    // New HID remap rule state
-    @State private var draftDeviceID = "global"
-    @State private var draftFromKey: HIDRemapKey = .capsLock
-    @State private var draftToKey: HIDRemapKey = .escape
-
-    // Karabiner read-only import preview state
+    // Karabiner read-only shortcut import preview state
     @State private var karabinerPreview: KarabinerImportPreview?
 
     private var strings: KeyboardMapperStrings { FeatureStrings.keyboardMapper(l10n.language) }
@@ -65,29 +61,17 @@ struct KeyboardMapperSettings: View {
             VStack(alignment: .leading, spacing: 20) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(strings.pageTitle).font(.title2.bold())
-                            Text(strings.hubDescription)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        headerTitleBlock
                         Spacer(minLength: 8)
                         headerActionButtons(isKo: isKo)
                     }
                     VStack(alignment: .leading, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(strings.pageTitle).font(.title2.bold())
-                            Text(strings.hubDescription)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        headerTitleBlock
                         headerActionButtons(isKo: isKo)
                     }
                 }
 
-                // Live hybrid engine health + connected keyboards + live key input tester
+                // Live engine health + running companion/conflict apps + live key tester
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
@@ -123,53 +107,32 @@ struct KeyboardMapperSettings: View {
 
                     if service.isDiagnosticTesting {
                         Text(service.lastDiagnosticEvent
-                             ?? (isKo ? "내장/외장(매직키보드)에서 단축키를 눌러 보세요. 수신된 keyCode·모디파이어·매칭 결과가 여기 표시됩니다." : "Press any shortcut on your built-in or external Magic Keyboard to inspect keyCode, modifiers, and rule match."))
+                             ?? (isKo ? "키보드에서 단축키를 눌러 보세요. 수신된 keyCode·모디파이어·매칭 결과가 여기 표시됩니다." : "Press any shortcut to inspect keyCode, modifiers, and rule match."))
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(Color.accentColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    if !hidManager.deviceDiagnostics.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(hidManager.deviceDiagnostics) { dev in
-                                let badge = dev.descriptor.isBuiltIn
-                                    ? (isKo ? "내장" : "Built-in")
-                                    : (isKo ? "외장(\(dev.transport))" : "External (\(dev.transport))")
-                                let vidPid: String = {
-                                    if let v = dev.descriptor.vendorID, let p = dev.descriptor.productID {
-                                        return String(format: " %04X:%04X", v, p)
-                                    }
-                                    return ""
-                                }()
-                                HStack(spacing: 6) {
-                                    Image(systemName: dev.descriptor.isBuiltIn ? "laptopcomputer" : "keyboard")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                    Text("\(dev.descriptor.productName) [\(badge)\(vidPid)]")
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                    if !dev.activeSummary.isEmpty {
-                                        Text("· \(dev.activeSummary)")
+                    if !service.detectedUtilities.isEmpty {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(service.detectedUtilities) { util in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: util.role == .companion ? "link.circle.fill" : "exclamationmark.triangle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(util.role == .companion ? Color.accentColor : Color.orange)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(util.name)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        Text(isKo ? util.noteKo : util.noteEn)
                                             .font(.caption2)
-                                            .foregroundStyle(.tertiary)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     Spacer(minLength: 0)
                                 }
                             }
-                        }
-                    }
-
-                    ForEach(hidManager.systemModifierWarnings, id: \.self) { warn in
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
-                            Text(warn)
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -181,8 +144,8 @@ struct KeyboardMapperSettings: View {
                         Image(systemName: "computermouse.fill")
                             .foregroundStyle(Color.accentColor)
                         Text(isKo
-                             ? "마우스 버튼·엄지 휠·블루투스 컨트롤러 키 설정은 설정 › 마우스 최상단에서 바로 구성할 수 있습니다."
-                             : "Configure mouse buttons, thumb-wheel zoom, and Bluetooth controllers at the top of Settings › Mouse.")
+                             ? "마우스 버튼·가로 휠 동작 설정은 설정 › 마우스 최상단에서 바로 구성할 수 있습니다."
+                             : "Configure standard mouse button & side-wheel actions at the top of Settings › Mouse.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -217,7 +180,6 @@ struct KeyboardMapperSettings: View {
 
                 Picker("", selection: $activeTab) {
                     Text(strings.tabShortcuts).tag(KeyboardMapperTab.shortcuts)
-                    Text(strings.tabHIDRemap).tag(KeyboardMapperTab.hidRemap)
                     Text(strings.tabKoreanKey).tag(KeyboardMapperTab.koreanKey)
                 }
                 .pickerStyle(.segmented)
@@ -225,9 +187,7 @@ struct KeyboardMapperSettings: View {
 
                 switch activeTab {
                 case .shortcuts:
-                    shortcutsTab(isKo: isKo)
-                case .hidRemap:
-                    hidRemapTab(isKo: isKo)
+                    shortcutsAndTogglesTab(isKo: isKo)
                 case .koreanKey:
                     koreanKeyTab(isKo: isKo)
                 }
@@ -238,7 +198,7 @@ struct KeyboardMapperSettings: View {
         }
         .toggleStyle(.switch)
         .onAppear {
-            hidManager.refreshConnectedKeyboards()
+            service.refreshCompanionEnvironment()
         }
         .onDisappear {
             if service.isDiagnosticTesting {
@@ -253,9 +213,19 @@ struct KeyboardMapperSettings: View {
         }
     }
 
+    private var headerTitleBlock: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(strings.pageTitle).font(.title2.bold())
+            Text(strings.hubDescription)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func headerActionButtons(isKo: Bool) -> some View {
         HStack(spacing: 6) {
-            Button(isKo ? "추천 프리셋" : "Recommended Preset") {
+            Button(isKo ? "추천 단축키" : "Recommended Shortcuts") {
                 openRecommendedPreset()
             }
             .controlSize(.small)
@@ -263,7 +233,7 @@ struct KeyboardMapperSettings: View {
 
             Menu(strings.importKarabinerButton) {
                 if FileManager.default.fileExists(atPath: KarabinerImportSupport.defaultConfigPath) {
-                    Button(isKo ? "이 Mac의 karabiner.json 열기" : "Open ~/.config/karabiner/karabiner.json") {
+                    Button(isKo ? "이 Mac의 karabiner.json에서 단축키 읽기" : "Read Shortcuts from ~/.config/karabiner/karabiner.json") {
                         let running = HIDRemapper.isKarabinerRunning()
                         if let preview = KarabinerImportSupport.loadDefault(karabinerRunning: running) {
                             karabinerPreview = preview
@@ -280,9 +250,9 @@ struct KeyboardMapperSettings: View {
         }
     }
 
-    // MARK: - Tab 1: App / Folder / Window / Action Shortcuts
+    // MARK: - Tab 1: Shortcuts & Popular Toggles (MacSuite Immediate + Karabiner Companion)
 
-    private func shortcutsTab(isKo: Bool) -> some View {
+    private func shortcutsAndTogglesTab(isKo: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard(title: strings.popularTogglesSection) {
                 SettingsRow(symbol: "command", title: strings.enableLabel, caption: strings.enableCaption) {
@@ -296,6 +266,7 @@ struct KeyboardMapperSettings: View {
 
                 Divider()
 
+                // Immediate MacSuite CGEventTap toggles (zero Karabiner required)
                 SettingsRow(symbol: "arrow.left.and.right.text.vertical",
                             title: strings.homeEndLabel,
                             caption: strings.homeEndCaption) {
@@ -333,61 +304,11 @@ struct KeyboardMapperSettings: View {
                         }
                 }
 
-                Divider()
-
-                SettingsRow(symbol: "delete.right",
-                            title: strings.backslashDeleteLabel,
-                            caption: isKo
-                                ? "Enter 위 \\ 키를 전용 앞으로 삭제 키로 사용합니다 (물리 키보드 HID)."
-                                : "Remaps Backslash (\\) to Forward Delete at the HID layer.") {
-                    Toggle("", isOn: Binding(
-                        get: { service.isBackslashForwardDeleteEnabled },
-                        set: { service.setBackslashForwardDelete($0) }
-                    ))
-                    .labelsHidden()
-                }
-
-                SettingsRow(symbol: "globe",
-                            title: strings.fnCmdSwapLabel,
-                            caption: isKo
-                                ? "기본값은 MacBook 내장 키보드만 적용하여 외장 매직키보드의 ⌘ 키가 꼬이지 않도록 보호합니다."
-                                : "Defaults to Built-in Keyboard only so external Magic Keyboards keep working Command shortcuts.") {
-                    Picker("", selection: Binding(
-                        get: { service.fnCommandSwapScope },
-                        set: { service.setFnCommandSwapScope($0) }
-                    )) {
-                        ForEach(FnCommandSwapScope.allCases) { scope in
-                            Text(scope.label(korean: isKo)).tag(scope)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(minWidth: 210, maxWidth: 280)
-                }
-
-                SettingsRow(symbol: "keyboard",
-                            title: strings.externalModifierLabel,
-                            caption: isKo
-                                ? "외장 매직키보드/USB 키보드에서만 왼쪽 ⌃·⌥·⌘ 배열을 원클릭으로 변경합니다 (내장 키보드 영향 없음)."
-                                : "Remaps Left Control/Option/Command ONLY on external keyboards (never affects your built-in keyboard).") {
-                    Picker("", selection: Binding(
-                        get: { service.externalModifierPreset },
-                        set: { service.setExternalModifierPreset($0) }
-                    )) {
-                        ForEach(ExternalModifierPreset.allCases) { preset in
-                            Text(preset.label(korean: isKo)).tag(preset)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(minWidth: 220, maxWidth: 295)
-                }
-
                 SettingsRow(symbol: "character.bubble",
                             title: strings.rightCmdKoreanLabel,
                             caption: isKo
-                                ? "오른쪽 ⌘ 단독 누름으로 즉시 한영 전환 (왼쪽 ⌘ 단축키는 그대로 유지)."
-                                : "Instant Korean/English switch with Right Command.") {
+                                ? "Karabiner 없이도 오른쪽 ⌘ 단독으로 즉시 한영 전환합니다 (Karabiner 실행 시 F18 수신으로 자동 전환)."
+                                : "Instant Korean/English switch with Right Command even without Karabiner.") {
                     Toggle("", isOn: Binding(
                         get: { service.isRightCommandKoreanEnabled },
                         set: { service.setRightCommandKorean($0) }
@@ -395,22 +316,167 @@ struct KeyboardMapperSettings: View {
                     .labelsHidden()
                 }
 
-                SettingsRow(symbol: "capslock",
-                            title: strings.capsLockQuickLabel) {
+                Divider()
+
+                // Karabiner-Elements Companion Popular Toggle Rules
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "keyboard.badge.ellipsis")
+                            .foregroundStyle(Color.accentColor)
+                        Text(isKo ? "Karabiner-Elements 동반자 인기 토글 (저수준 키 변경)" : "Karabiner-Elements Companion Toggles (Low-Level Key Swaps)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text(service.karabinerStatus.isRunning
+                             ? (isKo ? "Karabiner 실행 중" : "Karabiner Running")
+                             : (service.karabinerStatus.isInstalled
+                                ? (isKo ? "Karabiner 설치됨" : "Karabiner Installed")
+                                : (isKo ? "Karabiner 미설치" : "Karabiner Not Installed")))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(service.karabinerStatus.isRunning ? Color.green : Color.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background((service.karabinerStatus.isRunning ? Color.green : Color.secondary).opacity(0.14), in: Capsule())
+                    }
+                    Text(isKo
+                         ? "Fn·보조키·물리 키 치환은 DriverKit을 쓰는 Karabiner-Elements가 가장 안정적입니다. 아래 인기 토글을 고른 뒤 불러오기를 누르면 karabiner.json을 직접 수정하지 않고 공식 Complex Modifications 규칙으로 추가할 수 있습니다."
+                         : "Low-level hardware key swaps belong in Karabiner-Elements (DriverKit). Choose your toggles below and import them cleanly as standard Complex Modifications — MacSuite never mutates karabiner.json.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if service.karabinerStatus.isInstalled && !service.karabinerStatus.configReadable {
+                        Text(isKo
+                             ? "karabiner.json을 아직 읽을 수 없어 현재 적용 상태를 표시하지 못합니다 (Karabiner 첫 실행 후 자동 인식됩니다)."
+                             : "Unable to read karabiner.json yet; applied-rule badges appear once Karabiner creates its config.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if service.karabinerStatus.hasSimpleModificationOnFnOrCmd {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text(isKo
+                                 ? "Karabiner의 Simple Modifications에 이미 Fn 또는 왼쪽 ⌘ 변경이 설정되어 있습니다. Complex 규칙과 중복 적용되지 않도록 확인하세요."
+                                 : "Your Karabiner Simple Modifications already remap Fn or Left Command. Check for overlap before enabling the Complex rule.")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                }
+
+                karabinerToggleRow(
+                    symbol: "globe",
+                    title: strings.fnCmdSwapLabel,
+                    caption: isKo
+                        ? "MacBook 내장 키보드에만 적용(is_built_in_keyboard). 시스템 설정 › 키보드 › 🌐 키 누르면: '동작 안 함'을 권장합니다."
+                        : "Built-in keyboard only (is_built_in_keyboard). Set System Settings › Keyboard › Press 🌐 key to 'Do Nothing'.",
+                    applied: service.karabinerStatus.appliedRuleIDs.contains(.builtInFnCommandSwap),
+                    isKo: isKo
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { service.karabinerSelection.builtInFnCommandSwap },
+                        set: { val in service.updateKarabinerSelection { $0.builtInFnCommandSwap = val } }
+                    ))
+                    .labelsHidden()
+                }
+
+                karabinerToggleRow(
+                    symbol: "delete.right",
+                    title: strings.backslashDeleteLabel,
+                    caption: isKo
+                        ? "ANSI 키보드의 Enter 위 \\ 키를 앞으로 삭제(⌦)로 변경합니다."
+                        : "Maps Backslash (\\) to Forward Delete (⌦) on ANSI keyboards.",
+                    applied: service.karabinerStatus.appliedRuleIDs.contains(.backslashToForwardDelete),
+                    isKo: isKo
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { service.karabinerSelection.backslashToForwardDelete },
+                        set: { val in service.updateKarabinerSelection { $0.backslashToForwardDelete = val } }
+                    ))
+                    .labelsHidden()
+                }
+
+                karabinerToggleRow(
+                    symbol: "keyboard",
+                    title: strings.externalModifierLabel,
+                    caption: isKo
+                        ? "외장 키보드에서만 하단 보조키 배열을 변경합니다 (내장 키보드 영향 없음)."
+                        : "Remaps bottom-row modifiers on external keyboards only (built-in untouched).",
+                    applied: service.karabinerStatus.appliedRuleIDs.contains(.externalModifierCycle)
+                        || service.karabinerStatus.appliedRuleIDs.contains(.externalPCSwapCtrlCmd),
+                    isKo: isKo
+                ) {
                     Picker("", selection: Binding(
-                        get: { service.capsLockQuickMode },
-                        set: { service.setCapsLockQuickMode($0) }
+                        get: { service.karabinerSelection.externalModifierLayout },
+                        set: { val in service.updateKarabinerSelection { $0.externalModifierLayout = val } }
                     )) {
-                        ForEach(CapsLockQuickMode.allCases) { mode in
-                            Text(mode.label(korean: isKo)).tag(mode)
+                        ForEach(KarabinerExternalModifierOption.allCases) { opt in
+                            Text(opt.label(korean: isKo)).tag(opt)
                         }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
-                    .frame(minWidth: 175, maxWidth: 220)
+                    .frame(minWidth: 220, maxWidth: 295)
                 }
+
+                karabinerToggleRow(
+                    symbol: "capslock",
+                    title: strings.capsLockQuickLabel,
+                    caption: isKo
+                        ? "Caps Lock을 Esc 또는 Control로 사용합니다 (Caps Lock 한영 전환과는 상호 배타)."
+                        : "Use Caps Lock as Escape or Left Control (mutually exclusive with Caps Lock Korean toggle).",
+                    applied: service.karabinerStatus.appliedRuleIDs.contains(.capsLockToEscape)
+                        || service.karabinerStatus.appliedRuleIDs.contains(.capsLockToLeftControl),
+                    isKo: isKo
+                ) {
+                    Picker("", selection: Binding(
+                        get: { service.karabinerSelection.capsLockRole },
+                        set: { val in service.updateKarabinerSelection { $0.capsLockRole = val } }
+                    )) {
+                        ForEach(KarabinerCapsLockOption.allCases) { opt in
+                            Text(opt.label(korean: isKo)).tag(opt)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(minWidth: 165, maxWidth: 220)
+                }
+
+                karabinerToggleRow(
+                    symbol: "globe.asia.australia",
+                    title: isKo ? "오른쪽 ⌘ → F18 (Karabiner + TailIME 한영키)" : "Right ⌘ → F18 (Karabiner + TailIME Korean Key)",
+                    caption: isKo
+                        ? "Karabiner 사용 중 오른쪽 ⌘를 지연 없는 전용 한영 전환 키(F18)로 보냅니다."
+                        : "Maps Right Command to F18 in Karabiner for zero-lag TailIME switching.",
+                    applied: service.karabinerStatus.appliedRuleIDs.contains(.rightCommandToF18),
+                    isKo: isKo
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { service.karabinerSelection.rightCommandToF18 },
+                        set: { val in service.updateKarabinerSelection { $0.rightCommandToF18 = val } }
+                    ))
+                    .labelsHidden()
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        karabinerActionButtons(isKo: isKo)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        karabinerActionButtons(isKo: isKo)
+                    }
+                }
+                .padding(.top, 2)
             }
 
+            // Card 2: Global Shortcut Launcher
             SettingsCard(title: strings.addShortcutSection) {
                 HStack(spacing: 10) {
                     Picker(isKo ? "동작 종류" : "Action", selection: $draftKind) {
@@ -441,7 +507,6 @@ struct KeyboardMapperSettings: View {
                     .frame(minWidth: 132, maxWidth: 165)
                 }
 
-                // Kind-specific target selector
                 switch draftKind {
                 case .openApp:
                     HStack(spacing: 8) {
@@ -528,14 +593,21 @@ struct KeyboardMapperSettings: View {
                                 Image(systemName: rule.action.symbolName)
                                     .foregroundStyle(Color.accentColor)
                                     .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 1) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(rule.action.displayLabel(language: l10n.language))
                                         .font(.callout)
                                         .lineLimit(1)
-                                    if rule.optionalAnyModifiers {
-                                        Text(isKo ? "추가 보조키 허용" : "optional: any")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                    HStack(spacing: 6) {
+                                        if rule.optionalAnyModifiers {
+                                            Text(isKo ? "추가 보조키 허용" : "optional: any")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if service.carbonFailedRuleIDs.contains(rule.id) {
+                                            Text(isKo ? "Carbon 등록 실패 (다른 앱/시스템 점유 가능)" : "Carbon registration failed (combo may be claimed)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.orange)
+                                        }
                                     }
                                 }
                                 Spacer()
@@ -568,249 +640,174 @@ struct KeyboardMapperSettings: View {
         }
     }
 
-    // MARK: - Tab 2: Per-Keyboard HID Key Remapper
-
-    private func hidRemapTab(isKo: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsCard {
-                SettingsRow(symbol: "keyboard", title: strings.hidEnableLabel, caption: strings.hidEnableCaption) {
-                    Toggle(strings.hidEnableLabel, isOn: $hidEnabled)
-                        .labelsHidden()
-                        .onChange(of: hidEnabled) { _, _ in
-                            service.syncWithPreferences()
-                        }
-                }
-
-                if !hidManager.statusMessage.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: hidManager.skippedBecauseKarabiner ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(hidManager.skippedBecauseKarabiner ? .orange : .green)
-                        Text(hidManager.statusMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Button(strings.restoreHIDButton) {
-                            service.restoreAllHIDKeys()
-                        }
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
+    @ViewBuilder
+    private func karabinerToggleRow<Control: View>(
+        symbol: String,
+        title: String,
+        caption: String,
+        applied: Bool,
+        isKo: Bool,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if applied {
+                        Text(isKo ? "Karabiner 적용됨" : "Active in Karabiner")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.green.opacity(0.14), in: Capsule())
                     }
+                }
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func karabinerActionButtons(isKo: Bool) -> some View {
+        Button {
+            service.exportAndImportToKarabiner()
+        } label: {
+            Label(
+                isKo
+                    ? "Karabiner에 규칙 불러오기 (\(service.karabinerSelection.selectedCount)개)"
+                    : "Import \(service.karabinerSelection.selectedCount) Rule(s) to Karabiner",
+                systemImage: "square.and.arrow.down.on.square"
+            )
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .disabled(!service.karabinerSelection.hasAnySelected)
+
+        Button(isKo ? "JSON 파일 저장…" : "Export JSON…") {
+            exportKarabinerJSONPanel()
+        }
+        .controlSize(.small)
+        .disabled(!service.karabinerSelection.hasAnySelected)
+
+        if !service.karabinerStatus.isInstalled {
+            Button(isKo ? "Karabiner-Elements 설치 페이지" : "Get Karabiner-Elements") {
+                if let url = URL(string: "https://karabiner-elements.pqrs.org/") {
+                    NSWorkspace.shared.open(url)
                 }
             }
+            .controlSize(.small)
+        }
 
-            SettingsCard(title: strings.addHIDRuleSection) {
+        Spacer(minLength: 4)
+
+        Button {
+            service.refreshCompanionEnvironment()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+        }
+        .controlSize(.small)
+        .help(isKo ? "Karabiner 적용 상태 새로고침" : "Refresh Karabiner status")
+    }
+
+    // MARK: - Tab 2: Easy 1-Click Korean/English Key Setup (Works WITH or WITHOUT Karabiner)
+
+    private func koreanKeyTab(isKo: Bool) -> some View {
+        SettingsCard(title: strings.koreanPresetSection) {
+            // Live standalone vs Karabiner companion status card
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Picker(isKo ? "대상 키보드" : "Keyboard", selection: $draftDeviceID) {
-                        Text(isKo ? "모든 물리 키보드 (전역)" : "All Physical Keyboards (Global)").tag("global")
-                        Text(isKo ? "MacBook 내장 키보드만" : "Built-in Keyboard Only").tag("builtin")
-                        Text(isKo ? "외장 키보드만 (매직키보드/USB)" : "External Keyboards Only").tag("external")
-                        ForEach(hidManager.connectedKeyboards) { kb in
-                            Text(kb.isBuiltIn ? "\(kb.productName) (내장)" : kb.productName).tag(kb.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .frame(minWidth: 220, maxWidth: 320)
-
-                    Button {
-                        hidManager.refreshConnectedKeyboards()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
+                    Image(systemName: tailIME.standaloneTailIMEConflict
+                          ? "exclamationmark.triangle.fill"
+                          : (tailIME.karabinerRunning ? "link.circle.fill" : "checkmark.circle.fill"))
+                        .foregroundStyle(tailIME.standaloneTailIMEConflict ? .orange : (tailIME.karabinerRunning ? Color.accentColor : .green))
+                    Text(isKo
+                         ? "현재 TailIME: \(tailIME.currentLanguage.displayName) · 활성 트리거 \(tailIME.settings.userTriggers.count)개"
+                         : "TailIME: \(tailIME.currentLanguage.displayName) · \(tailIME.settings.userTriggers.count) active trigger(s)")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button(strings.openTailIMEButton) {
+                        SettingsRouter.shared.request(FeatureSettingsDestination(.tailIME))
                     }
                     .controlSize(.small)
                 }
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Picker(isKo ? "원래 키" : "From", selection: $draftFromKey) {
-                            ForEach(HIDRemapKey.allCases) { k in
-                                Text(k.displayName(korean: isKo)).tag(k)
-                            }
-                        }
-                        .pickerStyle(.menu)
-
-                        Image(systemName: "arrow.right")
-                            .foregroundStyle(.secondary)
-
-                        Picker(isKo ? "바꿀 키" : "To", selection: $draftToKey) {
-                            ForEach(HIDRemapKey.allCases) { k in
-                                Text(k.displayName(korean: isKo)).tag(k)
-                            }
-                        }
-                        .pickerStyle(.menu)
-
-                        Button(isKo ? "규칙 추가" : "Add") {
-                            let targetDevice: KeyboardDeviceDescriptor? = {
-                                if draftDeviceID == "builtin" { return .builtInOnly }
-                                if draftDeviceID == "external" { return .externalOnly }
-                                return hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
-                            }()
-                            service.addHIDRule(HIDKeyRemapRule(device: targetDevice, from: draftFromKey, to: draftToKey))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Picker(isKo ? "원래 키" : "From", selection: $draftFromKey) {
-                                ForEach(HIDRemapKey.allCases) { k in
-                                    Text(k.displayName(korean: isKo)).tag(k)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            Image(systemName: "arrow.right")
-                                .foregroundStyle(.secondary)
-                            Picker(isKo ? "바꿀 키" : "To", selection: $draftToKey) {
-                                ForEach(HIDRemapKey.allCases) { k in
-                                    Text(k.displayName(korean: isKo)).tag(k)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                        }
-                        HStack {
-                            Spacer()
-                            Button(isKo ? "규칙 추가" : "Add") {
-                                let targetDevice: KeyboardDeviceDescriptor? = {
-                                    if draftDeviceID == "builtin" { return .builtInOnly }
-                                    if draftDeviceID == "external" { return .externalOnly }
-                                    return hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
-                                }()
-                                service.addHIDRule(HIDKeyRemapRule(device: targetDevice, from: draftFromKey, to: draftToKey))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                    }
-                }
-
-                // Quick common presets anyone can click
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        hidQuickAddButtons(isKo: isKo)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(isKo ? "자주 쓰는 예시:" : "Quick add:")
+                if tailIME.standaloneTailIMEConflict {
+                    Text(isKo
+                         ? "단독 TailIME.app이 실행 중입니다. 충돌을 피하려면 단독 TailIME 앱을 종료한 뒤 아래 프리셋을 선택하세요."
+                         : "Standalone TailIME.app is running. Quit it before activating MacSuite's integrated Korean/English key.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if tailIME.karabinerRunning {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(isKo
+                             ? "Karabiner-Elements 실행 중: MacSuite는 F18 수신에 집중하고 물리 키 변경은 Karabiner에 맡깁니다. Shift+Space / Ctrl+Space는 즉시 동작하며, 오른쪽 ⌘ 한영키는 아래 버튼으로 Karabiner에 한 번만 추가하면 됩니다."
+                             : "Karabiner-Elements is running: MacSuite listens for F18 while Karabiner owns hardware remaps. Shift+Space / Ctrl+Space work immediately, or import Right ⌘ → F18 into Karabiner.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            hidQuickAddButtonsOnly(isKo: isKo)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button(isKo ? "오른쪽 ⌘→F18 불러오기" : "Import Right ⌘→F18") {
+                            service.updateKarabinerSelection { $0.rightCommandToF18 = true }
+                            service.exportAndImportToKarabiner()
                         }
+                        .controlSize(.mini)
+                        .buttonStyle(.bordered)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
-                }
-
-                if !service.hidRules.isEmpty {
-                    Divider()
-                    VStack(spacing: 6) {
-                        ForEach(service.hidRules) { rule in
-                            HStack(spacing: 8) {
-                                Text(rule.device?.productName ?? (isKo ? "전역" : "Global"))
-                                    .font(.caption2.weight(.medium))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                Text("\(rule.from.displayName(korean: isKo))  →  \(rule.to.displayName(korean: isKo))")
-                                    .font(.callout)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 4)
-                                Toggle("", isOn: Binding(
-                                    get: { rule.enabled },
-                                    set: { val in
-                                        var copy = rule
-                                        copy.enabled = val
-                                        service.updateHIDRule(copy)
-                                    }
-                                ))
-                                .labelsHidden()
-                                Button {
-                                    service.removeHIDRule(id: rule.id)
-                                } label: {
-                                    Image(systemName: "trash").foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
+                    if service.karabinerStatus.hasAnyCapsLockRemap
+                        || service.karabinerStatus.appliedRuleIDs.contains(.capsLockToEscape)
+                        || service.karabinerStatus.appliedRuleIDs.contains(.capsLockToLeftControl) {
+                        Text(isKo
+                             ? "주의: 현재 Karabiner-Elements에 Caps Lock → Esc/Control 규칙이 활성화되어 있습니다. Caps Lock 한영키를 쓰려면 Karabiner에서 먼저 해제하세요."
+                             : "Warning: Karabiner-Elements currently maps Caps Lock to Escape/Control. Disable it in Karabiner before using Caps Lock for Korean/English.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                } else {
+                    Text(isKo
+                         ? "Karabiner 없이 단독 동작 모드: 오른쪽 ⌘ · Caps Lock · 오른쪽 ⌥를 MacSuite가 직접 한영키로 변경합니다 (잠자기 복귀 및 외장 키보드 재연결 시 자동 유지).\(tailIME.hidRemapStatusMessage.isEmpty ? "" : " · \(tailIME.hidRemapStatusMessage)")"
+                         : "Standalone Mode (No Karabiner needed): MacSuite directly remaps Right ⌘ / Caps Lock / Right ⌥ for Korean/English switching and automatically restores across sleep & keyboard reconnects.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func hidQuickAddButtons(isKo: Bool) -> some View {
-        Text(isKo ? "자주 쓰는 예시:" : "Quick add:")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: true, vertical: false)
-        hidQuickAddButtonsOnly(isKo: isKo)
-    }
-
-    @ViewBuilder
-    private func hidQuickAddButtonsOnly(isKo: Bool) -> some View {
-        Button(isKo ? "Fn ↔ 왼쪽 ⌘" : "Swap Fn ↔ L⌘") {
-            let target: KeyboardDeviceDescriptor? = {
-                if draftDeviceID == "builtin" { return .builtInOnly }
-                if draftDeviceID == "external" { return .externalOnly }
-                return hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
-            }()
-            service.addHIDRule(HIDKeyRemapRule(device: target, from: .fnGlobe, to: .leftCommand))
-            service.addHIDRule(HIDKeyRemapRule(device: target, from: .leftCommand, to: .fnGlobe))
-        }
-        .controlSize(.mini)
-        .fixedSize(horizontal: true, vertical: false)
-
-        Button(isKo ? "\\ → 앞으로 삭제" : "\\ → Forward Delete") {
-            let target: KeyboardDeviceDescriptor? = {
-                if draftDeviceID == "builtin" { return .builtInOnly }
-                if draftDeviceID == "external" { return .externalOnly }
-                return hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
-            }()
-            service.addHIDRule(HIDKeyRemapRule(device: target, from: .backslash, to: .forwardDelete))
-        }
-        .controlSize(.mini)
-        .fixedSize(horizontal: true, vertical: false)
-
-        Button(isKo ? "Caps Lock → Esc" : "Caps Lock → Esc") {
-            let target: KeyboardDeviceDescriptor? = {
-                if draftDeviceID == "builtin" { return .builtInOnly }
-                if draftDeviceID == "external" { return .externalOnly }
-                return hidManager.connectedKeyboards.first { $0.id == draftDeviceID }
-            }()
-            service.addHIDRule(HIDKeyRemapRule(device: target, from: .capsLock, to: .escape))
-        }
-        .controlSize(.mini)
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    // MARK: - Tab 3: Easy 1-Click Korean/English Trigger Setup
-
-    private func koreanKeyTab(isKo: Bool) -> some View {
-        SettingsCard(title: strings.koreanPresetSection) {
-            HStack {
-                Text(isKo
-                     ? "현재 TailIME 상태: \(tailIME.currentLanguage.displayName) · 활성 트리거 \(tailIME.settings.userTriggers.count)개"
-                     : "Current TailIME: \(tailIME.currentLanguage.displayName) · \(tailIME.settings.userTriggers.count) active trigger(s)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(strings.openTailIMEButton) {
-                    SettingsRouter.shared.request(FeatureSettingsDestination(.tailIME))
-                }
-                .controlSize(.small)
-            }
+            .padding(10)
+            .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             Divider()
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
                 ForEach(KoreanEnglishQuickPreset.allCases) { preset in
+                    let isSelected = isPresetActive(preset)
                     Button {
                         service.applyKoreanEnglishPreset(preset)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(preset.title(korean: isKo))
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(.primary)
+                            HStack(spacing: 6) {
+                                Text(preset.title(korean: isKo))
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 4)
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
                             Text(preset.subtitle(korean: isKo))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -819,7 +816,14 @@ struct KeyboardMapperSettings: View {
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(
+                            (isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08)),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(isSelected ? Color.accentColor.opacity(0.5) : Color.clear, lineWidth: 1)
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -827,7 +831,29 @@ struct KeyboardMapperSettings: View {
         }
     }
 
-    // MARK: - Helpers & Karabiner Sheet
+    private func isPresetActive(_ preset: KoreanEnglishQuickPreset) -> Bool {
+        guard AppFeature.tailIME.isAvailable,
+              UserDefaults.standard.bool(forKey: DefaultsKey.tailIMEEnabled) else {
+            return false
+        }
+        let s = tailIME.settings
+        switch preset {
+        case .rightCommand:
+            return s.optionalHIDRemapEnabled && s.optionalHIDSourceUsage == HIDKeyUsage.rightCommand
+        case .capsLock:
+            return s.optionalHIDRemapEnabled && s.optionalHIDSourceUsage == HIDKeyUsage.capsLock
+        case .rightOption:
+            return s.optionalHIDRemapEnabled && s.optionalHIDSourceUsage == HIDKeyUsage.rightOption
+        case .shiftSpace:
+            return !s.optionalHIDRemapEnabled && s.userTriggers.contains { $0.keyCode == VirtualKeyCode.space && $0.modifiers == [.shift] }
+        case .controlSpace:
+            return !s.optionalHIDRemapEnabled && s.userTriggers.contains { $0.keyCode == VirtualKeyCode.space && $0.modifiers == [.control] }
+        case .f18External:
+            return !s.optionalHIDRemapEnabled && s.userTriggers.contains { $0.keyCode == VirtualKeyCode.f18 }
+        }
+    }
+
+    // MARK: - Helpers & Karabiner Import Sheet
 
     private var canCommitDraftShortcut: Bool {
         guard draftShortcut != nil else { return false }
@@ -903,6 +929,16 @@ struct KeyboardMapperSettings: View {
         }
     }
 
+    private func exportKarabinerJSONPanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = KarabinerCompanionSupport.defaultAssetFilename
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            service.exportKarabinerAsset(to: url)
+        }
+    }
+
     private func openRecommendedPreset() {
         let running = HIDRemapper.isKarabinerRunning()
         karabinerPreview = KarabinerImportSupport.builtInRecommendedPreset(
@@ -948,10 +984,9 @@ private struct KarabinerPreviewSheetItem: Identifiable {
 private struct KarabinerImportSheetView: View {
     @ObservedObject private var l10n = L10n.shared
     @State private var shortcutItems: [KarabinerImportShortcutItem]
-    @State private var hidItems: [KarabinerImportHIDItem]
     @State private var importHomeEnd: Bool
+    let hidItems: [KarabinerImportHIDItem]
     let profileName: String
-    let karabinerIsRunning: Bool
     let onImport: ([KeyboardShortcutRule], [HIDKeyRemapRule], Bool) -> Void
     let onCancel: () -> Void
 
@@ -959,10 +994,9 @@ private struct KarabinerImportSheetView: View {
          onImport: @escaping ([KeyboardShortcutRule], [HIDKeyRemapRule], Bool) -> Void,
          onCancel: @escaping () -> Void) {
         _shortcutItems = State(initialValue: preview.shortcutItems)
-        _hidItems = State(initialValue: preview.hidItems)
         _importHomeEnd = State(initialValue: preview.enablesHomeEndNavigation)
+        hidItems = preview.hidItems
         profileName = preview.profileName
-        karabinerIsRunning = preview.karabinerIsRunning
         self.onImport = onImport
         self.onCancel = onCancel
     }
@@ -970,18 +1004,15 @@ private struct KarabinerImportSheetView: View {
     var body: some View {
         let isKo = l10n.language == .ko
         VStack(alignment: .leading, spacing: 12) {
-            Text(isKo ? "Karabiner 설정 가져오기 미리보기 (\(profileName))" : "Karabiner Import Preview (\(profileName))")
+            Text(isKo ? "Karabiner 단축키 가져오기 미리보기 (\(profileName))" : "Karabiner Shortcut Import Preview (\(profileName))")
                 .font(.headline)
 
-            if karabinerIsRunning {
-                Label(isKo
-                      ? "Karabiner-Elements가 실행 중입니다. 키 변경(HID) 규칙은 가져오되 Karabiner를 끄기 전까지 충돌 방지를 위해 자동 대기합니다."
-                      : "Karabiner-Elements is running. Imported HID rules will wait until Karabiner is stopped to avoid conflicts.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(isKo
+                 ? "앱·폴더·작업 단축키와 Home/End만 MacSuite로 가져옵니다. Fn·보조키 등 저수준 키 변경은 안정성을 위해 Karabiner-Elements에서 그대로 유지하세요."
+                 : "Imports app/folder/action shortcuts and Home/End into MacSuite. Low-level key remaps stay managed by Karabiner-Elements for reliability.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Toggle(isKo ? "Home / End 줄 처음·끝 이동 가져오기" : "Import Home / End line navigation", isOn: $importHomeEnd)
                 .font(.callout)
@@ -1008,32 +1039,10 @@ private struct KarabinerImportSheetView: View {
                                 }
                             }
                         }
-                    }
-
-                    if !hidItems.isEmpty {
-                        Divider()
-                        Text(isKo ? "키보드 키 변경 (\(hidItems.count))" : "Key remaps (\(hidItems.count))")
-                            .font(.caption.weight(.semibold))
+                    } else {
+                        Text(isKo ? "가져올 앱/폴더 단축키가 없습니다." : "No importable app/folder shortcuts found.")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                        ForEach($hidItems) { $item in
-                            HStack(spacing: 8) {
-                                Toggle("", isOn: $item.selected)
-                                    .labelsHidden()
-                                    .disabled(item.hidRule == nil)
-                                Text(item.scopeLabel)
-                                    .font(.caption2)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.secondary.opacity(0.14), in: Capsule())
-                                if let h = item.hidRule {
-                                    Text("\(h.from.displayName(korean: isKo)) → \(h.to.displayName(korean: isKo))")
-                                        .font(.callout)
-                                } else {
-                                    statusBadge(item.status, isKo: isKo)
-                                }
-                                Spacer()
-                            }
-                        }
                     }
                 }
             }
@@ -1047,8 +1056,8 @@ private struct KarabinerImportSheetView: View {
                 Button(isKo ? "취소" : "Cancel", action: onCancel)
                 Button(isKo ? "선택 항목 가져오기" : "Import Selected") {
                     let chosenShortcuts = shortcutItems.filter(\.selected).compactMap(\.shortcutRule)
-                    let chosenHID = hidItems.filter(\.selected).compactMap(\.hidRule)
-                    onImport(chosenShortcuts, chosenHID, importHomeEnd)
+                    let detectedHID = hidItems.compactMap(\.hidRule)
+                    onImport(chosenShortcuts, detectedHID, importHomeEnd)
                 }
                 .buttonStyle(.borderedProminent)
             }

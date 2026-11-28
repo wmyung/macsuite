@@ -6,18 +6,25 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Combine
 import CoreGraphics
+import CSystemBridge
 import Foundation
 
-/// All-in-one keyboard shortcut launcher, popular Karabiner 1-click toggles, per-keyboard HID key remapper,
-/// and 1-click Korean/English trigger coordinator.
+/// Global keyboard shortcut launcher, reliable CGEventTap popular toggles (Home/End, Korean ₩→`,
+/// Shift+Backspace→⌦), Karabiner-Elements Companion rule generator (never mutating `karabiner.json`),
+/// and standalone 1-click Korean/English key setup via TailIME (works with or without Karabiner).
 ///
 /// Reliability architecture:
 /// - Exact modifier-bearing launcher rules are registered via Carbon `RegisterEventHotKey` (works without
-///   Accessibility permission, never times out, and works even under Secure Input).
+///   Accessibility permission, never times out, and works even under Secure Input). Registration conflicts
+///   (`status != noErr`) are surfaced per rule.
 /// - Remaining rules (`optional: any`, bare keys, Carbon-declined combos) + in-place key edits (Home/End,
 ///   Korean `₩` -> backtick, Shift+Backspace -> Forward Delete) run on a dedicated high-priority background
 ///   `CGEventTap` thread with an immutable pre-parsed rule snapshot, cached frontmost app & Korean input source,
 ///   in-place keyDown/keyUp editing (preserving auto-repeat), and wake/watchdog re-arming.
+/// - Low-level hardware key swaps (`Fn↔⌘`, `\→⌦`, external modifier layout, `Caps Lock→Esc/Ctrl`) are
+///   delegated to Karabiner-Elements via standard Complex Modification asset JSON rather than fragile
+///   user-space `UserKeyMapping`, while TailIME keeps standalone Korean/English key remapping working
+///   even when Karabiner-Elements is not installed.
 final class KeyboardMapperService: ObservableObject {
     static let shared = KeyboardMapperService()
 
@@ -29,6 +36,10 @@ final class KeyboardMapperService: ObservableObject {
     @Published private(set) var isTapRunning = false
     @Published private(set) var tapIsHIDLevel = false
     @Published private(set) var carbonRegisteredCount = 0
+    @Published private(set) var carbonFailedRuleIDs: Set<UUID> = []
+    @Published private(set) var karabinerSelection = KarabinerCompanionSelection()
+    @Published private(set) var karabinerStatus: KarabinerCompanionStatus = .empty
+    @Published private(set) var detectedUtilities: [DetectedInputUtility] = []
     @Published private(set) var lastStatusNote: String?
     @Published var isDiagnosticTesting = false {
         didSet {
@@ -87,6 +98,7 @@ final class KeyboardMapperService: ObservableObject {
         loadFromDefaults()
         refreshCachedFrontmostApp()
         refreshCachedKoreanInputSource()
+        refreshCompanionEnvironment()
         installObservers()
         SessionActivity.shared.onChange { [weak self] active in
             guard let self else { return }
@@ -114,13 +126,13 @@ final class KeyboardMapperService: ObservableObject {
         loadFromDefaults()
         let available = AppFeature.keyboardMapper.isAvailable
         let mapperEnabled = available && defaults.bool(forKey: DefaultsKey.keyboardMapperEnabled)
-        let hidEnabled = available && defaults.bool(forKey: DefaultsKey.keyboardMapperHIDEnabled)
         let homeEnd = mapperEnabled && defaults.bool(forKey: DefaultsKey.keyboardMapperHomeEndEnabled)
         let wonBacktick = mapperEnabled && defaults.bool(forKey: DefaultsKey.keyboardMapperKoreanWonToBacktick)
         let shiftBS = mapperEnabled && defaults.bool(forKey: DefaultsKey.keyboardMapperShiftBackspaceForwardDelete)
 
-        // Sync per-keyboard HID remapping through the unified coordinator.
-        UnifiedHIDRemapManager.shared.reconcile(enabled: hidEnabled, rules: hidRules)
+        // v1.5.0: General per-keyboard HID remapping is retired in favor of Karabiner-Elements Companion.
+        // Only restore any pending v1.4.0 recovery records on launch/uninstall; never write new general HID maps.
+        refreshCompanionEnvironment()
 
         // 1. Register base combos of ALL modifier-bearing non-key-synthesizing rules with Carbon RegisterEventHotKey
         //    so shortcuts stay 100% reliable across all keyboards (including external Bluetooth Magic Keyboards
@@ -390,59 +402,169 @@ final class KeyboardMapperService: ObservableObject {
         syncWithPreferences()
     }
 
-    // MARK: - 1-Click Korean/English Trigger Presets
+    // MARK: - Karabiner-Elements Companion Rules (v1.5.0)
+
+    func refreshCompanionEnvironment() {
+        let karabinerRunning = HIDRemapper.isKarabinerRunning()
+        let standaloneTailIME = tailime_mach_service_exists(LocalControlServer.portName)
+            && !TailIMEService.shared.isRunning
+        let runningBundles = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let status = KarabinerCompanionSupport.loadCurrentStatus(karabinerRunning: karabinerRunning)
+        let utils = KarabinerCompanionSupport.classifyKeyboardUtilities(
+            runningBundleIDs: runningBundles,
+            karabinerRunning: karabinerRunning,
+            standaloneTailIMERunning: standaloneTailIME
+        )
+        let apply = { [weak self] in
+            self?.karabinerStatus = status
+            self?.detectedUtilities = utils
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
+    }
+
+    func updateKarabinerSelection(_ mutate: (inout KarabinerCompanionSelection) -> Void) {
+        var next = karabinerSelection
+        mutate(&next)
+        // Mutual exclusion: Caps Lock Karabiner role cannot coexist with TailIME Caps Lock Korean/English key.
+        if next.capsLockRole != .standard {
+            let tail = TailIMEService.shared
+            if tail.settings.optionalHIDRemapEnabled && tail.settings.optionalHIDSourceUsage == HIDKeyUsage.capsLock {
+                tail.updateSettings { $0.optionalHIDRemapEnabled = false }
+                tail.syncWithPreferences()
+            }
+        }
+        karabinerSelection = next
+        saveKarabinerSelection()
+    }
+
+    func exportAndImportToKarabiner() {
+        let isKo = L10n.shared.language == .ko
+        guard karabinerSelection.hasAnySelected else {
+            lastStatusNote = isKo
+                ? "먼저 Karabiner에 추가할 인기 토글 규칙을 하나 이상 켜 주세요."
+                : "Enable at least one popular toggle rule before importing into Karabiner."
+            return
+        }
+        do {
+            let assetURL = try KarabinerCompanionSupport.writeAssetFile(selection: karabinerSelection)
+            refreshCompanionEnvironment()
+            if KarabinerCompanionSupport.isKarabinerAppInstalled,
+               let deepLink = KarabinerCompanionSupport.karabinerImportURL(forAssetURL: assetURL) {
+                NSWorkspace.shared.open(deepLink)
+                lastStatusNote = isKo
+                    ? "규칙 파일(\(karabinerSelection.selectedCount)개)을 저장하고 Karabiner-Elements 가져오기 창을 열었습니다. Karabiner에서 'Import' 후 원하는 규칙을 활성화하세요."
+                    : "Saved \(karabinerSelection.selectedCount) rule(s) and opened Karabiner-Elements import. Click 'Import' in Karabiner and enable the rules."
+            } else {
+                lastStatusNote = isKo
+                    ? "규칙 파일(\(karabinerSelection.selectedCount)개)을 \(assetURL.lastPathComponent)에 저장했습니다. Karabiner-Elements 설치 후 Complex Modifications에서 불러올 수 있습니다."
+                    : "Saved \(karabinerSelection.selectedCount) rule(s) to \(assetURL.lastPathComponent). Install Karabiner-Elements to enable them."
+            }
+        } catch {
+            lastStatusNote = isKo
+                ? "Karabiner 규칙 파일 생성 실패: \(error.localizedDescription)"
+                : "Failed to write Karabiner rule file: \(error.localizedDescription)"
+        }
+    }
+
+    func exportKarabinerAsset(to url: URL) {
+        let isKo = L10n.shared.language == .ko
+        do {
+            let saved = try KarabinerCompanionSupport.writeAssetFile(selection: karabinerSelection, toPath: url.path)
+            lastStatusNote = isKo
+                ? "Karabiner 규칙 JSON을 저장했습니다: \(saved.lastPathComponent)"
+                : "Exported Karabiner rules JSON: \(saved.lastPathComponent)"
+        } catch {
+            lastStatusNote = isKo
+                ? "JSON 저장 실패: \(error.localizedDescription)"
+                : "Failed to export JSON: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - 1-Click Korean/English Trigger Presets (Works WITH or WITHOUT Karabiner)
 
     func applyKoreanEnglishPreset(_ preset: KoreanEnglishQuickPreset) {
         let isKo = L10n.shared.language == .ko
         let tail = TailIMEService.shared
         let karabinerRunning = HIDRemapper.isKarabinerRunning()
 
-        // Ensure TailIME is enabled.
+        // Explicitly install & enable TailIME through FeatureRuntime when user clicks a preset.
+        FeatureRuntime.shared.setAvailable([.tailIME], true)
         defaults.set(true, forKey: DefaultsKey.tailIMEEnabled)
+
+        if preset == .capsLock && karabinerSelection.capsLockRole != .standard {
+            karabinerSelection.capsLockRole = .standard
+            saveKarabinerSelection()
+        }
 
         switch preset {
         case .rightCommand:
             tail.updateSettings { s in
                 s.userTriggers = [TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .userPreset)]
-                s.optionalHIDRemapEnabled = !karabinerRunning
+                s.optionalHIDRemapEnabled = true
                 s.optionalHIDSourceUsage = HIDKeyUsage.rightCommand
                 s.optionalHIDTargetKeyCode = VirtualKeyCode.f18
             }
+            if karabinerRunning && !karabinerSelection.rightCommandToF18 {
+                karabinerSelection.rightCommandToF18 = true
+                saveKarabinerSelection()
+            }
             lastStatusNote = karabinerRunning
-                ? (isKo ? "Karabiner 실행 중: TailIME을 F18 수신으로 설정했습니다." : "Karabiner running: TailIME set to listen for F18.")
-                : (isKo ? "오른쪽 Command → 한영 전환 설정이 적용되었습니다." : "Applied Right Command Korean/English switching.")
+                ? (isKo
+                    ? "Karabiner 실행 중: TailIME을 F18 수신으로 설정했습니다. 아래 'Karabiner에 오른쪽 ⌘ → F18 불러오기'를 누르면 바로 연동됩니다."
+                    : "Karabiner is running: TailIME listens for F18. Import the Right ⌘ -> F18 rule into Karabiner below.")
+                : (isKo
+                    ? "Karabiner 없이 오른쪽 Command → 한영 전환을 적용했습니다 (잠자기·외장 키보드 재연결 시 자동 유지)."
+                    : "Applied Right Command -> Korean/English without Karabiner (auto-restores across sleep & keyboard reconnects).")
 
         case .capsLock:
             tail.updateSettings { s in
                 s.userTriggers = [TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .userPreset)]
-                s.optionalHIDRemapEnabled = !karabinerRunning
+                s.optionalHIDRemapEnabled = true
                 s.optionalHIDSourceUsage = HIDKeyUsage.capsLock
                 s.optionalHIDTargetKeyCode = VirtualKeyCode.f18
             }
-            lastStatusNote = isKo ? "Caps Lock → 한영 전환 설정이 적용되었습니다." : "Applied Caps Lock Korean/English switching."
+            refreshCompanionEnvironment()
+            let activeKarabinerCaps = karabinerStatus.hasAnyCapsLockRemap
+                || karabinerStatus.appliedRuleIDs.contains(.capsLockToEscape)
+                || karabinerStatus.appliedRuleIDs.contains(.capsLockToLeftControl)
+            if karabinerRunning && activeKarabinerCaps {
+                lastStatusNote = isKo
+                    ? "주의: Karabiner-Elements에 이미 Caps Lock → Esc/Control 규칙이 활성화되어 있습니다. Caps Lock 한영키를 쓰려면 Karabiner에서 해당 규칙을 먼저 꺼 주세요."
+                    : "Warning: Karabiner-Elements currently maps Caps Lock to Escape/Control. Disable that rule in Karabiner first."
+            } else {
+                lastStatusNote = karabinerRunning
+                    ? (isKo ? "Karabiner 실행 중: TailIME을 F18 수신으로 설정했습니다 (Karabiner에서 Caps Lock → F18 설정 필요)." : "Karabiner running: TailIME set to F18 (map Caps Lock -> F18 in Karabiner).")
+                    : (isKo ? "Karabiner 없이 Caps Lock → 한영 전환을 적용했습니다." : "Applied Caps Lock -> Korean/English without Karabiner.")
+            }
 
         case .rightOption:
             tail.updateSettings { s in
                 s.userTriggers = [TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .userPreset)]
-                s.optionalHIDRemapEnabled = !karabinerRunning
+                s.optionalHIDRemapEnabled = true
                 s.optionalHIDSourceUsage = HIDKeyUsage.rightOption
                 s.optionalHIDTargetKeyCode = VirtualKeyCode.f18
             }
-            lastStatusNote = isKo ? "오른쪽 Option → 한영 전환 설정이 적용되었습니다." : "Applied Right Option Korean/English switching."
+            lastStatusNote = karabinerRunning
+                ? (isKo ? "Karabiner 실행 중: TailIME을 F18 수신으로 설정했습니다 (Karabiner에서 오른쪽 Option → F18 설정 필요)." : "Karabiner running: TailIME set to F18.")
+                : (isKo ? "Karabiner 없이 오른쪽 Option → 한영 전환을 적용했습니다." : "Applied Right Option -> Korean/English without Karabiner.")
 
         case .shiftSpace:
             tail.updateSettings { s in
                 s.userTriggers = [TriggerSpec(keyCode: VirtualKeyCode.space, modifiers: [.shift], kind: .ownedKey, origin: .userPreset)]
                 s.optionalHIDRemapEnabled = false
             }
-            lastStatusNote = isKo ? "Shift + Space 한영 전환 설정이 적용되었습니다." : "Applied Shift + Space Korean/English switching."
+            lastStatusNote = isKo ? "Shift + Space 한영 전환 설정이 적용되었습니다 (Karabiner 유무와 무관하게 즉시 동작)." : "Applied Shift + Space Korean/English switching."
 
         case .controlSpace:
             tail.updateSettings { s in
                 s.userTriggers = [TriggerSpec(keyCode: VirtualKeyCode.space, modifiers: [.control], kind: .ownedKey, origin: .userPreset)]
                 s.optionalHIDRemapEnabled = false
             }
-            lastStatusNote = isKo ? "Control + Space 한영 전환 설정이 적용되었습니다." : "Applied Control + Space Korean/English switching."
+            lastStatusNote = isKo ? "Control + Space 한영 전환 설정이 적용되었습니다 (Karabiner 유무와 무관하게 즉시 동작)." : "Applied Control + Space Korean/English switching."
 
         case .f18External:
             tail.updateSettings { s in
@@ -454,10 +576,12 @@ final class KeyboardMapperService: ObservableObject {
             }
             lastStatusNote = isKo ? "F18/F19 외부 한영 트리거 수신 모드가 적용되었습니다." : "Applied F18/F19 external trigger mode."
         }
+        FeatureRuntime.shared.sync([.tailIME])
         tail.syncWithPreferences()
+        refreshCompanionEnvironment()
     }
 
-    // MARK: - Karabiner Import Application
+    // MARK: - Karabiner Read-Only Shortcut Import Application
 
     func applyKarabinerImport(shortcuts: [KeyboardShortcutRule],
                               hidRules importedHID: [HIDKeyRemapRule],
@@ -469,41 +593,31 @@ final class KeyboardMapperService: ObservableObject {
                 addedShortcuts += 1
             }
         }
-        var addedHID = 0
-        var hasRightCmdToF18 = false
-        for h in importedHID {
-            if h.device == nil && h.from == .rightCommand && (h.to == .f18 || h.to == .f19) {
-                hasRightCmdToF18 = true
-            }
-            if !hidRules.contains(where: { $0.device == h.device && $0.from == h.from && $0.to == h.to }) {
-                hidRules.append(h)
-                addedHID += 1
-            }
+        let hasRightCmdToF18 = importedHID.contains {
+            $0.device == nil && $0.from == .rightCommand && ($0.to == .f18 || $0.to == .f19)
         }
         saveShortcutRules()
-        saveHIDRules()
         defaults.set(true, forKey: DefaultsKey.keyboardMapperEnabled)
         if enableHomeEnd {
             defaults.set(true, forKey: DefaultsKey.keyboardMapperHomeEndEnabled)
         }
-        if addedHID > 0 && !HIDRemapper.isKarabinerRunning() {
-            defaults.set(true, forKey: DefaultsKey.keyboardMapperHIDEnabled)
-        }
         if hasRightCmdToF18 {
-            // Ensure TailIME listens for F18/F19 when importing right_command -> f18/f19.
+            // Ensure TailIME listens for F18 when importing a Karabiner setup that sends F18 for Korean/English.
             let tail = TailIMEService.shared
+            FeatureRuntime.shared.setAvailable([.tailIME], true)
             defaults.set(true, forKey: DefaultsKey.tailIMEEnabled)
             if !tail.settings.userTriggers.contains(where: { $0.keyCode == VirtualKeyCode.f18 }) {
                 tail.updateSettings { s in
-                    s.userTriggers.append(TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .userPreset))
+                    s.userTriggers.append(TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .karabiner))
                 }
-                tail.syncWithPreferences()
             }
+            FeatureRuntime.shared.sync([.tailIME])
+            tail.syncWithPreferences()
         }
         syncWithPreferences()
         lastStatusNote = L10n.shared.language == .ko
-            ? "단축키 \(addedShortcuts)개, 키 변경 \(addedHID)개를 적용했습니다."
-            : "Applied \(addedShortcuts) shortcut(s) and \(addedHID) key remap(s)."
+            ? "단축키 \(addedShortcuts)개를 가져왔습니다 (저수준 키 변경은 Karabiner-Elements가 담당합니다)."
+            : "Imported \(addedShortcuts) shortcut(s) (low-level key remaps stay managed by Karabiner-Elements)."
     }
 
     // MARK: - Carbon RegisterEventHotKey (Primary Engine for Exact Modifier Shortcuts)
@@ -548,6 +662,7 @@ final class KeyboardMapperService: ObservableObject {
         // When .cghidEventTap is running, tap intercepts BEFORE Carbon; under Secure Input or
         // when tap is paused, Carbon seamlessly fires the base combo across ALL keyboards!
         let carbonRules = KeyboardMapperSupport.carbonBaseFallbackRules(from: rules)
+        var failedIDs = Set<UUID>()
         var nextID: UInt32 = 1
         for rule in carbonRules {
             guard let sc = rule.shortcut else { continue }
@@ -560,9 +675,12 @@ final class KeyboardMapperService: ObservableObject {
                 carbonHotKeyRefs[id] = ref
                 carbonActionsByID[id] = (ruleID: rule.id, action: rule.action)
                 claimedIDs.insert(rule.id)
+            } else {
+                failedIDs.insert(rule.id)
             }
         }
         carbonRegisteredCount = claimedIDs.count
+        carbonFailedRuleIDs = failedIDs
         return claimedIDs
     }
 
@@ -593,6 +711,7 @@ final class KeyboardMapperService: ObservableObject {
         carbonHotKeyRefs.removeAll()
         carbonActionsByID.removeAll()
         carbonRegisteredCount = 0
+        carbonFailedRuleIDs = []
     }
 
     // MARK: - Dedicated Background CGEventTap Thread
@@ -939,6 +1058,18 @@ final class KeyboardMapperService: ObservableObject {
             hidRules = decoded
         } else {
             hidRules = []
+        }
+        if let data = defaults.data(forKey: DefaultsKey.karabinerCompanionSelection),
+           let decoded = try? JSONDecoder().decode(KarabinerCompanionSelection.self, from: data) {
+            karabinerSelection = decoded
+        } else {
+            karabinerSelection = KarabinerCompanionSelection()
+        }
+    }
+
+    private func saveKarabinerSelection() {
+        if let data = try? JSONEncoder().encode(karabinerSelection) {
+            defaults.set(data, forKey: DefaultsKey.karabinerCompanionSelection)
         }
     }
 

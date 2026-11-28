@@ -1033,6 +1033,17 @@ enum FeatureCatalogTests {
                 && FanControlPolicy.coolingTargetRPM(minimum: 5_800, maximum: 5_800,
                                                      level: 100) == nil,
                "manual targets map the full percentage scale into reported hardware bounds")
+        suite.expect(FanControlPolicy.removalPlan(status: .notRegistered, recoveryNeeded: false) == .alreadyClean
+                && FanControlPolicy.removalPlan(status: .notFound, recoveryNeeded: false) == .alreadyClean
+                && FanControlPolicy.removalPlan(status: .notRegistered, recoveryNeeded: true) == .abort
+                && FanControlPolicy.removalPlan(status: .notFound, recoveryNeeded: true) == .abort
+                && FanControlPolicy.removalPlan(status: .requiresApproval, recoveryNeeded: false) == .unregisterDirectly
+                && FanControlPolicy.removalPlan(status: .requiresApproval, recoveryNeeded: true) == .abort
+                && FanControlPolicy.removalPlan(status: .enabled, recoveryNeeded: false) == .restoreThenUnregister
+                && FanControlPolicy.removalPlan(status: .enabled, recoveryNeeded: true) == .restoreThenUnregister
+                && FanControlPolicy.removalPlan(status: .unknown, recoveryNeeded: false) == .abort
+                && FanControlPolicy.removalPlan(status: .unknown, recoveryNeeded: true) == .abort,
+               "fan helper removal plan allows clean notFound/notRegistered, blocks pending recovery, and fails closed on unknown statuses")
         suite.expect(FanControlPolicy.targetRPMMatches(target: 3_121, expected: 3_121)
                 && FanControlPolicy.targetRPMMatches(target: 3_122, expected: 3_121)
                 && FanControlPolicy.targetRPMMatches(target: 1_201.5, expected: 1_200)

@@ -4,24 +4,24 @@
 import AppKit
 import SwiftUI
 
-private enum UniversalMouseActionKind: String, CaseIterable, Identifiable {
+private enum UnifiedMouseActionKind: String, CaseIterable, Identifiable {
     case windowLayout, windowDragMove, windowDragResize, closeWindow, missionControl, openApp, openFolder, toggleKorean, media, shortcut
     var id: String { rawValue }
 }
 
-/// Universal mouse & Bluetooth controller action mapper + continuous thumb-wheel document/web zoom.
-/// Works with any standard mouse, Bluetooth mouse, Bluetooth remote/controller, and Logitech HID++ 2.0 devices.
+/// Simplified, unified standard-mouse button action mapper + continuous thumb/horizontal wheel zoom (v1.5.0).
+/// - Clean 2-step workflow: 1) Press/pick a standard mouse button or side wheel -> 2) Pick an action.
+/// - No raw bundle ID text fields, no raw device filter text fields, no raw Logitech CID hex codes.
+/// - Respects Logi Options+ and other vendor mouse utilities without fighting over firmware.
 struct UniversalMouseControllerView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var service = MouseButtonShortcutService.shared
-    @ObservedObject private var logitech = LogitechHIDPPService.shared
-    @ObservedObject private var hidControllers = HIDControllerInputService.shared
     @AppStorage(DefaultsKey.mouseButtonShortcutsEnabled) private var mouseShortcutsEnabled = false
 
     @State private var capturingControl = false
-    @State private var selectedControl: MouseInputControl = .mouseButton(2)
-    @State private var selectedActionKind: UniversalMouseActionKind = .windowLayout
+    @State private var selectedControl: MouseInputControl = .mouseButton(3)
+    @State private var selectedActionKind: UnifiedMouseActionKind = .windowLayout
     @State private var selectedWindowAction: WindowLayoutAction = .leftHalf
     @State private var selectedDragTarget: WindowDragTargetMode = .underPointer
     @State private var selectedCloseMode: CloseWindowActionMode = .closeTabOrWindow
@@ -30,48 +30,28 @@ struct UniversalMouseControllerView: View {
     @State private var selectedAppName = ""
     @State private var selectedFolderPath = "~/Desktop"
     @State private var selectedShortcut: GlobalShortcut?
+
+    // Optional per-app restriction tucked cleanly behind a DisclosureGroup (App Picker, never raw bundle ID text!)
+    @State private var showAppScope = false
     @State private var scopeAppBundleID = ""
-    @State private var scopeDeviceName = ""
-    @State private var conflictingMouseApps: [String] = []
+    @State private var scopeAppName = ""
+
+    @State private var detectedMouseApps: [DetectedInputUtility] = []
+
+    private var standardRules: [MouseControlRule] {
+        service.controlRules.filter { $0.control.isStandardMouseControl }
+    }
 
     var body: some View {
         let isKo = l10n.language == .ko
         VStack(alignment: .leading, spacing: 12) {
-            Divider()
-
-            // Header + Presets
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text(isKo ? "범용 마우스 · 블루투스 컨트롤러 동작 배정" : "Universal Mouse & Bluetooth Controller Actions")
-                            .font(.subheadline.weight(.semibold))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !mouseShortcutsEnabled {
-                            Text(isKo ? "꺼짐" : "Off")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.secondary.opacity(0.14), in: Capsule())
-                        }
-                    }
-                    Text(isKo
-                         ? "Logi Options+ 없이 가운데 버튼·사이드 버튼·Logitech HID++ 특수 버튼·블루투스 리모컨/컨트롤러에 창 배치, 드래그 창 이동/크기 조절, 창 닫기, Mission Control, 앱/폴더 열기를 바로 배정합니다."
-                         : "Assign direct window layouts, drag move/resize, close, Mission Control, or apps/folders to Middle Click, side buttons, Logitech HID++ buttons, or any Bluetooth controller — no Logi Options+ required.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-
             if !mouseShortcutsEnabled {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(.secondary)
                     Text(isKo
-                         ? "현재 마우스 버튼 단축키가 꺼져 있습니다. 아래 빠른 프리셋을 누르거나 동작 배정을 추가하면 자동으로 켜집니다."
-                         : "Mouse button shortcuts are currently off. Clicking a preset or adding a binding turns them on automatically.")
+                         ? "현재 마우스 버튼 동작이 꺼져 있습니다. 프리셋이나 규칙을 추가하면 자동으로 켜집니다."
+                         : "Mouse button actions are off. Applying a preset or adding a rule turns them on automatically.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -90,8 +70,8 @@ struct UniversalMouseControllerView: View {
                     Image(systemName: "lock.shield.fill")
                         .foregroundStyle(.orange)
                     Text(isKo
-                         ? "마우스 버튼 동작이 실제로 작동하려면 손쉬운 사용(Accessibility) 권한이 필요합니다."
-                         : "Accessibility permission is required for mouse button actions to take effect.")
+                         ? "마우스 버튼 동작을 사용하려면 손쉬운 사용(Accessibility) 권한이 필요합니다."
+                         : "Accessibility permission is required for mouse button actions.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -107,33 +87,60 @@ struct UniversalMouseControllerView: View {
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            if !conflictingMouseApps.isEmpty {
+            // Show ONLY currently running companion/conflicting mouse utilities
+            ForEach(detectedMouseApps) { app in
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(isKo
-                         ? "다른 마우스 유틸리티(\(conflictingMouseApps.joined(separator: ", ")))가 실행 중입니다. 같은 버튼을 동시에 가로채면 동작이 중복되거나 누락될 수 있습니다."
-                         : "Another mouse utility (\(conflictingMouseApps.joined(separator: ", "))) is running and may intercept the same buttons.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: app.role == .companion ? "link.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(app.role == .companion ? Color.accentColor : Color.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.name)
+                            .font(.caption.weight(.semibold))
+                        Text(isKo ? app.noteKo : app.noteEn)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background((app.role == .companion ? Color.accentColor : Color.orange).opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
+            if service.retiredLegacyRuleCount > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.secondary)
+                    Text(isKo
+                         ? "이전 버전의 로지텍 특수 버튼(HID++) 규칙 \(service.retiredLegacyRuleCount)개는 Logi Options+ 충돌 방지를 위해 비활성화되었습니다."
+                         : "\(service.retiredLegacyRuleCount) legacy Logitech HID++ rule(s) were disabled in v1.5.0 to avoid colliding with Logi Options+.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(isKo ? "목록 정리" : "Clean Up") {
+                        let cleaned = service.controlRules.filter { $0.control.isStandardMouseControl }
+                        service.saveControlRules(cleaned)
+                    }
+                    .controlSize(.mini)
+                    .buttonStyle(.bordered)
+                }
+                .padding(8)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            // Quick 1-click presets (standard buttons only)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     Text(isKo ? "빠른 프리셋:" : "Presets:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button(isKo ? "창 제어 기본 (좌/우 절반 + 창 닫기)" : "Window Control (Halves + Close)") {
+                    Button(isKo ? "창 제어 기본 (사이드 좌/우 + 휠 클릭 닫기)" : "Window Basics (Sides + Middle Close)") {
                         applyPresetWithEnable(.windowSideButtons)
                     }
                     .controlSize(.small)
 
-                    Button(isKo ? "다버튼 생산성 배치 (MX Master 3S 참조)" : "Multi-Button Productivity (MX Master 3S Ref)") {
+                    Button(isKo ? "생산성 기본 (+ 가로 휠 확대/축소)" : "Productivity (+ Side-Wheel Zoom)") {
                         applyPresetWithEnable(.multiButtonProductivity)
                     }
                     .controlSize(.small)
@@ -142,69 +149,44 @@ struct UniversalMouseControllerView: View {
                     Text(isKo ? "빠른 프리셋:" : "Presets:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button(isKo ? "창 제어 기본 (좌/우 절반 + 창 닫기)" : "Window Control (Halves + Close)") {
+                    Button(isKo ? "창 제어 기본 (사이드 좌/우 + 휠 클릭 닫기)" : "Window Basics (Sides + Middle Close)") {
                         applyPresetWithEnable(.windowSideButtons)
                     }
                     .controlSize(.small)
 
-                    Button(isKo ? "다버튼 생산성 배치 (MX Master 3S 참조)" : "Multi-Button Productivity (MX Master 3S Ref)") {
+                    Button(isKo ? "생산성 기본 (+ 가로 휠 확대/축소)" : "Productivity (+ Side-Wheel Zoom)") {
                         applyPresetWithEnable(.multiButtonProductivity)
                     }
                     .controlSize(.small)
                 }
             }
 
-            if !logitech.statusNote.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text(logitech.statusNote)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-
-            // Connected devices badge strip
-            if !hidControllers.connectedDevices.isEmpty || !logitech.devices.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    let names = Array(Set(hidControllers.connectedDevices.map(\.name) + logitech.devices.map(\.productName))).sorted()
-                    Text((isKo ? "연결된 장치: " : "Detected devices: ") + names.prefix(4).joined(separator: ", "))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-            }
-
-            // Control builder
+            // Simplified 2-step rule builder
             VStack(alignment: .leading, spacing: 10) {
+                // Step 1: Pick or press a mouse button
                 HStack(spacing: 8) {
-                    Picker(isKo ? "버튼 입력" : "Button", selection: $selectedControl) {
+                    Text(isKo ? "1. 버튼" : "1. Button")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 56, alignment: .leading)
+
+                    Picker("", selection: $selectedControl) {
                         Text(MouseInputControl.mouseButton(2).displayName(korean: isKo)).tag(MouseInputControl.mouseButton(2))
                         Text(MouseInputControl.mouseButton(3).displayName(korean: isKo)).tag(MouseInputControl.mouseButton(3))
                         Text(MouseInputControl.mouseButton(4).displayName(korean: isKo)).tag(MouseInputControl.mouseButton(4))
                         Text(MouseInputControl.mouseButton(5).displayName(korean: isKo)).tag(MouseInputControl.mouseButton(5))
                         Text(MouseInputControl.sideWheelLeft.displayName(korean: isKo)).tag(MouseInputControl.sideWheelLeft)
                         Text(MouseInputControl.sideWheelRight.displayName(korean: isKo)).tag(MouseInputControl.sideWheelRight)
-                        Text(MouseInputControl.logitechCID(LogitechControlID.smartShiftTopButton.rawValue).displayName(korean: isKo))
-                            .tag(MouseInputControl.logitechCID(LogitechControlID.smartShiftTopButton.rawValue))
-                        Text(MouseInputControl.logitechCID(LogitechControlID.gestureThumbButton.rawValue).displayName(korean: isKo))
-                            .tag(MouseInputControl.logitechCID(LogitechControlID.gestureThumbButton.rawValue))
-                        if case .hidButton = selectedControl {
+                        if case let .mouseButton(btn) = selectedControl, btn >= 6 {
                             Text(selectedControl.displayName(korean: isKo)).tag(selectedControl)
                         }
                     }
                     .pickerStyle(.menu)
-                    .frame(minWidth: 210, maxWidth: 320, alignment: .leading)
+                    .labelsHidden()
+                    .frame(minWidth: 190, maxWidth: 260, alignment: .leading)
 
                     Button(capturingControl
-                           ? (isKo ? "입력 대기 중… (취소)" : "Press button… (Cancel)")
+                           ? (isKo ? "버튼 누르기 대기… (취소)" : "Press button… (Cancel)")
                            : (isKo ? "버튼 눌러 인식" : "Detect Button")) {
                         capturingControl.toggle()
                         if capturingControl && !permissions.accessibility {
@@ -217,41 +199,91 @@ struct UniversalMouseControllerView: View {
                     .fixedSize(horizontal: true, vertical: false)
                 }
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        actionKindPicker(isKo: isKo)
-                        actionParameterControl(isKo: isKo)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        actionKindPicker(isKo: isKo)
-                        actionParameterControl(isKo: isKo)
-                    }
+                if capturingControl {
+                    Text(isKo
+                         ? "원하는 마우스 버튼이나 가로 휠을 누르세요. 아무 반응이 없거나 키보드가 눌린다면 Logi Options+ 등 다른 마우스 앱이 그 버튼을 먼저 사용 중인 상태입니다."
+                         : "Press a mouse button or tilt the side wheel. If nothing happens, vendor mouse software (such as Logi Options+) may already own that button.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
+                // Step 2: Pick an action
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        scopeFilterFields(isKo: isKo)
+                        Text(isKo ? "2. 동작" : "2. Action")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .leading)
+                        actionKindPicker(isKo: isKo)
+                        actionParameterControl(isKo: isKo)
                         Spacer(minLength: 4)
                         addBindingButton(isKo: isKo)
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
-                            scopeFilterFields(isKo: isKo)
+                            Text(isKo ? "2. 동작" : "2. Action")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 56, alignment: .leading)
+                            actionKindPicker(isKo: isKo)
                         }
-                        HStack {
-                            Spacer()
+                        HStack(spacing: 8) {
+                            Spacer().frame(width: 56)
+                            actionParameterControl(isKo: isKo)
+                            Spacer(minLength: 4)
                             addBindingButton(isKo: isKo)
                         }
                     }
                 }
+
+                // Optional per-app scope tucked cleanly out of sight until needed
+                DisclosureGroup(isKo ? "고급: 특정 앱에서만 적용 (선택)" : "Advanced: Limit to a specific app (optional)",
+                                isExpanded: $showAppScope) {
+                    HStack(spacing: 8) {
+                        Button(scopeAppName.isEmpty ? (isKo ? "앱 선택…" : "Choose App…") : scopeAppName) {
+                            chooseScopeApp()
+                        }
+                        .controlSize(.small)
+
+                        if !scopeAppBundleID.isEmpty {
+                            Text(scopeAppBundleID)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button {
+                                scopeAppBundleID = ""
+                                scopeAppName = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(isKo ? "비워두면 모든 앱에서 동작합니다." : "Leave empty to apply in all apps.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             .padding(10)
             .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            // Active universal rules list
-            if !service.controlRules.isEmpty {
+            // Single unified rule list
+            if standardRules.isEmpty {
+                Text(isKo ? "아직 등록된 마우스 버튼 동작이 없습니다. 위에서 버튼과 동작을 선택해 추가하세요." : "No mouse button actions yet. Pick a button and action above to add one.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 VStack(spacing: 6) {
-                    ForEach(service.controlRules) { rule in
+                    ForEach(standardRules) { rule in
                         HStack(spacing: 8) {
                             Image(systemName: rule.action.symbolName)
                                 .foregroundStyle(Color.accentColor)
@@ -264,11 +296,15 @@ struct UniversalMouseControllerView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
-                                if rule.deviceNameFilter != nil || rule.appBundleID != nil {
-                                    Text([rule.deviceNameFilter, rule.appBundleID].compactMap { $0 }.joined(separator: " · "))
+                                if let appID = rule.appBundleID, !appID.isEmpty {
+                                    Text((isKo ? "적용 앱: " : "App: ") + appDisplayName(for: appID))
                                         .font(.caption2)
                                         .foregroundStyle(.tertiary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if case let .mouseButton(btn) = rule.control, RadialMenuSupport.claimsMouseButton(btn) {
+                                    Text(FeatureStrings.mouseButtons(l10n.language).rowWheelNote)
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
                                 }
                             }
                             Spacer(minLength: 8)
@@ -306,12 +342,12 @@ struct UniversalMouseControllerView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isKo ? "엄지 휠 / 가로 휠 연속 문서·웹 확대/축소" : "Thumb / Horizontal Wheel Continuous Document & Web Zoom")
+                        Text(isKo ? "엄지 휠 / 가로 휠 연속 문서·웹 확대/축소" : "Thumb / Horizontal Wheel Continuous Zoom")
                             .font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(isKo
-                             ? "엄지 휠을 돌려 브라우저·PDF·문서 내용을 연속 확대/축소합니다 (활성 시 원래 가로 스크롤을 억제하며, 트랙패드와 수직 스크롤은 그대로 유지됩니다)."
-                             : "Roll your horizontal/thumb wheel to zoom documents and web pages continuously while suppressing horizontal scroll (vertical scroll and trackpad stay untouched).")
+                             ? "엄지/가로 휠을 돌려 브라우저·PDF·문서를 연속 확대/축소합니다 (트랙패드와 수직 스크롤은 유지)."
+                             : "Roll your horizontal/thumb wheel to zoom documents and web pages continuously (vertical scroll & trackpad stay untouched).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -342,11 +378,11 @@ struct UniversalMouseControllerView: View {
             }
         }
         .onAppear {
-            hidControllers.refreshDevices()
-            conflictingMouseApps = Self.detectConflictingMouseApps()
+            let runningBundles = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            detectedMouseApps = KarabinerCompanionSupport.classifyMouseUtilities(runningBundleIDs: runningBundles)
         }
         .onReceive(service.$lastCapturedControl) { captured in
-            guard capturingControl, let captured else { return }
+            guard capturingControl, let captured, captured.isStandardMouseControl else { return }
             selectedControl = captured
             capturingControl = false
             service.setCapturingUniversalControl(false)
@@ -360,47 +396,38 @@ struct UniversalMouseControllerView: View {
     }
 
     private func actionKindPicker(isKo: Bool) -> some View {
-        Picker(isKo ? "실행할 동작" : "Action", selection: $selectedActionKind) {
-            Text(isKo ? "창 배치 직접 실행 (18종)" : "Window Layout (Direct)").tag(UniversalMouseActionKind.windowLayout)
-            Text(isKo ? "누른 채 드래그로 창 이동" : "Hold + Drag Move Window").tag(UniversalMouseActionKind.windowDragMove)
-            Text(isKo ? "누른 채 드래그로 창 크기 조절" : "Hold + Drag Resize Window").tag(UniversalMouseActionKind.windowDragResize)
-            Text(isKo ? "창 / 탭 닫기" : "Close Tab / Window").tag(UniversalMouseActionKind.closeWindow)
-            Text("Mission Control").tag(UniversalMouseActionKind.missionControl)
-            Text(isKo ? "앱 열기 / 전환" : "Open / Switch App").tag(UniversalMouseActionKind.openApp)
-            Text(isKo ? "폴더 열기" : "Open Folder").tag(UniversalMouseActionKind.openFolder)
-            Text(isKo ? "한/영 전환 (TailIME)" : "Korean / English (TailIME)").tag(UniversalMouseActionKind.toggleKorean)
-            Text(isKo ? "미디어 제어" : "Media Control").tag(UniversalMouseActionKind.media)
-            Text(isKo ? "키보드 단축키 전송" : "Send Shortcut").tag(UniversalMouseActionKind.shortcut)
+        Picker("", selection: $selectedActionKind) {
+            Text(isKo ? "창 배치 (18종)" : "Window Layout").tag(UnifiedMouseActionKind.windowLayout)
+            Text(isKo ? "누른 채 드래그 창 이동" : "Hold + Drag Move").tag(UnifiedMouseActionKind.windowDragMove)
+            Text(isKo ? "누른 채 드래그 크기 조절" : "Hold + Drag Resize").tag(UnifiedMouseActionKind.windowDragResize)
+            Text(isKo ? "창 / 탭 닫기" : "Close Tab / Window").tag(UnifiedMouseActionKind.closeWindow)
+            Text("Mission Control").tag(UnifiedMouseActionKind.missionControl)
+            Text(isKo ? "앱 열기 / 전환" : "Open / Switch App").tag(UnifiedMouseActionKind.openApp)
+            Text(isKo ? "폴더 열기" : "Open Folder").tag(UnifiedMouseActionKind.openFolder)
+            Text(isKo ? "한/영 전환" : "Korean / English").tag(UnifiedMouseActionKind.toggleKorean)
+            Text(isKo ? "미디어 제어" : "Media Control").tag(UnifiedMouseActionKind.media)
+            Text(isKo ? "키보드 단축키 전송" : "Send Shortcut").tag(UnifiedMouseActionKind.shortcut)
         }
         .pickerStyle(.menu)
-        .frame(minWidth: 210, maxWidth: 280, alignment: .leading)
+        .labelsHidden()
+        .frame(minWidth: 165, maxWidth: 215, alignment: .leading)
     }
 
-    @ViewBuilder
-    private func scopeFilterFields(isKo: Bool) -> some View {
-        if supportsDeviceFilter(selectedControl) {
-            TextField(isKo ? "장치 필터 (비우면 모든 장치)" : "Device filter (blank = all)", text: $scopeDeviceName)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption)
-                .frame(minWidth: 160, maxWidth: 240)
-        } else {
-            Text(isKo ? "장치: 모든 마우스 공통" : "Device: all standard mice")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
+    private var canAddRule: Bool {
+        switch selectedActionKind {
+        case .openApp: return !selectedAppName.isEmpty || !selectedAppBundleID.isEmpty
+        case .shortcut: return selectedShortcut != nil
+        default: return true
         }
-        TextField(isKo ? "앱 번들 ID (비우면 모든 앱)" : "App bundle ID (blank = all)", text: $scopeAppBundleID)
-            .textFieldStyle(.roundedBorder)
-            .font(.caption)
-            .frame(minWidth: 170, maxWidth: 240)
     }
 
     private func addBindingButton(isKo: Bool) -> some View {
-        Button(isKo ? "동작 배정 추가" : "Add Binding") {
+        Button(isKo ? "추가" : "Add") {
             addRule()
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
+        .disabled(!canAddRule)
         .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -467,24 +494,24 @@ struct UniversalMouseControllerView: View {
         }
     }
 
-    private static func detectConflictingMouseApps() -> [String] {
-        let known: [(prefix: String, label: String)] = [
-            ("com.logi.optionsplus", "Logi Options+"),
-            ("com.logitech.manager", "Logitech Options"),
-            ("com.nuebling.mac-mouse-fix", "Mac Mouse Fix"),
-            ("com.lujjjh.LinearMouse", "LinearMouse"),
-            ("com.plentycom.app.SteerMouse", "SteerMouse"),
-        ]
-        var found: [String] = []
-        for app in NSWorkspace.shared.runningApplications {
-            guard let bid = app.bundleIdentifier else { continue }
-            for entry in known where bid.hasPrefix(entry.prefix) {
-                if !found.contains(entry.label) {
-                    found.append(entry.label)
-                }
-            }
+    private func chooseScopeApp() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            scopeAppBundleID = Bundle(url: url)?.bundleIdentifier ?? ""
+            scopeAppName = url.deletingPathExtension().lastPathComponent
         }
-        return found
+    }
+
+    private func appDisplayName(for bundleID: String) -> String {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return url.deletingPathExtension().lastPathComponent
+        }
+        return bundleID
     }
 
     @ViewBuilder
@@ -560,7 +587,7 @@ struct UniversalMouseControllerView: View {
                 invalidAction: {},
                 captureAction: { selectedShortcut = $0 }
             )
-            .frame(minWidth: 124, maxWidth: 160)
+            .frame(minWidth: 120, maxWidth: 155)
         case .missionControl, .toggleKorean:
             EmptyView()
         }
@@ -593,12 +620,9 @@ struct UniversalMouseControllerView: View {
             guard let sc = selectedShortcut else { return }
             action = .sendShortcut(storageValue: sc.storageValue)
         }
-        let devFilter = supportsDeviceFilter(selectedControl)
-            ? scopeDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            : ""
         let appFilter = scopeAppBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let rule = MouseControlRule(
-            deviceNameFilter: devFilter.isEmpty ? nil : devFilter,
+            deviceNameFilter: nil,
             appBundleID: appFilter.isEmpty ? nil : appFilter,
             control: selectedControl,
             action: action,
@@ -606,14 +630,9 @@ struct UniversalMouseControllerView: View {
         )
         enableShortcutsIfNeeded()
         var rules = service.controlRules
+        // Replace existing rule for the same (control, appFilter) so duplicate rows never pile up.
+        rules.removeAll { $0.control == rule.control && ($0.appBundleID ?? "") == (rule.appBundleID ?? "") }
         rules.append(rule)
         service.saveControlRules(rules)
-    }
-
-    private func supportsDeviceFilter(_ control: MouseInputControl) -> Bool {
-        switch control {
-        case .logitechCID, .hidButton: return true
-        case .mouseButton, .sideWheelLeft, .sideWheelRight: return false
-        }
     }
 }

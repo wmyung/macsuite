@@ -407,5 +407,38 @@ enum PreferencesFeatureTests {
         suite.expect(SudoersSupport.clamshellRule(uid: uid_t.max)
                .range(of: #"^#[0-9]+ [A-Za-z0-9()=:,./ ]+$"#, options: .regularExpression) != nil,
                "the closed-lid sudoers rule never contains shell or sudoers metacharacters")
+
+        // Real filesystem lstat inspection: absent, present file, broken symlink, and EACCES directory.
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("macsuite-sudoers-inspect-\(UUID().uuidString)")
+        try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            _ = chmod(tempDir.path, 0o755)
+            try? fm.removeItem(at: tempDir)
+        }
+        let missingRule = tempDir.appendingPathComponent("macsuite-clamshell").path
+        suite.expect(SudoersSupport.inspectRuleFiles(at: [missingRule]) == .absent,
+               "readable directory without rule file reports .absent")
+        let missingParentRule = tempDir.appendingPathComponent("no-such-dir/macsuite-clamshell").path
+        suite.expect(SudoersSupport.inspectRuleFiles(at: [missingParentRule]) == .absent,
+               "missing parent directory reports .absent via ENOENT")
+        let brokenLink = tempDir.appendingPathComponent("broken-link").path
+        _ = symlink("/nonexistent/macsuite-target", brokenLink)
+        suite.expect(SudoersSupport.inspectRuleFiles(at: [missingRule, brokenLink]) == .present,
+               "broken symlink still reports .present via lstat")
+        try? fm.removeItem(atPath: brokenLink)
+        fm.createFile(atPath: missingRule, contents: Data())
+        suite.expect(SudoersSupport.inspectRuleFiles(at: [missingRule]) == .present,
+               "existing rule file reports .present")
+        try? fm.removeItem(atPath: missingRule)
+        if geteuid() != 0 {
+            let lockedDir = tempDir.appendingPathComponent("locked")
+            try? fm.createDirectory(at: lockedDir, withIntermediateDirectories: true)
+            _ = chmod(lockedDir.path, 0o000)
+            defer { _ = chmod(lockedDir.path, 0o755) }
+            let lockedRule = lockedDir.appendingPathComponent("macsuite-clamshell").path
+            suite.expect(SudoersSupport.inspectRuleFiles(at: [lockedRule]) == .indeterminate,
+                   "unsearchable directory reports .indeterminate via EACCES")
+        }
     }
 }

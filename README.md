@@ -1,6 +1,6 @@
 # MacSuite
 
-**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME (TailIME), standalone AI Token & Quota Bar (Claude/Codex/Cursor/OpenCode/Copilot), keyword-driven AI YouTube Playlist Player (Apple On-Device AI / Codex / Claude / Ollama / YouTube), Karabiner-free hybrid keyboard shortcuts & 1-click toggles + `.zip` backup importer, Logi-Options-free universal mouse & Bluetooth controller mapper, 18-action Rectangle-compatible window manager, interactive visual PDF page editor & universal file converter (including pure-Swift HWP/HWPX), interactive 3D Worldwide Radio Globe, per-monitor Display HiDPI/Hz/Rotation (0°/90°/180°/270°) with shortcuts, Tailscale-free Cloudflare Quick Tunnel & LAN temporary file sharing, offline QR Code Generator, full-playlist YouTube downloader with live progress bars, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, universal Bluetooth earphones & mic lock, and 94 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
+**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME (TailIME, works even without Karabiner), standalone AI Token & Quota Bar (Claude/Codex/Cursor/OpenCode/Copilot), keyword-driven AI YouTube Playlist Player (Apple On-Device AI / Codex / Claude / Ollama / YouTube), hybrid global keyboard shortcuts & Karabiner-Elements companion toggle rules, simplified standard mouse button & side-wheel mapper (coexists cleanly with Logi Options+), 18-action Rectangle-compatible window manager, interactive visual PDF page editor & universal file converter (including pure-Swift HWP/HWPX), interactive 3D Worldwide Radio Globe, per-monitor Display HiDPI/Hz/Rotation (0°/90°/180°/270°) with shortcuts, Tailscale-free Cloudflare Quick Tunnel & LAN temporary file sharing, offline QR Code Generator, full-playlist YouTube downloader with live progress bars, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, universal Bluetooth earphones & mic lock, and 94 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
 
 **English** | [한국어 (Korean Guide)](README.ko.md)
 
@@ -9,28 +9,28 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.4.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.4.0)
+[![Download](https://img.shields.io/badge/Release-v1.5.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.0)
 
 ---
 
-Setting up a productive Mac usually means installing 10 to 15 separate menu bar apps — `Karabiner-Elements`, `Logi Options+`, `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, a PDF page tool, and a YouTube downloader. Each adds another menu bar icon, background daemon, permission prompt, or paid subscription.
+Setting up a productive Mac usually means installing 10 to 15 separate menu bar apps — `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, a PDF page tool, and a YouTube downloader — while staying cleanly out of the way of driver-level tools like `Karabiner-Elements` and `Logi Options+`.
 
 **MacSuite** consolidates all of them into **one native Apple Silicon Swift/AppKit app** with a modular **Settings › Features** catalog. Enable only the modules you want — uninstalled modules load zero background services and zero memory.
 
 ---
 
-## Direct Download (`v1.4.0`)
+## Direct Download (`v1.5.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.4.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0.dmg)** | `25.6 MB` | `36781b3d4420a3de8b0d34fba0324c088f9c9cf496644c2363af59c8144c6b5b` |
-| **Portable Archive** | **[MacSuite-1.4.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0-arm64.zip)** | `25.5 MB` | `1c740ee489357fcb46ca65125477799a5562aa029a29c0c1b1d8a5dd147fda4e` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.4.0/SHA256SUMS.txt)** | `176 B` | [Release v1.4.0 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.4.0) |
+| **Disk Image (Recommended)** | **[MacSuite-1.5.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.0/MacSuite-1.5.0.dmg)** | `25.6 MB` | `5e146fde2ed591bd4607b0350fcc32bcaf6588280fc7528e2ab53020b4098a28` |
+| **Portable Archive** | **[MacSuite-1.5.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.0/MacSuite-1.5.0-arm64.zip)** | `25.6 MB` | `daf99660abe694bbacbbae8e38576a4e6845b3e1e3fdd6d01525bb1f6560f9b1` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.0/SHA256SUMS.txt)** | `176 B` | [Release v1.5.0 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.5.0) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.4.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.4.0/MacSuite-1.4.0.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.5.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.0/MacSuite-1.5.0.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -49,8 +49,8 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 |---|---|---|
 | **Menu Bar AI Token & Quota Bar** | `CodexBar`, `ClaudeBar` | **Standalone without Dynamic Island**: live Claude + default/profile Codex polling, dual session (5h) & weekly (7d) color gauge bars with percentages, Light/Dark auto-contrast, and diagnostic dropdown popover |
 | **AI YouTube Playlist Player** | Web AI radio / music playlist makers | Keyword-driven YouTube music player (zero DJ chatter) using selectable **Codex CLI / Claude Code CLI / Apple On-Device AI (`FoundationModels`) / Ollama / keyless YouTube search**, continuous `AVPlayer` streaming coordinated with World Radio |
-| **Keyboard Shortcuts, 1-Click Toggles & HID Remap** | `Karabiner-Elements` *(everyday setups)* | Hybrid Carbon `RegisterEventHotKey` + background `CGEventTap` shortcuts, 1-click toggles (Home/End, Korean `₩→\``, `Shift+Backspace→⌦`, `\→⌦`, `Fn↔⌘`, `Right ⌘→한/영`, Caps Lock), built-in Recommended Preset, read-only `.json` & `.zip` Karabiner backup importer |
-| **Universal Mouse & Bluetooth Controller Mapper** | `Logi Options+`, `BetterMouse`, `LinearMouse` *(buttons & wheel)* | Middle Click (button 2), buttons 3–31, generic Bluetooth/USB HID remotes & gamepads, user-space Logitech HID++ 2.0 (Logi Bolt/USB), **direct 18-action Window Layout**, **hold-button drag Window Move/Resize**, and **continuous thumb-wheel document/web zoom** |
+| **Keyboard Shortcuts, Toggles & Karabiner Companion** | Global shortcut launchers *(+ complements `Karabiner-Elements`)* | Hybrid Carbon `RegisterEventHotKey` + background `CGEventTap` shortcuts with per-rule conflict detection, immediate 1-click toggles (Home/End, Korean `₩→\``, `Shift+Backspace→⌦`), **standalone Korean/English key switching without Karabiner (`Right ⌘`, `Caps Lock`, `Right ⌥`)**, plus clean **Karabiner-Elements Companion** popular toggle rule export (`macsuite-popular-toggles.json` + native `karabiner://` import, never editing `karabiner.json`) |
+| **Simplified Mouse Button & Side-Wheel Mapper** | Standard button utilities *(coexists cleanly with `Logi Options+`)* | Unified 2-step UI for Middle Click, Back/Forward/extra buttons, and side wheel → **18-action Window Layout**, **hold-button drag Window Move/Resize**, **Spaces drag**, **continuous thumb-wheel document/web zoom**, and optional per-app picker — never fighting `Logi Options+` over vendor firmware |
 | **18-Action Window Manager** | `Rectangle`, `Magnet`, `Moom` | All 18 Rectangle actions (`Maximize Height`, `Make Smaller`, `Make Larger`, `Almost Maximize`, `Restore`, halves/quarters/thirds/sixths/displays), 1-click Rectangle preset, read-only `com.knollsoft.Rectangle.plist` importer, and edge drag-snapping |
 | **Visual PDF Page Editor & Universal File Converter (+ HWP/HWPX)** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute`, HWP viewers | **Interactive thumbnail grid** with drag-and-drop reorder, rotate, duplicate, delete, multi-PDF insertion, and 40-step Undo/Redo; plus merge/split/PDF↔images and local batch conversion across **HWP v5 / HWPX** (pure Swift → PDF/DOCX/RTF/HTML/TXT/MD, plus LibreOffice fallback for legacy HWP97), images, DOCX/RTF/HTML/MD/PDF, CSV/JSON/TSV/PLIST, and `ffmpeg` media |
 | **Worldwide 3D Radio Globe** | `Radio Garden`, web radio apps | Horizon-clamped Natural Earth 3D globe with atmospheric glow, smooth `0.75x–40x` scroll/pinch/double-click zoom, momentum drag, **non-destructive spin** (browse without interrupting music), Korean/English search, favorites, sleep timer |
@@ -69,7 +69,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.4.0`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.5.0`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |

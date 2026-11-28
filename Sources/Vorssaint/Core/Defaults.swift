@@ -1109,7 +1109,7 @@ enum DefaultsKey {
     static let worldRadioFavorites = "worldRadioFavorites"
     static let worldRadioLastStationURL = "worldRadioLastStationURL"
 
-    // Keyboard Mapper & Per-Keyboard HID Remapper
+    // Keyboard Mapper & Karabiner Companion
     static let keyboardMapperEnabled = "keyboardMapperEnabled"
     static let keyboardMapperHomeEndEnabled = "keyboardMapperHomeEndEnabled"
     static let keyboardMapperKoreanWonToBacktick = "keyboardMapperKoreanWonToBacktick"
@@ -1117,6 +1117,8 @@ enum DefaultsKey {
     static let keyboardMapperHIDEnabled = "keyboardMapperHIDEnabled"
     static let keyboardMapperShortcutRules = "keyboardMapperShortcutRules"
     static let keyboardMapperHIDRules = "keyboardMapperHIDRules"
+    static let karabinerCompanionSelection = "karabinerCompanionSelection"
+    static let v150CompanionMigrated = "v150CompanionMigrated"
 
     // Display Rotation & Per-Monitor Shortcuts
     static let displayRotationShortcuts = "displayRotationShortcuts"
@@ -2555,6 +2557,46 @@ enum Defaults {
            !defaults.bool(forKey: AppFeature.mouseButtonShortcuts.availabilityKey) {
             defaults.set(true, forKey: AppFeature.mouseButtonShortcuts.availabilityKey)
         }
+    }
+
+    /// One-time v1.5.0 companion-architecture migration:
+    /// 1) Disables retired general per-keyboard HID remapping (`keyboardMapperHIDEnabled`)
+    ///    so low-level key swaps defer cleanly to Karabiner-Elements (TailIME Korean/English
+    ///    key remapping remains independent and untouched).
+    /// 2) Migrates legacy `mouseButtonShortcuts` dictionary entries into unified
+    ///    `mouseControlRules` while leaving the legacy dictionary read-only for downgrade safety.
+    static func migrateV150CompanionArchitecture(in defaults: UserDefaults) {
+        guard !defaults.bool(forKey: DefaultsKey.v150CompanionMigrated) else { return }
+
+        if defaults.bool(forKey: DefaultsKey.keyboardMapperHIDEnabled) {
+            defaults.set(false, forKey: DefaultsKey.keyboardMapperHIDEnabled)
+        }
+
+        let legacyDict = defaults.dictionary(forKey: DefaultsKey.mouseButtonShortcuts) as? [String: String]
+        let legacyDecoded = MouseButtonShortcutSupport.decode(legacyDict)
+        if !legacyDecoded.isEmpty {
+            let existing: [MouseControlRule]
+            if let existingData = defaults.data(forKey: DefaultsKey.mouseControlRules) {
+                guard let decoded = try? JSONDecoder().decode([MouseControlRule].self, from: existingData) else {
+                    // Never overwrite an unreadable/future-schema `mouseControlRules` blob.
+                    return
+                }
+                existing = decoded
+            } else {
+                existing = []
+            }
+            let merged = MouseControlProfileSupport.migrateLegacyShortcuts(
+                legacy: legacyDecoded,
+                existingRules: existing
+            )
+            if merged != existing {
+                guard let encoded = MouseControlProfileSupport.encodeRules(merged) else {
+                    return
+                }
+                defaults.set(encoded, forKey: DefaultsKey.mouseControlRules)
+            }
+        }
+        defaults.set(true, forKey: DefaultsKey.v150CompanionMigrated)
     }
 
 

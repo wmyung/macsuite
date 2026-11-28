@@ -331,5 +331,145 @@ enum KeyboardMapperTests {
                      && KeyboardMapperSupport.canUseCarbonBaseFallback(rule: exactLaunchRule)
                      && !KeyboardMapperSupport.canUseCarbonBaseFallback(rule: sendShortcutRule),
                      "Carbon base fallback registers optional:any non-.sendShortcut rules for Secure Input / non-AX resilience")
+
+        // 8. v1.5.0 Karabiner-Elements Companion rule generation, read-only status inspection,
+        //    symlink-preserving asset writes, and running-utility classification
+        var selection = KarabinerCompanionSelection()
+        selection.builtInFnCommandSwap = true
+        selection.backslashToForwardDelete = true
+        selection.externalModifierLayout = .pcSwapCtrlCmd
+        selection.capsLockRole = .escape
+        selection.rightCommandToF18 = true
+        suite.expect(selection.selectedCount == 5 && selection.hasAnySelected,
+                     "companion selection tracks all 5 chosen Karabiner popular toggle rules")
+
+        let assetData = KarabinerCompanionSupport.serializeAssetJSON(for: selection)
+        let assetJSON = assetData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let compactJSON = assetJSON.replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        suite.expect(compactJSON.contains("\"apple_vendor_top_case_key_code\":\"keyboard_fn\"")
+                     && compactJSON.contains("\"is_built_in_keyboard\":true")
+                     && compactJSON.contains("\"is_keyboard\":true")
+                     && compactJSON.contains("\"vendor_id\":1452")
+                     && compactJSON.contains("\"vendor_id\":76")
+                     && compactJSON.contains("\"optional\":[\"any\"]")
+                     && !assetJSON.contains("\\/"),
+                     "Karabiner companion JSON uses apple_vendor_top_case_key_code, real booleans, vendor exclusions, optional:any, and unescaped slashes")
+
+        // Verify symlink-preserving asset write and karabiner:// import deep link encoding
+        let fm = FileManager.default
+        let tmpRoot = fm.temporaryDirectory.appendingPathComponent("macsuite-karabiner-test-\(UUID().uuidString)")
+        let realDir = tmpRoot.appendingPathComponent("real-assets")
+        let linkDir = tmpRoot.appendingPathComponent("linked-assets")
+        try? fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(at: linkDir, withDestinationURL: realDir)
+        defer { try? fm.removeItem(at: tmpRoot) }
+
+        let targetPath = linkDir.appendingPathComponent("macsuite-popular-toggles.json").path
+        let writtenURL = try? KarabinerCompanionSupport.writeAssetFile(selection: selection, toPath: targetPath)
+        let symlinkStillLink = (try? fm.destinationOfSymbolicLink(atPath: linkDir.path)) != nil
+        suite.expect(writtenURL != nil && symlinkStillLink && fm.fileExists(atPath: realDir.appendingPathComponent("macsuite-popular-toggles.json").path),
+                     "writeAssetFile resolves parent symlinks without replacing symlinked dotfiles directories")
+
+        if let writtenURL {
+            let importURL = KarabinerCompanionSupport.karabinerImportURL(forAssetURL: writtenURL)
+            suite.expect(importURL?.scheme == "karabiner"
+                         && importURL?.host == "karabiner"
+                         && importURL?.path == "/assets/complex_modifications/import"
+                         && (importURL?.absoluteString.contains("macsuite-popular-toggles.json") == true),
+                         "karabinerImportURL builds valid karabiner:// complex_modifications import deep link")
+        }
+
+        // Refusing to overwrite karabiner.json (directly AND via symlink targeting karabiner.json)
+        let protectedPath = realDir.appendingPathComponent("karabiner.json").path
+        let symlinkToProtected = realDir.appendingPathComponent("alias-rules.json")
+        try? fm.createSymbolicLink(at: symlinkToProtected, withDestinationURL: URL(fileURLWithPath: protectedPath))
+        var refusedOverwrite = false
+        var refusedSymlinkOverwrite = false
+        do {
+            _ = try KarabinerCompanionSupport.writeAssetFile(selection: selection, toPath: protectedPath)
+        } catch {
+            refusedOverwrite = true
+        }
+        do {
+            _ = try KarabinerCompanionSupport.writeAssetFile(selection: selection, toPath: symlinkToProtected.path)
+        } catch {
+            refusedSymlinkOverwrite = true
+        }
+        suite.expect(refusedOverwrite && refusedSymlinkOverwrite && !fm.fileExists(atPath: protectedPath),
+                     "writeAssetFile refuses to overwrite karabiner.json directly or via symlink")
+
+        // Read-only karabiner.json inspection requires real manipulators (rejects empty-manipulator description spoof),
+        // ignores device-only simple_modifications for global applied badges, and distinguishes unreadable JSON.
+        let inspectJSON = """
+        {
+          "profiles": [
+            {
+              "name": "Default",
+              "selected": true,
+              "simple_modifications": [
+                { "from": { "apple_vendor_top_case_key_code": "keyboard_fn" }, "to": [{ "key_code": "left_command" }] }
+              ],
+              "devices": [
+                {
+                  "identifiers": { "vendor_id": 1452, "product_id": 641 },
+                  "simple_modifications": [
+                    { "from": { "key_code": "caps_lock" }, "to": [{ "key_code": "escape" }] }
+                  ]
+                }
+              ],
+              "complex_modifications": {
+                "rules": [
+                  {
+                    "description": "[MacSuite] Backslash (\\\\) -> Forward Delete (ANSI)",
+                    "manipulators": [
+                      { "type": "basic", "from": { "key_code": "backslash" }, "to": [{ "key_code": "delete_forward" }] }
+                    ]
+                  },
+                  {
+                    "description": "[MacSuite] Caps Lock -> Left Control",
+                    "manipulators": []
+                  },
+                  {
+                    "description": "User Korean Key",
+                    "manipulators": [
+                      { "type": "basic", "from": { "key_code": "right_command" }, "to": [{ "key_code": "f18" }] }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let inspected = KarabinerCompanionSupport.inspectKarabinerConfig(data: inspectJSON)
+        let badInspect = KarabinerCompanionSupport.inspectKarabinerConfig(data: Data("not-json".utf8))
+        suite.expect(inspected.parsed
+                     && !badInspect.parsed
+                     && inspected.hasSimpleFnOrCmd
+                     && inspected.hasAnyCapsLockRemap
+                     && inspected.applied.contains(.backslashToForwardDelete)
+                     && inspected.applied.contains(.rightCommandToF18)
+                     && !inspected.applied.contains(.capsLockToEscape)
+                     && !inspected.applied.contains(.capsLockToLeftControl),
+                     "read-only karabiner.json inspector verifies manipulators, flags per-device Caps Lock overlap, and distinguishes unreadable config")
+
+        let kbUtils = KarabinerCompanionSupport.classifyKeyboardUtilities(
+            runningBundleIDs: ["com.raycast.macos", "com.apple.Safari"],
+            karabinerRunning: true,
+            standaloneTailIMERunning: true
+        )
+        suite.expect(kbUtils.count == 3
+                     && kbUtils.contains(where: { $0.name == "Karabiner-Elements" && $0.role == .companion })
+                     && kbUtils.contains(where: { $0.name == "TailIME (단독 앱)" && $0.role == .conflict })
+                     && kbUtils.contains(where: { $0.name == "Raycast" && $0.role == .conflict }),
+                     "keyboard utility classifier surfaces only active companion and conflicting apps")
+
+        let mouseUtils = KarabinerCompanionSupport.classifyMouseUtilities(
+            runningBundleIDs: ["com.logi.optionsplus", "com.lujjjh.LinearMouse"]
+        )
+        suite.expect(mouseUtils.count == 2
+                     && mouseUtils.contains(where: { $0.name == "Logi Options+" && $0.role == .companion })
+                     && mouseUtils.contains(where: { $0.name == "LinearMouse" && $0.role == .conflict }),
+                     "mouse utility classifier treats Logi Options+ as companion and LinearMouse as conflict")
     }
 }

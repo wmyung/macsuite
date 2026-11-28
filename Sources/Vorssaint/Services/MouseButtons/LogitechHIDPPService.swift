@@ -197,11 +197,15 @@ final class LogitechHIDPPService: ObservableObject {
         }
     }
 
-    /// Best-effort synchronous recovery for Logitech CIDs left diverted after an unexpected crash or `kill -9`.
+    /// Best-effort synchronous recovery for Logitech CIDs left diverted after an unexpected crash or `kill -9`
+    /// (retained as a v1.4.0 -> v1.5.0 upgrade recovery shim; skips writing when Logi Options+ owns firmware).
     @discardableResult
     static func recoverPendingAtLaunch() -> Bool {
         let records = loadPersistedRecords()
         guard !records.isEmpty else { return true }
+        if isLogiOptionsDaemonRunning() {
+            return false
+        }
 
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let matches: [[String: Any]] = [
