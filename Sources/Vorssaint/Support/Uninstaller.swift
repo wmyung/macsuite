@@ -73,12 +73,18 @@ enum Uninstaller {
               ? "UNINSTALL: Tailscale file-share mount clean"
               : "UNINSTALL: Tailscale file-share mount could not be removed")
         _ = CryptoIdentity.deleteMacSuiteKeychainIdentity()
-        do {
-            try SMAppService.mainApp.unregister()
+        let loginClean: Bool
+        switch LaunchAtLogin.unregisterAllForRemoval() {
+        case .unregistered:
+            loginClean = true
             print("UNINSTALL: login item unregistered")
-        } catch {
+        case .notRegistered:
+            loginClean = true
             print("UNINSTALL: login item was not registered")
+        case .failed(let reason):
+            loginClean = false
+            print("UNINSTALL: login item could not be unregistered (\(reason))")
         }
-        exit((detached && tailscaleClean && hidClean) ? EXIT_SUCCESS : EXIT_FAILURE)
+        exit((detached && tailscaleClean && hidClean && loginClean) ? EXIT_SUCCESS : EXIT_FAILURE)
     }
 }

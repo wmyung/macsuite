@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- MacSuite v1.5.2:
+  - **Fixed Sleep/Wake `EXC_BREAKPOINT` / `os_unfair_lock` Crash in `UnifiedHIDRemapManager` (`IOHIDEventSystemClient` Use-After-Free)**:
+    - Replaced `enumeratePhysicalKeyboards()` (which returned `IOHIDServiceClient` handles after its local `IOHIDEventSystemClient` had already been deallocated by ARC, causing `_os_unfair_lock_unowned_abort` and `CFRelease(NULL)` crashes right after sleep/wake) with `withPhysicalKeyboards(_:)` that keeps the owning `IOHIDEventSystemClient` alive via both `PhysicalKeyboardService` retention and `withExtendedLifetime(client)` across every property read/write.
+    - Stopped `UnifiedHIDRemapManager` from instantiating or subscribing to `NSWorkspace.didWakeNotification` when no undo records exist and live remapping is inactive, and removed the redundant `refreshConnectedKeyboards()` call on wake retries.
+    - Added `withExtendedLifetime(client)` guards to sibling `IOHIDServiceClient` callers in `MouseAccelerationRecovery.swift` and `MouseAccelerationService.swift`, and set `F_SETNOSIGPIPE` on `UnifiedHIDCrashGuard`'s pipe write descriptor.
+  - **Fixed "Launch at Login" (`로그인 시 실행`) Failing with `"Invalid argument"` (`SMAppService` Fallback)**:
+    - Retries `SMAppService.mainApp` once after clearing stale BTM registration state, and when macOS still rejects `SMAppService.mainApp.register()` with `EINVAL` (`Invalid argument`) or similar registration errors (without user denial in System Settings), automatically installs a clean per-user LaunchAgent (`~/Library/LaunchAgents/com.wmyung.macsuite.login.plist`, `RunAtLoad = true`, `KeepAlive = false`, `LimitLoadToSessionType = Aqua`, `AssociatedBundleIdentifiers`, launching via `/usr/bin/open -g`).
+    - Reads combined status via `SMAppService.mainApp` + `SMAppService.statusForLegacyPlist(at:)` (respecting `.requiresApproval` in System Settings), keeps bundle paths updated if moved, prevents duplicate launch registrations, and cleanly removes the fallback LaunchAgent on toggle-off, permission reset (`SelfUninstall`), `--uninstall` (`Uninstaller`), and `Tools/uninstall.sh`.
+
 - MacSuite v1.5.1:
   - **Sleep/Wake Process Resilience & Always-On Recovery (MacBook Fix)**:
     - Ignored `SIGPIPE` process-wide at launch (`main.swift`) and set `F_SETNOSIGPIPE` on every child-guard pipe (`TailIMEHIDMappingGuard`, `TailscaleMountGuard`, `CloudflaredProcessGuard`, `SuperKeyMappingGuard`, `MouseAccelerationGuard`), plus replaced legacy `FileHandle.write(_:)` with `try? write(contentsOf:)` so writing to a closed guard pipe after sleep/wake never silently kills MacSuite.

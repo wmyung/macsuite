@@ -226,11 +226,12 @@ enum SelfUninstall {
     }
 
     private static func detachLoginItem() {
-        // Unregister the login item (scoped to our bundle id). The stored
-        // intent goes with it, or the startup repair would quietly register
-        // the item again after the user asked for a clean detach.
-        UserDefaults.standard.set(false, forKey: DefaultsKey.launchAtLoginWanted)
-        try? SMAppService.mainApp.unregister()
+        // Unregister both the native login item and any fallback LaunchAgent
+        // plist (scoped to our bundle id) serialized on LaunchAtLogin's queue.
+        // The stored intent goes with it, or startup repair could re-register.
+        if case .failed(let reason) = LaunchAtLogin.unregisterAllForRemoval() {
+            AppLifecycleMonitor.shared.record("uninstall_login_detach_failed", detail: reason)
+        }
     }
 
     /// Puts normal sleep back before the app goes.

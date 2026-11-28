@@ -1262,6 +1262,101 @@ enum UpdateFeatureTests {
         suite.expect(launchAtLoginSource.contains("throw NeedsApprovalError()"),
                "turning launch at login on says so when only approval is missing")
 
+        // Fallback per-user LaunchAgent contracts (used when SMAppService.mainApp
+        // rejects registration with EINVAL / "Invalid argument" without user denial).
+        suite.expect(
+            LaunchAtLoginSupport.fallbackAgentLabel(forBundleID: "com.wmyung.macsuite")
+                == "com.wmyung.macsuite.login"
+                && LaunchAtLoginSupport.fallbackAgentFilename(forBundleID: "com.wmyung.macsuite")
+                == "com.wmyung.macsuite.login.plist",
+            "fallback LaunchAgent label and filename stay scoped to the app bundle identifier"
+        )
+        let fallbackPlist = LaunchAtLoginSupport.fallbackAgentPlist(
+            label: "com.wmyung.macsuite.login",
+            bundlePath: "/Applications/MacSuite.app",
+            bundleIdentifier: "com.wmyung.macsuite"
+        )
+        suite.expect(
+            (fallbackPlist["Label"] as? String) == "com.wmyung.macsuite.login"
+                && (fallbackPlist["ProgramArguments"] as? [String]) == ["/usr/bin/open", "-g", "/Applications/MacSuite.app"]
+                && (fallbackPlist["RunAtLoad"] as? Bool) == true
+                && (fallbackPlist["KeepAlive"] as? Bool) == false
+                && (fallbackPlist["LimitLoadToSessionType"] as? String) == "Aqua"
+                && (fallbackPlist["AssociatedBundleIdentifiers"] as? [String]) == ["com.wmyung.macsuite"]
+                && LaunchAtLoginSupport.fallbackAgentBundlePath(from: fallbackPlist) == "/Applications/MacSuite.app",
+            "fallback LaunchAgent launches the bundle in background at Aqua login via open -g with KeepAlive false"
+        )
+        suite.expect(
+            LaunchAtLoginSupport.fallbackAgentBundlePath(from: ["ProgramArguments": ["/Applications/MacSuite.app/Contents/MacOS/MacSuite"]]) == nil
+                && LaunchAtLoginSupport.fallbackAgentBundlePath(from: ["ProgramArguments": ["/usr/bin/open", "-g", "/"]]) == nil,
+            "fallbackAgentBundlePath rejects direct executable paths or root paths"
+        )
+        suite.expect(
+            LaunchAtLoginSupport.isValidFallbackAgentPlist(fallbackPlist, expectedLabel: "com.wmyung.macsuite.login")
+                && !LaunchAtLoginSupport.isValidFallbackAgentPlist(fallbackPlist, expectedLabel: "com.other.login")
+                && !LaunchAtLoginSupport.isValidFallbackAgentPlist(["Label": "com.wmyung.macsuite.login"], expectedLabel: "com.wmyung.macsuite.login")
+                && !LaunchAtLoginSupport.isValidFallbackAgentPlist([
+                    "Label": "com.wmyung.macsuite.login",
+                    "ProgramArguments": ["/usr/bin/open", "-g", "/Applications/MacSuite.app"],
+                    "RunAtLoad": false,
+                    "KeepAlive": false,
+                    "LimitLoadToSessionType": "Aqua",
+                ], expectedLabel: "com.wmyung.macsuite.login")
+                && !LaunchAtLoginSupport.isValidFallbackAgentPlist([
+                    "Label": "com.wmyung.macsuite.login",
+                    "ProgramArguments": ["/usr/bin/open", "-g", "/Applications/MacSuite.app"],
+                    "RunAtLoad": true,
+                    "KeepAlive": true,
+                    "LimitLoadToSessionType": "Aqua",
+                ], expectedLabel: "com.wmyung.macsuite.login"),
+            "isValidFallbackAgentPlist validates required LaunchAgent keys and rejects corrupted or misconfigured plists"
+        )
+        suite.expect(
+            LaunchAtLoginSupport.combinedRegistration(mainApp: .enabled, legacyPlistValid: false, legacyPlistStatus: nil) == .enabled
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .needsApproval, legacyPlistValid: true, legacyPlistStatus: .enabled) == .needsApproval
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .needsApproval, legacyPlistValid: false, legacyPlistStatus: nil) == .needsApproval
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .off, legacyPlistValid: true, legacyPlistStatus: .enabled) == .enabled
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .off, legacyPlistValid: true, legacyPlistStatus: .off) == .enabled
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .off, legacyPlistValid: true, legacyPlistStatus: nil) == .enabled
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .off, legacyPlistValid: true, legacyPlistStatus: .needsApproval) == .needsApproval
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .off, legacyPlistValid: false, legacyPlistStatus: .enabled) == .off
+                && LaunchAtLoginSupport.combinedRegistration(mainApp: .off, legacyPlistValid: false, legacyPlistStatus: nil) == .off,
+            "combinedRegistration never masks native .needsApproval and never treats invalid fallback plists as enabled"
+        )
+        suite.expect(
+            LaunchAtLoginSupport.shouldFallbackToLaunchAgent(
+                mainAppStatusAfterError: .off,
+                bundlePath: "/Applications/MacSuite.app",
+                locationIsUnstable: false
+            )
+                && !LaunchAtLoginSupport.shouldFallbackToLaunchAgent(
+                    mainAppStatusAfterError: .needsApproval,
+                    bundlePath: "/Applications/MacSuite.app",
+                    locationIsUnstable: false
+                )
+                && !LaunchAtLoginSupport.shouldFallbackToLaunchAgent(
+                    mainAppStatusAfterError: .enabled,
+                    bundlePath: "/Applications/MacSuite.app",
+                    locationIsUnstable: false
+                )
+                && !LaunchAtLoginSupport.shouldFallbackToLaunchAgent(
+                    mainAppStatusAfterError: .off,
+                    bundlePath: "/Volumes/MacSuite/MacSuite.app",
+                    locationIsUnstable: true
+                )
+                && !LaunchAtLoginSupport.shouldFallbackToLaunchAgent(
+                    mainAppStatusAfterError: .off,
+                    bundlePath: "/usr/bin/true",
+                    locationIsUnstable: false
+                ),
+            "LaunchAgent fallback activates only after a real registration error from a stable .app and never bypasses user approval denial"
+        )
+        // Verify the generated fallback plist serializes to valid XML property list data.
+        let serializedFallback = try? PropertyListSerialization.data(
+            fromPropertyList: fallbackPlist, format: .xml, options: 0)
+        suite.expect(serializedFallback != nil && !(serializedFallback?.isEmpty ?? true),
+               "fallback LaunchAgent dictionary serializes to valid XML plist")
+
         // MARK: Release notes parsing
 
         let changelog = """

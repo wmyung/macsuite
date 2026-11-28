@@ -12,11 +12,16 @@ enum MouseAccelerationRecovery {
         guard let journal = loadJournal() else { return false }
         guard !journal.entries.isEmpty else { return true }
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        return restorePending(using: client)
+        return withExtendedLifetime(client) {
+            restorePending(using: client)
+        }
     }
 
     static func restorePending(using client: IOHIDEventSystemClient,
                                preservingConnectedEntries: Bool = false) -> Bool {
+        // IOHIDServiceClient holds an unretained pointer back to its owning
+        // IOHIDEventSystemClient; keep `client` alive across every service call.
+        defer { withExtendedLifetime(client) {} }
         guard var journal = loadJournal(),
               let services = services(using: client) else { return false }
 

@@ -402,11 +402,71 @@ enum AppLifecycleTests {
             "Sources/Vorssaint/Services/Network/TailscaleFileShareService.swift",
             "Sources/Vorssaint/Services/SuperKey/SuperKeyMappingGuard.swift",
             "Sources/Vorssaint/Services/MouseAcceleration/MouseAccelerationGuard.swift",
+            "Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapManager.swift",
         ] {
             let src = (try? String(contentsOfFile: guardFile, encoding: .utf8)) ?? ""
             suite.expect(src.contains("F_SETNOSIGPIPE"),
                          "\(guardFile) sets F_SETNOSIGPIPE on its guard pipe write descriptor")
         }
+
+        // MARK: - IOHIDEventSystemClient lifetime & sleep/wake UAF regression contracts
+
+        let unifiedHIDSource = (try? String(
+            contentsOfFile: "Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapManager.swift",
+            encoding: .utf8
+        )) ?? ""
+        let unifiedInitBody = unifiedHIDSource
+            .components(separatedBy: "    private init() {")
+            .dropFirst().first?
+            .components(separatedBy: "    private func scheduleReconcileRetries()")
+            .first ?? ""
+        suite.expect(
+            !unifiedHIDSource.contains("enumeratePhysicalKeyboards()")
+                && unifiedHIDSource.contains("withPhysicalKeyboards<T>")
+                && unifiedHIDSource.contains("let client: IOHIDEventSystemClient")
+                && unifiedHIDSource.contains("withExtendedLifetime(client)")
+                && unifiedHIDSource.contains("guard UserDefaults.standard.data(forKey: undoRecordsKey) != nil else { return }")
+                && !unifiedInitBody.contains("didWakeNotification"),
+            "UnifiedHIDRemapManager retains IOHIDEventSystemClient across all service calls, skips instantiation without undo records, and never registers didWakeNotification in init()"
+        )
+
+        let mouseRecoverySource = (try? String(
+            contentsOfFile: "Sources/Vorssaint/Services/MouseAcceleration/MouseAccelerationRecovery.swift",
+            encoding: .utf8
+        )) ?? ""
+        let mouseServiceSource = (try? String(
+            contentsOfFile: "Sources/Vorssaint/Services/MouseAcceleration/MouseAccelerationService.swift",
+            encoding: .utf8
+        )) ?? ""
+        suite.expect(
+            mouseRecoverySource.contains("withExtendedLifetime(client)")
+                && mouseServiceSource.contains("withExtendedLifetime(client)"),
+            "MouseAccelerationRecovery and MouseAccelerationService keep IOHIDEventSystemClient alive across all IOHIDServiceClient property calls"
+        )
+
+        // MARK: - Launch at Login fallback cleanup alignment
+
+        let launchAtLoginSource = (try? String(
+            contentsOfFile: "Sources/Vorssaint/Services/LaunchAtLogin.swift",
+            encoding: .utf8
+        )) ?? ""
+        let uninstallerSource = (try? String(
+            contentsOfFile: "Sources/Vorssaint/Support/Uninstaller.swift",
+            encoding: .utf8
+        )) ?? ""
+        let uninstallScriptSource = (try? String(
+            contentsOfFile: "Tools/uninstall.sh",
+            encoding: .utf8
+        )) ?? ""
+        suite.expect(
+            selfUninstallSource.contains("LaunchAtLogin.unregisterAllForRemoval()")
+                && uninstallerSource.contains("LaunchAtLogin.unregisterAllForRemoval()")
+                && uninstallerSource.contains("loginClean")
+                && launchAtLoginSource.contains("operationQueue.sync")
+                && uninstallScriptSource.contains("Library/LaunchAgents/$BUNDLE.login.plist")
+                && uninstallScriptSource.contains("login_agent_stuck"),
+            "SelfUninstall, Uninstaller (--uninstall), LaunchAtLogin removal serialization, and Tools/uninstall.sh all remove and verify fallback LaunchAgent cleanup"
+        )
 
         for language in AppLanguage.allCases {
             let strings = FeatureStrings.generalSettings(language)

@@ -385,6 +385,15 @@ fi
 
 echo "▸ Removing app, preferences, saved state and stored data (clipboard history, shelf files, share links)…"
 rm -rf "$APP" "$LEGACY_APP"
+login_agent_stuck=0
+LOGIN_AGENT_PLIST="$HOME/Library/LaunchAgents/$BUNDLE.login.plist"
+if [[ -e "$LOGIN_AGENT_PLIST" || -L "$LOGIN_AGENT_PLIST" ]]; then
+    rm -f "$LOGIN_AGENT_PLIST" 2>/dev/null || true
+    launchctl bootout "gui/$UID/$BUNDLE.login" >/dev/null 2>&1 || true
+    if [[ -e "$LOGIN_AGENT_PLIST" || -L "$LOGIN_AGENT_PLIST" ]]; then
+        login_agent_stuck=1
+    fi
+fi
 defaults delete "$BUNDLE" >/dev/null 2>&1 || true
 rm -f "$HOME/Library/Preferences/$BUNDLE.plist"
 rm -rf "$HOME/Library/Saved Application State/$BUNDLE.savedState"
@@ -447,9 +456,12 @@ case "$(spaces_removal_state "$spaces_owed" "$spaces_journal")" in
     unknown) spaces_unknown=1 ;;
 esac
 
-if (( detached == 0 && sleep_stuck == 0 && sleep_unknown == 0 && spaces_stuck == 0 && spaces_unloaded == 0 && spaces_unknown == 0 && tailscale_mount_stuck == 0 && hid_stuck == 0 )); then
+if (( detached == 0 && sleep_stuck == 0 && sleep_unknown == 0 && spaces_stuck == 0 && spaces_unloaded == 0 && spaces_unknown == 0 && tailscale_mount_stuck == 0 && hid_stuck == 0 && login_agent_stuck == 0 )); then
     echo "✓ MacSuite fully removed."
     exit 0
+fi
+if (( login_agent_stuck )); then
+    echo "⚠ MacSuite removed, but its fallback login agent plist could not be deleted: $LOGIN_AGENT_PLIST" >&2
 fi
 if (( hid_stuck )); then
     echo "⚠ MacSuite removed, but one or more recorded keyboard or Logitech HID remappings could not be confirmed restored (e.g. a remapped device was unplugged)." >&2

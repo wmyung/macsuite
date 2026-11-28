@@ -90,8 +90,9 @@ final class MouseAccelerationService {
     }
 
     private func applyLinearMode() {
-        guard let client,
-              let services = MouseAccelerationRecovery.services(using: client),
+        guard let client else { return }
+        defer { withExtendedLifetime(client) {} }
+        guard let services = MouseAccelerationRecovery.services(using: client),
               var journal = MouseAccelerationRecovery.journalForMutation() else {
             return
         }
