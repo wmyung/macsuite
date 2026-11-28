@@ -119,5 +119,267 @@ enum AIPlaylistTests {
                      "classifies private/removed videos as unavailable")
         suite.expect(AIPlaylistSupport.classifyYTDLPError("ERROR: <urlopen error timed out>") == .networkOrBlocked,
                      "classifies network timeouts cleanly")
+
+        // 6. v1.5.5 Upgraded curation prompt/JSON, InnerTube parsing & match-gated scoring
+        let promptWithAvoid = AIPlaylistSupport.buildCurationPrompt(
+            keyword: "새벽 재즈",
+            count: 20,
+            korean: true,
+            avoid: ["Bill Evans - Peace Piece"],
+            continuationNote: "조금 더 차분하게"
+        )
+        suite.expect(promptWithAvoid.contains("<mood_request>새벽 재즈</mood_request>")
+                     && promptWithAvoid.contains("Bill Evans - Peace Piece")
+                     && promptWithAvoid.contains("<followup>조금 더 차분하게</followup>"),
+                     "wraps mood/follow-up in data delimiters and includes avoid exclusions")
+
+        let enrichedJSON = """
+        {
+          "title": "Midnight Jazz",
+          "intro": "고요한 밤, 재즈와 함께해요.",
+          "tracks": [
+            {
+              "artist": "The Killers",
+              "title": "Mr. Brightside",
+              "artist_en": "The Killers",
+              "title_en": "Mr. Brightside",
+              "artist_spoken": "더 킬러스",
+              "title_spoken": "미스터 브라이트사이드",
+              "year": "2004",
+              "query": "The Killers Mr. Brightside official audio",
+              "reason": "밤 드라이브에 어울리는 에너지 넘치는 록 앤섬이에요."
+            }
+          ]
+        }
+        """
+        let enrichedPlan = AIPlaylistSupport.parseCurationJSON(enrichedJSON, fallbackTitle: "Fallback")
+        suite.expect(enrichedPlan?.intro == "고요한 밤, 재즈와 함께해요."
+                     && enrichedPlan?.seeds.first?.artistSpoken == "더 킬러스"
+                     && enrichedPlan?.seeds.first?.titleSpoken == "미스터 브라이트사이드"
+                     && enrichedPlan?.seeds.first?.year == "2004",
+                     "parses DJ intro, spoken phonetic fields, and validated release year")
+
+        let innerTubeJSON = """
+        {
+          "contents": {
+            "twoColumnSearchResultsRenderer": {
+              "primaryContents": {
+                "sectionListRenderer": {
+                  "contents": [
+                    {
+                      "itemSectionRenderer": {
+                        "contents": [
+                          {
+                            "videoRenderer": {
+                              "videoId": "gGdGFtwCNBE",
+                              "title": {"runs": [{"text": "The Killers - Mr. Brightside (Official Music Video)"}]},
+                              "ownerText": {"runs": [{"text": "The Killers - Topic"}]},
+                              "lengthText": {"simpleText": "3:47"},
+                              "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/gGdGFtwCNBE/hqdefault.jpg"}]}
+                            }
+                          },
+                          {
+                            "videoRenderer": {
+                              "videoId": "live1234567",
+                              "title": {"runs": [{"text": "24/7 Live Radio Stream"}]},
+                              "ownerText": {"runs": [{"text": "Radio Live"}]}
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+        """
+        let ytCandidates = AIPlaylistSupport.parseInnerTubeSearchResponse(Data(innerTubeJSON.utf8))
+        suite.expect(ytCandidates.count == 1
+                     && ytCandidates[0].videoID == "gGdGFtwCNBE"
+                     && ytCandidates[0].durationSeconds == 227,
+                     "parses InnerTube videoRenderer entries and skips livestreams without lengthText")
+
+        // Word-boundary check ("Mr. Brightside" must NOT be rejected by MR/karaoke filter)
+        let brightsideSeed = AIPlaylistCuratedSeed(
+            artist: "The Killers",
+            title: "Mr. Brightside",
+            query: "The Killers Mr. Brightside official audio",
+            reason: nil
+        )
+        let goodCandidate = YouTubeSearchCandidate(
+            videoID: "gGdGFtwCNBE",
+            title: "Mr. Brightside (Official Audio)",
+            uploader: "The Killers - Topic",
+            durationSeconds: 223,
+            thumbnailURL: nil
+        )
+        let unrelatedTopicCandidate = YouTubeSearchCandidate(
+            videoID: "wrongTopic1",
+            title: "Somebody Told Me (Official Audio)",
+            uploader: "The Killers - Topic",
+            durationSeconds: 197,
+            thumbnailURL: nil
+        )
+        let liveCandidate = YouTubeSearchCandidate(
+            videoID: "liveVers123",
+            title: "The Killers - Mr. Brightside (Live at Royal Albert Hall)",
+            uploader: "The Killers",
+            durationSeconds: 240,
+            thumbnailURL: nil
+        )
+        let karaokeCandidate = YouTubeSearchCandidate(
+            videoID: "karaoke9999",
+            title: "The Killers - Mr. Brightside [TJ노래방 MR제거]",
+            uploader: "Karaoke",
+            durationSeconds: 220,
+            thumbnailURL: nil
+        )
+        let parenMashupCandidate = YouTubeSearchCandidate(
+            videoID: "mashup12345",
+            title: "Summer Pop Mix (with Mr. Brightside)",
+            uploader: "The Killers",
+            durationSeconds: 230,
+            thumbnailURL: nil
+        )
+        let picked = AIPlaylistSupport.pickYouTubeCandidates(
+            for: brightsideSeed,
+            from: [karaokeCandidate, unrelatedTopicCandidate, liveCandidate, parenMashupCandidate, goodCandidate],
+            excludingVideoIDs: [],
+            limit: 3
+        )
+        suite.expect(picked.count == 2
+                     && picked[0].candidate.videoID == "gGdGFtwCNBE"
+                     && picked[0].score >= AIPlaylistSupport.strongMatchScoreThreshold
+                     && picked[1].candidate.videoID == "liveVers123",
+                     "match-gated scorer allows Mr. Brightside, rejects unrelated Topic/karaoke/paren-only matches, and ranks Topic/Official over Live")
+
+        // Resolve cache TTL & recent history codec
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let freshHit = AIPlaylistResolveCacheEntry(
+            videoID: "gGdGFtwCNBE", fallbackVideoIDs: ["liveVers123"], title: "Mr. Brightside",
+            uploader: "The Killers - Topic", durationSeconds: 223, thumbnailURL: nil,
+            cachedAt: now.addingTimeInterval(-3600), isMiss: false
+        )
+        let expiredMiss = AIPlaylistResolveCacheEntry(
+            videoID: nil, fallbackVideoIDs: [], title: "Missing", uploader: "Nobody",
+            durationSeconds: nil, thumbnailURL: nil,
+            cachedAt: now.addingTimeInterval(-5 * 24 * 3600), isMiss: true
+        )
+        let prunedCache = AIPlaylistSupport.prunedResolveCache(["hit": freshHit, "miss": expiredMiss], now: now)
+        suite.expect(prunedCache["hit"] != nil && prunedCache["miss"] == nil,
+                     "resolve cache keeps fresh hits and prunes expired misses")
+
+        // 7. v1.5.5 Dual-Engine Local Voice DJ support (neutral cast, Korean particles, postcards, crisis bypass)
+        let defaultCast = AIDJVoiceCastConfig.default
+        suite.expect(defaultCast.host1.displayName == "DJ 1"
+                     && defaultCast.host2.displayName == "DJ 2"
+                     && !defaultCast.host1.consentAttested,
+                     "default DJ cast uses neutral host names and requires explicit consent attestation")
+
+        suite.expect(AIDJHostLocalAssets.validatedLeafFilename("host1-sample.wav") == "host1-sample.wav"
+                     && AIDJHostLocalAssets.validatedLeafFilename("../etc/passwd") == nil
+                     && AIDJHostLocalAssets.validatedLeafFilename("/tmp/a.wav") == nil
+                     && AIDJHostLocalAssets.validatedLeafFilename(".hidden") == nil,
+                     "local voice asset filenames strictly reject path traversal and hidden files")
+
+        // Per-asset consent isolation, consent reset on replacement, and content-hash cache invalidation
+        var assets = AIDJHostLocalAssets.empty
+        assets.replaceSample(filename: "host1-sample.wav", contentHash: "hash_v1", for: .primary)
+        assets.setSampleConsent(true, for: .primary)
+        assets.replaceCustomStyle(filename: "host1-style.json", contentHash: "style_v1", for: .primary)
+        let fp1 = assets.cacheFingerprint
+        suite.expect(assets.sampleConsent(for: .primary) && !assets.customStyleConsent(for: .primary),
+                     "sample consent does not grant consent to a separate custom style file")
+        assets.replaceSample(filename: "host1-sample.wav", contentHash: "hash_v2", for: .primary)
+        suite.expect(!assets.sampleConsent(for: .primary) && assets.cacheFingerprint != fp1,
+                     "replacing a sample with the same filename resets consent and changes cache fingerprint")
+
+        suite.expect(AIDJVoiceSupport.koreanCopula("봄날") == "봄날이에요"
+                     && AIDJVoiceSupport.koreanCopula("밤편지") == "밤편지예요"
+                     && AIDJVoiceSupport.koreanCopula("봄날", past: true) == "봄날이었어요"
+                     && AIDJVoiceSupport.koreanCopula("밤편지", past: true) == "밤편지였어요",
+                     "Korean copula selects 받침-aware particles accurately")
+
+        let ttsClean = AIDJVoiceSupport.sanitizeForTTS("**BTS** OST https://example.com K-Pop", korean: true)
+        suite.expect(ttsClean.contains("비티에스")
+                     && ttsClean.contains("오에스티")
+                     && ttsClean.contains("케이팝")
+                     && !ttsClean.contains("https://")
+                     && !ttsClean.contains("*"),
+                     "TTS sanitizer strips markdown/URLs and expands common acronyms into Korean phonetics")
+
+        var duoCast = AIDJVoiceCastConfig.default
+        duoCast.duoMode = true
+        let sampleTrack1 = AIPlaylistTrack(
+            id: "trk00000001", title: "Almost Blue", artist: "Chet Baker", channel: "Chet Baker - Topic",
+            durationSeconds: 265, thumbnailURL: nil, reason: "차분한 트럼펫 선율이에요.",
+            artistSpoken: "쳇 베이커", titleSpoken: "올모스트 블루", year: "1988"
+        )
+        let sampleTrack2 = AIPlaylistTrack(
+            id: "trk00000002", title: "밤편지", artist: "아이유", channel: "IU - Topic",
+            durationSeconds: 253, thumbnailURL: nil, reason: "고요한 어쿠스틱 기타가 마음을 감싸줘요."
+        )
+        let openingClips = AIDJVoiceSupport.buildOpeningClips(
+            planTitle: "비 오는 밤 재즈", intro: "비 소리와 잘 어울리는 선곡이에요.",
+            firstTrack: sampleTrack1, cast: duoCast, korean: true, hour: 23
+        )
+        suite.expect(openingClips.count == 2
+                     && openingClips[0].hostSlot == .primary
+                     && openingClips[1].hostSlot == .secondary
+                     && openingClips[1].spokenText.contains("쳇 베이커"),
+                     "duo opening script produces two host turns using spoken phonetic pronunciation")
+
+        let transitionClips = AIDJVoiceSupport.buildTransitionClips(
+            previousTrack: sampleTrack1, nextTrack: sampleTrack2, trackNumber: 4,
+            cast: duoCast, korean: true, hour: 23
+        )
+        suite.expect(transitionClips.count == 2
+                     && transitionClips[0].text.contains("늦은 밤")
+                     && transitionClips[1].text.contains("밤편지예요"),
+                     "inter-track duo transition adds time-of-day note on every 4th track and grammatically natural Korean copula")
+
+        // Crisis safety bypass
+        suite.expect(AIDJVoiceSupport.containsCrisisSignal("요즘 너무 힘들어서 죽고 싶어요")
+                     && AIDJVoiceSupport.containsCrisisSignal("오늘 죽을 거야")
+                     && AIDJVoiceSupport.containsCrisisSignal("I feel hopeless and want to kill,myself")
+                     && AIDJVoiceSupport.containsCrisisSignal("thinking about self/harm")
+                     && !AIDJVoiceSupport.containsCrisisSignal("비 오는 날 잔잔한 이별 노래 들려주세요"),
+                     "crisis detector flags acute self-harm signals in Korean/English including punctuation variants without false-triggering sad song moods")
+        let crisisKo = AIDJVoiceSupport.safeCrisisClips(cast: defaultCast, korean: true)
+        let crisisEn = AIDJVoiceSupport.safeCrisisClips(cast: defaultCast, korean: false)
+        suite.expect(crisisKo.count == 1 && crisisKo[0].text.contains("109")
+                     && crisisEn.count == 1 && crisisEn[0].text.contains("988"),
+                     "safe crisis clips provide calm template guidance with 109 / 988 helplines")
+
+        // Listener postcard chunking & JSON plan parsing
+        let longStory = "첫 번째 문장입니다. 두 번째 문장도 꽤 길어서 자연스럽게 나뉘어야 해요. 세 번째 문장은 오늘 퇴근길에 들었던 노래 이야기입니다. 네 번째 문장으로 마무리할게요."
+        let chunks = AIDJVoiceSupport.splitLetterText(longStory, maxChars: 60)
+        suite.expect(chunks.count >= 2 && chunks.allSatisfy { $0.count <= 80 },
+                     "splits listener story into natural bounded chunks for TTS")
+
+        let letterRaw = """
+        {"intro":"따뜻한 사연이 도착했어요.","reactions":[{"host":1,"text":"수고 많으셨어요."},{"host":2,"text":"오늘 밤은 푹 쉬셨으면 해요."}],"song":{"artist":"아이유","title":"밤편지","artist_spoken":"아이유","title_spoken":"밤편지","query":"아이유 밤편지 음원","reason":"지친 하루를 부드럽게 감싸줄 곡이에요."}}
+        """
+        let letterPlan = AIDJVoiceSupport.parseLetterPlanJSON(letterRaw, cast: duoCast)
+        suite.expect(letterPlan != nil && letterPlan?.reactions.count == 2 && letterPlan?.suggestedTitle == "밤편지",
+                     "parses listener postcard JSON plan for duo hosts and song suggestion")
+
+        // Machine-state backup exclusion for local voice assets
+        suite.expect(SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.aiPlaylistDJLocalAssets),
+                     "excludes machine-local voice sample assets from portable settings backups")
+
+        // Temporary File Share quick guide strings check (non-empty & zero em-dashes)
+        for lang in [AppLanguage.ko, .enUS, .ja, .zhHans, .zhTW] {
+            let fs = FeatureStrings.tailscaleFileShare(lang)
+            let combined = [fs.guideTitle, fs.guidePowerLine, fs.guideSizeLine, fs.guideSecurityLine].joined(separator: " ")
+            suite.expect(!fs.guideTitle.isEmpty
+                         && !fs.guidePowerLine.isEmpty
+                         && !fs.guideSizeLine.isEmpty
+                         && !fs.guideSecurityLine.isEmpty
+                         && !combined.contains("\u{2014}"),
+                         "temporary file share quick guide is localized cleanly for \(lang.rawValue)")
+        }
     }
 }

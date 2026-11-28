@@ -74,10 +74,80 @@ enum AIPlaylistLLMClient {
         trackCount: Int,
         choice: AIPlaylistEngineChoice,
         preferredOllamaModel: String?,
+        korean: Bool = true,
+        avoid: [String] = [],
+        continuationNote: String? = nil,
         isCancelled: () -> Bool
     ) throws -> AIPlaylistCurationResult? {
-        let prompt = AIPlaylistSupport.buildCurationPrompt(keyword: keyword, count: trackCount)
+        let prompt = AIPlaylistSupport.buildCurationPrompt(
+            keyword: keyword,
+            count: trackCount,
+            korean: korean,
+            avoid: avoid,
+            continuationNote: continuationNote
+        )
 
+        guard let response = try runPrompt(
+            prompt: prompt,
+            choice: choice,
+            preferredOllamaModel: preferredOllamaModel,
+            isCancelled: isCancelled,
+            validator: { rawOutput in
+                AIPlaylistSupport.parseCurationJSON(rawOutput, fallbackTitle: keyword)
+            }
+        ) else {
+            return nil
+        }
+        return AIPlaylistCurationResult(
+            plan: response.value,
+            engineUsed: response.engineUsed,
+            engineDetail: response.engineDetail
+        )
+    }
+
+    /// Generates warm host reactions and optional song suggestion for a listener story postcard.
+    /// Never called for crisis-flagged stories (caller must handle crisis bypass beforehand).
+    static func generateLetterPlan(
+        nickname: String?,
+        story: String,
+        requestedSong: String?,
+        cast: AIDJVoiceCastConfig,
+        korean: Bool,
+        choice: AIPlaylistEngineChoice,
+        preferredOllamaModel: String?,
+        isCancelled: () -> Bool
+    ) -> AIDJLetterPlan? {
+        let prompt = AIDJVoiceSupport.buildLetterPrompt(
+            nickname: nickname,
+            story: story,
+            requestedSong: requestedSong,
+            cast: cast,
+            korean: korean
+        )
+        return (try? runPrompt(
+            prompt: prompt,
+            choice: choice == .youtubeDirect ? .auto : choice,
+            preferredOllamaModel: preferredOllamaModel,
+            isCancelled: isCancelled,
+            validator: { rawOutput in
+                AIDJVoiceSupport.parseLetterPlanJSON(rawOutput, cast: cast)
+            }
+        ))?.value
+    }
+
+    private struct PromptRunResult<T> {
+        let value: T
+        let engineUsed: AIPlaylistEngineChoice
+        let engineDetail: String
+    }
+
+    private static func runPrompt<T>(
+        prompt: String,
+        choice: AIPlaylistEngineChoice,
+        preferredOllamaModel: String?,
+        isCancelled: () -> Bool,
+        validator: (String) -> T?
+    ) throws -> PromptRunResult<T>? {
         if choice == .youtubeDirect {
             return nil
         }
@@ -114,10 +184,10 @@ enum AIPlaylistLLMClient {
                 case .auto, .youtubeDirect:
                     continue
                 }
-                if let plan = AIPlaylistSupport.parseCurationJSON(rawOutput, fallbackTitle: keyword) {
-                    return AIPlaylistCurationResult(plan: plan, engineUsed: engine, engineDetail: detail)
+                if let parsed = validator(rawOutput) {
+                    return PromptRunResult(value: parsed, engineUsed: engine, engineDetail: detail)
                 }
-                lastError = ClientError.generationFailed("\(detail) 응답에서 유효한 재생목록 JSON을 읽지 못했습니다.")
+                lastError = ClientError.generationFailed("\(detail) 응답에서 유효한 JSON을 읽지 못했습니다.")
             } catch {
                 lastError = error
                 if choice != .auto {
@@ -126,11 +196,11 @@ enum AIPlaylistLLMClient {
             }
         }
 
-        // In `.auto` mode, seamlessly fall back to keyless direct YouTube search.
+        // In `.auto` mode, seamlessly allow caller fallback.
         if choice == .auto {
             return nil
         }
-        throw lastError ?? ClientError.generationFailed("AI 선곡에 실패했습니다.")
+        throw lastError ?? ClientError.generationFailed("AI 요청에 실패했습니다.")
     }
 
     // MARK: - Codex CLI

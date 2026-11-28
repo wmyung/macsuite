@@ -397,7 +397,7 @@ final class FeatureRuntime: ObservableObject {
         },
         .aiPlaylistDJ: {
             if !AppFeature.aiPlaylistDJ.isAvailable {
-                AIPlaylistService.shared.stop()
+                AIPlaylistService.shared.stopAndClearCache()
             }
         },
         .qrCodeGenerator: {},

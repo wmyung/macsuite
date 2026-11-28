@@ -1145,12 +1145,15 @@ enum DefaultsKey {
     static let qrCodeExportSize = "qrCodeExportSize"
     static let qrCodeRecentEntries = "qrCodeRecentEntries"
 
-    // AI YouTube Playlist Player
+    // AI YouTube Playlist Player & Local Voice DJ
     static let aiPlaylistPreferredEngine = "aiPlaylistPreferredEngine"
     static let aiPlaylistOllamaModel = "aiPlaylistOllamaModel"
     static let aiPlaylistTrackCount = "aiPlaylistTrackCount"
     static let aiPlaylistVolume = "aiPlaylistVolume"
     static let aiPlaylistSavedLists = "aiPlaylistSavedLists"
+    static let aiPlaylistDJVoiceEngine = "aiPlaylistDJVoiceEngine"
+    static let aiPlaylistDJCastConfig = "aiPlaylistDJCastConfig"
+    static let aiPlaylistDJLocalAssets = "aiPlaylistDJLocalAssets"
 
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
@@ -2272,6 +2275,7 @@ enum Defaults {
         DefaultsKey.aiPlaylistOllamaModel: "",
         DefaultsKey.aiPlaylistTrackCount: 15,
         DefaultsKey.aiPlaylistVolume: 0.8,
+        DefaultsKey.aiPlaylistDJVoiceEngine: "off",
     ]
 
     static func register() {

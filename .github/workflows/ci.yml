@@ -32,4 +32,4 @@ jobs:
           ./build/stage/MacSuite.app/Contents/Library/LaunchServices/com.wmyung.macsuite.fan-control --selftest
 
       - name: Run unit tests
-        run: ./build.sh --test-suite=battery-limit --test-suite=menubar-organizer --test-suite=tailime --test-suite=display-mode --test-suite=bluetooth-audio --test-suite=tailscale-quick --test-suite=features --test-suite=settings --test-suite=repository
+        run: ./build.sh --test-suite=battery-limit --test-suite=menubar-organizer --test-suite=tailime --test-suite=display-mode --test-suite=bluetooth-audio --test-suite=tailscale-quick --test-suite=ai-playlist --test-suite=finder-context-menu --test-suite=features --test-suite=settings --test-suite=repository

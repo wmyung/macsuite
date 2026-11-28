@@ -201,6 +201,7 @@ enum SelfUninstall {
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
+        AIPlaylistService.shared.stopAndClearCache()
         PreciseVolumeRollerService.shared.suspend()
         // Disarm the detached keep-alive guardian before quitting/trashing the bundle.
         AppKeepAliveGuardian.shared.disarmCleanly()

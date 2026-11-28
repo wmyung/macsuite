@@ -251,6 +251,8 @@ enum SettingsBackupSupport {
         // A fit measured against one Mac's camera housing would misfit another's.
         DefaultsKey.notchCameraFitWidth,
         DefaultsKey.notchCameraFitHeight,
+        // User-supplied local voice samples and custom styles stay strictly on this Mac.
+        DefaultsKey.aiPlaylistDJLocalAssets,
     ]
 
     /// The file's content: an envelope with the format version, the app

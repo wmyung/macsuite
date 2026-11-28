@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.5.4-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.4)
+[![Download](https://img.shields.io/badge/Release-v1.5.5-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.5)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.5.4`)
+## 설치파일 바로 다운로드 (`v1.5.5`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.5.4.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.4/MacSuite-1.5.4.dmg)** | `27.1 MB` | `656575bd8e3991d88f97a69e4348c27cd7a941e6a97e7527e11fe476653a9720` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.5.4-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.4/MacSuite-1.5.4-arm64.zip)** | `27.1 MB` | `5b9e0aacc2e7dda1490398808489d6358d3f7a3323b80c03c9d1bf12d2ac28df` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.4/SHA256SUMS.txt)** | `176 B` | [v1.5.4 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.5.4) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.5.5.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.5/MacSuite-1.5.5.dmg)** | `27.4 MB` | `3e72acb32267b80fb3652a1a953c6afb88d7ce0f0a2d17eab599ba4fcb4ff737` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.5.5-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.5/MacSuite-1.5.5-arm64.zip)** | `27.4 MB` | `526493b82a7b6c906d2c271de697698544414ef420b241bf5578a6e595dcac4c` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.5/SHA256SUMS.txt)** | `176 B` | [v1.5.5 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.5.5) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.5.4.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.4/MacSuite-1.5.4.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.5.5.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.5/MacSuite-1.5.5.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -48,7 +48,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | 기능 영역 | 대체하는 기존 앱 | MacSuite 구현 방식 및 범위 |
 |---|---|---|
 | **메뉴바 AI 토큰 · 한도 게이지** | `CodexBar`, `ClaudeBar` | **Dynamic Island 없이도 독립 실행**: Claude + 기본/프로필 Codex 실시간 한도 폴링, 퍼센트+이중 색상 게이지 바, 라이트/다크 자동 대비, 인증 진단 팝오버 |
-| **AI 유튜브 플레이리스트 플레이어** | 웹 AI 음악 플레이리스트 앱 | 디제잉 음성 멘트 없이 키워드만 입력하면 **Codex CLI · Claude Code CLI · Apple 온디바이스 로컬 AI(`FoundationModels`) · Ollama · YouTube 직접 검색**으로 선곡해 `AVPlayer`로 연속 재생 (전세계 라디오와 자동 음원 전환) |
+| **AI 유튜브 플레이리스트 DJ (듀얼 로컬 보이스)** | 웹 AI 라디오 · 음악 플레이리스트 앱 | 키워드 기반 2단계 고속 선곡 + YouTube InnerTube 정밀 매칭, 선택형 로컬 보이스 DJ(**Supertonic-3** CPU 프리셋 / **OmniVoice 0.6B** Apple Silicon MLX 샘플 즉시 클로닝, 중립 `DJ 1`·`DJ 2` 슬롯, **사연 엽서** 및 109/988 위기 안전 보호) |
 | **단축키 · 인기 토글 · Karabiner 동반자** | 전역 단축키 런처 *(+ `Karabiner-Elements` 공식 연동)* | Carbon `RegisterEventHotKey` + 백그라운드 `CGEventTap` 단축키(충돌 감지 포함), 즉시 동작 인기 토글(Home/End, 한글 `₩→\``, `Shift+Backspace→⌦`), **Karabiner 없이도 동작하는 한영키 변경(`오른쪽 ⌘`·`Caps Lock`·`오른쪽 ⌥`)**, 저수준 키 변경은 `karabiner.json`을 건드리지 않고 공식 Complex Modifications 규칙 파일(`macsuite-popular-toggles.json`)로 생성해 불러오기 |
 | **단순화된 마우스 버튼 · 가로 휠 동작** | 표준 마우스 버튼 유틸리티 *(`Logi Options+`와 충돌 없이 공존)* | 2단계 통합 UI(버튼 누르기 → 동작 고르기)로 가운데 클릭·사이드 버튼·가로 휠에 **18종 창 배치**, **드래그 창 이동/크기 조절**, **Spaces 드래그**, **엄지 휠 연속 확대/축소**, 특정 앱 선택기까지 깔끔하게 구성 (`Logi Options+`의 로지텍 전용 펌웨어는 건드리지 않음) |
 | **18종 창 배치 · 스냅 제어** | `Rectangle`, `Magnet`, `Moom` | `높이 최대화`, `작게`, `크게`, `거의 최대화`, `복원`, 절반/4분할/3분할/6분할/모니터 이동 등 18종+ 전체 내장, 원클릭 Rectangle 프리셋, 읽기 전용 `com.knollsoft.Rectangle.plist` 가져오기, 가장자리 드래그 스냅 |
@@ -69,7 +69,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.5.4`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.5.5`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |
@@ -151,7 +151,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 - **Apple Music 차단 (`noTunes`)**: Always-Block 활성화 중 손쉬운 사용 권한 없이 Apple Music/iTunes 실행 즉시 종료.
 
 ### 10. AI 유튜브 플레이리스트 · 오프라인 QR 코드 · 모니터별 화면 회전 · HWP/HWPX 변환 — *v1.3.0 신규*
-- **AI 유튜브 플레이리스트 (`설정 › 도구 › AI 유튜브 플레이리스트`)**: 디제잉 음성 멘트 없이 키워드·분위기(예: `비 오는 밤 재즈`, `코딩 집중 로파이`)만 입력하면 **자동 추천 / Codex CLI / Claude Code CLI / Apple 온디바이스 AI(`FoundationModels`) / 로컬 Ollama / YouTube 직접 검색** 중 선택한 엔진이 곡을 선곡하고 `AVPlayer`로 연속 재생합니다. 전세계 라디오와 자동으로 겹치지 않도록 음원을 전환합니다.
+- **AI 유튜브 플레이리스트 DJ (`설정 › 도구 › AI 유튜브 플레이리스트 DJ`) — *v1.5.5 대폭 업그레이드***: 키워드·분위기(예: `비 오는 밤 재즈`, `코딩 집중 로파이`)를 입력하면 **Codex CLI · Claude Code CLI · Apple 온디바이스 AI · 로컬 Ollama**가 2단계 병렬 선곡(`10/15/20/30/50곡` + `10곡 더 고르기`)하고, 무키 YouTube InnerTube 정밀 매칭·대체 ID·로컬 캐시로 연속 재생합니다. 원할 때 로컬 보이스 DJ(**Supertonic-3** ~400MB CPU 초고속 프리셋 10종 / **OmniVoice 0.6B** Apple Silicon MLX 5~30초 샘플 즉시 클로닝)를 원클릭 설치해 중립 `DJ 1`·`DJ 2` 곡 소개와 **사연 엽서 읽기**(109/988 위기 안전 우회 포함)를 함께 즐길 수 있으며, 모든 모델·샘플은 외부 전송 없이 이 Mac 내부에만 저장됩니다.
 - **오프라인 QR 코드 생성기 (`설정 › 파일 › QR 코드 생성기`)**: 링크나 텍스트를 외부 전송 없이 `CoreImage`로 `512/1024/2048px` 고해상도 QR 코드로 생성해 클립보드 복사·PNG 저장합니다.
 - **모니터별 화면 회전 (`0°/90°/180°/270°`) & 전역 회전 단축키 (`설정 › 에너지와 디스플레이 › 디스플레이 해상도 · HiDPI`)**: 모니터마다 독립적으로 화면을 회전하고, 모니터별 회전 단축키를 등록할 수 있습니다. 회전된 모니터 중앙에 플로팅 확인 창이 표시되며 15초 내 유지하지 않거나 크래시 시 자동으로 원래 방향으로 복원됩니다.
 - **순수 Swift HWP v5 / HWPX 변환 & Cloudflare Quick Tunnel 파일 공유**: PDF 편집·파일 변환에서 `.hwp`/`.hwpx` 문서를 **PDF·DOCX·RTF·HTML·TXT·Markdown**으로 로컬 변환(구형 HWP97은 LibreOffice 자동 폴백)하며, 임시 파일 공유에서 **Cloudflare Quick Tunnel**과 **로컬 Wi-Fi/LAN 공유**를 지원해 Tailscale 미설치 사용자와도 바로 파일을 주고받을 수 있습니다.

@@ -7,6 +7,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.5.5:
+  - **Dual-Engine Local Voice DJ & Radio Curation Upgrade (`AIPlaylistDJ`)**:
+    - Added optional on-device Voice DJ commentary supporting two user-installed, isolated local TTS engines under `~/Library/Application Support/com.wmyung.macsuite/dj-voice/` with 1-click Install / Remove and per-engine disk tracking: **Supertonic-3** (~400 MB ONNX Runtime, CPU-fast, 10 built-in presets `F1`–`F5` / `M1`–`M5` + custom Voice Builder JSON import) and **OmniVoice 0.6B** (Apple Silicon native MLX GPU, instant zero-shot cloning directly from user-supplied local 5–30s `.wav`/`.m4a`/`.mp3` samples via `/usr/bin/afconvert` with explicit consent attestation and 1-click deletion).
+    - Designed with neutral user-owned DJ slots (`DJ 1` solo or `DJ 1` + `DJ 2` duo mode, custom host names, speed control, live subtitle banner, Skip Talk button, RMS loudness matching, and background pre-synthesis under one unified music/speech playback state machine).
+    - Upgraded music curation and YouTube lookup with keyless direct Swift YouTube InnerTube search, match-gated precision scoring (word-boundary filtering, duration bounds, Topic/Official ranking, up to 3 fallback video IDs per track, persistent resolve cache & recent-play avoid list), 2-stage parallel curation (`10 / 15 / 20 / 30 / 50` tracks), and **"Add 10 more"** set continuation.
+    - Added **Listener Story Postcard (`사연 엽서`)** for on-air story reading, empathetic DJ reactions, and requested/AI-recommended song handoffs, backed by an immediate self-harm/crisis safety bypass that suppresses banter/upbeat recommendations and shows persistent `109` / `988` helpline support.
+  - **Temporary File Share Quick Guide (`TailscaleFileShareSettings`)**:
+    - Added a concise pros, limits, and security summary below the Temporary File Share card clarifying direct Mac streaming (power/sleep dependency), file size/upload bandwidth behavior, and HTTPS/token/one-time/Tailnet security guidance.
+
+### Fixed
+- MacSuite v1.5.5:
+  - **Fixed TailIME Activation Failure & Missing Menu Bar Badge (`TailIMEService` / `EventTapController` / `TailIMEStatusBarController`)**:
+    - Fixed `EventTapController` partial-tap recovery deadlock where `.cgSessionEventTap` stayed alive while `.cghidEventTap` failed (e.g. during post-update TCC refresh or missing Input Monitoring), preventing `start()` from ever retrying HID tap attachment; added throttled `restartIfNeeded()` AND automatic session-tap fallback for local keyboard triggers so Korean/English switching works immediately whenever Accessibility is granted.
+    - Healed `AppSettings.enabled` vs `DefaultsKey.tailIMEEnabled` split-brain when settings migrated from a disabled standalone `TailIME.app` left the internal engine flag `false` while MacSuite's toggle showed ON.
+    - Cleared stale `NSStatusItem Visible` / `VisibleCC` hidden flags before creating `MacSuiteTailIMEBadge`, explicitly asserted `item.isVisible = true`, detected notch / collapsed Menu Bar Organizer occlusion, and added live engine status + 1-click **Restart Engine** and **Restore Badge** controls in Settings › TailIME.
+  - **Fixed GitHub Actions CI (`macos-15`) Unit Test Build Failure**:
+    - Broke the chained generic tuple expression in `WorldRadioSupport.nearbyPlaces(around:in:limit:)` into explicit typed steps so older Xcode 16 / Swift 6.0 type-checkers on `macos-15` runners compile cleanly without timing out, and added `--test-suite=ai-playlist` and `--test-suite=finder-context-menu` to `.github/workflows/ci.yml`.
+
+### Added
 - MacSuite v1.5.4:
   - **Finder Right-Click Submenu (`MacSuite >`)**:
     - Embedded a sandboxed Finder Sync Extension (`MacSuiteFinderSync.appex`) displaying a Keka-style `MacSuite >` submenu in Finder and Desktop right-click menus filtered automatically to the selected file types.

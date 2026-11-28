@@ -484,12 +484,14 @@ enum WorldRadioSupport {
     static func nearbyPlaces(around origin: WorldRadioPlace,
                              in places: [WorldRadioPlace],
                              limit: Int = 6) -> [WorldRadioPlace] {
-        places
-            .filter { $0.id != origin.id }
-            .map { p in (p, p.ux * origin.ux + p.uy * origin.uy + p.uz * origin.uz) }
-            .sorted { $0.1 > $1.1 }
-            .prefix(limit)
-            .map(\.0)
+        var scored: [(place: WorldRadioPlace, dot: Double)] = []
+        scored.reserveCapacity(places.count)
+        for p in places where p.id != origin.id {
+            let dot = p.ux * origin.ux + p.uy * origin.uy + p.uz * origin.uz
+            scored.append((place: p, dot: dot))
+        }
+        scored.sort { $0.dot > $1.dot }
+        return scored.prefix(limit).map { $0.place }
     }
 
     /// Weighted random city pick (`sqrt(stationCount)` so both large and small cities appear).

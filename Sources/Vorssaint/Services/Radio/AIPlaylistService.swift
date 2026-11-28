@@ -60,27 +60,62 @@ private final class AIPlaylistProcessCancellation: @unchecked Sendable {
     }
 }
 
-/// Keyword-driven AI YouTube Playlist curator and native background `AVPlayer` audio player.
-/// Downloads tracks to a rolling local `.m4a` cache with N+1 prefetch so playback is instant
-/// without HTTP 403 / stalling, and coordinates with `WorldRadioService` via `MacSuiteAudioCoordinator`.
+/// Bridges `AVAudioPlayerDelegate` completion back to `AIPlaylistService` on the main queue.
+private final class AIDJAudioPlayerDelegate: NSObject, AVAudioPlayerDelegate {
+    var onFinish: (() -> Void)?
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onFinish?()
+        }
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onFinish?()
+        }
+    }
+}
+
+/// Keyword-driven AI YouTube Playlist curator, dual-engine local Voice DJ orchestrator,
+/// and native background `AVPlayer` audio player.
+///
+/// Key capabilities:
+/// - 2-stage parallel LLM curation (5 immediate tracks -> remaining tracks in parallel) + "Continue Set"
+/// - Direct keyless YouTube InnerTube HTTP search with match-gated precision scoring, resolve cache,
+///   fallback video IDs, and automatic `yt-dlp` fallback
+/// - Unified single-owner music (`AVPlayer`) + local DJ voice (`AVAudioPlayer`) state machine
+///   with background pre-synthesis, RMS loudness matching, and listener story postcards (with crisis bypass)
 final class AIPlaylistService: ObservableObject {
     static let shared = AIPlaylistService()
+
+    private static var bundleFolderName: String {
+        let bundleID = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (bundleID?.isEmpty == false) ? bundleID! : "com.wmyung.macsuite"
+    }
 
     static var audioCacheDirectoryURL: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 .appendingPathComponent("Library/Caches", isDirectory: true)
-        let bundleID = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folderName = (bundleID?.isEmpty == false) ? bundleID! : "com.wmyung.macsuite"
         return caches
-            .appendingPathComponent(folderName, isDirectory: true)
+            .appendingPathComponent(bundleFolderName, isDirectory: true)
             .appendingPathComponent("ai-playlist-audio", isDirectory: true)
     }
 
-    /// Removes leftover rolling audio cache files from prior runs (called synchronously at launch & quit).
+    static var stateDirectoryURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent(bundleFolderName, isDirectory: true)
+            .appendingPathComponent("ai-playlist", isDirectory: true)
+    }
+
+    /// Removes leftover rolling audio & voice clip cache files from prior runs (called synchronously at launch & quit).
     static func cleanupStaleAudioCacheOnLaunch() {
-        let dir = audioCacheDirectoryURL
-        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.removeItem(at: audioCacheDirectoryURL)
+        AIDJVoiceService.cleanupStaleVoiceClipCacheOnLaunch()
     }
 
     enum GenerationState: Equatable {
@@ -120,6 +155,7 @@ final class AIPlaylistService: ObservableObject {
     @Published private(set) var needsYTDLPUpdate: Bool = false
     @Published private(set) var isUpdatingYTDLP: Bool = false
     @Published private(set) var loadingHint: String = ""
+    @Published private(set) var isContinuingSet: Bool = false
     @Published private(set) var availability = AIPlaylistEngineAvailability(
         codexInstalled: false,
         claudeInstalled: false,
@@ -127,11 +163,21 @@ final class AIPlaylistService: ObservableObject {
         ollamaModels: []
     )
 
+    // Local Voice DJ & Listener Postcard state
+    @Published private(set) var isDJSpeaking: Bool = false
+    @Published private(set) var activeDJSpeakerName: String = ""
+    @Published private(set) var activeDJSubtitle: String = ""
+    @Published private(set) var isSubmittingLetter: Bool = false
+    @Published private(set) var queuedLetterSummary: String?
+    @Published private(set) var activeCrisisBanner: Bool = false
+    @Published private(set) var djNotice: String?
+
     @Published var volume: Float = 0.8 {
         didSet {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
             player?.volume = clamped
+            djAudioPlayer?.volume = min(1.0, max(0.0, clamped * activeDJGain))
             UserDefaults.standard.set(Double(clamped), forKey: DefaultsKey.aiPlaylistVolume)
         }
     }
@@ -141,12 +187,37 @@ final class AIPlaylistService: ObservableObject {
         return tracks[idx]
     }
 
+    private struct PreparedSpeechClip {
+        let clip: AIDJSpeechClip
+        let wavURL: URL
+    }
+
+    private struct PreparedTransitionKey: Equatable {
+        let fromTrackID: String
+        let toTrackID: String
+        let voiceFingerprint: String
+        let generationToken: UInt64
+    }
+
+    private struct QueuedLetterPackage {
+        let clips: [PreparedSpeechClip]
+        let textClips: [AIDJSpeechClip]
+        let track: AIPlaylistTrack?
+        let summary: String
+    }
+
     private let curationQueue = DispatchQueue(label: "com.wmyung.macsuite.ai-playlist.curation", qos: .userInitiated)
+    private let stage2Queue = DispatchQueue(label: "com.wmyung.macsuite.ai-playlist.curation-stage2", qos: .utility)
+    private let letterQueue = DispatchQueue(label: "com.wmyung.macsuite.ai-playlist.letter", qos: .userInitiated)
     private let playbackQueue = DispatchQueue(label: "com.wmyung.macsuite.ai-playlist.playback", qos: .userInitiated)
     private let prefetchQueue = DispatchQueue(label: "com.wmyung.macsuite.ai-playlist.prefetch", qos: .utility)
+    private let djSynthQueue = DispatchQueue(label: "com.wmyung.macsuite.ai-playlist.dj-synth", qos: .utility)
+    private let persistenceLock = NSLock()
     private let stateLock = NSLock()
+
     private var generationToken: UInt64 = 0
     private var playbackToken: UInt64 = 0
+    private var letterToken: UInt64 = 0
     private var activeDownloadCancellation: AIPlaylistProcessCancellation?
     private var activeDownloadVideoID: String?
     private var prefetchCancellation: AIPlaylistProcessCancellation?
@@ -160,6 +231,22 @@ final class AIPlaylistService: ObservableObject {
     private var consecutiveFailures = 0
     private var waitingForNextResolvedTrack = false
     private var lastErrorKind: AIPlaylistSupport.YTDLPAudioErrorKind = .none
+
+    // DJ speech orchestration (main-thread owned except preparedTransition lock)
+    private var djAudioPlayer: AVAudioPlayer?
+    private var djAudioDelegate: AIDJAudioPlayerDelegate?
+    private var activeDJGain: Float = 1.0
+    private var activeDJCompletion: (() -> Void)?
+    private var pendingOpeningIntro: String?
+    private var openingIntroSpokenForToken: UInt64 = 0
+    private var preparedTransitionKey: PreparedTransitionKey?
+    private var preparedTransitionClips: [PreparedSpeechClip] = []
+    private var pendingLetterPackage: QueuedLetterPackage?
+
+    // Persistent resolve cache & recent track history
+    private var resolveCache: [String: AIPlaylistResolveCacheEntry] = [:]
+    private var recentTracks: [AIPlaylistRecentTrack] = []
+    private var loadedPersistentStores = false
 
     private init() {
         let savedVol = UserDefaults.standard.object(forKey: DefaultsKey.aiPlaylistVolume) as? Double
@@ -176,6 +263,15 @@ final class AIPlaylistService: ObservableObject {
         AIPlaylistLLMClient.probeAvailability { [weak self] snap in
             self?.availability = snap
         }
+        AIDJVoiceService.shared.refreshStatus()
+    }
+
+    func dismissCrisisBanner() {
+        activeCrisisBanner = false
+    }
+
+    func clearDJNotice() {
+        djNotice = nil
     }
 
     func updateYTDLPAndRetry() {
@@ -199,7 +295,10 @@ final class AIPlaylistService: ObservableObject {
     func cancelGeneration() {
         stateLock.lock()
         generationToken &+= 1
+        letterToken &+= 1
         stateLock.unlock()
+        isContinuingSet = false
+        isSubmittingLetter = false
         let wasWaiting = waitingForNextResolvedTrack
         waitingForNextResolvedTrack = false
         if generationState.isBusy {
@@ -218,12 +317,14 @@ final class AIPlaylistService: ObservableObject {
 
     func stopAndClearCache() {
         stop()
+        AIDJVoiceService.shared.stopWorkerSync()
         Self.cleanupStaleAudioCacheOnLaunch()
     }
 
     func stopPlaybackOnly() {
         stateLock.lock()
         playbackToken &+= 1
+        letterToken &+= 1
         let activeCancel = activeDownloadCancellation
         activeDownloadCancellation = nil
         activeDownloadVideoID = nil
@@ -231,11 +332,17 @@ final class AIPlaylistService: ObservableObject {
         prefetchCancellation = nil
         prefetchVideoID = nil
         prefetchGroup = nil
+        preparedTransitionKey = nil
+        preparedTransitionClips = []
         stateLock.unlock()
 
         activeCancel?.cancel()
         preCancel?.cancel()
         waitingForNextResolvedTrack = false
+        isSubmittingLetter = false
+        pendingLetterPackage = nil
+        queuedLetterSummary = nil
+        stopDJSpeechOnly(invokeCompletion: false)
         tearDownPlayer()
         playbackState = .stopped
         loadingHint = ""
@@ -243,7 +350,7 @@ final class AIPlaylistService: ObservableObject {
         durationSeconds = 0
     }
 
-    // MARK: - Generate & Stream Playlist from Keyword
+    // MARK: - Generate & Stream Playlist from Keyword (2-Stage Parallel Curation + InnerTube)
 
     func generatePlaylist(
         keyword rawKeyword: String,
@@ -284,63 +391,98 @@ final class AIPlaylistService: ObservableObject {
             return stale
         }
 
+        let isKo = (L10n.shared.language == .ko)
         lastKeyword = keyword
         playlistTitle = keyword
-        lastEngineDetail = engine.shortBadge(korean: L10n.shared.language == .ko)
+        lastEngineDetail = engine.shortBadge(korean: isKo)
         tracks = []
         currentTrackIndex = nil
         consecutiveFailures = 0
         waitingForNextResolvedTrack = false
+        isContinuingSet = false
+        pendingOpeningIntro = nil
+        djNotice = nil
         stopPlaybackOnly()
 
-        let clampedCount = min(max(trackCount, 5), 30)
-        generationState = .curating(engineLabel: engine.shortBadge(korean: L10n.shared.language == .ko))
+        let clampedCount = min(max(trackCount, 5), AIPlaylistSupport.maxTrackCount)
+        generationState = .curating(engineLabel: engine.shortBadge(korean: isKo))
 
         curationQueue.async { [weak self] in
             guard let self, !isStale() else { return }
+            self.loadPersistentStoresIfNeeded()
+            let recentAvoid = self.recentAvoidList(limit: 30)
+
+            let useTwoStage = (clampedCount >= 12 && engine != .youtubeDirect)
+            let stage1Count = useTwoStage ? 5 : clampedCount
 
             do {
-                let curated = try AIPlaylistLLMClient.curate(
+                let curated1 = try AIPlaylistLLMClient.curate(
                     keyword: keyword,
-                    trackCount: clampedCount,
+                    trackCount: stage1Count,
                     choice: engine,
                     preferredOllamaModel: preferredOllamaModel,
+                    korean: isKo,
+                    avoid: recentAvoid,
                     isCancelled: isStale
                 )
                 if isStale() { return }
 
                 var usedIDs = Set<String>()
+                var usedTrackKeys = Set<String>()
                 var resolvedCount = 0
                 var startedPlayback = false
 
-                if let curated {
-                    let plan = curated.plan
-                    let totalSeeds = plan.seeds.count
+                if let curated1 {
+                    let plan1 = curated1.plan
+                    let totalTarget = useTwoStage ? clampedCount : plan1.seeds.count
                     DispatchQueue.main.async {
                         guard !isStale() else { return }
-                        self.playlistTitle = plan.title
-                        self.lastEngineDetail = curated.engineDetail
-                        self.generationState = .resolving(resolved: 0, total: totalSeeds, engineLabel: curated.engineDetail)
+                        self.playlistTitle = plan1.title
+                        self.pendingOpeningIntro = plan1.intro
+                        self.lastEngineDetail = curated1.engineDetail
+                        self.generationState = .resolving(resolved: 0, total: totalTarget, engineLabel: curated1.engineDetail)
                     }
 
-                    for seed in plan.seeds {
+                    // Launch Stage 2 curation in parallel while Stage 1 tracks resolve!
+                    var stage2Plan: AIPlaylistCurationPlan?
+                    let stage2Group = DispatchGroup()
+                    if useTwoStage {
+                        let remainingCount = max(5, clampedCount - plan1.seeds.count)
+                        let stage1Avoid = plan1.seeds.map { $0.artist.isEmpty ? $0.title : "\($0.artist) - \($0.title)" }
+                        let combinedAvoid = Array((stage1Avoid + recentAvoid).prefix(40))
+                        let stage2Engine = curated1.engineUsed
+                        stage2Group.enter()
+                        self.stage2Queue.async {
+                            defer { stage2Group.leave() }
+                            if isStale() { return }
+                            if let res2 = try? AIPlaylistLLMClient.curate(
+                                keyword: keyword,
+                                trackCount: remainingCount,
+                                choice: stage2Engine,
+                                preferredOllamaModel: preferredOllamaModel,
+                                korean: isKo,
+                                avoid: combinedAvoid,
+                                isCancelled: isStale
+                            ) {
+                                stage2Plan = res2.plan
+                            }
+                        }
+                    }
+
+                    // Resolve Stage 1 seeds quickly via InnerTube HTTP search
+                    for seed in plan1.seeds {
                         if isStale() { return }
-                        let candidates = Self.searchYouTube(
+                        if let track = self.resolveSeedToTrack(
+                            seed: seed,
                             ytdlpPath: ytdlpPath,
-                            query: seed.query,
-                            limit: 3
-                        )
-                        if let best = AIPlaylistSupport.bestCandidate(from: candidates, excludingVideoIDs: usedIDs) {
-                            usedIDs.insert(best.videoID)
-                            let track = AIPlaylistTrack(
-                                id: best.videoID,
-                                title: best.title,
-                                artist: seed.artist.isEmpty ? best.uploader : seed.artist,
-                                channel: best.uploader,
-                                durationSeconds: best.durationSeconds,
-                                thumbnailURL: best.thumbnailURL,
-                                reason: seed.reason
-                            )
+                            korean: isKo,
+                            excludingVideoIDs: usedIDs,
+                            excludingTrackKeys: usedTrackKeys,
+                            isCancelled: isStale
+                        ) {
+                            usedIDs.insert(track.id)
+                            let key = AIPlaylistSupport.normalizedTrackKey(artist: track.artist, title: track.title)
+                            if !key.isEmpty { usedTrackKeys.insert(key) }
                             resolvedCount += 1
                             let snapshotResolved = resolvedCount
                             let shouldAutoPlayFirst = !startedPlayback
@@ -351,18 +493,66 @@ final class AIPlaylistService: ObservableObject {
                                 let newIndex = self.tracks.count - 1
                                 self.generationState = .resolving(
                                     resolved: snapshotResolved,
-                                    total: totalSeeds,
-                                    engineLabel: curated.engineDetail
+                                    total: max(totalTarget, snapshotResolved),
+                                    engineLabel: curated1.engineDetail
                                 )
-                                if shouldAutoPlayFirst || self.waitingForNextResolvedTrack {
+                                if shouldAutoPlayFirst {
+                                    self.waitingForNextResolvedTrack = false
+                                    self.playFirstTrackWithOptionalOpening(at: newIndex, genToken: genToken)
+                                } else if self.waitingForNextResolvedTrack {
                                     self.waitingForNextResolvedTrack = false
                                     self.playTrack(at: newIndex)
                                 }
                             }
                         }
                     }
+
+                    // Wait for Stage 2 and stream remaining tracks seamlessly
+                    if useTwoStage {
+                        stage2Group.wait()
+                        if isStale() { return }
+                        if let plan2 = stage2Plan {
+                            let newTotal = resolvedCount + plan2.seeds.count
+                            for seed in plan2.seeds {
+                                if isStale() || resolvedCount >= clampedCount { break }
+                                if let track = self.resolveSeedToTrack(
+                                    seed: seed,
+                                    ytdlpPath: ytdlpPath,
+                                    korean: isKo,
+                                    excludingVideoIDs: usedIDs,
+                                    excludingTrackKeys: usedTrackKeys,
+                                    isCancelled: isStale
+                                ) {
+                                    usedIDs.insert(track.id)
+                                    let key = AIPlaylistSupport.normalizedTrackKey(artist: track.artist, title: track.title)
+                                    if !key.isEmpty { usedTrackKeys.insert(key) }
+                                    resolvedCount += 1
+                                    let snapshotResolved = resolvedCount
+                                    let shouldAutoPlayFirst = !startedPlayback
+                                    if shouldAutoPlayFirst { startedPlayback = true }
+                                    DispatchQueue.main.async {
+                                        guard !isStale() else { return }
+                                        self.tracks.append(track)
+                                        let newIndex = self.tracks.count - 1
+                                        self.generationState = .resolving(
+                                            resolved: snapshotResolved,
+                                            total: min(clampedCount, max(newTotal, snapshotResolved)),
+                                            engineLabel: curated1.engineDetail
+                                        )
+                                        if shouldAutoPlayFirst {
+                                            self.waitingForNextResolvedTrack = false
+                                            self.playFirstTrackWithOptionalOpening(at: newIndex, genToken: genToken)
+                                        } else if self.waitingForNextResolvedTrack {
+                                            self.waitingForNextResolvedTrack = false
+                                            self.playTrack(at: newIndex)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    // Direct keyless YouTube search fallback
+                    // Direct keyless YouTube search fallback (InnerTube HTTP first, yt-dlp fallback)
                     let detail = "YouTube Direct"
                     let queries = AIPlaylistSupport.directYouTubeQueries(for: keyword, count: clampedCount)
                     DispatchQueue.main.async {
@@ -375,13 +565,16 @@ final class AIPlaylistService: ObservableObject {
                     let perQueryLimit = max(5, (clampedCount + queries.count - 1) / max(1, queries.count) + 3)
                     for q in queries {
                         if isStale() || resolvedCount >= clampedCount { break }
-                        let candidates = Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: perQueryLimit)
+                        let candidates = Self.searchYouTubeInnerTube(query: q, korean: isKo)
+                            ?? Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: perQueryLimit)
                         let sorted = candidates
                             .filter { !usedIDs.contains($0.videoID) }
                             .sorted { AIPlaylistSupport.scoreCandidate($0) > AIPlaylistSupport.scoreCandidate($1) }
                         for c in sorted {
                             if isStale() || resolvedCount >= clampedCount { break }
                             guard usedIDs.insert(c.videoID).inserted else { continue }
+                            let key = AIPlaylistSupport.normalizedTrackKey(artist: c.uploader, title: c.title)
+                            if !key.isEmpty && !usedTrackKeys.insert(key).inserted { continue }
                             let track = AIPlaylistTrack(
                                 id: c.videoID,
                                 title: c.title,
@@ -404,7 +597,10 @@ final class AIPlaylistService: ObservableObject {
                                     total: clampedCount,
                                     engineLabel: detail
                                 )
-                                if shouldAutoPlayFirst || self.waitingForNextResolvedTrack {
+                                if shouldAutoPlayFirst {
+                                    self.waitingForNextResolvedTrack = false
+                                    self.playFirstTrackWithOptionalOpening(at: newIndex, genToken: genToken)
+                                } else if self.waitingForNextResolvedTrack {
                                     self.waitingForNextResolvedTrack = false
                                     self.playTrack(at: newIndex)
                                 }
@@ -412,6 +608,8 @@ final class AIPlaylistService: ObservableObject {
                         }
                     }
                 }
+
+                self.persistResolveCache()
 
                 DispatchQueue.main.async {
                     guard !isStale() else { return }
@@ -434,11 +632,466 @@ final class AIPlaylistService: ObservableObject {
         }
     }
 
-    // MARK: - Playback Controls
+    // MARK: - Continue Set ("이어서 더 고르기")
+
+    func continuePlaylist(
+        note: String,
+        engine: AIPlaylistEngineChoice,
+        additionalCount: Int = 10,
+        preferredOllamaModel: String?
+    ) {
+        let baseKeyword = lastKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseKeyword.isEmpty, !generationState.isBusy, !isContinuingSet else { return }
+        guard let ytdlpPath = resolveYTDLPBinary() else { return }
+
+        stateLock.lock()
+        let genToken = generationToken
+        stateLock.unlock()
+
+        func isStale() -> Bool {
+            stateLock.lock()
+            let stale = (generationToken != genToken)
+            stateLock.unlock()
+            return stale
+        }
+
+        let isKo = (L10n.shared.language == .ko)
+        let existingTracksSnapshot = tracks
+        let clampedMore = min(max(additionalCount, 6), 20)
+        isContinuingSet = true
+        djNotice = isKo ? "비슷한 분위기로 \(clampedMore)곡 더 선곡하는 중…" : "Curating \(clampedMore) more tracks…"
+
+        curationQueue.async { [weak self] in
+            guard let self, !isStale() else { return }
+            self.loadPersistentStoresIfNeeded()
+
+            var usedIDs = Set(existingTracksSnapshot.map(\.id))
+            var usedTrackKeys = Set(existingTracksSnapshot.compactMap {
+                let k = AIPlaylistSupport.normalizedTrackKey(artist: $0.artist, title: $0.title)
+                return k.isEmpty ? nil : k
+            })
+            let avoidCurrent = existingTracksSnapshot.map { $0.artist.isEmpty ? $0.title : "\($0.artist) - \($0.title)" }
+            let combinedAvoid = Array((avoidCurrent + self.recentAvoidList(limit: 20)).prefix(40))
+            let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var added = 0
+            do {
+                if let curated = try AIPlaylistLLMClient.curate(
+                    keyword: baseKeyword,
+                    trackCount: clampedMore,
+                    choice: engine,
+                    preferredOllamaModel: preferredOllamaModel,
+                    korean: isKo,
+                    avoid: combinedAvoid,
+                    continuationNote: trimmedNote.isEmpty ? nil : trimmedNote,
+                    isCancelled: isStale
+                ) {
+                    for seed in curated.plan.seeds {
+                        if isStale() { return }
+                        if let track = self.resolveSeedToTrack(
+                            seed: seed,
+                            ytdlpPath: ytdlpPath,
+                            korean: isKo,
+                            excludingVideoIDs: usedIDs,
+                            excludingTrackKeys: usedTrackKeys,
+                            isCancelled: isStale
+                        ) {
+                            usedIDs.insert(track.id)
+                            let key = AIPlaylistSupport.normalizedTrackKey(artist: track.artist, title: track.title)
+                            if !key.isEmpty { usedTrackKeys.insert(key) }
+                            added += 1
+                            DispatchQueue.main.async {
+                                guard !isStale() else { return }
+                                self.tracks.append(track)
+                            }
+                        }
+                    }
+                } else {
+                    let q = trimmedNote.isEmpty ? "\(baseKeyword) best songs" : "\(baseKeyword) \(trimmedNote)"
+                    let cands = Self.searchYouTubeInnerTube(query: q, korean: isKo)
+                        ?? Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: clampedMore + 4)
+                    for c in cands.sorted(by: { AIPlaylistSupport.scoreCandidate($0) > AIPlaylistSupport.scoreCandidate($1) }) {
+                        if isStale() || added >= clampedMore { break }
+                        guard usedIDs.insert(c.videoID).inserted else { continue }
+                        let key = AIPlaylistSupport.normalizedTrackKey(artist: c.uploader, title: c.title)
+                        if !key.isEmpty && !usedTrackKeys.insert(key).inserted { continue }
+                        let track = AIPlaylistTrack(
+                            id: c.videoID,
+                            title: c.title,
+                            artist: c.uploader,
+                            channel: c.uploader,
+                            durationSeconds: c.durationSeconds,
+                            thumbnailURL: c.thumbnailURL,
+                            reason: nil
+                        )
+                        added += 1
+                        DispatchQueue.main.async {
+                            guard !isStale() else { return }
+                            self.tracks.append(track)
+                        }
+                    }
+                }
+                self.persistResolveCache()
+                let totalAdded = added
+                DispatchQueue.main.async {
+                    guard !isStale() else { return }
+                    self.isContinuingSet = false
+                    self.djNotice = totalAdded > 0
+                        ? (isKo ? "\(totalAdded)곡을 재생 목록 뒤에 이어 붙였습니다." : "Added \(totalAdded) more tracks to the queue.")
+                        : (isKo ? "새로 추가할 곡을 찾지 못했습니다." : "Could not find additional distinct tracks.")
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard !isStale() else { return }
+                    self.isContinuingSet = false
+                    self.djNotice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    // MARK: - Listener Story Postcard ("사연 엽서") & Crisis Safety Bypass
+
+    func submitListenerLetter(
+        nickname: String,
+        story rawStory: String,
+        requestedSong rawSong: String,
+        playImmediately: Bool,
+        engine: AIPlaylistEngineChoice,
+        preferredOllamaModel: String?
+    ) {
+        let story = rawStory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !story.isEmpty else { return }
+
+        let isKo = (L10n.shared.language == .ko)
+        let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+
+        // 1. SAFETY FIRST (runs even if another normal postcard is currently preparing):
+        // crisis / self-harm signal immediately halts current music/generation/queued banter
+        // and bypasses LLM banter & song recommendations completely.
+        if AIDJVoiceSupport.containsCrisisSignal(story) || AIDJVoiceSupport.containsCrisisSignal(rawSong) {
+            cancelGeneration()
+            stopPlaybackOnly()
+            activeCrisisBanner = true
+            djNotice = isKo
+                ? "마음이 많이 힘드시다면 자살예방 상담전화 109(24시간 무료)로 꼭 도움을 받아보세요."
+                : "If you are in distress, please reach out to 988 (24/7) or your local crisis helpline."
+            let crisisClips = AIDJVoiceSupport.safeCrisisClips(cast: voiceSnap.cast, korean: isKo)
+            if let first = crisisClips.first {
+                activeDJSpeakerName = first.hostName
+                activeDJSubtitle = first.text
+            }
+            if voiceSnap.isReady {
+                stateLock.lock()
+                letterToken &+= 1
+                let myLetterTok = letterToken
+                playbackToken &+= 1
+                let myPlaybackTok = playbackToken
+                stateLock.unlock()
+
+                func isCrisisStale() -> Bool {
+                    stateLock.lock()
+                    defer { stateLock.unlock() }
+                    return letterToken != myLetterTok || playbackToken != myPlaybackTok
+                }
+
+                isSubmittingLetter = true
+                djSynthQueue.async { [weak self] in
+                    guard let self else { return }
+                    let prepared = self.synthesizeClipsSync(crisisClips, snapshot: voiceSnap, isCancelled: isCrisisStale)
+                    DispatchQueue.main.async {
+                        guard !isCrisisStale() else { return }
+                        self.isSubmittingLetter = false
+                        guard !prepared.isEmpty else { return }
+                        MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+                        self.playDJSpeechSequence(clips: prepared, token: myPlaybackTok) {
+                            self.playbackState = .stopped
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        guard !isSubmittingLetter else { return }
+
+        stateLock.lock()
+        letterToken &+= 1
+        let myLetterToken = letterToken
+        let myGenToken = generationToken
+        stateLock.unlock()
+
+        func isLetterStale() -> Bool {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return letterToken != myLetterToken || generationToken != myGenToken
+        }
+
+        // Invalidate any previously queued postcard so it cannot play while this new one prepares.
+        pendingLetterPackage = nil
+        queuedLetterSummary = nil
+        isSubmittingLetter = true
+        djNotice = isKo ? "DJ가 사연을 읽고 선곡을 준비하고 있어요…" : "Preparing your listener postcard…"
+
+        let ytdlpPath = resolveYTDLPBinary()
+        let existingIDs = Set(tracks.map(\.id))
+
+        letterQueue.async { [weak self] in
+            guard let self, !isLetterStale() else { return }
+            self.loadPersistentStoresIfNeeded()
+
+            let cleanSong = rawSong.trimmingCharacters(in: .whitespacesAndNewlines)
+            let plan = AIPlaylistLLMClient.generateLetterPlan(
+                nickname: nickname,
+                story: story,
+                requestedSong: cleanSong.isEmpty ? nil : cleanSong,
+                cast: voiceSnap.cast,
+                korean: isKo,
+                choice: engine,
+                preferredOllamaModel: preferredOllamaModel,
+                isCancelled: isLetterStale
+            )
+            if isLetterStale() { return }
+
+            // Resolve requested or AI-recommended song
+            var resolvedTrack: AIPlaylistTrack?
+            if let plan, let title = plan.suggestedTitle {
+                let seed = AIPlaylistCuratedSeed(
+                    artist: plan.suggestedArtist ?? "",
+                    title: title,
+                    query: plan.suggestedQuery ?? "\(plan.suggestedArtist ?? "") \(title) official audio",
+                    reason: plan.suggestedReason,
+                    artistSpoken: plan.suggestedArtistSpoken,
+                    titleSpoken: plan.suggestedTitleSpoken
+                )
+                resolvedTrack = self.resolveSeedToTrack(
+                    seed: seed,
+                    ytdlpPath: ytdlpPath ?? "",
+                    korean: isKo,
+                    excludingVideoIDs: [],
+                    excludingTrackKeys: [],
+                    isCancelled: isLetterStale
+                )
+            } else if !cleanSong.isEmpty && !isLetterStale() {
+                let cands = Self.searchYouTubeInnerTube(query: cleanSong, korean: isKo)
+                    ?? (ytdlpPath.map { Self.searchYouTube(ytdlpPath: $0, query: cleanSong, limit: 5) } ?? [])
+                if !isLetterStale(),
+                   let best = AIPlaylistSupport.bestCandidate(from: cands, excludingVideoIDs: []) {
+                    resolvedTrack = AIPlaylistTrack(
+                        id: best.videoID,
+                        title: best.title,
+                        artist: best.uploader,
+                        channel: best.uploader,
+                        durationSeconds: best.durationSeconds,
+                        thumbnailURL: best.thumbnailURL,
+                        reason: plan?.suggestedReason
+                    )
+                }
+            }
+            if isLetterStale() { return }
+            self.persistResolveCache()
+
+            let clips = AIDJVoiceSupport.buildLetterPlaybackClips(
+                nickname: nickname,
+                story: story,
+                plan: plan,
+                resolvedTrack: resolvedTrack,
+                cast: voiceSnap.cast,
+                korean: isKo
+            )
+
+            let prepared: [PreparedSpeechClip] = voiceSnap.isReady
+                ? self.synthesizeClipsSync(clips, snapshot: voiceSnap, isCancelled: isLetterStale)
+                : []
+            if isLetterStale() { return }
+
+            let nickLabel = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+            let summary: String
+            if let resolvedTrack {
+                summary = isKo
+                    ? "\(nickLabel.isEmpty ? "청취자" : nickLabel) 사연 + \(resolvedTrack.title)"
+                    : "Postcard from \(nickLabel.isEmpty ? "Listener" : nickLabel) + \(resolvedTrack.title)"
+            } else {
+                summary = isKo
+                    ? "\(nickLabel.isEmpty ? "청취자" : nickLabel) 사연"
+                    : "Postcard from \(nickLabel.isEmpty ? "Listener" : nickLabel)"
+            }
+
+            let pkg = QueuedLetterPackage(clips: prepared, textClips: clips, track: resolvedTrack, summary: summary)
+
+            DispatchQueue.main.async {
+                guard !isLetterStale() else { return }
+                self.isSubmittingLetter = false
+                if playImmediately || self.playbackState == .stopped || self.currentTrack == nil {
+                    self.presentLetterPackageNow(pkg, existingIDs: existingIDs)
+                } else {
+                    self.pendingLetterPackage = pkg
+                    self.queuedLetterSummary = isKo
+                        ? "예약됨: \(summary) (현재 곡이 끝나면 소개됩니다)"
+                        : "Queued: \(summary) (plays after current song)"
+                    self.djNotice = self.queuedLetterSummary
+                }
+            }
+        }
+    }
+
+    private func presentLetterPackageNow(
+        _ pkg: QueuedLetterPackage,
+        existingIDs: Set<String>
+    ) {
+        let isKo = (L10n.shared.language == .ko)
+        pendingLetterPackage = nil
+        queuedLetterSummary = nil
+
+        var targetTrackIndex: Int?
+        if let song = pkg.track {
+            if let existingIdx = tracks.firstIndex(where: { $0.id == song.id }), existingIDs.contains(song.id) {
+                targetTrackIndex = existingIdx
+            } else {
+                let insertIdx = min((currentTrackIndex ?? -1) + 1, tracks.count)
+                tracks.insert(song, at: insertIdx)
+                targetTrackIndex = insertIdx
+            }
+        }
+
+        if !pkg.clips.isEmpty {
+            stateLock.lock()
+            playbackToken &+= 1
+            let token = playbackToken
+            stateLock.unlock()
+
+            tearDownPlayer()
+            MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+            djNotice = nil
+            playDJSpeechSequence(clips: pkg.clips, token: token) { [weak self] in
+                guard let self else { return }
+                if let idx = targetTrackIndex, idx < self.tracks.count {
+                    self.playTrack(at: idx)
+                } else {
+                    self.nextTrack(allowDJTransition: false)
+                }
+            }
+        } else {
+            // Voice engine off or not installed: play requested track first, then display postcard captions
+            if let idx = targetTrackIndex, idx < tracks.count {
+                playTrack(at: idx)
+            }
+            activeDJSpeakerName = pkg.textClips.first?.hostName ?? "DJ"
+            activeDJSubtitle = pkg.textClips.map(\.text).joined(separator: " ")
+            djNotice = isKo
+                ? "DJ 음성이 꺼져 있어 자막으로 사연을 표시했습니다."
+                : "Voice engine is off; showing postcard script as captions."
+        }
+    }
+
+    // MARK: - Playback Controls & Unified DJ Speech State Machine
+
+    private func playFirstTrackWithOptionalOpening(at index: Int, genToken: UInt64) {
+        guard index >= 0 && index < tracks.count else { return }
+        let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+        let shouldSpeakOpening = voiceSnap.isReady
+            && voiceSnap.cast.speakOpeningIntro
+            && openingIntroSpokenForToken != genToken
+
+        guard shouldSpeakOpening else {
+            playTrack(at: index)
+            return
+        }
+
+        openingIntroSpokenForToken = genToken
+        let isKo = (L10n.shared.language == .ko)
+        let firstTrack = tracks[index]
+        let hour = Calendar.current.component(.hour, from: Date())
+        let clips = AIDJVoiceSupport.buildOpeningClips(
+            planTitle: playlistTitle.isEmpty ? lastKeyword : playlistTitle,
+            intro: pendingOpeningIntro,
+            firstTrack: firstTrack,
+            cast: voiceSnap.cast,
+            korean: isKo,
+            hour: hour
+        )
+        guard !clips.isEmpty else {
+            playTrack(at: index)
+            return
+        }
+
+        stateLock.lock()
+        playbackToken &+= 1
+        let token = playbackToken
+        stateLock.unlock()
+
+        currentTrackIndex = index
+        playbackState = .loading
+        loadingHint = isKo ? "DJ 오프닝 멘트 & 첫 곡 준비 중…" : "Preparing DJ intro & first track…"
+        MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+
+        // Start downloading Track 1 audio in parallel while synthesizing opening intro,
+        // registered under prefetch state so playTrack(at: 0) coalesces without duplicate downloads!
+        let ytdlpPath = resolveYTDLPBinary()
+        let ffmpegPath = resolveFFmpegBinary()
+        if let ytdlpPath {
+            let preCancel = AIPlaylistProcessCancellation()
+            let preGroup = DispatchGroup()
+            var prevCancel: AIPlaylistProcessCancellation?
+            stateLock.lock()
+            prevCancel = prefetchCancellation
+            prefetchCancellation = preCancel
+            prefetchVideoID = firstTrack.id
+            prefetchGroup = preGroup
+            preGroup.enter()
+            stateLock.unlock()
+            prevCancel?.cancel()
+
+            prefetchQueue.async { [weak self] in
+                defer {
+                    self?.stateLock.lock()
+                    if self?.prefetchVideoID == firstTrack.id {
+                        self?.prefetchVideoID = nil
+                        self?.prefetchCancellation = nil
+                        self?.prefetchGroup = nil
+                    }
+                    self?.stateLock.unlock()
+                    preGroup.leave()
+                }
+                guard let self, !preCancel.isCancelled else { return }
+                _ = self.prepareCachedAudioFile(
+                    ytdlpPath: ytdlpPath,
+                    ffmpegPath: ffmpegPath,
+                    track: firstTrack,
+                    cancellation: preCancel
+                )
+            }
+        }
+
+        djSynthQueue.async { [weak self] in
+            guard let self else { return }
+            let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                return self.playbackToken != token
+            }
+            DispatchQueue.main.async {
+                self.stateLock.lock()
+                let stale = (self.playbackToken != token)
+                self.stateLock.unlock()
+                guard !stale else { return }
+                self.loadingHint = ""
+                if prepared.isEmpty {
+                    self.playTrack(at: index)
+                } else {
+                    self.playDJSpeechSequence(clips: prepared, token: token) { [weak self] in
+                        self?.playTrack(at: index)
+                    }
+                }
+            }
+        }
+    }
 
     func playTrack(at index: Int) {
         guard index >= 0 && index < tracks.count else { return }
         waitingForNextResolvedTrack = false
+        stopDJSpeechOnly(invokeCompletion: false)
+
         guard let ytdlpPath = resolveYTDLPBinary() else {
             playbackState = .failed("yt-dlp 엔진이 필요합니다.")
             return
@@ -467,7 +1120,6 @@ final class AIPlaylistService: ObservableObject {
         let token = playbackToken
         prevActiveCancel = activeDownloadCancellation
         if prefetchVideoID == track.id, let existingGroup = prefetchGroup, let existingCancel = prefetchCancellation {
-            // Coalesce with in-flight N+1 prefetch for the exact same track!
             adoptedPrefetchGroup = existingGroup
             downloadCancel = existingCancel
             activeDownloadCancellation = existingCancel
@@ -515,8 +1167,6 @@ final class AIPlaylistService: ObservableObject {
                     }
                     return
                 }
-                // Re-check token and our own cancellation object after waiting so a track skip
-                // or stop never starts a stray download or borrows the next track's cancellation.
                 self.stateLock.lock()
                 let postWaitStale = (self.playbackToken != token)
                 self.stateLock.unlock()
@@ -526,7 +1176,7 @@ final class AIPlaylistService: ObservableObject {
             let result = self.prepareCachedAudioFile(
                 ytdlpPath: ytdlpPath,
                 ffmpegPath: ffmpegPath,
-                videoID: track.id,
+                track: track,
                 cancellation: downloadCancel
             )
 
@@ -544,6 +1194,7 @@ final class AIPlaylistService: ObservableObject {
                     self.loadingHint = ""
                     self.needsYTDLPUpdate = false
                     self.lastErrorKind = .none
+                    self.recordRecentTrack(track)
                     self.startAVPlayer(with: localFileURL, fallbackDuration: Double(track.durationSeconds ?? 0), token: token)
                 case let .failure(kind):
                     self.loadingHint = ""
@@ -559,7 +1210,23 @@ final class AIPlaylistService: ObservableObject {
         }
     }
 
+    func skipDJTalk() {
+        guard isDJSpeaking else { return }
+        stopDJSpeechOnly(invokeCompletion: true)
+    }
+
     func togglePlayPause() {
+        if isDJSpeaking, let dj = djAudioPlayer {
+            if dj.isPlaying {
+                dj.pause()
+                playbackState = .paused
+            } else {
+                MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+                dj.play()
+                playbackState = .playing
+            }
+            return
+        }
         switch playbackState {
         case .playing:
             player?.pause()
@@ -579,29 +1246,82 @@ final class AIPlaylistService: ObservableObject {
         }
     }
 
-    func nextTrack() {
+    func nextTrack(allowDJTransition: Bool = false) {
         guard !tracks.isEmpty else { return }
-        if shuffleEnabled && tracks.count > 1 {
-            var next = Int.random(in: 0..<tracks.count)
-            if next == currentTrackIndex {
-                next = (next + 1) % tracks.count
-            }
-            playTrack(at: next)
+
+        // If a listener postcard was queued for the next natural song boundary, play it first!
+        if allowDJTransition, let queuedLetter = pendingLetterPackage {
+            let existingIDs = Set(tracks.map(\.id))
+            presentLetterPackageNow(queuedLetter, existingIDs: existingIDs)
             return
         }
-        let current = currentTrackIndex ?? -1
-        if current + 1 < tracks.count {
-            playTrack(at: current + 1)
-        } else if repeatAllEnabled {
-            playTrack(at: 0)
+
+        let nextIdx: Int?
+        if shuffleEnabled && tracks.count > 1 {
+            var candidate = Int.random(in: 0..<tracks.count)
+            if candidate == currentTrackIndex {
+                candidate = (candidate + 1) % tracks.count
+            }
+            nextIdx = candidate
         } else {
-            stopPlaybackOnly()
+            let current = currentTrackIndex ?? -1
+            if current + 1 < tracks.count {
+                nextIdx = current + 1
+            } else if repeatAllEnabled {
+                nextIdx = 0
+            } else {
+                nextIdx = nil
+            }
         }
+
+        guard let targetIdx = nextIdx else {
+            stopPlaybackOnly()
+            return
+        }
+
+        if allowDJTransition,
+           let curIdx = currentTrackIndex,
+           curIdx >= 0, curIdx < tracks.count,
+           targetIdx < tracks.count {
+            let fromTrack = tracks[curIdx]
+            let toTrack = tracks[targetIdx]
+            let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+            if voiceSnap.isReady && voiceSnap.cast.speakBetweenTracks {
+                stateLock.lock()
+                let expectedKey = PreparedTransitionKey(
+                    fromTrackID: fromTrack.id,
+                    toTrackID: toTrack.id,
+                    voiceFingerprint: voiceSnap.fingerprint,
+                    generationToken: generationToken
+                )
+                let readyClips = (preparedTransitionKey == expectedKey) ? preparedTransitionClips : []
+                if preparedTransitionKey == expectedKey {
+                    preparedTransitionKey = nil
+                    preparedTransitionClips = []
+                }
+                stateLock.unlock()
+
+                if !readyClips.isEmpty {
+                    stateLock.lock()
+                    playbackToken &+= 1
+                    let tok = playbackToken
+                    stateLock.unlock()
+                    tearDownPlayer()
+                    MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+                    playDJSpeechSequence(clips: readyClips, token: tok) { [weak self] in
+                        self?.playTrack(at: targetIdx)
+                    }
+                    return
+                }
+            }
+        }
+
+        playTrack(at: targetIdx)
     }
 
     func previousTrack() {
         guard !tracks.isEmpty else { return }
-        if currentTimeSeconds > 3.0 {
+        if !isDJSpeaking && currentTimeSeconds > 3.0 {
             seek(to: 0)
             return
         }
@@ -616,6 +1336,7 @@ final class AIPlaylistService: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        guard !isDJSpeaking else { return }
         let clamped = max(0, seconds)
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -645,6 +1366,153 @@ final class AIPlaylistService: ObservableObject {
         } else if let cur = currentTrackIndex, cur > index {
             currentTrackIndex = cur - 1
         }
+    }
+
+    // MARK: - DJ Speech Sequence Runner & Pre-Synthesis
+
+    private func playDJSpeechSequence(
+        clips: [PreparedSpeechClip],
+        token: UInt64,
+        onComplete: @escaping () -> Void
+    ) {
+        stopDJSpeechOnly(invokeCompletion: false)
+        guard !clips.isEmpty else {
+            onComplete()
+            return
+        }
+        activeDJCompletion = onComplete
+        playDJClipAt(index: 0, in: clips, token: token)
+    }
+
+    private func playDJClipAt(index: Int, in clips: [PreparedSpeechClip], token: UInt64) {
+        stateLock.lock()
+        let stale = (playbackToken != token)
+        stateLock.unlock()
+        guard !stale else { return }
+
+        guard index < clips.count else {
+            let done = activeDJCompletion
+            stopDJSpeechOnly(invokeCompletion: false)
+            done?()
+            return
+        }
+
+        let item = clips[index]
+        do {
+            let audioPlayer = try AVAudioPlayer(contentsOf: item.wavURL)
+            let gain = AIDJVoiceService.measuredPlaybackGain(for: item.wavURL)
+            activeDJGain = gain
+            audioPlayer.volume = min(1.0, max(0.0, volume * gain))
+            let delegate = AIDJAudioPlayerDelegate()
+            delegate.onFinish = { [weak self] in
+                guard let self else { return }
+                self.playDJClipAt(index: index + 1, in: clips, token: token)
+            }
+            audioPlayer.delegate = delegate
+            djAudioPlayer = audioPlayer
+            djAudioDelegate = delegate
+            isDJSpeaking = true
+            activeDJSpeakerName = item.clip.hostName
+            activeDJSubtitle = item.clip.text
+            playbackState = .playing
+            if !audioPlayer.play() {
+                playDJClipAt(index: index + 1, in: clips, token: token)
+            }
+        } catch {
+            playDJClipAt(index: index + 1, in: clips, token: token)
+        }
+    }
+
+    private func stopDJSpeechOnly(invokeCompletion: Bool) {
+        djAudioDelegate?.onFinish = nil
+        djAudioDelegate = nil
+        djAudioPlayer?.stop()
+        djAudioPlayer = nil
+        isDJSpeaking = false
+        activeDJSpeakerName = ""
+        activeDJSubtitle = ""
+        let completion = activeDJCompletion
+        activeDJCompletion = nil
+        if invokeCompletion {
+            completion?()
+        }
+    }
+
+    private func scheduleNextDJTransitionPreSynthesis() {
+        let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+        guard voiceSnap.isReady,
+              voiceSnap.cast.speakBetweenTracks,
+              !shuffleEnabled,
+              let curIdx = currentTrackIndex,
+              curIdx >= 0, curIdx < tracks.count else {
+            return
+        }
+        let nextIdx: Int?
+        if curIdx + 1 < tracks.count {
+            nextIdx = curIdx + 1
+        } else if repeatAllEnabled && tracks.count > 1 {
+            nextIdx = 0
+        } else {
+            nextIdx = nil
+        }
+        guard let targetIdx = nextIdx else { return }
+
+        let fromTrack = tracks[curIdx]
+        let toTrack = tracks[targetIdx]
+        stateLock.lock()
+        let genTok = generationToken
+        let key = PreparedTransitionKey(
+            fromTrackID: fromTrack.id,
+            toTrackID: toTrack.id,
+            voiceFingerprint: voiceSnap.fingerprint,
+            generationToken: genTok
+        )
+        let alreadyReady = (preparedTransitionKey == key && !preparedTransitionClips.isEmpty)
+        stateLock.unlock()
+        guard !alreadyReady else { return }
+
+        let isKo = (L10n.shared.language == .ko)
+        let hour = Calendar.current.component(.hour, from: Date())
+        let clips = AIDJVoiceSupport.buildTransitionClips(
+            previousTrack: fromTrack,
+            nextTrack: toTrack,
+            trackNumber: targetIdx + 1,
+            cast: voiceSnap.cast,
+            korean: isKo,
+            hour: hour
+        )
+        guard !clips.isEmpty else { return }
+
+        djSynthQueue.async { [weak self] in
+            guard let self else { return }
+            let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                return self.generationToken != genTok
+            }
+            guard !prepared.isEmpty else { return }
+            self.stateLock.lock()
+            if self.generationToken == genTok {
+                self.preparedTransitionKey = key
+                self.preparedTransitionClips = prepared
+            }
+            self.stateLock.unlock()
+        }
+    }
+
+    private func synthesizeClipsSync(
+        _ clips: [AIDJSpeechClip],
+        snapshot: AIDJVoiceService.VoiceSynthesisSnapshot,
+        isCancelled: () -> Bool = { false }
+    ) -> [PreparedSpeechClip] {
+        var prepared: [PreparedSpeechClip] = []
+        for clip in clips {
+            if isCancelled() { return [] }
+            if let url = try? AIDJVoiceService.shared.synthesizeClipBlocking(clip, snapshot: snapshot) {
+                prepared.append(PreparedSpeechClip(clip: clip, wavURL: url))
+            }
+        }
+        return prepared
     }
 
     // MARK: - Saved Playlists
@@ -697,6 +1565,264 @@ final class AIPlaylistService: ObservableObject {
         }
     }
 
+    // MARK: - Persistent Resolve Cache & Recent Play History
+
+    private static let resolveCacheFilename = "resolve-cache-v2.json"
+
+    private func loadPersistentStoresIfNeeded() {
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
+        guard !loadedPersistentStores else { return }
+        loadedPersistentStores = true
+        let cacheFile = Self.stateDirectoryURL.appendingPathComponent(Self.resolveCacheFilename)
+        let recentFile = Self.stateDirectoryURL.appendingPathComponent("recent-history.json")
+        if let data = try? Data(contentsOf: cacheFile) {
+            resolveCache = AIPlaylistSupport.prunedResolveCache(AIPlaylistSupport.decodeResolveCache(data))
+        }
+        if let data = try? Data(contentsOf: recentFile) {
+            recentTracks = AIPlaylistSupport.decodeRecentTracks(data)
+        }
+    }
+
+    private func persistResolveCache() {
+        persistenceLock.lock()
+        let pruned = AIPlaylistSupport.prunedResolveCache(resolveCache)
+        resolveCache = pruned
+        persistenceLock.unlock()
+        guard let data = AIPlaylistSupport.encodeResolveCache(pruned) else { return }
+        try? FileManager.default.createDirectory(at: Self.stateDirectoryURL, withIntermediateDirectories: true)
+        try? data.write(to: Self.stateDirectoryURL.appendingPathComponent(Self.resolveCacheFilename), options: [.atomic])
+    }
+
+    private func recordRecentTrack(_ track: AIPlaylistTrack) {
+        let key = AIPlaylistSupport.normalizedTrackKey(artist: track.artist, title: track.title)
+        guard !key.isEmpty else { return }
+        persistenceLock.lock()
+        if !loadedPersistentStores {
+            loadedPersistentStores = true
+            let recentFile = Self.stateDirectoryURL.appendingPathComponent("recent-history.json")
+            if let data = try? Data(contentsOf: recentFile) {
+                recentTracks = AIPlaylistSupport.decodeRecentTracks(data)
+            }
+        }
+        recentTracks.removeAll { AIPlaylistSupport.normalizedTrackKey(artist: $0.artist, title: $0.title) == key }
+        recentTracks.insert(AIPlaylistRecentTrack(artist: track.artist, title: track.title, playedAt: Date()), at: 0)
+        if recentTracks.count > AIPlaylistSupport.maxRecentTrackEntries {
+            recentTracks.removeLast(recentTracks.count - AIPlaylistSupport.maxRecentTrackEntries)
+        }
+        let snapshot = recentTracks
+        persistenceLock.unlock()
+        if let data = AIPlaylistSupport.encodeRecentTracks(snapshot) {
+            try? FileManager.default.createDirectory(at: Self.stateDirectoryURL, withIntermediateDirectories: true)
+            try? data.write(to: Self.stateDirectoryURL.appendingPathComponent("recent-history.json"), options: [.atomic])
+        }
+    }
+
+    private func recentAvoidList(limit: Int) -> [String] {
+        persistenceLock.lock()
+        let items = recentTracks.prefix(limit)
+        persistenceLock.unlock()
+        return items.map { $0.artist.isEmpty ? $0.title : "\($0.artist) - \($0.title)" }
+    }
+
+    // MARK: - Keyless YouTube InnerTube Resolve Pipeline
+
+    private func resolveSeedToTrack(
+        seed: AIPlaylistCuratedSeed,
+        ytdlpPath: String,
+        korean: Bool,
+        excludingVideoIDs: Set<String>,
+        excludingTrackKeys: Set<String>,
+        isCancelled: () -> Bool = { false }
+    ) -> AIPlaylistTrack? {
+        if isCancelled() { return nil }
+        let trackKey = AIPlaylistSupport.resolveCacheKey(artist: seed.artist, title: seed.title)
+        if !trackKey.isEmpty && excludingTrackKeys.contains(trackKey) {
+            return nil
+        }
+
+        let hasExplicitArtist = !seed.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        // 1. Check fresh strict v2 resolve cache first (only when artist is known)
+        if hasExplicitArtist && !trackKey.isEmpty {
+            persistenceLock.lock()
+            let cached = resolveCache[trackKey]
+            persistenceLock.unlock()
+            if let cached, AIPlaylistSupport.isResolveCacheEntryFresh(cached) {
+                if cached.isMiss { return nil }
+                if let vid = cached.videoID, !excludingVideoIDs.contains(vid) {
+                    return AIPlaylistTrack(
+                        id: vid,
+                        title: seed.title.isEmpty ? cached.title : seed.title,
+                        artist: seed.artist.isEmpty ? cached.uploader : seed.artist,
+                        channel: cached.uploader,
+                        durationSeconds: cached.durationSeconds,
+                        thumbnailURL: cached.thumbnailURL,
+                        reason: seed.reason,
+                        artistSpoken: seed.artistSpoken,
+                        titleSpoken: seed.titleSpoken,
+                        year: seed.year,
+                        fallbackVideoIDs: cached.fallbackVideoIDs.isEmpty ? nil : cached.fallbackVideoIDs
+                    )
+                }
+            }
+        }
+
+        // 2. Multi-query cascade via InnerTube HTTP (with yt-dlp fallback), early stopping at score >= 4.0
+        let queries = AIPlaylistSupport.resolveQueries(for: seed, korean: korean)
+        var bestMatches: [(candidate: YouTubeSearchCandidate, score: Double)] = []
+        var seenCandidateIDs = Set<String>()
+
+        for q in queries {
+            if isCancelled() { return nil }
+            let candidates: [YouTubeSearchCandidate]
+            if let innerTube = Self.searchYouTubeInnerTube(query: q, korean: korean) {
+                candidates = innerTube
+            } else if !ytdlpPath.isEmpty && !isCancelled() {
+                candidates = Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: 6)
+            } else {
+                candidates = []
+            }
+            if isCancelled() { return nil }
+            let picked = AIPlaylistSupport.pickYouTubeCandidates(
+                for: seed,
+                from: candidates,
+                excludingVideoIDs: excludingVideoIDs.union(seenCandidateIDs),
+                limit: 3
+            )
+            for item in picked {
+                seenCandidateIDs.insert(item.candidate.videoID)
+                bestMatches.append(item)
+            }
+            bestMatches.sort { $0.score > $1.score }
+            if let top = bestMatches.first, top.score >= AIPlaylistSupport.strongMatchScoreThreshold {
+                break
+            }
+        }
+
+        if isCancelled() { return nil }
+
+        // Strict title-only fallback (requires confirmed 60..900s duration, non-disqualified title,
+        // and expected title outside parentheses — never caches or fabricates artist metadata).
+        let strictArtistAndTitleMatched = !bestMatches.isEmpty && hasExplicitArtist
+        if bestMatches.isEmpty, let primaryQ = queries.first {
+            let fallbackCandidates = Self.searchYouTubeInnerTube(query: primaryQ, korean: korean)
+                ?? (!ytdlpPath.isEmpty && !isCancelled() ? Self.searchYouTube(ytdlpPath: ytdlpPath, query: primaryQ, limit: 5) : [])
+            if isCancelled() { return nil }
+            let expectedTitles = [seed.title, seed.titleEn ?? ""].filter { !$0.isEmpty }
+            let titleMatched = fallbackCandidates.filter { c in
+                guard !excludingVideoIDs.contains(c.videoID) else { return false }
+                guard let dur = c.durationSeconds, (60...900).contains(dur) else { return false }
+                guard !AIPlaylistSupport.isDisqualifiedCandidateTitle(c.title, expectedTitle: seed.title) else {
+                    return false
+                }
+                return expectedTitles.contains { expected in
+                    AIPlaylistSupport.outsideParenthesesOK(candidateTitle: c.title, expectedTitle: expected)
+                }
+            }
+            if let best = AIPlaylistSupport.bestCandidate(from: titleMatched, excludingVideoIDs: excludingVideoIDs) {
+                bestMatches = [(best, 0.5)]
+            }
+        }
+
+        if isCancelled() { return nil }
+
+        guard let top = bestMatches.first?.candidate else {
+            if hasExplicitArtist && !trackKey.isEmpty {
+                persistenceLock.lock()
+                resolveCache[trackKey] = AIPlaylistResolveCacheEntry(
+                    videoID: nil,
+                    fallbackVideoIDs: [],
+                    title: seed.title,
+                    uploader: seed.artist,
+                    durationSeconds: nil,
+                    thumbnailURL: nil,
+                    cachedAt: Date(),
+                    isMiss: true
+                )
+                persistenceLock.unlock()
+            }
+            return nil
+        }
+
+        let fallbacks = bestMatches.dropFirst().prefix(2).map(\.candidate.videoID)
+        // Only persist strict artist+title hits in the 14-day resolve cache.
+        if strictArtistAndTitleMatched && !trackKey.isEmpty {
+            persistenceLock.lock()
+            resolveCache[trackKey] = AIPlaylistResolveCacheEntry(
+                videoID: top.videoID,
+                fallbackVideoIDs: Array(fallbacks),
+                title: top.title,
+                uploader: top.uploader,
+                durationSeconds: top.durationSeconds,
+                thumbnailURL: top.thumbnailURL,
+                cachedAt: Date(),
+                isMiss: false
+            )
+            persistenceLock.unlock()
+        }
+
+        let displayArtist = strictArtistAndTitleMatched
+            ? (seed.artist.isEmpty ? top.uploader : seed.artist)
+            : (top.uploader.isEmpty ? seed.artist : top.uploader)
+        let displayTitle = strictArtistAndTitleMatched
+            ? (seed.title.isEmpty ? top.title : seed.title)
+            : top.title
+
+        return AIPlaylistTrack(
+            id: top.videoID,
+            title: displayTitle,
+            artist: displayArtist,
+            channel: top.uploader,
+            durationSeconds: top.durationSeconds,
+            thumbnailURL: top.thumbnailURL,
+            reason: seed.reason,
+            artistSpoken: strictArtistAndTitleMatched ? seed.artistSpoken : nil,
+            titleSpoken: strictArtistAndTitleMatched ? seed.titleSpoken : nil,
+            year: seed.year,
+            fallbackVideoIDs: fallbacks.isEmpty ? nil : Array(fallbacks)
+        )
+    }
+
+    private static func searchYouTubeInnerTube(query: String, korean: Bool) -> [YouTubeSearchCandidate]? {
+        guard let body = AIPlaylistSupport.innerTubeSearchRequestBody(query: query, korean: korean) else {
+            return []
+        }
+        var req = URLRequest(url: AIPlaylistSupport.innerTubeSearchEndpoint, timeoutInterval: 8.0)
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            forHTTPHeaderField: "User-Agent"
+        )
+        req.setValue(korean ? "ko-KR,ko;q=0.9,en-US;q=0.8" : "en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8.0
+        cfg.timeoutIntervalForResource = 10.0
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+
+        let sem = DispatchSemaphore(value: 0)
+        var parsed: [YouTubeSearchCandidate]?
+        session.dataTask(with: req) { data, resp, err in
+            defer { sem.signal() }
+            guard err == nil,
+                  let data,
+                  let http = resp as? HTTPURLResponse,
+                  http.statusCode == 200 else {
+                return
+            }
+            parsed = AIPlaylistSupport.parseInnerTubeSearchResponse(data)
+        }.resume()
+
+        if sem.wait(timeout: .now() + 9.5) == .timedOut {
+            return nil
+        }
+        return parsed
+    }
+
     // MARK: - AVPlayer & yt-dlp Helpers
 
     private func startAVPlayer(with streamURL: URL, fallbackDuration: Double, token: UInt64) {
@@ -725,6 +1851,7 @@ final class AIPlaylistService: ObservableObject {
                     }
                     self.playbackState = .playing
                     self.scheduleNextTrackPrefetch()
+                    self.scheduleNextDJTransitionPreSynthesis()
                 case .failed:
                     self.handleTrackLoadFailure()
                 case .unknown:
@@ -745,7 +1872,7 @@ final class AIPlaylistService: ObservableObject {
             let stale = (self.playbackToken != token)
             self.stateLock.unlock()
             guard !stale else { return }
-            self.nextTrack()
+            self.nextTrack(allowDJTransition: true)
         }
 
         timeObserver = av.addPeriodicTimeObserver(
@@ -767,18 +1894,17 @@ final class AIPlaylistService: ObservableObject {
         let maxAutoSkips = (lastErrorKind == .outdatedOrChallenge) ? 1 : 3
         if consecutiveFailures < maxAutoSkips {
             if let cur = currentTrackIndex, cur + 1 < tracks.count {
-                nextTrack()
+                nextTrack(allowDJTransition: false)
                 return
             }
             if generationState.isBusy {
-                // Track #1 failed while tracks #2..N are still resolving; auto-play the next resolved track.
                 tearDownPlayer()
                 waitingForNextResolvedTrack = true
                 playbackState = .loading
                 return
             }
             if tracks.count > 1 {
-                nextTrack()
+                nextTrack(allowDJTransition: false)
                 return
             }
         }
@@ -840,7 +1966,8 @@ final class AIPlaylistService: ObservableObject {
             nextIndex = nil
         }
         guard let nextIndex else { return }
-        let nextVideoID = tracks[nextIndex].id
+        let nextTrack = tracks[nextIndex]
+        let nextVideoID = nextTrack.id
         guard Self.existingCachedAudioURL(for: nextVideoID) == nil else { return }
 
         let ffmpegPath = resolveFFmpegBinary()
@@ -877,10 +2004,40 @@ final class AIPlaylistService: ObservableObject {
             _ = self.prepareCachedAudioFile(
                 ytdlpPath: ytdlpPath,
                 ffmpegPath: ffmpegPath,
-                videoID: nextVideoID,
+                track: nextTrack,
                 cancellation: cancel
             )
         }
+    }
+
+    private func prepareCachedAudioFile(
+        ytdlpPath: String,
+        ffmpegPath: String?,
+        track: AIPlaylistTrack,
+        cancellation: AIPlaylistProcessCancellation
+    ) -> AudioPrepareResult {
+        var lastFailure: AIPlaylistSupport.YTDLPAudioErrorKind = .unavailable
+        for candidateID in track.candidateVideoIDs {
+            let res = prepareCachedAudioFile(
+                ytdlpPath: ytdlpPath,
+                ffmpegPath: ffmpegPath,
+                videoID: candidateID,
+                cancellation: cancellation
+            )
+            switch res {
+            case .success:
+                return res
+            case .cancelled:
+                return .cancelled
+            case .failure(let kind):
+                lastFailure = kind
+                // Only fall through to alternate video IDs when video is unavailable/removed.
+                if kind == .outdatedOrChallenge || kind == .networkOrBlocked {
+                    return .failure(kind)
+                }
+            }
+        }
+        return .failure(lastFailure)
     }
 
     private func prepareCachedAudioFile(

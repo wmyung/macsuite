@@ -696,6 +696,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Radio/WorldRadioSupport.swift
         Sources/Vorssaint/Core/WorldRadioStrings.swift
         Sources/Vorssaint/Services/Radio/AIPlaylistSupport.swift
+        Sources/Vorssaint/Services/Radio/AIDJVoiceSupport.swift
         Sources/Vorssaint/Core/AIPlaylistStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
@@ -871,6 +872,8 @@ cp "build/tailime-ctl" "$STAGE/Contents/Helpers/tailime-ctl"
 mkdir -p "$STAGE/Contents/Frameworks"
 cp "build/$NOW_PLAYING_ADAPTER" "$STAGE/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
 cp Resources/now-playing.pl "$STAGE/Contents/Resources/now-playing.pl"
+cp Resources/dj-voice-worker.py "$STAGE/Contents/Resources/dj-voice-worker.py"
+chmod +x "$STAGE/Contents/Resources/dj-voice-worker.py"
 cp Resources/agent-prices.json "$STAGE/Contents/Resources/agent-prices.json"
 cp Resources/radio-geo-v1.json "$STAGE/Contents/Resources/radio-geo-v1.json"
 cp Resources/com.wmyung.macsuite.fan-control.plist \

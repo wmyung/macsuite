@@ -35,6 +35,25 @@ struct TailscaleFileShareSettings: View {
 
                 TailscaleFileShareCardView()
 
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(strings.guideTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        guideBullet(symbol: "bolt.slash", text: strings.guidePowerLine)
+                        guideBullet(symbol: "externaldrive", text: strings.guideSizeLine)
+                        guideBullet(symbol: "lock.shield", text: strings.guideSecurityLine)
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
                 Text(strings.unlimitedHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -46,6 +65,20 @@ struct TailscaleFileShareSettings: View {
         }
         .toggleStyle(.switch)
         .onAppear { tailscale.refresh() }
+    }
+
+    private func guideBullet(symbol: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: symbol)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .frame(width: 13, alignment: .center)
+                .padding(.top, 2)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

@@ -3,16 +3,22 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AIPlaylistSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = AIPlaylistService.shared
+    @ObservedObject private var voice = AIDJVoiceService.shared
 
     @AppStorage(DefaultsKey.aiPlaylistPreferredEngine) private var engineRaw = AIPlaylistEngineChoice.auto.rawValue
     @AppStorage(DefaultsKey.aiPlaylistOllamaModel) private var ollamaModel = ""
     @AppStorage(DefaultsKey.aiPlaylistTrackCount) private var trackCount = 15
 
     @State private var keyword = ""
+    @State private var continueNote = ""
+    @State private var postcardNickname = ""
+    @State private var postcardStory = ""
+    @State private var postcardSong = ""
     @State private var isScrubbing = false
     @State private var scrubValue: Double = 0
 
@@ -31,12 +37,18 @@ struct AIPlaylistSettings: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if service.activeCrisisBanner {
+                    crisisSupportBanner(isKo: isKo)
+                }
+
                 generatorCard(isKo: isKo)
 
-                if service.currentTrack != nil || !service.tracks.isEmpty {
+                if service.currentTrack != nil || !service.tracks.isEmpty || service.isDJSpeaking || !service.activeDJSubtitle.isEmpty {
                     nowPlayingCard(isKo: isKo)
                 }
 
+                voiceDJCard(isKo: isKo)
+                postcardCard(isKo: isKo)
                 queueCard(isKo: isKo)
                 savedPlaylistsCard(isKo: isKo)
 
@@ -49,12 +61,43 @@ struct AIPlaylistSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
+        .toggleStyle(.switch)
         .onAppear {
             service.refreshEngineAvailability()
             if keyword.isEmpty && !service.lastKeyword.isEmpty {
                 keyword = service.lastKeyword
             }
         }
+    }
+
+    // MARK: - Persistent Crisis Support Banner
+
+    private func crisisSupportBanner(isKo: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "heart.text.square.fill")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                Text(strings.crisisHelpTitle)
+                    .font(.headline)
+                Spacer()
+                Button(isKo ? "닫기" : "Dismiss") {
+                    service.dismissCrisisBanner()
+                }
+                .controlSize(.small)
+            }
+            Text(strings.crisisHelpBody)
+                .font(.callout)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.32), lineWidth: 1)
+        )
     }
 
     // MARK: - Keyword & Engine Generator Card
@@ -163,16 +206,23 @@ struct AIPlaylistSettings: View {
                 }
             }
 
-            SettingsRow(symbol: "music.note.list", title: strings.trackCountLabel) {
+            SettingsRow(
+                symbol: "music.note.list",
+                title: strings.trackCountLabel,
+                caption: trackCount >= 12
+                    ? (isKo ? "첫 5곡을 먼저 빠르게 재생하고 나머지를 백그라운드에서 이어서 채웁니다." : "Starts playing the first 5 tracks right away while filling the rest in parallel.")
+                    : nil
+            ) {
                 Picker("", selection: $trackCount) {
                     Text("10").tag(10)
                     Text("15").tag(15)
                     Text("20").tag(20)
                     Text("30").tag(30)
+                    Text("50").tag(50)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 200)
+                .frame(width: 240)
             }
 
             generationStatusBanner(isKo: isKo)
@@ -198,7 +248,7 @@ struct AIPlaylistSettings: View {
                 .font(.caption)
         }
         .buttonStyle(.borderless)
-        .help(isKo ? "AI 엔진 상태 새로고침" : "Refresh engine availability")
+        .help(isKo ? "AI 및 음성 엔진 상태 새로고침" : "Refresh AI & voice engine availability")
     }
 
     private func availabilityPill(_ label: String, ready: Bool) -> some View {
@@ -240,7 +290,7 @@ struct AIPlaylistSettings: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(isKo
-                         ? "\(engineLabel) 선곡 완료 · 유튜브 트랙 매칭 중 (\(resolved) / \(total))"
+                         ? "\(engineLabel) 선곡 · YouTube 정밀 매칭 중 (\(resolved) / \(total))"
                          : "\(engineLabel) curated · resolving YouTube tracks (\(resolved) / \(total))")
                         .font(.caption.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
@@ -278,6 +328,42 @@ struct AIPlaylistSettings: View {
         let displayedTime = isScrubbing ? scrubValue : service.currentTimeSeconds
 
         return SettingsCard(title: strings.nowPlayingSection) {
+            // Live DJ Speech Subtitle Banner
+            if service.isDJSpeaking || !service.activeDJSubtitle.isEmpty {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: service.isDJSpeaking ? "waveform.circle.fill" : "quote.bubble.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(service.activeDJSpeakerName.isEmpty ? "DJ" : service.activeDJSpeakerName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                            if service.isDJSpeaking {
+                                Text(isKo ? "멘트 진행 중" : "On air")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+                            }
+                        }
+                        Text(service.activeDJSubtitle)
+                            .font(.callout)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 6)
+                    if service.isDJSpeaking {
+                        Button(strings.skipDJTalkButton) {
+                            service.skipDJTalk()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(10)
+                .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             if let track {
                 HStack(alignment: .center, spacing: 14) {
                     ZStack {
@@ -311,6 +397,13 @@ struct AIPlaylistSettings: View {
                                     .padding(.vertical, 2)
                                     .background(Color.accentColor.opacity(0.14), in: Capsule())
                             }
+                            if voice.engineKind != .off {
+                                Text(voice.engineKind.shortBadge(korean: isKo))
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.14), in: Capsule())
+                            }
                             if let idx = service.currentTrackIndex {
                                 Text("#\(idx + 1) / \(service.tracks.count)")
                                     .font(.caption2.monospacedDigit())
@@ -328,7 +421,7 @@ struct AIPlaylistSettings: View {
                             Text(reason)
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
-                                .lineLimit(1)
+                                .lineLimit(2)
                         }
                     }
 
@@ -374,6 +467,7 @@ struct AIPlaylistSettings: View {
                             }
                         }
                     )
+                    .disabled(service.isDJSpeaking)
                     HStack {
                         Text(formatClock(displayedTime))
                             .font(.caption2.monospacedDigit())
@@ -453,6 +547,19 @@ struct AIPlaylistSettings: View {
                     }
                 }
 
+                if let note = service.djNotice, !note.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(Color.accentColor)
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                    }
+                    .padding(8)
+                    .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 if case let .failed(err) = service.playbackState {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .top, spacing: 6) {
@@ -489,6 +596,421 @@ struct AIPlaylistSettings: View {
         }
     }
 
+    // MARK: - Local Dual-Engine Voice DJ Card
+
+    private func voiceDJCard(isKo: Bool) -> some View {
+        SettingsCard(title: strings.voiceDJSection) {
+            SettingsRow(
+                symbol: "waveform.and.mic",
+                title: strings.voiceEngineLabel,
+                caption: isKo
+                    ? "Supertonic-3는 초경량 CPU 프리셋 모델, OmniVoice 0.6B는 Apple Silicon에서 5~30초 샘플로 즉시 보이스 클로닝을 지원합니다."
+                    : "Supertonic-3 runs lightweight presets on CPU; OmniVoice 0.6B runs on Apple Silicon MLX with instant 5-30s voice cloning."
+            ) {
+                Picker("", selection: $voice.engineKind) {
+                    ForEach(AIDJVoiceEngineKind.allCases) { kind in
+                        Text(kind.label(korean: isKo)).tag(kind)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(minWidth: 250, maxWidth: 340)
+            }
+
+            // Runtime installation rows (Supertonic-3 & OmniVoice 0.6B)
+            VStack(spacing: 8) {
+                engineRuntimeRow(
+                    engine: .supertonic3,
+                    installed: voice.status.supertonicInstalled,
+                    diskBytes: voice.status.supertonicDiskBytes,
+                    supported: true,
+                    detail: isKo ? "초경량 ONNX (~400MB) · CPU 고속 · 10개 프리셋 + 스타일 JSON" : "Lightweight ONNX (~400 MB) · Fast CPU · 10 presets + style JSON",
+                    isKo: isKo
+                )
+                engineRuntimeRow(
+                    engine: .omnivoice,
+                    installed: voice.status.omnivoiceInstalled,
+                    diskBytes: voice.status.omnivoiceDiskBytes,
+                    supported: AIDJVoiceService.isNativeAppleSilicon,
+                    detail: AIDJVoiceService.isNativeAppleSilicon
+                        ? (isKo ? "Apple Silicon MLX (~1.2GB) · 내 음성 샘플 즉시 클로닝" : "Apple Silicon MLX (~1.2 GB) · Instant cloning from local sample")
+                        : (isKo ? "Apple Silicon(arm64) 네이티브 환경에서만 지원됩니다." : "Requires native Apple Silicon (arm64)."),
+                    isKo: isKo
+                )
+            }
+
+            if voice.installingEngine != nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(voice.installProgressText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(isKo ? "취소" : "Cancel") {
+                        voice.cancelInstall()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(8)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if !voice.status.installerAvailable && !voice.status.supertonicInstalled && !voice.status.omnivoiceInstalled {
+                Text(isKo
+                     ? "로컬 보이스 엔진을 설치하려면 uv 또는 Python 3.11+가 필요합니다 (`brew install uv`)."
+                     : "Installing local voice runtimes requires uv or Python 3.11+ (`brew install uv`).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if voice.engineKind != .off {
+                Divider()
+
+                SettingsRow(symbol: "person.2", title: strings.voiceDuoModeLabel) {
+                    Toggle(strings.voiceDuoModeLabel, isOn: $voice.castConfig.duoMode)
+                        .labelsHidden()
+                }
+
+                SettingsRow(symbol: "sparkles", title: strings.voiceOpeningIntroLabel) {
+                    Toggle(strings.voiceOpeningIntroLabel, isOn: $voice.castConfig.speakOpeningIntro)
+                        .labelsHidden()
+                }
+
+                SettingsRow(symbol: "text.bubble", title: strings.voiceBetweenTracksLabel) {
+                    Toggle(strings.voiceBetweenTracksLabel, isOn: $voice.castConfig.speakBetweenTracks)
+                        .labelsHidden()
+                }
+
+                Divider()
+
+                hostProfileEditor(slot: .primary, title: strings.voiceHost1Label, isKo: isKo)
+
+                if voice.castConfig.duoMode {
+                    hostProfileEditor(slot: .secondary, title: strings.voiceHost2Label, isKo: isKo)
+                }
+            }
+
+            if let err = voice.lastError, !err.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else if let notice = voice.lastNotice, !notice.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(8)
+                .background(Color.green.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+    }
+
+    private func engineRuntimeRow(
+        engine: AIDJVoiceEngineKind,
+        installed: Bool,
+        diskBytes: Int64,
+        supported: Bool,
+        detail: String,
+        isKo: Bool
+    ) -> some View {
+        let sizeText = diskBytes > 0
+            ? ByteCountFormatter.string(fromByteCount: diskBytes, countStyle: .file)
+            : nil
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(installed ? Color.green : Color.secondary.opacity(0.35))
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(engine.shortBadge(korean: isKo))
+                        .font(.callout.weight(.medium))
+                    if installed {
+                        Text(sizeText.map { isKo ? "설치됨 · \($0)" : "Installed · \($0)" } ?? (isKo ? "설치됨" : "Installed"))
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                    } else {
+                        Text(isKo ? "미설치" : "Not installed")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if installed {
+                Button(isKo ? "삭제" : "Remove") {
+                    voice.uninstallEngine(engine)
+                }
+                .controlSize(.small)
+                .disabled(voice.installingEngine != nil)
+            } else {
+                Button(isKo ? "설치" : "Install") {
+                    voice.installEngine(engine)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!supported || voice.installingEngine != nil)
+            }
+        }
+        .padding(9)
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func hostProfileEditor(slot: AIDJHostSlot, title: String, isKo: Bool) -> some View {
+        let profileBinding = Binding<AIDJHostProfile>(
+            get: { voice.castConfig.profile(for: slot) },
+            set: { voice.castConfig.setProfile($0, for: slot) }
+        )
+        let transcriptBinding = Binding<String>(
+            get: { voice.localAssets.transcript(for: slot) },
+            set: { newVal in
+                var assets = voice.localAssets
+                assets.setSampleTranscript(newVal, for: slot)
+                voice.localAssets = assets
+            }
+        )
+        let activeConsentBinding = Binding<Bool>(
+            get: {
+                if voice.engineKind == .omnivoice {
+                    return voice.localAssets.sampleConsent(for: slot)
+                }
+                return voice.localAssets.customStyleConsent(for: slot)
+            },
+            set: { newVal in
+                var assets = voice.localAssets
+                if voice.engineKind == .omnivoice {
+                    assets.setSampleConsent(newVal, for: slot)
+                } else {
+                    assets.setCustomStyleConsent(newVal, for: slot)
+                }
+                voice.localAssets = assets
+            }
+        )
+        let hasSample = (voice.sampleURL(for: slot) != nil)
+        let hasCustomStyle = (voice.customStyleURL(for: slot) != nil)
+        let needsConsent = (voice.engineKind == .omnivoice && hasSample) || (voice.engineKind == .supertonic3 && hasCustomStyle)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                Button {
+                    voice.speakPreview(for: slot, volume: service.volume)
+                } label: {
+                    if voice.previewingSlot == slot {
+                        HStack(spacing: 4) {
+                            ProgressView().controlSize(.mini)
+                            Text(isKo ? "합성 중…" : "Synthesizing…")
+                        }
+                    } else {
+                        Label(isKo ? "미리 듣기" : "Preview", systemImage: "play.fill")
+                    }
+                }
+                .controlSize(.small)
+                .disabled(!voice.isSelectedEngineReady || voice.previewingSlot != nil)
+            }
+
+            HStack(spacing: 10) {
+                Text(isKo ? "호스트 이름" : "Name")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 72, alignment: .leading)
+                TextField(slot.defaultDisplayName, text: profileBinding.displayName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 150)
+
+                Spacer()
+
+                Text(isKo ? "속도" : "Speed")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Slider(value: profileBinding.speed, in: 0.85...1.25, step: 0.05)
+                    .frame(width: 100)
+                Text(String(format: "%.2fx", locale: Locale.current, profileBinding.wrappedValue.clampedSpeed))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+            }
+
+            if voice.engineKind == .supertonic3 {
+                HStack(spacing: 10) {
+                    Text(isKo ? "프리셋" : "Preset")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 72, alignment: .leading)
+                    Picker("", selection: profileBinding.supertonicPreset) {
+                        ForEach(AIDJHostProfile.availableSupertonicPresets, id: \.self) { p in
+                            Text(p).tag(p)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 90)
+
+                    Spacer()
+
+                    if hasCustomStyle {
+                        Text(isKo ? "커스텀 JSON 적용됨" : "Custom JSON loaded")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                        Button(isKo ? "JSON 삭제" : "Remove JSON") {
+                            voice.removeCustomStyle(for: slot)
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Button(isKo ? "스타일 JSON 불러오기" : "Import style JSON") {
+                            chooseCustomStyleJSON(for: slot)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            } else if voice.engineKind == .omnivoice {
+                HStack(spacing: 8) {
+                    Text(isKo ? "목소리 샘플" : "Voice sample")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 72, alignment: .leading)
+
+                    if hasSample {
+                        Text(isKo ? "로컬 WAV 등록됨 (이 Mac 전용)" : "Local WAV saved (on-device)")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button(isKo ? "샘플 변경" : "Replace") {
+                            chooseVoiceSample(for: slot)
+                        }
+                        .controlSize(.small)
+                        Button(isKo ? "삭제" : "Delete") {
+                            voice.removeVoiceSample(for: slot)
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Text(isKo ? "미등록 (기본 중립 음성 사용)" : "None (uses neutral default voice)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(isKo ? "샘플 선택 (5~30초)" : "Choose sample (5-30s)") {
+                            chooseVoiceSample(for: slot)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                if hasSample {
+                    HStack(spacing: 8) {
+                        Text(isKo ? "샘플 대본" : "Transcript")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 72, alignment: .leading)
+                        TextField(
+                            isKo ? "샘플 오디오에서 말한 문장 (선택 · 입력 시 클로닝 정확도 향상)" : "What is spoken in the sample (optional; improves clarity)",
+                            text: transcriptBinding
+                        )
+                        .textFieldStyle(.roundedBorder)
+                    }
+                }
+            }
+
+            if needsConsent {
+                Toggle(isOn: activeConsentBinding) {
+                    Text(isKo
+                         ? "본인 목소리이거나 권리자의 명시적 동의를 받은 로컬 샘플임을 확인합니다."
+                         : "I confirm this is my own voice or I have explicit consent to use this local sample.")
+                        .font(.caption)
+                        .foregroundStyle(activeConsentBinding.wrappedValue ? Color.secondary : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .toggleStyle(.checkbox)
+            }
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    // MARK: - Listener Story Postcard Card
+
+    private func postcardCard(isKo: Bool) -> some View {
+        let trimmedStory = postcardStory.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SettingsCard(title: strings.postcardSection) {
+            TextField(strings.postcardNicknamePlaceholder, text: $postcardNickname)
+                .textFieldStyle(.roundedBorder)
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $postcardStory)
+                    .font(.callout)
+                    .frame(height: 76)
+                    .padding(4)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.secondary.opacity(0.28), lineWidth: 1)
+                    )
+                if postcardStory.isEmpty {
+                    Text(strings.postcardStoryPlaceholder)
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            HStack {
+                TextField(strings.postcardSongPlaceholder, text: $postcardSong)
+                    .textFieldStyle(.roundedBorder)
+                Text("\(min(postcardStory.count, AIDJVoiceSupport.maxLetterStoryChars))/\(AIDJVoiceSupport.maxLetterStoryChars)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, alignment: .trailing)
+            }
+
+            HStack(spacing: 8) {
+                if service.isSubmittingLetter {
+                    ProgressView().controlSize(.small)
+                    Text(isKo ? "사연과 선곡 준비 중…" : "Preparing postcard…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let queued = service.queuedLetterSummary {
+                    Image(systemName: "envelope.badge.fill").foregroundStyle(Color.accentColor)
+                    Text(queued)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                let hasCrisisInput = AIDJVoiceSupport.containsCrisisSignal(postcardStory)
+                    || AIDJVoiceSupport.containsCrisisSignal(postcardSong)
+                Button(strings.postcardQueueButton) {
+                    sendPostcard(playImmediately: false)
+                }
+                .controlSize(.small)
+                .disabled(trimmedStory.isEmpty || (service.isSubmittingLetter && !hasCrisisInput))
+
+                Button(strings.postcardPlayNowButton) {
+                    sendPostcard(playImmediately: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(trimmedStory.isEmpty || (service.isSubmittingLetter && !hasCrisisInput))
+            }
+        }
+    }
+
     // MARK: - Queue Card
 
     private func queueCard(isKo: Bool) -> some View {
@@ -513,6 +1035,33 @@ struct AIPlaylistSettings: View {
                         service.saveCurrentPlaylist()
                     }
                     .controlSize(.small)
+                }
+
+                // "Continue Set" row
+                HStack(spacing: 8) {
+                    TextField(strings.continueSetPlaceholder, text: $continueNote)
+                        .textFieldStyle(.roundedBorder)
+                    Button {
+                        let note = continueNote
+                        continueNote = ""
+                        service.continuePlaylist(
+                            note: note,
+                            engine: engineChoice,
+                            additionalCount: 10,
+                            preferredOllamaModel: ollamaModel
+                        )
+                    } label: {
+                        if service.isContinuingSet {
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini)
+                                Text(isKo ? "추가 중…" : "Adding…")
+                            }
+                        } else {
+                            Text(strings.continueSetButton)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(service.generationState.isBusy || service.isContinuingSet || service.lastKeyword.isEmpty)
                 }
 
                 Divider()
@@ -632,6 +1181,8 @@ struct AIPlaylistSettings: View {
         }
     }
 
+    // MARK: - Actions
+
     private func startGeneration() {
         service.generatePlaylist(
             keyword: keyword,
@@ -639,6 +1190,47 @@ struct AIPlaylistSettings: View {
             trackCount: trackCount,
             preferredOllamaModel: ollamaModel
         )
+    }
+
+    private func sendPostcard(playImmediately: Bool) {
+        let story = postcardStory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !story.isEmpty else { return }
+        let nick = postcardNickname
+        let song = postcardSong
+        postcardStory = ""
+        postcardSong = ""
+        service.submitListenerLetter(
+            nickname: nick,
+            story: story,
+            requestedSong: song,
+            playImmediately: playImmediately,
+            engine: engineChoice,
+            preferredOllamaModel: ollamaModel
+        )
+    }
+
+    private func chooseVoiceSample(for slot: AIDJHostSlot) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.audio, .wav, .mp3, .mpeg4Audio, .aiff]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            voice.importVoiceSample(from: url, for: slot) { _ in }
+        }
+    }
+
+    private func chooseCustomStyleJSON(for slot: AIDJHostSlot) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            voice.importCustomStyleJSON(from: url, for: slot) { _ in }
+        }
     }
 
     private func formatClock(_ seconds: Double) -> String {

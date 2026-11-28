@@ -23,7 +23,9 @@ final class TailIMEService: ObservableObject {
     static let shared = TailIMEService()
 
     @Published private(set) var isRunning = false
+    @Published private(set) var engineReady = false
     @Published private(set) var isPaused = false
+    @Published private(set) var menuBarBadgeOnScreen = true
     @Published private(set) var currentLanguage: InputLanguage = .english
     @Published private(set) var currentSourceName: String = ""
     @Published private(set) var accessibilityGranted: Bool = AXIsProcessTrusted()
@@ -122,6 +124,11 @@ final class TailIMEService: ObservableObject {
 
     func syncWithPreferences() {
         if shouldRun {
+            // Heal split-brain state when legacy standalone TailIME settings were migrated
+            // with `AppSettings.enabled == false` while MacSuite's TailIME toggle is ON.
+            if !settingsStore.settings.enabled {
+                settingsStore.updateSettings { $0.enabled = true }
+            }
             if !isRunning {
                 start()
             } else {
@@ -129,13 +136,54 @@ final class TailIMEService: ObservableObject {
                 if engineActive {
                     reconcileHIDRemapper()
                     if AXIsProcessTrusted() && !hidTapActive {
-                        tapController.start()
+                        tapController.restartIfNeeded()
                     }
+                } else if !standaloneTailIMEConflict {
+                    startEngineServices()
                 }
                 refreshPublishedState()
             }
+            if showMenuBarBadge {
+                scheduleMenuBarBadgeVisibilityCheck()
+            }
         } else if isRunning {
             stop()
+        }
+    }
+
+    /// Explicit recovery action triggered from Settings when TailIME appears stuck or inactive.
+    func restartEngine() {
+        guard shouldRun else {
+            syncWithPreferences()
+            return
+        }
+        if !settingsStore.settings.enabled {
+            settingsStore.updateSettings { $0.enabled = true }
+        }
+        isPaused = false
+        stop()
+        start()
+        if showMenuBarBadge {
+            recoverMenuBarBadge()
+        }
+    }
+
+    /// Recovers the TailIME menu bar badge when hidden by stale macOS status-item flags,
+    /// camera-notch occlusion, or a collapsed Menu Bar Organizer section.
+    func recoverMenuBarBadge() {
+        guard shouldRun, showMenuBarBadge else { return }
+        if AppFeature.menuBarOrganizer.isAvailable && MenuBarOrganizerService.shared.isRunning {
+            MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+        }
+        statusBarController.recoverVisibility(clearPreferredPosition: true)
+        refreshPublishedState()
+        scheduleMenuBarBadgeVisibilityCheck()
+    }
+
+    private func scheduleMenuBarBadgeVisibilityCheck() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, self.isRunning, self.showMenuBarBadge else { return }
+            self.menuBarBadgeOnScreen = self.statusBarController.isOnScreen
         }
     }
 
@@ -168,7 +216,11 @@ final class TailIMEService: ObservableObject {
 
     private func startEngineServices(autoImportLegacyIdentity: Bool = false) {
         guard isRunning, !engineActive else { return }
+        if !settingsStore.settings.enabled {
+            settingsStore.updateSettings { $0.enabled = true }
+        }
         engineActive = true
+        engineReady = true
         consoleSessionActive = Self.readConsoleSessionActive()
 
         startLocalControlServer()
@@ -198,6 +250,7 @@ final class TailIMEService: ObservableObject {
         guard isRunning else { return }
         isRunning = false
         engineActive = false
+        engineReady = false
 
         tailscaleTimer?.invalidate()
         tailscaleTimer = nil
@@ -1068,7 +1121,15 @@ final class TailIMEService: ObservableObject {
 
         let trusted = AXIsProcessTrusted()
         if trusted && !hidTapActive && engineActive {
-            tapController.start()
+            tapController.restartIfNeeded()
+        }
+        if showMenuBarBadge {
+            let onScreen = statusBarController.isOnScreen
+            if menuBarBadgeOnScreen != onScreen {
+                menuBarBadgeOnScreen = onScreen
+            }
+        } else if !menuBarBadgeOnScreen {
+            menuBarBadgeOnScreen = true
         }
 
         // Keep Super Key & Karabiner conflict guards live even if toggled after TailIME started

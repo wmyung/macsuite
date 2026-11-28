@@ -22,6 +22,26 @@ struct AIPlaylistStrings {
     let emptyQueueHint: String
     let emptySavedHint: String
     let noticeCaption: String
+
+    // v1.5.5 Dual-Engine Local Voice DJ & Listener Postcard
+    let voiceDJSection: String
+    let voiceEngineLabel: String
+    let voiceDuoModeLabel: String
+    let voiceOpeningIntroLabel: String
+    let voiceBetweenTracksLabel: String
+    let voiceHost1Label: String
+    let voiceHost2Label: String
+    let postcardSection: String
+    let postcardNicknamePlaceholder: String
+    let postcardStoryPlaceholder: String
+    let postcardSongPlaceholder: String
+    let postcardQueueButton: String
+    let postcardPlayNowButton: String
+    let continueSetPlaceholder: String
+    let continueSetButton: String
+    let skipDJTalkButton: String
+    let crisisHelpTitle: String
+    let crisisHelpBody: String
 }
 
 extension FeatureStrings {
@@ -35,8 +55,8 @@ extension FeatureStrings {
 
 private extension AIPlaylistStrings {
     static let en = AIPlaylistStrings(
-        pageTitle: "AI YouTube Playlist",
-        hubDescription: "Type any mood, artist, or activity keyword to curate and stream a continuous YouTube music playlist using on-device Apple AI, Codex CLI, Claude CLI, Ollama, or direct YouTube search.",
+        pageTitle: "AI YouTube Playlist DJ",
+        hubDescription: "Curate continuous YouTube music playlists with Codex, Claude, Apple On-Device AI, Ollama, or keyless YouTube InnerTube search, with optional on-device Voice DJ commentary (Supertonic-3 or OmniVoice 0.6B) and listener story postcards.",
         keywordSection: "Create playlist from keyword",
         keywordPlaceholder: "e.g. rainy night jazz, deep focus lo-fi, 90s Korean ballad",
         generateButton: "Create & Play",
@@ -52,12 +72,30 @@ private extension AIPlaylistStrings {
         sendToDownloaderButton: "Download",
         emptyQueueHint: "Enter a keyword above or click a mood chip to generate a playlist and start playing immediately.",
         emptySavedHint: "No saved playlists yet.",
-        noticeCaption: "Streams YouTube audio directly without DJ voice chatter. Uses your installed yt-dlp binary and automatically pauses World Radio while playing."
+        noticeCaption: "Streams YouTube audio cleanly through a rolling local cache and switches automatically with World Radio. Local DJ voice models and user-supplied voice samples stay strictly on this Mac.",
+        voiceDJSection: "Local Voice DJ (Supertonic-3 / OmniVoice 0.6B)",
+        voiceEngineLabel: "Voice engine",
+        voiceDuoModeLabel: "Two-host radio mode (DJ 1 & DJ 2)",
+        voiceOpeningIntroLabel: "Opening welcome intro",
+        voiceBetweenTracksLabel: "Track-to-track DJ commentary",
+        voiceHost1Label: "DJ 1 profile",
+        voiceHost2Label: "DJ 2 profile",
+        postcardSection: "Listener story postcard",
+        postcardNicknamePlaceholder: "Nickname (optional)",
+        postcardStoryPlaceholder: "Share a short story, mood, or moment for the DJ to read on air…",
+        postcardSongPlaceholder: "Requested song (optional; AI picks one if left blank)",
+        postcardQueueButton: "Queue after current track",
+        postcardPlayNowButton: "Read now",
+        continueSetPlaceholder: "Optional direction (e.g. slightly calmer, more acoustic)…",
+        continueSetButton: "Add 10 more",
+        skipDJTalkButton: "Skip talk",
+        crisisHelpTitle: "Support resources available 24/7",
+        crisisHelpBody: "If you are going through a difficult time or having thoughts of self-harm, please reach out right away. In the US/Canada call or text 988 (Suicide & Crisis Lifeline); in Korea call 109 (24/7 free). You do not have to carry this alone."
     )
 
     static let ko = AIPlaylistStrings(
-        pageTitle: "AI 유튜브 플레이리스트",
-        hubDescription: "키워드·분위기·상황을 입력하면 로컬 AI(Apple 온디바이스·Ollama) 또는 Codex·Claude CLI가 맞춤 곡을 선곡하고 유튜브에서 바로 연속 재생합니다.",
+        pageTitle: "AI 유튜브 플레이리스트 DJ",
+        hubDescription: "키워드·분위기·사연을 입력하면 Codex·Claude·Apple 로컬 AI·Ollama가 맞춤 선곡하고 YouTube InnerTube 정밀 매칭으로 연속 재생합니다. 원할 때 로컬 보이스 DJ(Supertonic-3 · OmniVoice 0.6B)로 곡 소개와 사연 읽기를 함께 즐길 수 있습니다.",
         keywordSection: "키워드로 플레이리스트 만들기",
         keywordPlaceholder: "예: 비 오는 밤 재즈, 코딩 집중 로파이, 2000년대 드라이브 발라드",
         generateButton: "생성하고 재생",
@@ -73,6 +111,24 @@ private extension AIPlaylistStrings {
         sendToDownloaderButton: "다운로드",
         emptyQueueHint: "위 입력창에 키워드를 입력하거나 추천 분위기 칩을 클릭하면 즉시 재생목록을 만들고 첫 곡부터 재생합니다.",
         emptySavedHint: "저장된 플레이리스트가 아직 없습니다.",
-        noticeCaption: "불필요한 디제잉·음성 멘트 없이 선곡된 유튜브 음악만 깔끔하게 연속 재생합니다. 전세계 라디오와 자동으로 겹치지 않도록 전환됩니다."
+        noticeCaption: "전세계 라디오와 자동으로 겹치지 않도록 전환됩니다. 보이스 모델과 사용자가 등록한 목소리 샘플은 외부로 전송되지 않고 이 Mac 내부에만 저장됩니다.",
+        voiceDJSection: "로컬 보이스 DJ (Supertonic-3 · OmniVoice 0.6B)",
+        voiceEngineLabel: "음성 합성 엔진",
+        voiceDuoModeLabel: "2인 진행 모드 (DJ 1 · DJ 2)",
+        voiceOpeningIntroLabel: "첫 곡 시작 전 오프닝 멘트",
+        voiceBetweenTracksLabel: "곡 사이 DJ 소개 멘트",
+        voiceHost1Label: "DJ 1 설정",
+        voiceHost2Label: "DJ 2 설정",
+        postcardSection: "사연 엽서 보내기",
+        postcardNicknamePlaceholder: "닉네임 (선택)",
+        postcardStoryPlaceholder: "오늘의 기분이나 DJ가 읽어주었으면 하는 짧은 사연을 적어주세요…",
+        postcardSongPlaceholder: "신청곡 (선택 · 비워두면 AI가 사연에 맞는 곡을 선곡합니다)",
+        postcardQueueButton: "다음 곡 전에 소개",
+        postcardPlayNowButton: "지금 바로 읽기",
+        continueSetPlaceholder: "이어서 추가할 방향 (선택 · 예: 조금 더 잔잔하게, 90년대 위주)…",
+        continueSetButton: "10곡 더 고르기",
+        skipDJTalkButton: "멘트 건너뛰기",
+        crisisHelpTitle: "24시간 도움받을 수 있는 곳",
+        crisisHelpBody: "지금 마음이 많이 힘드시거나 혼자 감당하기 어려운 순간이라면, 자살예방 상담전화 109번(24시간 무료)이나 정신건강 상담전화 1577-0199로 바로 연락해 보세요. 해외에서는 988 또는 현지 긴급 상담전화를 이용하실 수 있습니다."
     )
 }

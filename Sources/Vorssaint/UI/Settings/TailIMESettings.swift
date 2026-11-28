@@ -109,6 +109,7 @@ struct TailIMESettings: View {
         }
         .toggleStyle(.switch)
         .onAppear {
+            service.syncWithPreferences()
             service.setDiagnosticsLive(true)
         }
         .onDisappear {
@@ -220,6 +221,30 @@ struct TailIMESettings: View {
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    private func engineStatusCaption(isKo: Bool, tapOK: Bool) -> String {
+        if service.standaloneTailIMEConflict {
+            return isKo ? "단독 TailIME 앱과 충돌 중입니다." : "Paused due to standalone TailIME conflict."
+        }
+        if service.isPaused {
+            return isKo ? "일시정지됨 (macOS 기본 한영 처리 사용 중)" : "Paused (using macOS default switching)"
+        }
+        if !service.isRunning || !service.engineReady {
+            return isKo ? "엔진이 아직 시작되지 않았습니다. '엔진 다시 시작'을 눌러주세요." : "Engine is not active. Click Restart Engine."
+        }
+        if service.hidTapActive {
+            return isKo ? "활성 작동 중 (HID + 세션 이벤트 탭 정상)" : "Active (HID + Session event taps running)"
+        }
+        if service.sessionTapActive {
+            return isKo ? "세션 탭 폴백 작동 중 (입력 모니터링 허용 시 HID 초저지연 활성화)" : "Active via session tap fallback (grant Input Monitoring for HID tap)"
+        }
+        if !permissions.accessibility {
+            return isKo ? "손쉬운 사용 권한이 필요합니다." : "Accessibility permission is required."
+        }
+        return isKo
+            ? "이벤트 탭이 활성화되지 않았습니다. 손쉬운 사용/입력 모니터링 권한을 다시 확인하고 '엔진 다시 시작'을 눌러주세요."
+            : "Event tap is not active. Re-check Accessibility/Input Monitoring permissions and click Restart Engine."
+    }
+
     private func conflictBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -251,9 +276,27 @@ struct TailIMESettings: View {
 
                 Divider()
                 HStack(spacing: 10) {
-                    Text("\(service.currentLanguage.shortBadge) · \(service.currentSourceName)")
-                        .font(.system(.callout, design: .monospaced))
+                    let isKo = l10n.language == .ko
+                    let tapOK = service.hidTapActive || service.sessionTapActive
+                    let liveActive = service.isRunning && service.engineReady && tapOK && !service.isPaused && !service.standaloneTailIMEConflict
+                    Circle()
+                        .fill(liveActive ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(service.currentLanguage.shortBadge) · \(service.currentSourceName)")
+                            .font(.system(.callout, design: .monospaced))
+                        Text(engineStatusCaption(isKo: isKo, tapOK: tapOK))
+                            .font(.caption2)
+                            .foregroundStyle(liveActive ? Color.secondary : Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Spacer()
+                    if !liveActive && !service.standaloneTailIMEConflict {
+                        Button(isKo ? "엔진 다시 시작" : "Restart Engine") {
+                            service.restartEngine()
+                        }
+                        .controlSize(.small)
+                    }
                     Button(strings.switchNowButton) { service.toggleLocalLanguage() }
                 }
                 .padding(.leading, settingsRowTextInset)
@@ -263,9 +306,39 @@ struct TailIMESettings: View {
                             caption: strings.showMenuBarBadgeCaption) {
                     Toggle(strings.showMenuBarBadge, isOn: $showBadge)
                         .labelsHidden()
-                        .onChange(of: showBadge) { _, _ in
+                        .onChange(of: showBadge) { _, newValue in
                             service.syncWithPreferences()
+                            if newValue {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                    if !service.menuBarBadgeOnScreen {
+                                        service.recoverMenuBarBadge()
+                                    }
+                                }
+                            }
                         }
+                }
+
+                if showBadge && !service.menuBarBadgeOnScreen {
+                    let isKo = l10n.language == .ko
+                    HStack(spacing: 8) {
+                        Image(systemName: "menubar.arrow.up.rectangle")
+                            .foregroundStyle(.orange)
+                        Text(isKo
+                             ? "TailIME 메뉴바 배지가 숨겨졌거나 노치·메뉴바 정리기 왼쪽에 가려져 있습니다."
+                             : "The TailIME menu bar badge is hidden or occluded behind the notch or Menu Bar Organizer.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button(isKo ? "배지 다시 표시" : "Restore Badge") {
+                            service.recoverMenuBarBadge()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(9)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.leading, settingsRowTextInset)
                 }
 
                 SettingsRow(symbol: "pause.circle", title: strings.pauseToggle, caption: strings.pauseCaption) {

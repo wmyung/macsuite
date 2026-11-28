@@ -436,6 +436,9 @@ enum StatusItemPlacementSupport {
                                               in: defaults)
             clearStaleHiddenFlagsIfNeeded(for: snapshot.aiTokenBarAutosaveName, in: defaults)
         }
+        if defaults.bool(forKey: DefaultsKey.tailIMEShowMenuBarBadge) {
+            clearStaleHiddenFlagsIfNeeded(for: "MacSuiteTailIMEBadge", in: defaults)
+        }
     }
 }
 

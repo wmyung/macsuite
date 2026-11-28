@@ -1231,5 +1231,54 @@ enum TailIMETests {
                            .corruptOrUnsafe,
                            "Rejects symlinked identity file via O_NOFOLLOW")
         }
+
+        test(suite, "v1.5.5 TailIME activation recovery, session-tap fallback & menu bar badge visibility") {
+            let suiteName = "com.wmyung.macsuite.test.tailime-badge.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suiteName)!
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let badgeName = "MacSuiteTailIMEBadge"
+            defaults.set(true, forKey: DefaultsKey.tailIMEShowMenuBarBadge)
+            defaults.set(0, forKey: "NSStatusItem Visible \(badgeName)")
+            defaults.set(0, forKey: "NSStatusItem VisibleCC \(badgeName)")
+            defaults.set(412.5, forKey: StatusItemPlacementSupport.preferredPositionKey(for: badgeName))
+
+            let snap = PostUpdateMenuBarSnapshot(
+                fromVersion: "1.5.4",
+                expectedVersion: "1.5.5",
+                mainIconWasOnScreen: true,
+                mainIconHiddenByChoice: false,
+                aiTokenBarWasEnabled: false,
+                aiTokenBarWasOnScreen: false,
+                mainAutosaveName: StatusItemPlacementSupport.mainAutosaveName,
+                mainPreferredPosition: 180,
+                aiTokenBarAutosaveName: "MacSuiteAITokenBar",
+                aiTokenBarPreferredPosition: nil,
+                capturedAt: Date().timeIntervalSince1970
+            )
+            StatusItemPlacementSupport.prepareForPostUpdateLaunch(snapshot: snap, in: defaults)
+            try check(defaults.object(forKey: "NSStatusItem Visible \(badgeName)") == nil,
+                      "Clears stale Visible = 0 flag for MacSuiteTailIMEBadge on post-update launch")
+            try check(defaults.object(forKey: "NSStatusItem VisibleCC \(badgeName)") == nil,
+                      "Clears stale VisibleCC = 0 flag for MacSuiteTailIMEBadge on post-update launch")
+            try checkEqual(defaults.double(forKey: StatusItemPlacementSupport.preferredPositionKey(for: badgeName)),
+                           412.5,
+                           "Preserves user's arranged Preferred Position for MacSuiteTailIMEBadge")
+
+            let svcSource = (try? String(contentsOfFile: "Sources/Vorssaint/Services/TailIME/TailIMEService.swift", encoding: .utf8)) ?? ""
+            let tapSource = (try? String(contentsOfFile: "Sources/Vorssaint/Services/TailIME/App/EventTapController.swift", encoding: .utf8)) ?? ""
+            let barSource = (try? String(contentsOfFile: "Sources/Vorssaint/Services/TailIME/App/StatusBarController.swift", encoding: .utf8)) ?? ""
+            try check(svcSource.contains("if !settingsStore.settings.enabled")
+                      && svcSource.contains("tapController.restartIfNeeded()"),
+                      "TailIMEService heals migrated AppSettings.enabled split-brain and retries missing HID taps")
+            try check(tapSource.contains("if hidTap == nil")
+                      && tapSource.contains("return handleHIDEvent(type: type, event: event)")
+                      && tapSource.contains("tryAttachHIDTapOnTapThread")
+                      && tapSource.contains("leftMouseDown.rawValue"),
+                      "EventTapController falls back to session tap with mouse-cancel support and probes HID tap in place without dropping session tap")
+            try check(barSource.contains("clearStaleHiddenFlagsIfNeeded")
+                      && barSource.contains("item.isVisible = true"),
+                      "TailIMEStatusBarController clears stale hidden flags and explicitly sets isVisible = true")
+        }
     }
 }

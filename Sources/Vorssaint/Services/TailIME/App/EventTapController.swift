@@ -50,6 +50,9 @@ final class EventTapController {
         var runLoop: CFRunLoop?
         var generation: UInt64 = 0
         var stopRequested: Bool = false
+        var hidTapCreated: Bool = false
+        var sessionTapCreated: Bool = false
+        var lastRestartAttemptAt: TimeInterval = 0
     }
     private let lifecycleLock = OSAllocatedUnfairLock<LifecycleState>(initialState: LifecycleState())
     private let threadStopGate = DispatchSemaphore(value: 1)
@@ -92,6 +95,8 @@ final class EventTapController {
             state.active = true
             state.generation &+= 1
             state.stopRequested = false
+            state.hidTapCreated = false
+            state.sessionTapCreated = false
             return state.generation
         }
         guard let gen = maybeGen else { return }
@@ -101,6 +106,104 @@ final class EventTapController {
         thread.name = "com.wmyung.macsuite.tailime.eventtap"
         thread.qualityOfService = .userInteractive
         thread.start()
+    }
+
+    /// Attempts to recover `.cghidEventTap` without interrupting an already working `.cgSessionEventTap`.
+    /// - If neither tap is running (or `force == true`), restarts the tap thread cleanly.
+    /// - If `.cgSessionEventTap` is already running as fallback while `.cghidEventTap` is missing,
+    ///   probes `.cghidEventTap` directly on the live tap run loop (throttled every 6s) so session-tap
+    ///   switching never experiences periodic drop-outs.
+    func restartIfNeeded(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        enum Action {
+            case none
+            case startFresh
+            case fullRestart
+            case attachHIDInPlace(CFRunLoop, UInt64)
+        }
+        let action: Action = lifecycleLock.withLock { state in
+            if !state.active {
+                state.lastRestartAttemptAt = now
+                return .startFresh
+            }
+            if state.hidTapCreated && !force {
+                return .none
+            }
+            if force {
+                state.lastRestartAttemptAt = now
+                return .fullRestart
+            }
+            if (now - state.lastRestartAttemptAt) < 6.0 {
+                return .none
+            }
+            state.lastRestartAttemptAt = now
+            if state.sessionTapCreated, let rl = state.runLoop {
+                return .attachHIDInPlace(rl, state.generation)
+            }
+            return .fullRestart
+        }
+
+        switch action {
+        case .none:
+            return
+        case .startFresh:
+            start()
+        case .fullRestart:
+            stop()
+            start()
+        case let .attachHIDInPlace(rl, gen):
+            CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                self?.tryAttachHIDTapOnTapThread(runLoop: rl, generation: gen)
+            }
+            CFRunLoopWakeUp(rl)
+        }
+    }
+
+    private func makeHIDTap() -> CFMachPort? {
+        let mask: CGEventMask =
+            (CGEventMask(1) << CGEventType.keyDown.rawValue) |
+            (CGEventMask(1) << CGEventType.keyUp.rawValue) |
+            (CGEventMask(1) << CGEventType.flagsChanged.rawValue) |
+            (CGEventMask(1) << CGEventType.leftMouseDown.rawValue) |
+            (CGEventMask(1) << CGEventType.rightMouseDown.rawValue) |
+            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
+        let info = Unmanaged.passUnretained(self).toOpaque()
+        return CGEvent.tapCreate(
+            tap: .cghidEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: { _, type, event, userInfo in
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
+                let owner = Unmanaged<EventTapController>.fromOpaque(userInfo).takeUnretainedValue()
+                return owner.handleHIDEvent(type: type, event: event)
+            },
+            userInfo: info
+        )
+    }
+
+    private func tryAttachHIDTapOnTapThread(runLoop: CFRunLoop, generation: UInt64) {
+        guard hidTap == nil else { return }
+        let stillValid = lifecycleLock.withLock { $0.generation == generation && !$0.stopRequested }
+        guard stillValid else { return }
+
+        guard let created = makeHIDTap() else {
+            return
+        }
+        hidTap = created
+        let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
+        hidSource = src
+        CFRunLoopAddSource(runLoop, src, .commonModes)
+        CGEvent.tapEnable(tap: created, enable: true)
+        let sessOK = sessionTap != nil
+        lifecycleLock.withLock { state in
+            if state.generation == generation {
+                state.hidTapCreated = true
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.onTapStatusChanged?(true, sessOK)
+        }
     }
 
     func stop() {
@@ -257,29 +360,10 @@ final class EventTapController {
         }
         guard shouldContinue else { return }
 
-        let mask: CGEventMask =
-            (CGEventMask(1) << CGEventType.keyDown.rawValue) |
-            (CGEventMask(1) << CGEventType.keyUp.rawValue) |
-            (CGEventMask(1) << CGEventType.flagsChanged.rawValue) |
-            (CGEventMask(1) << CGEventType.leftMouseDown.rawValue) |
-            (CGEventMask(1) << CGEventType.rightMouseDown.rawValue) |
-            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
-
         let info = Unmanaged.passUnretained(self).toOpaque()
 
         // Tap A: HID-level tap for local physical/Karabiner keys (ahead of all session taps!)
-        hidTap = CGEvent.tapCreate(
-            tap: .cghidEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: { _, type, event, userInfo in
-                guard let userInfo else { return Unmanaged.passUnretained(event) }
-                let owner = Unmanaged<EventTapController>.fromOpaque(userInfo).takeUnretainedValue()
-                return owner.handleHIDEvent(type: type, event: event)
-            },
-            userInfo: info
-        )
+        hidTap = makeHIDTap()
 
         if let hidTap {
             let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, hidTap, 0)
@@ -288,11 +372,15 @@ final class EventTapController {
             CGEvent.tapEnable(tap: hidTap, enable: true)
         }
 
-        // Tap B: Session-level tap for remote-server-injected carrier keys, FIFO session hold, & leak suppression
+        // Tap B: Session-level tap for remote-server-injected carrier keys, FIFO session hold,
+        // anti-leak, and seamless local keyboard/mouse-cancel fallback when `.cghidEventTap` is unavailable.
         let sessionMask: CGEventMask =
             (CGEventMask(1) << CGEventType.keyDown.rawValue) |
             (CGEventMask(1) << CGEventType.keyUp.rawValue) |
-            (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
+            (CGEventMask(1) << CGEventType.flagsChanged.rawValue) |
+            (CGEventMask(1) << CGEventType.leftMouseDown.rawValue) |
+            (CGEventMask(1) << CGEventType.rightMouseDown.rawValue) |
+            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
 
         sessionTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -322,16 +410,26 @@ final class EventTapController {
 
         let hidOK = hidTap != nil
         let sessOK = sessionTap != nil
+        lifecycleLock.withLock { state in
+            if state.generation == generation {
+                state.hidTapCreated = hidOK
+                state.sessionTapCreated = sessOK
+            }
+        }
         DispatchQueue.main.async { [weak self] in
             self?.onTapStatusChanged?(hidOK, sessOK)
         }
 
-        CFRunLoopRun()
+        if hidOK || sessOK {
+            CFRunLoopRun()
+        }
         teardownTapsOnTapThread(runLoop: rl)
         lifecycleLock.withLock { state in
             if state.generation == generation {
                 state.runLoop = nil
                 state.active = false
+                state.hidTapCreated = false
+                state.sessionTapCreated = false
             }
         }
     }
@@ -587,12 +685,19 @@ final class EventTapController {
         }
 
         let srcPID = event.getIntegerValueField(.eventSourceUnixProcessID)
-        guard srcPID != 0 else {
+        let injectorName = (srcPID != 0) ? processName(for: srcPID) : ""
+        let isRemoteServer = (srcPID != 0) && isRemoteHostServerName(injectorName)
+
+        // Fallback when `.cghidEventTap` is unavailable (e.g. Accessibility granted but Input Monitoring
+        // not yet granted on macOS 15/26): handle both local/Karabiner keyboard triggers AND mouse-click
+        // modifier/hold-gate cancellation on the session tap so switching keeps working smoothly!
+        if !isRemoteServer {
+            if hidTap == nil {
+                return handleHIDEvent(type: type, event: event)
+            }
             return Unmanaged.passUnretained(event)
         }
-
-        let injectorName = processName(for: srcPID)
-        guard isRemoteHostServerName(injectorName) else {
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
             return Unmanaged.passUnretained(event)
         }
 
@@ -781,9 +886,12 @@ final class EventTapController {
 
     private func repostEvents(_ events: [CGEvent], tap: CGEventTapLocation) {
         guard !events.isEmpty else { return }
+        let effectiveTap: CGEventTapLocation = (tap == .cghidEventTap && hidTap == nil)
+            ? .cgSessionEventTap
+            : tap
         for ev in events {
             ev.setIntegerValueField(.eventSourceUserData, value: syntheticMarker)
-            ev.post(tap: tap)
+            ev.post(tap: effectiveTap)
         }
     }
 

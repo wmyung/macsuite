@@ -18,6 +18,8 @@ struct StatusBarPresentation {
 
 /// Manages the optional TailIME menu bar language badge (`한`/`EN`/`⚡한`/`↗EN`).
 final class TailIMEStatusBarController: NSObject, NSMenuDelegate {
+    static let autosaveName = "MacSuiteTailIMEBadge"
+
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var latestPresentation: StatusBarPresentation?
@@ -36,15 +38,49 @@ final class TailIMEStatusBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
     }
 
+    var isOnScreen: Bool {
+        guard let item = statusItem, item.isVisible,
+              let window = item.button?.window else {
+            return false
+        }
+        let frame = window.frame
+        let screenFrames = NSScreen.screens.map(\.frame)
+        guard StatusItemPlacementSupport.isPlacedStatusFrame(frame, screenFrames: screenFrames) else {
+            return false
+        }
+        if let screen = window.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(frame) }) {
+            if StatusItemPlacementSupport.isOccludedByNotch(
+                frame,
+                screenFrame: screen.frame,
+                auxiliaryTopRight: screen.auxiliaryTopRightArea
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     func setVisible(_ visible: Bool) {
         if visible {
+            StatusItemPlacementSupport.clearStaleHiddenFlagsIfNeeded(
+                for: Self.autosaveName,
+                in: .standard
+            )
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-                item.autosaveName = "MacSuiteTailIMEBadge"
+                item.autosaveName = Self.autosaveName
                 item.behavior = []
+                item.isVisible = true
                 item.menu = menu
                 statusItem = item
                 updateButtonTitle("한", remoteActive: false, warning: false, paused: false)
+                if let latestPresentation {
+                    update(latestPresentation)
+                }
+            } else if let existing = statusItem {
+                if !existing.isVisible {
+                    existing.isVisible = true
+                }
                 if let latestPresentation {
                     update(latestPresentation)
                 }
@@ -53,6 +89,22 @@ final class TailIMEStatusBarController: NSObject, NSMenuDelegate {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
         }
+    }
+
+    /// Recovers a hidden or notch/organizer-occluded TailIME badge by clearing stale
+    /// AppKit visibility/position state and recreating the status item cleanly.
+    func recoverVisibility(clearPreferredPosition: Bool) {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "NSStatusItem Visible \(Self.autosaveName)")
+        defaults.removeObject(forKey: "NSStatusItem VisibleCC \(Self.autosaveName)")
+        if clearPreferredPosition {
+            defaults.removeObject(forKey: StatusItemPlacementSupport.preferredPositionKey(for: Self.autosaveName))
+        }
+        if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+        setVisible(true)
     }
 
     func update(_ presentation: StatusBarPresentation) {
