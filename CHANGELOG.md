@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- MacSuite v1.5.3:
+  - **Preserved Menu Bar Visibility & Arranged Position Across In-App Updates**:
+    - Replaced two-step `mv` bundle swap in `UpdateInstallerSupport` with APFS atomic directory replacement (`NSFileManager.replaceItemAtURL`, with automatic `mv` fallback), per-user `lsregister -f` re-registration with a brief settle pause, and background relaunch (`/usr/bin/open -g`) so `/Applications/MacSuite.app` never vanishes mid-update and macOS 26 Control Center / LaunchServices preserve menu bar placement.
+    - Captured a pre-update `PostUpdateMenuBarSnapshot` (live on-screen visibility + saved `Preferred Position` for both the main menu bar icon and AI Token Bar) right before terminating for an in-app update, restoring dropped positions and clearing ONLY stale `NSStatusItem Visible = 0` / `VisibleCC = 0` flags before `StatusItemController` binds `autosaveName`.
+    - Deferred `MenuBarOrganizerService` initial auto-collapse (`1.2s`) and post-update What's New `.regular` activation (`1.5s`) so status items claim their menu bar slots cleanly as an `.accessory` app on notched MacBooks.
+    - Added deterministic 3-stage post-in-app-update menu bar recovery (`PostUpdateMenuBarRecoveryPolicy`: settle wait → position-preserving soft recreate + releasing trapped own Menu Bar Organizer icons → placement identity / AI Token Bar rescue after checking macOS 26 `Allow in the Menu Bar` status).
+
 - MacSuite v1.5.2:
   - **Fixed Sleep/Wake `EXC_BREAKPOINT` / `os_unfair_lock` Crash in `UnifiedHIDRemapManager` (`IOHIDEventSystemClient` Use-After-Free)**:
     - Replaced `enumeratePhysicalKeyboards()` (which returned `IOHIDServiceClient` handles after its local `IOHIDEventSystemClient` had already been deallocated by ARC, causing `_os_unfair_lock_unowned_abort` and `CFRelease(NULL)` crashes right after sleep/wake) with `withPhysicalKeyboards(_:)` that keeps the owning `IOHIDEventSystemClient` alive via both `PhysicalKeyboardService` retention and `withExtendedLifetime(client)` across every property read/write.

@@ -40,6 +40,7 @@ final class MenuBarOrganizerService: ObservableObject {
     private var popupLocalMonitor: Any?
     private var hoverMonitor: Any?
     private var hoverDwellWorkItem: DispatchWorkItem?
+    private var initialSettleWorkItem: DispatchWorkItem?
     private var autoHideTimer: Timer?
     private var pendingAutoHideStart: Date?
 
@@ -169,19 +170,29 @@ final class MenuBarOrganizerService: ObservableObject {
     private func start() {
         isRunning = true
         installStatusItems()
-        if launchCollapsed {
-            collapse(hideAlwaysHidden: true)
-        } else {
-            expand(includeAlwaysHidden: false)
-        }
+        // Start expanded so MacSuite's own status items and AI Token Bar settle
+        // into their remembered positions before the 10,000 pt divider collapses.
+        expand(includeAlwaysHidden: false)
         syncHoverMonitor()
         registerGlobalHotKey()
         installScreenObserver()
-        applyDisplayTopologyRule()
+        initialSettleWorkItem?.cancel()
+        let settleWork = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning else { return }
+            self.initialSettleWorkItem = nil
+            if self.launchCollapsed {
+                self.collapse(hideAlwaysHidden: true)
+            }
+            self.applyDisplayTopologyRule()
+        }
+        initialSettleWorkItem = settleWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: settleWork)
     }
 
     func stop() {
         _ = bumpGeneration()
+        initialSettleWorkItem?.cancel()
+        initialSettleWorkItem = nil
         closePopup()
         stopAutoHideTimer()
         removeHoverMonitor()
@@ -209,6 +220,8 @@ final class MenuBarOrganizerService: ObservableObject {
 
     func toggle() {
         guard isRunning else { return }
+        initialSettleWorkItem?.cancel()
+        initialSettleWorkItem = nil
         if mode == .enhanced && AXIsProcessTrusted() {
             if isPopupVisible {
                 closePopup()
@@ -244,6 +257,8 @@ final class MenuBarOrganizerService: ObservableObject {
     /// so MacSuite's own menu bar icon or AI Token Bar can never stay trapped off-screen.
     func releaseTrappedOwnIcons() {
         guard isRunning else { return }
+        initialSettleWorkItem?.cancel()
+        initialSettleWorkItem = nil
         expand(includeAlwaysHidden: true)
         stopAutoHideTimer()
         let defaults = UserDefaults.standard

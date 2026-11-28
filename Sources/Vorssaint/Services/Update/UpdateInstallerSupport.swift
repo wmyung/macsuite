@@ -65,11 +65,20 @@ enum UpdateInstallerSupport {
             /bin/mv -f "$RESULT.progress" "$RESULT" 2>/dev/null
         }
         cleanup_script() { case "$SCRIPT" in /*) /bin/rm -f "$SCRIPT";; esac; }
+        register_bundle() {
+            LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+            [ -x "$LSREG" ] || return 0
+            if running_as_root && [ -n "$ASUSER" ]; then
+                /usr/bin/sudo -n -u "#$ASUSER" "$LSREG" -f "$1" >/dev/null 2>&1 || true
+            else
+                "$LSREG" -f "$1" >/dev/null 2>&1 || true
+            fi
+        }
         relaunch() {
             if [ -n "$ASUSER" ] && [ "$(/usr/bin/id -u)" = "0" ]; then
-                /bin/launchctl asuser "$ASUSER" /usr/bin/open "$1" && return
+                /bin/launchctl asuser "$ASUSER" /usr/bin/open -g "$1" && return
             fi
-            /usr/bin/open "$1"
+            /usr/bin/open -g "$1"
         }
         while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
         note fail-tempdir
@@ -159,10 +168,38 @@ enum UpdateInstallerSupport {
                         # would make the NEXT swap fail on it. Strays from
                         # earlier runs are swept best-effort (an elevated run
                         # clears even the root-owned ones).
+                        BACKUP_NAME="$NAME.update-old.$PID"
                         BACKUP="$DEST.update-old.$PID"
                         /bin/rm -rf "$DEST".update-old "$DEST".update-old.* 2>/dev/null
-                        if { [ ! -d "$DEST" ] || /bin/mv "$DEST" "$BACKUP"; } \
-                            && /bin/mv "$STAGE" "$DEST"; then
+                        SWAPPED=0
+                        # Prefer APFS atomic directory replacement via NSFileManager.replaceItemAtURL
+                        # so /Applications/MacSuite.app never vanishes mid-update (preserving macOS 26
+                        # ControlCenter menu bar placement/visibility and LaunchServices continuity).
+                        if [ -d "$DEST" ] && [ ! -L "$DEST" ]; then
+                            if /usr/bin/osascript -l JavaScript - "$DEST" "$STAGE" "$BACKUP_NAME" <<'JXA_SWAP' >/dev/null 2>&1
+        ObjC.import("Foundation");
+        function run(argv) {
+            var fm = $.NSFileManager.defaultManager;
+            var dst = $.NSURL.fileURLWithPath(argv[0]);
+            var src = $.NSURL.fileURLWithPath(argv[1]);
+            var err = Ref();
+            var ok = fm.replaceItemAtURLWithItemAtURLBackupItemNameOptionsResultingItemURLError(
+                dst, src, argv[2], 0, null, err
+            );
+            if (!ok) { $.exit(1); }
+        }
+        JXA_SWAP
+                            then
+                                SWAPPED=1
+                            fi
+                        fi
+                        if [ "$SWAPPED" = "0" ]; then
+                            if { [ ! -d "$DEST" ] || /bin/mv "$DEST" "$BACKUP"; } \
+                                && /bin/mv "$STAGE" "$DEST"; then
+                                SWAPPED=1
+                            fi
+                        fi
+                        if [ "$SWAPPED" = "1" ]; then
                             LAUNCH="$DEST"
                             note ok
                             # Installed as root: hand the bundle to the user, or
@@ -174,6 +211,10 @@ enum UpdateInstallerSupport {
                             # If the bundle was renamed, remove the old-named one.
                             # This happens only after the new bundle is in place.
                             [ "$DEST" != "$APP" ] && /bin/rm -rf "$APP"
+                            # Re-register the atomically replaced bundle and give LaunchServices
+                            # a brief settle before relaunching so menu bar placement stays intact.
+                            register_bundle "$LAUNCH"
+                            /bin/sleep 0.3
                         else
                             [ -d "$BACKUP" ] && [ ! -d "$DEST" ] && /bin/mv "$BACKUP" "$DEST"
                         fi

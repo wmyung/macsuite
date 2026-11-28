@@ -1006,6 +1006,17 @@ enum UpdateFeatureTests {
                "a staged copy left under the old visible name is removed along with the hidden one")
         suite.expect(installerScript.contains("launchctl asuser"),
                "installer script relaunches as the user when running as root")
+        suite.expect(installerScript.contains("replaceItemAtURLWithItemAtURLBackupItemNameOptionsResultingItemURLError")
+                && installerScript.contains("lsregister")
+                && installerScript.contains("/usr/bin/open -g \"$1\""),
+               "installer script uses atomic APFS bundle swap, re-registers LaunchServices, and relaunches in background")
+        let scriptSyntaxFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macsuite-installer-syntax-\(UUID().uuidString).sh")
+        defer { try? FileManager.default.removeItem(at: scriptSyntaxFile) }
+        try? installerScript.write(to: scriptSyntaxFile, atomically: true, encoding: .utf8)
+        let syntaxCheck = BoundedProcessRunner.run("/bin/sh", ["-n", scriptSyntaxFile.path], timeout: 3, maxOutputBytes: 1_024)
+        suite.expect(!syntaxCheck.timedOut && syntaxCheck.status == 0,
+               "generated installer shell script passes /bin/sh -n syntax check")
         suite.expect(installerScript.contains("$RESULT.progress") && installerScript.contains("finalize"),
                "installer markers stay in a progress file until the run finishes")
         suite.expect(installerScript.contains("/usr/bin/sudo -n -u \"#$ASUSER\" /bin/sh -c")

@@ -29,6 +29,10 @@ final class UpdateService: ObservableObject {
     /// Markdown release notes for the available update, shown in the pre-install
     /// preview. Set alongside `.available`; cleared otherwise.
     @Published private(set) var availableNotes: String?
+    /// Invoked on the main thread right before preferences are flushed and the
+    /// installer swaps the bundle, so AppDelegate can snapshot live menu bar
+    /// visibility and preferred positions.
+    var beforeUpdateTerminate: ((String) -> Void)?
 
     private let repository = "wmyung/macsuite"
     private var downloadURL: URL?
@@ -345,8 +349,10 @@ final class UpdateService: ObservableObject {
         try? fm.removeItem(at: resultURL)
         try? fm.removeItem(at: resultURL.appendingPathExtension("progress"))
 
-        // Flush all user preferences (feature choices, TailIME peers/rules, battery
-        // limits, menu bar rules, etc.) to disk before handing off to the installer.
+        // Snapshot live menu bar visibility & positions and flush all user
+        // preferences (feature choices, TailIME peers/rules, battery limits,
+        // menu bar rules, etc.) to disk before handing off to the installer.
+        beforeUpdateTerminate?(expectedVersion)
         UserDefaults.standard.synchronize()
 
         let appDirectory = (appPath as NSString).deletingLastPathComponent
@@ -434,6 +440,7 @@ final class UpdateService: ObservableObject {
     /// Puts the world back as if the install had not been attempted: the
     /// downloaded DMG is discarded and the offer (or idle state) returns.
     private func abortInstall(dmgPath: String, offered: String?) {
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.postUpdateMenuBarSnapshot)
         try? FileManager.default.removeItem(atPath: dmgPath)
         if let offered {
             state = .available(version: offered)
@@ -443,6 +450,7 @@ final class UpdateService: ObservableObject {
     }
 
     private func failInstall(dmgPath: String, message: String) {
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.postUpdateMenuBarSnapshot)
         try? FileManager.default.removeItem(atPath: dmgPath)
         state = .failed(message)
     }

@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var bundleWatchdogState = BundleWatchdogPolicy.WatchdogState()
     private var bundleWatchdogObservers: [NSObjectProtocol] = []
     private var lifecycleActivityToken: NSObjectProtocol?
+    private var pendingPostUpdateMenuBarSnapshot: PostUpdateMenuBarSnapshot?
 
     // MARK: - Lifecycle
 
@@ -146,6 +147,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         HorizontalWheelScrolling.install()
         PanelLayout.resetCollapsedSectionsOnce(for: "2.15.1")
 
+        // Consume any pre-update menu bar visibility/position snapshot BEFORE
+        // creating NSStatusItem instances so preserved preferred positions are
+        // restored and stale hidden flags are cleared before AppKit binds them.
+        if let snapshot = PostUpdateMenuBarSnapshot.consumeFresh(
+            currentVersion: AppInfo.version, in: .standard
+        ) {
+            pendingPostUpdateMenuBarSnapshot = snapshot
+            StatusItemPlacementSupport.prepareForPostUpdateLaunch(
+                snapshot: snapshot, in: .standard
+            )
+            AppLifecycleMonitor.shared.record(
+                "post_update_menubar_snapshot",
+                detail: "from=\(snapshot.fromVersion) expected=\(snapshot.expectedVersion) main=\(snapshot.mainIconWasOnScreen) ai=\(snapshot.aiTokenBarWasOnScreen)"
+            )
+        }
+
         statusController = StatusItemController()
         statusController.onLeftClick = { [weak self] in
             self?.captureStatusClick()
@@ -204,6 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         FeatureRuntime.shared.syncAtLaunch()
         if AppFeature.monitorPower.isAvailable, PowerSampler.hasInternalBattery {
             MaxCapacityProbe.shared.refreshIfStale()
+        }
+        UpdateService.shared.beforeUpdateTerminate = { [weak self] expectedVersion in
+            self?.capturePreUpdateMenuBarSnapshot(expectedVersion: expectedVersion)
         }
         UpdateService.shared.startAutomaticChecks()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
@@ -292,9 +312,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 self.queueWhatsNewIfNeeded(previousVersion: previousVersion)
                 defaults.set(OnboardingInfo.currentFeatureSet, forKey: DefaultsKey.featuresOnboardingVersion)
                 defaults.set(AppInfo.version, forKey: DefaultsKey.lastUpdateIntroVersion)
+                let inAppSnapshot = self.pendingPostUpdateMenuBarSnapshot
+                self.pendingPostUpdateMenuBarSnapshot = nil
+                let isVersionUpgrade: Bool = {
+                    guard let previousVersion,
+                          let previous = UpdateServiceSupport.SemanticVersion(raw: previousVersion),
+                          let current = UpdateServiceSupport.SemanticVersion(raw: AppInfo.version) else {
+                        return false
+                    }
+                    return current > previous
+                }()
+                // Menu bar visibility recovery is independent of modal startup
+                // windows (`skipStartupWindows`): even if a prior launch ended
+                // before finishing startup, an update still verifies and restores
+                // menu bar icons instead of silently dropping the consumed snapshot.
+                switch PostUpdateMenuBarRecoveryPolicy.selectLaunchPlan(
+                    inAppSnapshot: inAppSnapshot,
+                    previousVersion: previousVersion,
+                    currentVersion: AppInfo.version,
+                    isVersionUpgrade: isVersionUpgrade,
+                    mainIconHiddenByChoice: self.statusController?.mainItemHiddenByChoice == true,
+                    aiTokenBarEnabled: AITokenBarSupport.isEnabled(in: defaults),
+                    in: defaults
+                ) {
+                case let .recover(snapshot, hasConfirmed):
+                    self.recoverMenuBarAfterInAppUpdate(
+                        snapshot,
+                        hasConfirmedPreUpdateSnapshot: hasConfirmed
+                    )
+                case .skipBecauseConfirmedHidden:
+                    break
+                case .legacyFallback:
+                    self.recoverStatusItemAfterUpdate(previousVersion: previousVersion)
+                }
                 guard !skipStartupWindows else { return }
-                self.recoverStatusItemAfterUpdate(previousVersion: previousVersion)
-                self.presentUpdateIntros()
+                if inAppSnapshot != nil || isVersionUpgrade {
+                    // Let macOS place our status items cleanly as an `.accessory` app
+                    // before What's New promotes NSApp to `.regular` on notched screens.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                        guard let self, !self.isTerminating else { return }
+                        self.presentUpdateIntros()
+                    }
+                } else {
+                    self.presentUpdateIntros()
+                }
             }
         }
     }
@@ -2352,6 +2413,178 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             if let replacement = self.statusController?.statusItem {
                 self.verifyPostUpdateStatusItem(replacement, screenFrames: screenFrames,
                                                 deadline: deadline, recreated: true)
+            }
+        }
+    }
+
+    /// Captures live menu bar visibility & saved preferred positions right before
+    /// an in-app update quits so the relaunched build preserves the exact same
+    /// visibility settings and recovers automatically if macOS drops the slot.
+    private func capturePreUpdateMenuBarSnapshot(expectedVersion: String) {
+        let defaults = UserDefaults.standard
+        let mainName = StatusItemPlacementSupport.mainAutosaveName(in: defaults)
+        let aiName = StatusItemController.aiTokenBarAutosaveName
+        let mainPos = defaults.object(forKey: StatusItemPlacementSupport.preferredPositionKey(for: mainName)) as? Double
+        let aiPos = defaults.object(forKey: StatusItemPlacementSupport.preferredPositionKey(for: aiName)) as? Double
+        let aiEnabled = AITokenBarSupport.isEnabled(in: defaults)
+        let snapshot = PostUpdateMenuBarSnapshot(
+            fromVersion: AppInfo.version,
+            expectedVersion: expectedVersion,
+            mainIconWasOnScreen: iconIsOnScreen(),
+            mainIconHiddenByChoice: statusController?.mainItemHiddenByChoice == true,
+            aiTokenBarWasEnabled: aiEnabled,
+            aiTokenBarWasOnScreen: aiEnabled && (statusController?.isAITokenBarOnScreen() == true),
+            mainAutosaveName: mainName,
+            mainPreferredPosition: mainPos,
+            aiTokenBarAutosaveName: aiName,
+            aiTokenBarPreferredPosition: aiPos,
+            capturedAt: Date().timeIntervalSince1970
+        )
+        PostUpdateMenuBarSnapshot.save(snapshot, in: defaults)
+    }
+
+    /// Deterministic post-update menu bar recovery.
+    /// Waits past `MenuBarOrganizerService` initial auto-collapse (1.2s) and
+    /// delayed `presentUpdateIntros()` (1.5s) before evaluating visibility, so
+    /// recovery never exits prematurely before startup layout settles.
+    /// Preserves the arranged spot first (settle → soft recreate keeping Preferred
+    /// Position), and escalates to an identity reset only if macOS still withholds
+    /// the slot while not disallowed in System Settings › Menu Bar.
+    private func recoverMenuBarAfterInAppUpdate(_ snapshot: PostUpdateMenuBarSnapshot,
+                                                hasConfirmedPreUpdateSnapshot: Bool) {
+        guard !AppInfo.isDeveloperBuild, snapshot.expectsAnyVisibleItem else { return }
+        // Do not abort if `NSScreen.screens` is transiently empty (e.g. mid-display
+        // reconfiguration on wake); `verifyPostInAppUpdateMenuBar` waits within its
+        // 40-second deadline until screens are attached.
+        verifyPostInAppUpdateMenuBar(
+            snapshot: snapshot,
+            hasConfirmedPreUpdateSnapshot: hasConfirmedPreUpdateSnapshot,
+            deadline: Date().addingTimeInterval(40),
+            phase: .waitingInitial,
+            attemptsLeft: 6,
+            delay: 2.2
+        )
+    }
+
+    private func verifyPostInAppUpdateMenuBar(snapshot: PostUpdateMenuBarSnapshot,
+                                              hasConfirmedPreUpdateSnapshot: Bool,
+                                              deadline: Date,
+                                              phase: PostUpdateMenuBarRecoveryPolicy.Phase,
+                                              attemptsLeft: Int,
+                                              delay: TimeInterval = AppDelegate.reshowVerifyInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self,
+                  !self.isTerminating,
+                  Date() < deadline
+            else { return }
+
+            // Transient UI/system conditions (in-flight manual reshow, open
+            // popover/menu, mouse drag, auto-hidden/fullscreen bar, locked
+            // screen, mid-display switch) pause this tick and reschedule
+            // without permanently cancelling recovery; the 40s deadline keeps
+            // retries strictly bounded.
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+            let isTransientlyBlocked =
+                self.isReshowingStatusItem
+                || self.popover.isShown
+                || self.statusController?.statusItem.menu != nil
+                || NSEvent.pressedMouseButtons != 0
+                || NSScreen.screens.isEmpty
+                || !NSMenu.menuBarVisible()
+                || !NSApp.currentSystemPresentationOptions.intersection(
+                    [.autoHideMenuBar, .hideMenuBar, .fullScreen]).isEmpty
+                || session == nil
+                || !SessionActivitySupport.isOnConsole(session)
+                || KeepAwakeAutomationSupport.isScreenLocked(sessionDictionary: session)
+            if isTransientlyBlocked {
+                self.verifyPostInAppUpdateMenuBar(
+                    snapshot: snapshot,
+                    hasConfirmedPreUpdateSnapshot: hasConfirmedPreUpdateSnapshot,
+                    deadline: deadline,
+                    phase: phase,
+                    attemptsLeft: attemptsLeft
+                )
+                return
+            }
+
+            let mainNeeded = snapshot.mainIconWasOnScreen && !snapshot.mainIconHiddenByChoice
+            // Use `mainItemHiddenByChoice` (the exact rendered-item hiding verdict)
+            // rather than raw `menuBarHideIconWithMetrics`, because non-separate
+            // metrics hide only the glyph while keeping the main status item visible.
+            let mainHiddenByChoice = self.statusController?.mainItemHiddenByChoice == true
+            let aiNeeded = snapshot.aiTokenBarWasEnabled
+                && snapshot.aiTokenBarWasOnScreen
+                && AITokenBarSupport.isEnabled()
+            let mainOnScreen = self.iconIsOnScreen()
+            let aiOnScreen = self.statusController?.isAITokenBarOnScreen() == true
+            let externalManagerRunning = Self.runningMenuBarManagerName() != nil
+            let allowance: MenuBarAllowanceSupport.Allowance =
+                (phase == .waitingAfterRecreate && attemptsLeft <= 1)
+                ? MenuBarAllowanceSupport.currentAllowance()
+                : .unknown
+
+            let action = PostUpdateMenuBarRecoveryPolicy.nextAction(
+                phase: phase,
+                attemptsLeft: attemptsLeft,
+                mainNeeded: mainNeeded,
+                mainOnScreen: mainOnScreen,
+                aiTokenBarNeeded: aiNeeded,
+                aiTokenBarOnScreen: aiOnScreen,
+                mainHiddenByUserChoice: mainHiddenByChoice,
+                hasConfirmedPreUpdateSnapshot: hasConfirmedPreUpdateSnapshot,
+                externalManagerRunning: externalManagerRunning,
+                systemAllowance: allowance
+            )
+
+            switch action {
+            case .done:
+                self.logStatusItemPlacement("post-inapp-update appeared")
+                AppLifecycleMonitor.shared.record("post_update_menubar_appeared", detail: "phase=\(phase)")
+            case .abort:
+                return
+            case .stopDeferredToExternalManager:
+                self.logStatusItemPlacement("post-inapp-update deferred to external manager")
+            case .waitNextTick:
+                self.verifyPostInAppUpdateMenuBar(
+                    snapshot: snapshot,
+                    hasConfirmedPreUpdateSnapshot: hasConfirmedPreUpdateSnapshot,
+                    deadline: deadline,
+                    phase: phase,
+                    attemptsLeft: attemptsLeft - 1
+                )
+            case .softRecreatePreservingPosition:
+                self.logStatusItemPlacement("post-inapp-update soft-recreating")
+                if MenuBarOrganizerService.shared.isRunning {
+                    MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+                }
+                if mainNeeded && !mainHiddenByChoice && !mainOnScreen {
+                    self.statusController?.recreateStatusItem()
+                }
+                if aiNeeded && !aiOnScreen {
+                    self.statusController?.recreateAITokenBarStatusItem()
+                }
+                self.verifyPostInAppUpdateMenuBar(
+                    snapshot: snapshot,
+                    hasConfirmedPreUpdateSnapshot: hasConfirmedPreUpdateSnapshot,
+                    deadline: deadline,
+                    phase: .waitingAfterRecreate,
+                    attemptsLeft: 6
+                )
+            case .stopDisallowedBySystem:
+                self.logStatusItemPlacement("post-inapp-update disallowed by system")
+                AppLifecycleMonitor.shared.record("post_update_menubar_disallowed")
+            case .resetPlacementIdentity:
+                self.logStatusItemPlacement("post-inapp-update resetting placement")
+                AppLifecycleMonitor.shared.record("post_update_menubar_reset_identity")
+                if MenuBarOrganizerService.shared.isRunning {
+                    MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+                }
+                if mainNeeded && !mainHiddenByChoice && !mainOnScreen {
+                    self.statusController?.resetStatusItemPlacementIdentity()
+                }
+                if aiNeeded && !aiOnScreen {
+                    self.statusController?.resetAITokenBarPlacement()
+                }
             }
         }
     }

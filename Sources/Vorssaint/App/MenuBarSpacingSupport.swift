@@ -387,4 +387,235 @@ enum StatusItemPlacementSupport {
                                                settlingGraceLeft: Int) -> Bool {
         !isOnScreen && isSettling && settlingGraceLeft > 0
     }
+
+    /// Removes ONLY remembered `Visible` / `VisibleCC` keys that explicitly store
+    /// `false` (`0`) for `autosaveName`, leaving `Preferred Position` untouched so
+    /// the user's arranged menu bar location survives relaunches and updates.
+    static func clearStaleHiddenFlagsIfNeeded(for autosaveName: String,
+                                              in defaults: UserDefaults) {
+        for key in ["NSStatusItem Visible \(autosaveName)",
+                    "NSStatusItem VisibleCC \(autosaveName)"] {
+            if let boolVal = defaults.object(forKey: key) as? Bool, !boolVal {
+                defaults.removeObject(forKey: key)
+            } else if let numVal = defaults.object(forKey: key) as? NSNumber,
+                      numVal.intValue == 0 {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    /// Restores a previously saved `Preferred Position` ONLY if the key is missing
+    /// (for example, if macOS/AppKit dropped it during an update teardown), never
+    /// overwriting an existing position.
+    static func restorePreferredPositionIfMissing(_ position: Double?,
+                                                  for autosaveName: String,
+                                                  in defaults: UserDefaults) {
+        guard let position, position.isFinite, position >= 0 else { return }
+        let key = preferredPositionKey(for: autosaveName)
+        guard defaults.object(forKey: key) == nil else { return }
+        defaults.set(position, forKey: key)
+    }
+
+    /// Applies a pre-update menu bar visibility/position snapshot BEFORE
+    /// `StatusItemController` creates its `NSStatusItem` instances so AppKit binds
+    /// to the preserved preferred positions without stale hidden flags.
+    static func prepareForPostUpdateLaunch(snapshot: PostUpdateMenuBarSnapshot,
+                                           in defaults: UserDefaults) {
+        let mainName = mainAutosaveName(in: defaults)
+        if snapshot.mainIconWasOnScreen, !snapshot.mainIconHiddenByChoice {
+            if mainName == snapshot.mainAutosaveName {
+                restorePreferredPositionIfMissing(snapshot.mainPreferredPosition,
+                                                  for: mainName,
+                                                  in: defaults)
+            }
+            clearStaleHiddenFlagsIfNeeded(for: mainName, in: defaults)
+        }
+        if snapshot.aiTokenBarWasEnabled, snapshot.aiTokenBarWasOnScreen {
+            restorePreferredPositionIfMissing(snapshot.aiTokenBarPreferredPosition,
+                                              for: snapshot.aiTokenBarAutosaveName,
+                                              in: defaults)
+            clearStaleHiddenFlagsIfNeeded(for: snapshot.aiTokenBarAutosaveName, in: defaults)
+        }
+    }
+}
+
+/// Snapshot of live menu bar visibility & preferred positions captured right
+/// before an in-app update terminates MacSuite. Consumed once on the relaunched
+/// version so menu bar visibility settings and arranged spots stay preserved.
+struct PostUpdateMenuBarSnapshot: Codable, Equatable {
+    static let maxAgeSeconds: TimeInterval = 15 * 60
+
+    let fromVersion: String
+    let expectedVersion: String
+    let mainIconWasOnScreen: Bool
+    let mainIconHiddenByChoice: Bool
+    let aiTokenBarWasEnabled: Bool
+    let aiTokenBarWasOnScreen: Bool
+    let mainAutosaveName: String
+    let mainPreferredPosition: Double?
+    let aiTokenBarAutosaveName: String
+    let aiTokenBarPreferredPosition: Double?
+    let capturedAt: TimeInterval
+
+    func isFresh(now: TimeInterval) -> Bool {
+        let elapsed = now - capturedAt
+        return elapsed >= -60 && elapsed <= Self.maxAgeSeconds
+    }
+
+    var expectsAnyVisibleItem: Bool {
+        (mainIconWasOnScreen && !mainIconHiddenByChoice)
+            || (aiTokenBarWasEnabled && aiTokenBarWasOnScreen)
+    }
+
+    static func save(_ snapshot: PostUpdateMenuBarSnapshot, in defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(snapshot) {
+            defaults.set(data, forKey: DefaultsKey.postUpdateMenuBarSnapshot)
+        }
+    }
+
+    /// Reads and clears any pending snapshot, returning it only when fresh and
+    /// matching `currentVersion` (a failed update that relaunched the previous
+    /// build must not run post-update recovery as if the update succeeded).
+    static func consumeFresh(currentVersion: String,
+                             in defaults: UserDefaults = .standard,
+                             now: TimeInterval = Date().timeIntervalSince1970) -> PostUpdateMenuBarSnapshot? {
+        guard let data = defaults.data(forKey: DefaultsKey.postUpdateMenuBarSnapshot) else {
+            return nil
+        }
+        defaults.removeObject(forKey: DefaultsKey.postUpdateMenuBarSnapshot)
+        guard let decoded = try? JSONDecoder().decode(PostUpdateMenuBarSnapshot.self, from: data),
+              decoded.isFresh(now: now),
+              decoded.expectedVersion == currentVersion else {
+            return nil
+        }
+        return decoded
+    }
+
+    /// Synthesizes a conservative post-upgrade expectation for first-hop
+    /// upgrades from builds predating pre-update snapshots (e.g. v1.5.2 → v1.5.3)
+    /// or DMG drag-and-drop replacements.
+    static func synthesizedForVersionUpgrade(fromVersion: String,
+                                             currentVersion: String,
+                                             mainIconHiddenByChoice: Bool,
+                                             aiTokenBarEnabled: Bool,
+                                             in defaults: UserDefaults = .standard,
+                                             now: TimeInterval = Date().timeIntervalSince1970) -> PostUpdateMenuBarSnapshot {
+        let mainName = StatusItemPlacementSupport.mainAutosaveName(in: defaults)
+        return PostUpdateMenuBarSnapshot(
+            fromVersion: fromVersion,
+            expectedVersion: currentVersion,
+            mainIconWasOnScreen: !mainIconHiddenByChoice,
+            mainIconHiddenByChoice: mainIconHiddenByChoice,
+            aiTokenBarWasEnabled: aiTokenBarEnabled,
+            aiTokenBarWasOnScreen: aiTokenBarEnabled,
+            mainAutosaveName: mainName,
+            mainPreferredPosition: defaults.object(forKey: StatusItemPlacementSupport.preferredPositionKey(for: mainName)) as? Double,
+            aiTokenBarAutosaveName: "MacSuiteAITokenBar",
+            aiTokenBarPreferredPosition: defaults.object(forKey: StatusItemPlacementSupport.preferredPositionKey(for: "MacSuiteAITokenBar")) as? Double,
+            capturedAt: now
+        )
+    }
+}
+
+/// Pure escalation policy for post-update menu bar recovery.
+/// Preserves the user's arranged spot first (settle → soft recreate keeping
+/// `Preferred Position`), and escalates to an identity reset only when allowed
+/// (confirmed on-screen prior to update, or no external menu bar manager is
+/// intentionally hiding the item) and macOS has NOT disallowed the app in
+/// System Settings › Menu Bar.
+enum PostUpdateMenuBarRecoveryPolicy {
+    enum Phase: Equatable {
+        case waitingInitial
+        case waitingAfterRecreate
+    }
+
+    enum Action: Equatable {
+        case done
+        case waitNextTick
+        case softRecreatePreservingPosition
+        case resetPlacementIdentity
+        case stopDisallowedBySystem
+        case stopDeferredToExternalManager
+        case abort
+    }
+
+    enum LaunchPlan: Equatable {
+        case recover(snapshot: PostUpdateMenuBarSnapshot, hasConfirmedPreUpdateSnapshot: Bool)
+        case skipBecauseConfirmedHidden
+        case legacyFallback
+    }
+
+    /// Selects the post-update menu bar recovery plan at launch.
+    /// When a confirmed pre-update snapshot is present, it is authoritative:
+    /// if it reports no visible items before the update, recovery is skipped
+    /// instead of falling through to a synthesized upgrade snapshot.
+    static func selectLaunchPlan(
+        inAppSnapshot: PostUpdateMenuBarSnapshot?,
+        previousVersion: String?,
+        currentVersion: String,
+        isVersionUpgrade: Bool,
+        mainIconHiddenByChoice: Bool,
+        aiTokenBarEnabled: Bool,
+        in defaults: UserDefaults = .standard,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> LaunchPlan {
+        if let inAppSnapshot {
+            return inAppSnapshot.expectsAnyVisibleItem
+                ? .recover(snapshot: inAppSnapshot, hasConfirmedPreUpdateSnapshot: true)
+                : .skipBecauseConfirmedHidden
+        }
+        if isVersionUpgrade, let previousVersion {
+            let synthesized = PostUpdateMenuBarSnapshot.synthesizedForVersionUpgrade(
+                fromVersion: previousVersion,
+                currentVersion: currentVersion,
+                mainIconHiddenByChoice: mainIconHiddenByChoice,
+                aiTokenBarEnabled: aiTokenBarEnabled,
+                in: defaults,
+                now: now
+            )
+            return synthesized.expectsAnyVisibleItem
+                ? .recover(snapshot: synthesized, hasConfirmedPreUpdateSnapshot: false)
+                : .legacyFallback
+        }
+        return .legacyFallback
+    }
+
+    static func nextAction(phase: Phase,
+                           attemptsLeft: Int,
+                           mainNeeded: Bool,
+                           mainOnScreen: Bool,
+                           aiTokenBarNeeded: Bool,
+                           aiTokenBarOnScreen: Bool,
+                           mainHiddenByUserChoice: Bool,
+                           hasConfirmedPreUpdateSnapshot: Bool,
+                           externalManagerRunning: Bool,
+                           systemAllowance: MenuBarAllowanceSupport.Allowance) -> Action {
+        let effectiveMainNeeded = mainNeeded && !mainHiddenByUserChoice
+        let allNeededVisible = (!effectiveMainNeeded || mainOnScreen)
+            && (!aiTokenBarNeeded || aiTokenBarOnScreen)
+        if !effectiveMainNeeded && !aiTokenBarNeeded {
+            return .abort
+        }
+        if allNeededVisible {
+            return .done
+        }
+        if attemptsLeft > 1 {
+            return .waitNextTick
+        }
+        switch phase {
+        case .waitingInitial:
+            if externalManagerRunning && !hasConfirmedPreUpdateSnapshot {
+                return .stopDeferredToExternalManager
+            }
+            return .softRecreatePreservingPosition
+        case .waitingAfterRecreate:
+            if systemAllowance == .disallowed {
+                return .stopDisallowedBySystem
+            }
+            if externalManagerRunning && !hasConfirmedPreUpdateSnapshot {
+                return .stopDeferredToExternalManager
+            }
+            return .resetPlacementIdentity
+        }
+    }
 }

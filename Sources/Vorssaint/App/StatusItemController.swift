@@ -64,7 +64,7 @@ final class StatusItemController {
     private static let mainAutosaveName = "MacSuiteMenuBarItem"
     private static let metricAutosavePrefix = "MacSuiteMetric"
     private static let clipboardPreviewAutosaveName = "MacSuiteClipboardPreview"
-    private static let aiTokenBarAutosaveName = "MacSuiteAITokenBar"
+    static let aiTokenBarAutosaveName = "MacSuiteAITokenBar"
     private static let emptyStatusImage = NSImage()
 
     /// One separate menu bar item: a metric, or a metric with its temperature
@@ -125,10 +125,21 @@ final class StatusItemController {
         // Recovery must place the full content from the start. A square slot
         // can fit while its expanded title is dropped, leaving a stale frame
         // that incorrectly makes the recovery look successful.
+        let mainAutosave = StatusItemPlacementSupport.mainAutosaveName(in: .standard)
+        // Clear ONLY stale `Visible = 0` / `VisibleCC = 0` flags before binding
+        // `autosaveName` (never touching `Preferred Position`), unless the user
+        // intentionally lets Dynamic Island replace the main icon.
+        if !MenuBarSpacingSupport.islandHidesStatusIcon(
+            in: .standard, hiddenInFullscreen: islandHiddenInFullscreen
+        ) {
+            StatusItemPlacementSupport.clearStaleHiddenFlagsIfNeeded(
+                for: mainAutosave, in: .standard
+            )
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // A stable identity so macOS remembers the item's position across launches
         // and across rebuilds, instead of re-placing it at the crowded default spot.
-        statusItem.autosaveName = StatusItemPlacementSupport.mainAutosaveName(in: .standard)
+        statusItem.autosaveName = mainAutosave
         statusItem.behavior = []
         statusItem.isVisible = true
         if let button = statusItem.button {
@@ -151,6 +162,9 @@ final class StatusItemController {
     /// sight — while keeping the spot the person arranged, which a brand new
     /// identity would throw away.
     func recreateStatusItem() {
+        if MenuBarOrganizerService.shared.isRunning {
+            MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+        }
         // The item goes away first: AppKit writes its placement and remembered
         // visibility back under its own name as it is removed, which would put
         // back whatever was cleared a moment earlier.
@@ -173,6 +187,19 @@ final class StatusItemController {
         installStatusItem()
     }
 
+    /// Soft-recreates the AI Token Bar status item while preserving its saved
+    /// `Preferred Position` (clearing only stale `Visible` / `VisibleCC` flags).
+    func recreateAITokenBarStatusItem() {
+        if MenuBarOrganizerService.shared.isRunning {
+            MenuBarOrganizerService.shared.releaseTrappedOwnIcons()
+        }
+        removeAITokenBarStatusItem()
+        StatusItemPlacementSupport.clearStaleHiddenFlagsIfNeeded(
+            for: Self.aiTokenBarAutosaveName, in: .standard
+        )
+        syncAITokenBarItem()
+    }
+
     /// Removes remembered menu bar placement for the AI Token Bar and recreates it cleanly
     /// (rescues an item that macOS parked behind a MacBook notch or Menu Bar Organizer separator).
     func resetAITokenBarPlacement() {
@@ -187,24 +214,31 @@ final class StatusItemController {
         syncAITokenBarItem()
     }
 
-    /// Returns true when the AI Token Bar status item exists but macOS placed it off-screen or
-    /// inside a camera-notch occluded band (`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`).
-    func isAITokenBarOccluded() -> Bool {
+    /// Returns true when the AI Token Bar status item is visible, placed in an
+    /// attached screen's menu bar band, and not pushed behind a camera notch.
+    func isAITokenBarOnScreen() -> Bool {
         guard let item = aiTokenBarStatusItem, item.isVisible,
               let frame = item.button?.window?.frame else { return false }
         let screens = NSScreen.screens
-        guard StatusItemAnchorSupport.isTrustworthyStatusFrame(frame, screenFrames: screens.map(\.frame)) else {
-            return true
-        }
+        guard StatusItemPlacementSupport.isPlacedStatusFrame(
+            frame, screenFrames: screens.map(\.frame)
+        ) else { return false }
         if let screen = screens.first(where: { $0.frame.intersects(frame) }),
-           let rightArea = screen.auxiliaryTopRightArea,
-           rightArea.width > 0 {
-            // If the status item falls strictly to the left of the right-of-notch menu area (behind the notch), flag occluded.
-            if frame.minX < rightArea.minX - 2 {
-                return true
-            }
+           StatusItemPlacementSupport.isOccludedByNotch(
+            frame,
+            screenFrame: screen.frame,
+            auxiliaryTopRight: screen.auxiliaryTopRightArea
+           ) {
+            return false
         }
-        return false
+        return true
+    }
+
+    /// Returns true when the AI Token Bar status item exists but macOS placed it off-screen or
+    /// inside a camera-notch occluded band (`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`).
+    func isAITokenBarOccluded() -> Bool {
+        guard let item = aiTokenBarStatusItem, item.isVisible else { return false }
+        return !isAITokenBarOnScreen()
     }
 
     private func bind() {
@@ -759,8 +793,10 @@ final class StatusItemController {
     }
 
     private func installMetricStatusItem(for group: MetricStatusGroup) -> NSStatusItem {
+        let autosave = "\(Self.metricAutosavePrefix).\(group.id)"
+        StatusItemPlacementSupport.clearStaleHiddenFlagsIfNeeded(for: autosave, in: .standard)
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.autosaveName = "\(Self.metricAutosavePrefix).\(group.id)"
+        item.autosaveName = autosave
         item.behavior = []
         // Registered before it is shown: showing it writes its remembered
         // position and announces that write while this call is still on the
@@ -1048,6 +1084,9 @@ final class StatusItemController {
         if MenuBarOrganizerService.shared.isRunning && !MenuBarOrganizerService.shared.isExpanded {
             MenuBarOrganizerService.shared.expand(includeAlwaysHidden: true)
         }
+        StatusItemPlacementSupport.clearStaleHiddenFlagsIfNeeded(
+            for: Self.aiTokenBarAutosaveName, in: .standard
+        )
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = Self.aiTokenBarAutosaveName
         item.behavior = []
