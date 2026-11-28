@@ -225,6 +225,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         UpdateService.shared.beforeUpdateTerminate = { [weak self] expectedVersion in
             self?.capturePreUpdateMenuBarSnapshot(expectedVersion: expectedVersion)
         }
+        FinderContextMenuService.shared.onOpenSettingsPage = { [weak self] page in
+            self?.openSettings(to: FeatureSettingsDestination(page))
+        }
+        FinderContextMenuService.shared.onOpenUninstaller = { [weak self] appURL in
+            self?.openUninstaller(for: appURL)
+        }
+        FinderContextMenuService.shared.start()
         UpdateService.shared.startAutomaticChecks()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             TailscaleFileShareService.shared.ensureCloudflaredAvailableInBackground()
@@ -612,6 +619,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// alive. Without this, a hidden icon would strand the app running with no way
     /// in. (A cold launch can't happen while running, so this is the recovery path.)
     /// Reopens that Siri and Shortcuts send on their own are ignored.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            _ = FinderContextMenuService.shared.handleIncomingURL(url)
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let requester = ReopenRequestSupport.currentSender()
         guard ReopenRequestSupport.isPersonOpeningApp(requester) else {

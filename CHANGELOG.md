@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.5.4:
+  - **Finder Right-Click Submenu (`MacSuite >`)**:
+    - Embedded a sandboxed Finder Sync Extension (`MacSuiteFinderSync.appex`) displaying a Keka-style `MacSuite >` submenu in Finder and Desktop right-click menus filtered automatically to the selected file types.
+    - Supports immediate background actions (Add to Shelf, Quick 1-click file conversion beside the source file without overwriting, and Image OCR to clipboard) alongside pre-loaded MacSuite windows (Temporary File Share with single- and multi-item auto-ZIP staging, File Converter, PDF Tools, Media Compress/GIF Maker, and App Uninstaller for non-system `.app` bundles).
+    - Added Finder right-click menu settings in Settings › Finder with master toggle, live `pluginkit` status, one-click Enable & Re-register + System Settings link, Select All / Essentials Only presets, and per-action visibility toggles.
+
 ### Fixed
 - MacSuite v1.5.3:
   - **Preserved Menu Bar Visibility & Arranged Position Across In-App Updates**:

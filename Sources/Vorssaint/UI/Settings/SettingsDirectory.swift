@@ -530,6 +530,11 @@ enum SettingsDirectory {
                 SettingsDirectoryItem(page: .cutPaste,
                                        title: FeatureStrings.finderRename(language).pageTitle,
                                        icon: "filemenu.and.selection",
+                                       keywords: [
+                                        FeatureStrings.finderContextMenu(language).sectionTitle,
+                                        FeatureStrings.finderContextMenu(language).enableLabel,
+                                        "Finder", "우클릭", "컨텍스트", "확장", "right-click", "context menu", "submenu",
+                                       ],
                                        featureKeywords: [
                                         (.finderCutPaste, [s.cutPasteEnable]),
                                         (.finderRename,

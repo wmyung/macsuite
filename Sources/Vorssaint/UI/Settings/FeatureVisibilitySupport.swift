@@ -42,6 +42,7 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
     case spacesOrder
     case finderCutPaste
     case finderRename
+    case finderContextMenu
     case clipboardHistory
     case pastePlain
     case quickLauncher
@@ -74,7 +75,7 @@ enum SettingsSectionAnchor: String, CaseIterable, Hashable {
             return .mouse
         case .switcher: return .switcher
         case .dock, .dockClick, .spacesOrder: return .dock
-        case .finderCutPaste, .finderRename: return .cutPaste
+        case .finderCutPaste, .finderRename, .finderContextMenu: return .cutPaste
         case .clipboardHistory, .pastePlain: return .clipboard
         case .quickLauncher, .quickToggles, .quitApps, .micMute, .cameraPreview, .wallpaper, .scratchpad,
              .cleaningMode:

@@ -155,10 +155,17 @@ final class MediaWorkspaceSelection: ObservableObject {
     var durationLoading = MediaDurationLoading()
 }
 
+struct MediaWorkspaceLaunchRequest: Equatable {
+    let id = UUID()
+    let tool: MediaTool
+    let urls: [URL]
+}
+
 final class MediaService: ObservableObject {
     static let shared = MediaService()
 
     @Published private(set) var state: MediaServiceState = .idle
+    @Published var pendingLaunchRequest: MediaWorkspaceLaunchRequest?
 
     private let queue = DispatchQueue(label: "com.vorssaint.media", qos: .userInitiated)
     private let lock = NSLock()

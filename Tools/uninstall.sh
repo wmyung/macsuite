@@ -211,6 +211,16 @@ fi
 echo "▸ Resetting permissions (Accessibility, Screen Recording)…"
 tccutil reset All "$BUNDLE" >/dev/null 2>&1 || true
 
+# Unregister embedded Finder Sync extension so Finder stops holding the old bundle.
+/usr/bin/pluginkit -e ignore -i "$BUNDLE.finder-sync" >/dev/null 2>&1 || true
+if [[ -d "$APP/Contents/PlugIns/MacSuiteFinderSync.appex" ]]; then
+    /usr/bin/pluginkit -r "$APP/Contents/PlugIns/MacSuiteFinderSync.appex" >/dev/null 2>&1 || true
+fi
+_finder_ext_exec="$APP/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync"
+for _ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$_finder_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+    [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
+done
+
 # Remove ONLY MacSuite's own Keychain identity (never standalone TailIME).
 security delete-generic-password -s "com.wmyung.macsuite.tailime.identity" -a "curve25519-key-agreement-v1" >/dev/null 2>&1 || true
 

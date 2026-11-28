@@ -189,6 +189,15 @@ enum DefaultsKey {
     static let finderCutPasteShowHUD = "finderCutPasteShowHUD"
     static let finderRenameEnabled = "finderRenameEnabled"
     static let finderRenameShortcut = "finderRenameShortcut"
+    static let finderContextMenuEnabled = "finderContextMenuEnabled"
+    static let finderContextMenuShowShelf = "finderContextMenuShowShelf"
+    static let finderContextMenuShowFileShare = "finderContextMenuShowFileShare"
+    static let finderContextMenuShowQuickConvert = "finderContextMenuShowQuickConvert"
+    static let finderContextMenuShowFileConverter = "finderContextMenuShowFileConverter"
+    static let finderContextMenuShowPDFTools = "finderContextMenuShowPDFTools"
+    static let finderContextMenuShowMediaTools = "finderContextMenuShowMediaTools"
+    static let finderContextMenuShowImageOCR = "finderContextMenuShowImageOCR"
+    static let finderContextMenuShowAppUninstaller = "finderContextMenuShowAppUninstaller"
     static let diskImageInstallerTrashesDownload = "diskImageInstallerTrashesDownload"
     static let diskImageInstallerRevealsApp = "diskImageInstallerRevealsApp"
     static let finderPasteImageAsFile = "finderPasteImageAsFile"
@@ -1999,6 +2008,15 @@ enum Defaults {
         DefaultsKey.pastePlainShortcut: GlobalShortcut.pastePlainDefault.storageValue,
         DefaultsKey.finderRenameEnabled: false,
         DefaultsKey.finderRenameShortcut: GlobalShortcut.finderRenameDefault.storageValue,
+        DefaultsKey.finderContextMenuEnabled: true,
+        DefaultsKey.finderContextMenuShowShelf: true,
+        DefaultsKey.finderContextMenuShowFileShare: true,
+        DefaultsKey.finderContextMenuShowQuickConvert: true,
+        DefaultsKey.finderContextMenuShowFileConverter: true,
+        DefaultsKey.finderContextMenuShowPDFTools: true,
+        DefaultsKey.finderContextMenuShowMediaTools: true,
+        DefaultsKey.finderContextMenuShowImageOCR: true,
+        DefaultsKey.finderContextMenuShowAppUninstaller: true,
         DefaultsKey.diskImageInstallerUseUserApplications: false,
         DefaultsKey.diskImageInstallerTrashesDownload: true,
         DefaultsKey.diskImageInstallerRevealsApp: false,

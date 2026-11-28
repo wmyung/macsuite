@@ -289,6 +289,7 @@ enum SelfUninstall {
     private static func removePreferences() {
         _ = MenuBarSpacingStore.restoreIfManaged()
         _ = CryptoIdentity.deleteMacSuiteKeychainIdentity()
+        FinderContextMenuService.unregisterForRemoval()
         let id = bundleID
         UserDefaults.standard.removePersistentDomain(forName: id)
         let home = NSHomeDirectory()

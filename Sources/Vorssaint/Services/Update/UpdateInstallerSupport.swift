@@ -67,11 +67,24 @@ enum UpdateInstallerSupport {
         cleanup_script() { case "$SCRIPT" in /*) /bin/rm -f "$SCRIPT";; esac; }
         register_bundle() {
             LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-            [ -x "$LSREG" ] || return 0
-            if running_as_root && [ -n "$ASUSER" ]; then
-                /usr/bin/sudo -n -u "#$ASUSER" "$LSREG" -f "$1" >/dev/null 2>&1 || true
-            else
-                "$LSREG" -f "$1" >/dev/null 2>&1 || true
+            if [ -x "$LSREG" ]; then
+                if running_as_root && [ -n "$ASUSER" ]; then
+                    /usr/bin/sudo -n -u "#$ASUSER" "$LSREG" -f "$1" >/dev/null 2>&1 || true
+                else
+                    "$LSREG" -f "$1" >/dev/null 2>&1 || true
+                fi
+            fi
+            FINDER_EXT="$1/Contents/PlugIns/MacSuiteFinderSync.appex"
+            FINDER_EXT_EXEC="$FINDER_EXT/Contents/MacOS/MacSuiteFinderSync"
+            if [ -d "$FINDER_EXT" ] && [ -x /usr/bin/pluginkit ]; then
+                if running_as_root && [ -n "$ASUSER" ]; then
+                    /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit -a "$FINDER_EXT" >/dev/null 2>&1 || true
+                else
+                    /usr/bin/pluginkit -a "$FINDER_EXT" >/dev/null 2>&1 || true
+                fi
+                for ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$FINDER_EXT_EXEC" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+                    [ -n "$ext_pid" ] && /bin/kill "$ext_pid" 2>/dev/null || true
+                done
             fi
         }
         relaunch() {

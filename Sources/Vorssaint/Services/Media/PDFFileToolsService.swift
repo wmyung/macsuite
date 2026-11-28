@@ -28,6 +28,18 @@ struct PDFFileToolOutput: Identifiable, Equatable {
     let createdAt: Date
 }
 
+struct PDFFileToolsLaunchRequest: Equatable {
+    let id = UUID()
+    let tab: PDFFileToolTab
+    let urls: [URL]
+    let editOperation: PDFEditOperation?
+}
+
+enum PDFFileToolsConvertOutcome {
+    case success([String])
+    case failure(String)
+}
+
 /// Native macOS PDF page editor (merge/split/extract/delete/rotate/PDF↔Images)
 /// and universal local file format converter (Images, Documents, CSV/JSON/TSV/PLIST, optional ffmpeg media).
 final class PDFFileToolsService: ObservableObject {
@@ -36,6 +48,7 @@ final class PDFFileToolsService: ObservableObject {
     @Published private(set) var state: PDFFileToolsState = .idle
     @Published private(set) var recentOutputs: [PDFFileToolOutput] = []
     @Published private(set) var ffmpegPath: String?
+    @Published var pendingLaunchRequest: PDFFileToolsLaunchRequest?
 
     private let workQueue = DispatchQueue(label: "com.wmyung.macsuite.pdf-file-tools", qos: .userInitiated)
     private let thumbQueue = DispatchQueue(label: "com.wmyung.macsuite.pdf-thumbnails", qos: .userInitiated)
@@ -483,27 +496,49 @@ final class PDFFileToolsService: ObservableObject {
 
     // MARK: - Universal File Converter
 
-    func convertFiles(urls: [URL], targetFormat: FileConversionFormat, imageQuality: Double = 0.88) {
+    func convertFiles(urls: [URL],
+                      targetFormat: FileConversionFormat,
+                      imageQuality: Double = 0.88,
+                      outputDirectoryOverride: URL? = nil,
+                      onComplete: ((PDFFileToolsConvertOutcome) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
+        if state.isBusy {
+            let msg = L10n.shared.language == .ko
+                ? "다른 PDF·파일 변환 작업이 진행 중입니다."
+                : "Another PDF or file conversion job is already running."
+            onComplete?(.failure(msg))
+            return
+        }
         refreshTools()
         if targetFormat.requiresFFmpeg && ffmpegPath == nil {
-            state = .failed(L10n.shared.language == .ko
-                            ? "영상·음성 변환에는 ffmpeg가 필요합니다. 터미널에서 `brew install ffmpeg` 실행 후 다시 시도해 주세요."
-                            : "Audio/video conversion requires ffmpeg (`brew install ffmpeg`).")
+            let msg = L10n.shared.language == .ko
+                ? "영상·음성 변환에는 ffmpeg가 필요합니다. 터미널에서 `brew install ffmpeg` 실행 후 다시 시도해 주세요."
+                : "Audio/video conversion requires ffmpeg (`brew install ffmpeg`)."
+            state = .failed(msg)
+            onComplete?(.failure(msg))
             return
         }
         beginJob(L10n.shared.language == .ko ? "파일 변환 중…" : "Converting files…") { [weak self] gen in
             guard let self else { return }
-            let outDir = self.ensuredOutputDirectory()
+            let defaultOutDir = self.ensuredOutputDirectory()
             var outputs: [String] = []
 
             for (idx, src) in urls.enumerated() {
                 if self.isStale(gen) { return }
                 let ext = src.pathExtension.lowercased()
                 guard let category = PDFFileToolsSupport.detectCategory(forExtension: ext) else {
-                    self.fail("Unsupported source file: \(src.lastPathComponent)", gen: gen)
+                    let msg = "Unsupported source file: \(src.lastPathComponent)"
+                    self.fail(msg, gen: gen)
+                    DispatchQueue.main.async { onComplete?(.failure(msg)) }
                     return
                 }
+                let outDir: URL = {
+                    if let override = outputDirectoryOverride,
+                       FileManager.default.isWritableFile(atPath: override.path) {
+                        return override
+                    }
+                    return defaultOutDir
+                }()
                 let dest = PDFFileToolsSupport.uniqueOutputURL(
                     in: outDir,
                     stem: src.deletingPathExtension().lastPathComponent,
@@ -525,7 +560,9 @@ final class PDFFileToolsService: ObservableObject {
                     self.updateProgress(Double(idx + 1) / Double(urls.count), gen: gen)
                 } catch {
                     if self.isStale(gen) { return }
-                    self.fail("\(src.lastPathComponent): \(error.localizedDescription)", gen: gen)
+                    let msg = "\(src.lastPathComponent): \(error.localizedDescription)"
+                    self.fail(msg, gen: gen)
+                    DispatchQueue.main.async { onComplete?(.failure(msg)) }
                     return
                 }
             }
@@ -534,6 +571,8 @@ final class PDFFileToolsService: ObservableObject {
                 ? "\(outputs.count)개 파일을 \(targetFormat.displayLabel) 형식으로 변환 완료"
                 : "Converted \(outputs.count) file(s) to \(targetFormat.displayLabel)"
             self.finish(summary: msg, paths: outputs, gen: gen)
+            let finalOutputs = outputs
+            DispatchQueue.main.async { onComplete?(.success(finalOutputs)) }
         }
     }
 

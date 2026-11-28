@@ -221,6 +221,10 @@ struct MediaWorkspaceView: View {
             } else {
                 applyMediaDefaults(for: inputURL, tool: selectedTool, replacingInput: false)
             }
+            applyPendingLaunchRequestIfEligible()
+        }
+        .onChange(of: media.pendingLaunchRequest?.id) { _, _ in
+            applyPendingLaunchRequestIfEligible()
         }
         .onChange(of: currentImageOptions) { oldOptions, newOptions in
             guard selectedTool == .imageCompressor else { return }
@@ -1422,6 +1426,16 @@ struct MediaWorkspaceView: View {
             setInputs(urls)
         }
         return true
+    }
+
+    private func applyPendingLaunchRequestIfEligible() {
+        guard !compact, !inNotch, !notchPreview,
+              let req = media.pendingLaunchRequest else { return }
+        media.pendingLaunchRequest = nil
+        selectedTool = req.tool
+        if !req.urls.isEmpty {
+            setInputs(req.urls, resetsMedia: true)
+        }
     }
 
     private func setInputs(_ urls: [URL], resetsMedia: Bool = true) {

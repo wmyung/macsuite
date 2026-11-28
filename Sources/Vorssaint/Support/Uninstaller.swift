@@ -73,6 +73,7 @@ enum Uninstaller {
               ? "UNINSTALL: Tailscale file-share mount clean"
               : "UNINSTALL: Tailscale file-share mount could not be removed")
         _ = CryptoIdentity.deleteMacSuiteKeychainIdentity()
+        FinderContextMenuService.unregisterForRemoval()
         let loginClean: Bool
         switch LaunchAtLogin.unregisterAllForRemoval() {
         case .unregistered:

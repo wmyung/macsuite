@@ -203,6 +203,9 @@ final class TailscaleFileShareService: ObservableObject {
     @Published private(set) var activeMount: TailscaleShareMountRecord?
     @Published private(set) var cloudflaredPath: String?
     @Published private(set) var isInstallingCloudflared = false
+    /// Files or folders pre-selected from Finder right-click (`MacSuite > Share File Link…`),
+    /// waiting for the user to confirm share scope / TTL and start sharing.
+    @Published private(set) var stagedShareURLs: [URL] = []
 
     private let serverQueue = DispatchQueue(label: "com.wmyung.macsuite.tailscale-share.server", qos: .userInitiated)
     private let cliQueue = DispatchQueue(label: "com.wmyung.macsuite.tailscale-share.cli", qos: .userInitiated)
@@ -494,6 +497,55 @@ final class TailscaleFileShareService: ObservableObject {
 
     /// Creates a temporary download URL for a file or folder via Cloudflare Quick Tunnel,
     /// Tailscale Funnel/Serve, or LAN HTTP and copies it to the clipboard.
+    func stageFilesForShare(_ urls: [URL]) {
+        let valid = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
+        guard !valid.isEmpty else { return }
+        stagedShareURLs = valid
+    }
+
+    func clearStagedShare() {
+        stagedShareURLs = []
+    }
+
+    func shareFiles(urls: [URL],
+                    scope: TailscaleShareScope,
+                    ttl: TailscaleShareTTL,
+                    oneTimeOnly: Bool) {
+        let valid = urls.filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
+        guard !valid.isEmpty else { return }
+        stagedShareURLs = []
+        if valid.count == 1 {
+            shareFile(url: valid[0], scope: scope, ttl: ttl, oneTimeOnly: oneTimeOnly)
+            return
+        }
+        guard !isBusy else { return }
+        lastError = nil
+        lastMessage = nil
+        funnelEnableURL = nil
+        lastFailedRequest = nil
+        let isKo = L10n.shared.language == .ko
+        busyStatusText = isKo
+            ? "\(valid.count)개 항목을 ZIP으로 묶는 중…"
+            : "Packaging \(valid.count) items into ZIP…"
+        isBusy = true
+        let expectedGen = currentShareGeneration()
+        cliQueue.async { [weak self] in
+            guard let self else { return }
+            guard let zipURL = Self.archiveMultipleItemsToCache(urls: valid) else {
+                self.finishWithError(isKo ? "선택한 항목을 ZIP으로 압축하지 못했습니다." : "Failed to archive selected items.")
+                return
+            }
+            self.createShareWork(
+                url: zipURL,
+                scope: scope,
+                ttl: ttl,
+                oneTimeOnly: oneTimeOnly,
+                expectedGeneration: expectedGen,
+                preBuiltArchiveDisplayName: "MacSuite-Shared-\(valid.count)-Items.zip"
+            )
+        }
+    }
+
     func shareFile(url: URL,
                    scope: TailscaleShareScope,
                    ttl: TailscaleShareTTL,
@@ -608,9 +660,11 @@ final class TailscaleFileShareService: ObservableObject {
                                  scope: TailscaleShareScope,
                                  ttl: TailscaleShareTTL,
                                  oneTimeOnly: Bool,
-                                 expectedGeneration: UInt64) {
+                                 expectedGeneration: UInt64,
+                                 preBuiltArchiveDisplayName: String? = nil) {
         let isKo = L10n.shared.language == .ko
         guard expectedGeneration == currentShareGeneration() else {
+            if preBuiltArchiveDisplayName != nil { try? FileManager.default.removeItem(at: url) }
             DispatchQueue.main.async { self.isBusy = false; self.busyStatusText = nil }
             return
         }
@@ -625,7 +679,11 @@ final class TailscaleFileShareService: ObservableObject {
         let servedURL: URL
         let displayName: String
         let isTempArchive: Bool
-        if isDir.boolValue {
+        if let preBuiltArchiveDisplayName {
+            servedURL = url
+            displayName = preBuiltArchiveDisplayName
+            isTempArchive = true
+        } else if isDir.boolValue {
             DispatchQueue.main.async {
                 self.busyStatusText = isKo ? "폴더를 ZIP으로 압축하는 중…" : "Archiving folder to ZIP…"
             }
@@ -1922,6 +1980,47 @@ final class TailscaleFileShareService: ObservableObject {
         )
         if !ok {
             try? FileManager.default.removeItem(at: zipURL)
+            return nil
+        }
+        return zipURL
+    }
+
+    private static func archiveMultipleItemsToCache(urls: [URL]) -> URL? {
+        let fm = FileManager.default
+        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite", isDirectory: true)
+            .appendingPathComponent("tailscale-shares", isDirectory: true)
+        guard let base else { return nil }
+        try? fm.createDirectory(at: base, withIntermediateDirectories: true)
+        let stagingDir = base.appendingPathComponent("bundle-\(UUID().uuidString)", isDirectory: true)
+        let zipURL = base.appendingPathComponent("\(UUID().uuidString)-shared-items.zip")
+        defer { try? fm.removeItem(at: stagingDir) }
+        do {
+            try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            var usedNames: Set<String> = []
+            for url in urls {
+                let rawName = url.lastPathComponent
+                let ext = url.pathExtension
+                let stem = ext.isEmpty ? rawName : url.deletingPathExtension().lastPathComponent
+                var name = rawName
+                var idx = 2
+                while usedNames.contains(name.lowercased()) {
+                    name = ext.isEmpty ? "\(stem)-\(idx)" : "\(stem)-\(idx).\(ext)"
+                    idx += 1
+                }
+                usedNames.insert(name.lowercased())
+                try fm.copyItem(at: url, to: stagingDir.appendingPathComponent(name))
+            }
+        } catch {
+            return nil
+        }
+        let ok = runProcess(
+            executable: "/usr/bin/ditto",
+            arguments: ["-c", "-k", "--sequesterRsrc", stagingDir.path, zipURL.path],
+            timeout: 120.0
+        )
+        if !ok {
+            try? fm.removeItem(at: zipURL)
             return nil
         }
         return zipURL

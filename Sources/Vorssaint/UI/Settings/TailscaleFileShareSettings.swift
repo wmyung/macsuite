@@ -69,6 +69,53 @@ struct TailscaleFileShareCardView: View {
     var body: some View {
         let isKo = l10n.language == .ko
         return SettingsCard(title: shareStrings.shareCardTitle) {
+            if !fileShare.stagedShareURLs.isEmpty {
+                let staged = fileShare.stagedShareURLs
+                let summary: String = {
+                    if staged.count == 1 {
+                        return staged[0].lastPathComponent
+                    }
+                    return isKo
+                        ? "\(staged[0].lastPathComponent) 외 \(staged.count - 1)개 (자동 ZIP 묶음)"
+                        : "\(staged[0].lastPathComponent) and \(staged.count - 1) more (auto ZIP bundle)"
+                }()
+                HStack(spacing: 10) {
+                    Image(systemName: "paperplane.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isKo ? "Finder에서 선택한 항목 준비됨" : "Ready from Finder")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(summary)
+                            .font(.callout.weight(.medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    Button(isKo ? "취소" : "Cancel") {
+                        fileShare.clearStagedShare()
+                    }
+                    .controlSize(.small)
+                    Button(isKo ? "공유 링크 만들기" : "Create Share Link") {
+                        fileShare.shareFiles(
+                            urls: staged,
+                            scope: shareScope,
+                            ttl: shareTTL,
+                            oneTimeOnly: shareOneTime
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(fileShare.isBusy)
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.10))
+                )
+            }
+
             HStack(spacing: 8) {
                 Image(systemName: "link.badge.plus")
                     .foregroundStyle(Color.accentColor)

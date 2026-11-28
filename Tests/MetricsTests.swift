@@ -275,6 +275,7 @@ struct MetricsTests {
             ("universal-mouse-control", { UniversalMouseControlTests.run(suite) }),
             ("rectangle-window-layout", { RectangleWindowLayoutTests.run(suite) }),
             ("in-memory-zip-hwp", { InMemoryZIPAndHWPTests.run(suite) }),
+            ("finder-context-menu", { FinderContextMenuTests.run(suite) }),
             ("qr-display-rotation", { QRCodeAndDisplayRotationTests.run(suite) }),
             ("ai-playlist", { AIPlaylistTests.run(suite) }),
         ]

@@ -14,10 +14,12 @@ cd "$(dirname "$0")"
 # the script ends.
 ICON_TMP=""
 STAGE_TMP=""
+FINDER_SYNC_ENTITLEMENTS_TMP=""
 
 cleanup() {
     [[ -n "$ICON_TMP" ]] && rm -rf "$ICON_TMP"
     [[ -n "$STAGE_TMP" ]] && rm -rf "$STAGE_TMP"
+    [[ -n "$FINDER_SYNC_ENTITLEMENTS_TMP" ]] && rm -f "$FINDER_SYNC_ENTITLEMENTS_TMP"
     return 0
 }
 trap cleanup EXIT
@@ -64,9 +66,32 @@ TAILIME_CTL_ID="$APP_BUNDLE_ID.tailime-ctl"
 # Sources/NowPlayingAdapter. Staged under Contents/Frameworks, signed on its own.
 NOW_PLAYING_ADAPTER_ID="$APP_BUNDLE_ID.now-playing"
 NOW_PLAYING_ADAPTER="libMacSuiteNowPlaying.dylib"
+FINDER_SYNC_EXT_ID="$APP_BUNDLE_ID.finder-sync"
+FINDER_SYNC_APPEX="MacSuiteFinderSync.appex"
 TARGET="arm64-apple-macosx14.0"
 ENTITLEMENTS="Resources/MacSuite.entitlements"
 LEGACY_IDENTITY="MacSuite Local Signing"
+
+ensure_finder_sync_entitlements() {
+    if [[ -n "$FINDER_SYNC_ENTITLEMENTS_TMP" && -f "$FINDER_SYNC_ENTITLEMENTS_TMP" ]]; then
+        return 0
+    fi
+    FINDER_SYNC_ENTITLEMENTS_TMP="$(mktemp)"
+    cat > "$FINDER_SYNC_ENTITLEMENTS_TMP" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Application Support/$APP_BUNDLE_ID/FinderSync/</string>
+	</array>
+</dict>
+</plist>
+EOF
+}
 
 developer_id_identity() {
     security find-identity -v -p codesigning 2>/dev/null \
@@ -156,8 +181,10 @@ finalize_installed_bundle_after_child() {
     local battery_helper="$bundle/Contents/Library/LaunchServices/$BATTERY_HELPER_ID"
     local tailime_ctl="$bundle/Contents/Helpers/tailime-ctl"
     local adapter="$bundle/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
+    local finder_ext="$bundle/Contents/PlugIns/$FINDER_SYNC_APPEX"
     local devid
     devid="$(developer_id_identity)"
+    ensure_finder_sync_entitlements
 
     echo "▸ Finalizing installed signature…"
     sleep 3
@@ -170,6 +197,8 @@ finalize_installed_bundle_after_child() {
             --options runtime --timestamp --identifier "$TAILIME_CTL_ID" --sign "$devid" "$tailime_ctl"
         [[ -f "$adapter" ]] && codesign_with_timestamp_retry --force --strip-disallowed-xattrs \
             --options runtime --timestamp --identifier "$NOW_PLAYING_ADAPTER_ID" --sign "$devid" "$adapter"
+        [[ -d "$finder_ext" ]] && codesign_with_timestamp_retry --force --strip-disallowed-xattrs \
+            --options runtime --timestamp --entitlements "$FINDER_SYNC_ENTITLEMENTS_TMP" --sign "$devid" "$finder_ext"
         codesign_with_timestamp_retry --force --strip-disallowed-xattrs --options runtime --timestamp \
             --entitlements "$ENTITLEMENTS" --sign "$devid" "$bundle"
     elif legacy_identity_installed; then
@@ -181,6 +210,8 @@ finalize_installed_bundle_after_child() {
             --identifier "$TAILIME_CTL_ID" --sign "$LEGACY_IDENTITY" "$tailime_ctl"
         [[ -f "$adapter" ]] && /usr/bin/codesign --force --strip-disallowed-xattrs \
             --identifier "$NOW_PLAYING_ADAPTER_ID" --sign "$LEGACY_IDENTITY" "$adapter"
+        [[ -d "$finder_ext" ]] && /usr/bin/codesign --force --strip-disallowed-xattrs \
+            --entitlements "$FINDER_SYNC_ENTITLEMENTS_TMP" --sign "$LEGACY_IDENTITY" "$finder_ext"
         /usr/bin/codesign --force --strip-disallowed-xattrs --sign "$LEGACY_IDENTITY" "$bundle"
     else
         [[ -f "$helper" ]] && /usr/bin/codesign --force --strip-disallowed-xattrs \
@@ -191,13 +222,24 @@ finalize_installed_bundle_after_child() {
             --identifier "$TAILIME_CTL_ID" --sign - "$tailime_ctl"
         [[ -f "$adapter" ]] && /usr/bin/codesign --force --strip-disallowed-xattrs \
             --identifier "$NOW_PLAYING_ADAPTER_ID" --sign - "$adapter"
+        [[ -d "$finder_ext" ]] && /usr/bin/codesign --force --strip-disallowed-xattrs \
+            --entitlements "$FINDER_SYNC_ENTITLEMENTS_TMP" --sign - "$finder_ext"
         /usr/bin/codesign --force --strip-disallowed-xattrs --sign - "$bundle"
     fi
     [[ -f "$helper" ]] && /usr/bin/codesign --verify --strict "$helper"
     [[ -f "$battery_helper" ]] && /usr/bin/codesign --verify --strict "$battery_helper"
     [[ -f "$tailime_ctl" ]] && /usr/bin/codesign --verify --strict "$tailime_ctl"
     [[ -f "$adapter" ]] && /usr/bin/codesign --verify --strict "$adapter"
+    [[ -d "$finder_ext" ]] && /usr/bin/codesign --verify --strict "$finder_ext"
     /usr/bin/codesign --verify --deep --strict "$bundle"
+    if [[ -d "$finder_ext" ]]; then
+        /usr/bin/pluginkit -a "$finder_ext" >/dev/null 2>&1 || true
+        local _ext_exec="$finder_ext/Contents/MacOS/MacSuiteFinderSync"
+        local _ext_pid
+        for _ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+            [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
+        done
+    fi
     echo "✓ Signature ready: $bundle"
 }
 
@@ -500,6 +542,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Shelf/ShelfFilePromiseTransfer.swift
         Sources/Vorssaint/Core/ShelfPromiseDeliveryStrings.swift
         Sources/Vorssaint/Services/Finder/FinderRenameSupport.swift
+        Sources/Vorssaint/Services/Finder/FinderContextMenuProtocol.swift
+        Sources/Vorssaint/Core/FinderContextMenuStrings.swift
         Sources/Vorssaint/Services/Security/MacSuiteXPCRequirement.swift
         Sources/Vorssaint/Services/Update/UpdateInstallerSupport.swift
         Sources/Vorssaint/Services/Update/UpdateServiceSupport.swift
@@ -770,6 +814,15 @@ swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" -emit-library \
     Sources/Vorssaint/Services/Notch/NotchPlaybackCommand.swift \
     -o "build/$NOW_PLAYING_ADAPTER"
 
+echo "▸ Compiling Finder Sync extension…"
+swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" \
+    -parse-as-library \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    -framework FinderSync -framework AppKit -framework Foundation -framework CryptoKit \
+    Sources/Vorssaint/Services/Finder/FinderContextMenuProtocol.swift \
+    Sources/FinderSyncExtension/MacSuiteFinderSync.swift \
+    -o "build/MacSuiteFinderSync"
+
 echo "▸ Generating app icon…"
 # Use the same pinned SDK as the app build: the default MacOSX.sdk may be 27,
 # whose Command Line Tools copy is missing Foundation headers MakeIcon needs.
@@ -836,6 +889,8 @@ if (( DEV )); then
     /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$STAGE/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$STAGE/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXECUTABLE" "$STAGE/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $APP_BUNDLE_ID.finder-request" "$STAGE/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 macsuite-dev" "$STAGE/Contents/Info.plist"
     FAN_PLIST="$STAGE/Contents/Library/LaunchDaemons/$FAN_HELPER_ID.plist"
     /usr/libexec/PlistBuddy -c "Set :Label $FAN_HELPER_ID" "$FAN_PLIST"
     /usr/libexec/PlistBuddy -c "Set :BundleProgram Contents/Library/LaunchServices/$FAN_HELPER_ID" "$FAN_PLIST"
@@ -878,6 +933,19 @@ cp LICENSE "$STAGE/Contents/Resources/LICENSE.txt"
 cp NOTICE "$STAGE/Contents/Resources/NOTICE.txt"
 cp TRADEMARKS.md "$STAGE/Contents/Resources/TRADEMARKS.md"
 cp build/MenuBarIcon.png build/MenuBarIcon@2x.png build/BrandMark.png "$STAGE/Contents/Resources/"
+FINDER_EXT_STAGE="$STAGE/Contents/PlugIns/$FINDER_SYNC_APPEX"
+mkdir -p "$FINDER_EXT_STAGE/Contents/MacOS" "$FINDER_EXT_STAGE/Contents/Resources"
+cp "build/MacSuiteFinderSync" "$FINDER_EXT_STAGE/Contents/MacOS/MacSuiteFinderSync"
+cp Resources/FinderSync-Info.plist "$FINDER_EXT_STAGE/Contents/Info.plist"
+cp build/MenuBarIcon.png build/MenuBarIcon@2x.png "$FINDER_EXT_STAGE/Contents/Resources/"
+APP_SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$STAGE/Contents/Info.plist")"
+APP_BUILD_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$STAGE/Contents/Info.plist")"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $FINDER_SYNC_EXT_ID" "$FINDER_EXT_STAGE/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_SHORT_VER" "$FINDER_EXT_STAGE/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_VER" "$FINDER_EXT_STAGE/Contents/Info.plist"
+if (( DEV )); then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'MacSuite (Developer) Finder Menu'" "$FINDER_EXT_STAGE/Contents/Info.plist"
+fi
 if [[ -f build/Assets.car ]]; then
     cp build/Assets.car "$STAGE/Contents/Resources/Assets.car"
 fi
@@ -970,6 +1038,21 @@ codesign_now_playing_adapter() {
     fi
 }
 
+codesign_finder_sync_ext() {
+    local target="$1"
+    ensure_finder_sync_entitlements
+    if [[ -n "$DEVID" ]]; then
+        codesign_with_timestamp_retry --force --strip-disallowed-xattrs --options runtime --timestamp \
+            --entitlements "$FINDER_SYNC_ENTITLEMENTS_TMP" --sign "$DEVID" "$target"
+    elif legacy_identity_installed; then
+        codesign --force --strip-disallowed-xattrs --entitlements "$FINDER_SYNC_ENTITLEMENTS_TMP" \
+            --sign "$LEGACY_IDENTITY" "$target"
+    else
+        codesign --force --strip-disallowed-xattrs --entitlements "$FINDER_SYNC_ENTITLEMENTS_TMP" \
+            --sign - "$target"
+    fi
+}
+
 sign_bundle() {
     local bundle="$1"
     local executable="$bundle/Contents/MacOS/$EXECUTABLE"
@@ -977,6 +1060,7 @@ sign_bundle() {
     local battery_helper="$bundle/Contents/Library/LaunchServices/$BATTERY_HELPER_ID"
     local tailime_ctl="$bundle/Contents/Helpers/tailime-ctl"
     local adapter="$bundle/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
+    local finder_ext="$bundle/Contents/PlugIns/$FINDER_SYNC_APPEX"
 
     if [[ -n "$DEVID" ]]; then
         echo "  signing with Developer ID (hardened runtime): $DEVID"
@@ -989,6 +1073,7 @@ sign_bundle() {
     [[ -f "$battery_helper" ]] && codesign_battery_helper "$battery_helper"
     [[ -f "$tailime_ctl" ]] && codesign_tailime_ctl "$tailime_ctl"
     [[ -f "$adapter" ]] && codesign_now_playing_adapter "$adapter"
+    [[ -d "$finder_ext" ]] && codesign_finder_sync_ext "$finder_ext"
     codesign_app "$bundle"
 
     # If local filesystem metadata invalidates the first signature, sign once
@@ -1000,6 +1085,7 @@ sign_bundle() {
         [[ -f "$battery_helper" ]] && codesign_battery_helper "$battery_helper"
         [[ -f "$tailime_ctl" ]] && codesign_tailime_ctl "$tailime_ctl"
         [[ -f "$adapter" ]] && codesign_now_playing_adapter "$adapter"
+        [[ -d "$finder_ext" ]] && codesign_finder_sync_ext "$finder_ext"
         codesign_app "$bundle"
     fi
     [[ -f "$executable" ]] && codesign --verify --strict "$executable"
@@ -1007,6 +1093,7 @@ sign_bundle() {
     [[ -f "$battery_helper" ]] && codesign --verify --strict "$battery_helper"
     [[ -f "$tailime_ctl" ]] && codesign --verify --strict "$tailime_ctl"
     [[ -f "$adapter" ]] && codesign --verify --strict "$adapter"
+    [[ -d "$finder_ext" ]] && codesign --verify --strict "$finder_ext"
     codesign --verify --deep --strict "$bundle"
 }
 
@@ -1099,5 +1186,18 @@ if (( INSTALL )); then
     rm -rf "$INSTALL_DEST"
     ditto --noextattr --noqtn "$STAGE" "$INSTALL_DEST"
     sign_installed_bundle "$INSTALL_DEST"
+    # Ensure pluginkit registers the installed /Applications copy rather than build/stage*.
+    for stage_dir in "$PWD/build/stage" "$PWD/build/stage.noindex"; do
+        if [[ -d "$stage_dir/$APP_NAME.app/Contents/PlugIns/$FINDER_SYNC_APPEX" ]]; then
+            /usr/bin/pluginkit -r "$stage_dir/$APP_NAME.app/Contents/PlugIns/$FINDER_SYNC_APPEX" >/dev/null 2>&1 || true
+        fi
+    done
+    if [[ -d "$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX" ]]; then
+        /usr/bin/pluginkit -a "$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX" >/dev/null 2>&1 || true
+        _ext_exec="$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX/Contents/MacOS/MacSuiteFinderSync"
+        for _ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+            [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
+        done
+    fi
     echo "✓ Installed: $INSTALL_DEST"
 fi

@@ -7,17 +7,31 @@ struct CutPasteSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var service = FinderCutPaste.shared
+    @ObservedObject private var contextMenu = FinderContextMenuService.shared
     @AppStorage(DefaultsKey.finderCutPasteEnabled) private var enabled = false
     @AppStorage(DefaultsKey.finderCutPasteShowHUD) private var showHUD = true
     @AppStorage(DefaultsKey.finderRenameEnabled) private var renameEnabled = false
     @AppStorage(DefaultsKey.finderRenameShortcut) private var renameShortcutRaw =
         GlobalShortcut.finderRenameDefault.storageValue
+    @AppStorage(DefaultsKey.finderContextMenuEnabled) private var contextMenuEnabled = true
+    @AppStorage(DefaultsKey.finderContextMenuShowShelf) private var showShelf = true
+    @AppStorage(DefaultsKey.finderContextMenuShowFileShare) private var showFileShare = true
+    @AppStorage(DefaultsKey.finderContextMenuShowQuickConvert) private var showQuickConvert = true
+    @AppStorage(DefaultsKey.finderContextMenuShowFileConverter) private var showFileConverter = true
+    @AppStorage(DefaultsKey.finderContextMenuShowPDFTools) private var showPDFTools = true
+    @AppStorage(DefaultsKey.finderContextMenuShowMediaTools) private var showMediaTools = true
+    @AppStorage(DefaultsKey.finderContextMenuShowImageOCR) private var showImageOCR = true
+    @AppStorage(DefaultsKey.finderContextMenuShowAppUninstaller) private var showAppUninstaller = true
     @State private var renameError: String?
     @State private var recordingRename = false
     @State private var pendingRenameTakeOver: GlobalShortcut?
 
     private var renameText: FinderRenameFeatureStrings {
         FeatureStrings.finderRename(l10n.language)
+    }
+
+    private var contextMenuText: FinderContextMenuStrings {
+        FeatureStrings.finderContextMenu(l10n.language)
     }
 
     private var renameShortcut: GlobalShortcut {
@@ -31,6 +45,82 @@ struct CutPasteSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle(contextMenuText.enableLabel, isOn: $contextMenuEnabled)
+                    .onChange(of: contextMenuEnabled) { _, newValue in
+                        contextMenu.setEnabled(newValue)
+                    }
+                Text(contextMenuText.caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    contextMenuStatusBadge
+                    Spacer()
+                    Button(contextMenuText.registerButton) {
+                        contextMenu.registerAndEnableExtension()
+                    }
+                    .controlSize(.small)
+                    .disabled(contextMenu.isUpdatingRegistration || contextMenu.extensionStatus == .bundleMissing)
+                    Button(contextMenuText.openSystemSettingsButton) {
+                        contextMenu.openSystemSettings()
+                    }
+                    .controlSize(.small)
+                }
+
+                if contextMenuEnabled {
+                    HStack(spacing: 8) {
+                        Text(contextMenuText.itemsSectionTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(contextMenuText.presetAllButton) {
+                            contextMenu.applyPreset(all: true)
+                        }
+                        .controlSize(.mini)
+                        Button(contextMenuText.presetMinimalButton) {
+                            contextMenu.applyPreset(all: false)
+                        }
+                        .controlSize(.mini)
+                    }
+                    .padding(.top, 4)
+
+                    contextMenuItemToggle(contextMenuText.showShelfLabel,
+                                          caption: contextMenuText.showShelfCaption,
+                                          isOn: $showShelf)
+                    contextMenuItemToggle(contextMenuText.showFileShareLabel,
+                                          caption: contextMenuText.showFileShareCaption,
+                                          isOn: $showFileShare)
+                    contextMenuItemToggle(contextMenuText.showQuickConvertLabel,
+                                          caption: contextMenuText.showQuickConvertCaption,
+                                          isOn: $showQuickConvert)
+                    contextMenuItemToggle(contextMenuText.showFileConverterLabel,
+                                          caption: contextMenuText.showFileConverterCaption,
+                                          isOn: $showFileConverter)
+                    contextMenuItemToggle(contextMenuText.showPDFToolsLabel,
+                                          caption: contextMenuText.showPDFToolsCaption,
+                                          isOn: $showPDFTools)
+                    contextMenuItemToggle(contextMenuText.showMediaToolsLabel,
+                                          caption: contextMenuText.showMediaToolsCaption,
+                                          isOn: $showMediaTools)
+                    contextMenuItemToggle(contextMenuText.showImageOCRLabel,
+                                          caption: contextMenuText.showImageOCRCaption,
+                                          isOn: $showImageOCR)
+                    contextMenuItemToggle(contextMenuText.showAppUninstallerLabel,
+                                          caption: contextMenuText.showAppUninstallerCaption,
+                                          isOn: $showAppUninstaller)
+                }
+
+                Text(contextMenuText.systemSettingsHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text(contextMenuText.sectionTitle)
+            }
+            .settingsFormSectionAnchor(.finderContextMenu)
+
             if AppFeature.finderCutPaste.isAvailable {
                 Section {
                     Toggle(l10n.s.cutPasteEnable, isOn: $enabled)
@@ -146,7 +236,43 @@ struct CutPasteSettings: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { contextMenu.refreshExtensionStatus() }
         .onChange(of: l10n.language) { _, _ in renameError = nil }
+    }
+
+    @ViewBuilder
+    private var contextMenuStatusBadge: some View {
+        switch contextMenu.extensionStatus {
+        case .active:
+            Label(contextMenuText.statusActive, systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .disabledBySystem:
+            Label(contextMenuText.statusDisabledBySystem, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        case .notRegistered:
+            Label(contextMenuText.statusNotRegistered, systemImage: "info.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .bundleMissing:
+            Label(contextMenuText.statusUnavailable, systemImage: "xmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func contextMenuItemToggle(_ title: String, caption: String, isOn: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(title, isOn: isOn)
+                .onChange(of: isOn.wrappedValue) { _, _ in
+                    contextMenu.syncConfig()
+                }
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func howRow(keys: [String], text: String) -> some View {

@@ -100,7 +100,46 @@ struct PDFFileToolsSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .onAppear { service.refreshTools() }
+        .onAppear {
+            service.refreshTools()
+            applyPendingLaunchRequest()
+        }
+        .onChange(of: service.pendingLaunchRequest?.id) { _, _ in
+            applyPendingLaunchRequest()
+        }
+    }
+
+    private func applyPendingLaunchRequest() {
+        guard let req = service.pendingLaunchRequest else { return }
+        service.pendingLaunchRequest = nil
+        activeTab = req.tab
+        switch req.tab {
+        case .visualEditPDF:
+            let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
+            if !pdfs.isEmpty { loadVisualPDFs(pdfs, replace: true) }
+        case .mergePDF:
+            let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
+            if !pdfs.isEmpty { mergeURLs = pdfs }
+        case .splitEditPDF:
+            if let pdf = req.urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
+                editPDFURL = pdf
+            }
+            if let op = req.editOperation { editOperation = op }
+        case .pdfImages:
+            let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
+            let images = req.urls.filter { PDFFileToolsSupport.imageExtensions.contains($0.pathExtension.lowercased()) }
+            if let pdf = pdfs.first {
+                exportPDFURL = pdf
+            } else if !images.isEmpty {
+                imageToPDFURLs = images
+            }
+        case .fileConverter:
+            let supported = req.urls.filter { PDFFileToolsSupport.detectCategory(forExtension: $0.pathExtension) != nil }
+            if !supported.isEmpty {
+                convertURLs = supported
+                syncSelectedTargetFormat()
+            }
+        }
     }
 
     // MARK: - Visual Page-by-Page PDF Editor
