@@ -27,7 +27,7 @@ enum PostUpdateStatusItemRecoveryTests {
         static var visible = true
         static func menuBarVisible() -> Bool { visible }
     }
-    struct Screen { var frame: CGRect }
+    struct Screen { var frame: CGRect; var auxiliaryTopRightArea: CGRect? = nil }
     enum NSScreen {
         static var screens = [Screen(frame: CGRect(x: 0, y: 0, width: 1470, height: 956))]
     }

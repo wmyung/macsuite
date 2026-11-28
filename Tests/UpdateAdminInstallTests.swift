@@ -37,6 +37,10 @@ enum UpdateAdminInstallContract {
     final class Application {
         func terminate(_ sender: Any?) { events.append("quit") }
     }
+    final class AppLifecycleMonitor {
+        static let shared = AppLifecycleMonitor()
+        func record(_ event: String, detail: String = "") {}
+    }
     static let NSApp = Application()
     struct L10n {
         struct Text { let adminPromptUpdate = "update" }

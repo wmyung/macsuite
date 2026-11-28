@@ -202,6 +202,9 @@ enum SelfUninstall {
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
         PreciseVolumeRollerService.shared.suspend()
+        // Disarm the detached keep-alive guardian before quitting/trashing the bundle.
+        AppKeepAliveGuardian.shared.disarmCleanly()
+        AppLifecycleMonitor.shared.record("uninstall_terminate")
         // Leaving the mic cut after the app is gone would strand the user
         // with a silent input and no indicator anywhere.
         MicMuteService.shared.unmuteForTeardown()

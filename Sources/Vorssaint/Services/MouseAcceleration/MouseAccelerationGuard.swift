@@ -21,6 +21,7 @@ enum MouseAccelerationGuard {
 
             let process = Process()
             let inputPipe = Pipe()
+            _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             let finished = DispatchSemaphore(value: 0)
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [

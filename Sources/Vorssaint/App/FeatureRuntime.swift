@@ -66,6 +66,7 @@ final class FeatureRuntime: ObservableObject {
         guard (try? DetachedProcess.spawn(
             "/bin/sh", ["-c", script, "vorssaint-relaunch", pid, path])) != nil
         else { return }
+        AppLifecycleMonitor.shared.record("relaunch_terminate")
         NSApp.terminate(nil)
     }
 

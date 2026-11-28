@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.5.1:
+  - **Sleep/Wake Process Resilience & Always-On Recovery (MacBook Fix)**:
+    - Ignored `SIGPIPE` process-wide at launch (`main.swift`) and set `F_SETNOSIGPIPE` on every child-guard pipe (`TailIMEHIDMappingGuard`, `TailscaleMountGuard`, `CloudflaredProcessGuard`, `SuperKeyMappingGuard`, `MouseAccelerationGuard`), plus replaced legacy `FileHandle.write(_:)` with `try? write(contentsOf:)` so writing to a closed guard pipe after sleep/wake never silently kills MacSuite.
+    - Hardened the bundle-deletion watchdog (`BundleWatchdogPolicy`): refuses to arm from App Translocation (`/AppTranslocation/`), mounted disk images or external volumes (`/Volumes/`), or read-only volumes; pauses across sleep and a 15-second post-wake grace window; requires 3 consecutive strict POSIX `ENOENT` checks on both bundle and executable while the parent directory still exists; and **never** unregisters `SMAppService.mainApp`.
+    - Explicitly disabled macOS Automatic Termination and Sudden Termination (`Info.plist` + `ProcessInfo` assertions, without battery-costly `.latencyCritical` or `NSAppSleepDisabled`), and added explicit `applicationShouldTerminateAfterLastWindowClosed -> false`.
+    - Added **Auto-relaunch after unexpected exit** (`AppKeepAliveGuardian`, default ON with a toggle under **Settings › General**): a zero-CPU detached `POSIX_SPAWN_SETSID` pipe guardian that exits immediately on clean Quit, Update, Uninstall, Logout/Shutdown (`SIGTERM`/`loginwindow` checks), respects active console sessions (`/dev/console`), enforces a 4-restarts / 5-minute crash-loop budget, and relaunches via `/usr/bin/open -g` if MacSuite ever exits unexpectedly during sleep/wake.
+    - Added MacBook camera-notch occlusion detection (`StatusItemPlacementSupport.isOccludedByNotch`) to `iconIsOnScreen()` so reopening MacSuite from Finder/Spotlight opens Settings cleanly whenever macOS pushes the icon behind the notch.
+    - Added bounded POSIX `O_APPEND` lifecycle breadcrumb logging (`~/Library/Application Support/com.wmyung.macsuite/lifecycle.log`, 64 KB cap) recording launch path, sleep/wake events, 5-minute `phys_footprint` memory heartbeats, and termination reasons.
+
 ### Added
 - MacSuite v1.5.0:
   - **Karabiner-Elements & Logi Options+ Companion Architecture (`Option B`)**: retired fragile user-space general per-keyboard `UserKeyMapping` overrides and live Logitech HID++ firmware diversion so MacSuite stops colliding with DriverKit/vendor drivers (while keeping launch-time upgrade recovery shims for v1.4.0 users). Added **Karabiner-Elements Companion Popular Toggles** (`KarabinerCompanionSupport`) that generate schema-exact Complex Modification rules (`apple_vendor_top_case_key_code: "keyboard_fn"`, `is_built_in_keyboard`, non-Apple PC vendor exclusions, `optional: ["any"]`) into `~/.config/karabiner/assets/complex_modifications/macsuite-popular-toggles.json` and open Karabiner's native `karabiner://` import without ever mutating `karabiner.json`, alongside live read-only applied-status badges, `simple_modifications` overlap warnings, per-rule Carbon `RegisterEventHotKey` failure badges, and active running-utility diagnostics.

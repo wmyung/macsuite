@@ -2,6 +2,11 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import Darwin
+
+// Ignore SIGPIPE process-wide so writing to a closed child-guard pipe or socket
+// during sleep/wake returns EPIPE instead of silently terminating the app.
+signal(SIGPIPE, SIG_IGN)
 
 // Select backup mode before cleanup and diagnostic arguments can act. Invalid
 // backup commands must leave files, input mappings and recovery journals alone.

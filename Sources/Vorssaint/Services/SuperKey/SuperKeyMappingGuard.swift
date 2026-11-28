@@ -66,6 +66,7 @@ enum SuperKeyMappingGuard {
 
             let process = Process()
             let inputPipe = Pipe()
+            _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             let finished = DispatchSemaphore(value: 0)
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             // If the app binary is still present, delegate to it for consistent

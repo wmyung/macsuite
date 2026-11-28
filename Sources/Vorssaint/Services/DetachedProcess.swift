@@ -25,8 +25,20 @@ enum DetachedProcess {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes,
-                                 Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        // Reset ignored signals (main.swift ignores SIGPIPE and AppDelegate ignores SIGTERM
+        // for DispatchSource) back to SIG_DFL in the detached child so POSIX shell traps and
+        // logout/shutdown SIGTERM work reliably even for guardians spawned after launch.
+        var sigDefault = sigset_t()
+        sigemptyset(&sigDefault)
+        sigaddset(&sigDefault, SIGTERM)
+        sigaddset(&sigDefault, SIGINT)
+        sigaddset(&sigDefault, SIGHUP)
+        sigaddset(&sigDefault, SIGPIPE)
+        posix_spawnattr_setsigdefault(&attributes, &sigDefault)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF)
+        )
 
         // CLOEXEC_DEFAULT closes 0/1/2 as well, and the child's first open()
         // would take one of them — stdout landing inside a data file. Give
@@ -50,6 +62,71 @@ enum DetachedProcess {
                           userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(status))])
         }
         return pid
+    }
+
+    /// Spawns a detached session leader (`POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT`)
+    /// with a pipe wired to its standard input (`fd 0`) and `/dev/null` on stdout/stderr.
+    /// The write end is configured with `FD_CLOEXEC` and `F_SETNOSIGPIPE` so closing or
+    /// writing to it after the child exits never triggers `SIGPIPE`, and the child sees EOF
+    /// immediately if this process terminates unexpectedly.
+    static func spawnWithStdinPipe(
+        _ executablePath: String,
+        _ arguments: [String]
+    ) throws -> (pid: pid_t, stdinWriteFD: Int32) {
+        var fds: [Int32] = [-1, -1]
+        guard Darwin.pipe(&fds) == 0 else {
+            let code = errno
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code),
+                          userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(code))])
+        }
+        let readFD = fds[0]
+        let writeFD = fds[1]
+        _ = fcntl(readFD, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(writeFD, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(writeFD, F_SETNOSIGPIPE, 1)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        // Reset ignored signals (main.swift ignores SIGPIPE and AppDelegate ignores SIGTERM
+        // for DispatchSource) back to SIG_DFL in the detached child so POSIX shell traps and
+        // logout/shutdown SIGTERM work reliably even for guardians spawned after launch.
+        var sigDefault = sigset_t()
+        sigemptyset(&sigDefault)
+        sigaddset(&sigDefault, SIGTERM)
+        sigaddset(&sigDefault, SIGINT)
+        sigaddset(&sigDefault, SIGHUP)
+        sigaddset(&sigDefault, SIGPIPE)
+        posix_spawnattr_setsigdefault(&attributes, &sigDefault)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF)
+        )
+
+        var fileActions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fileActions)
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+        if readFD == STDIN_FILENO {
+            posix_spawn_file_actions_addinherit_np(&fileActions, STDIN_FILENO)
+        } else {
+            posix_spawn_file_actions_adddup2(&fileActions, readFD, STDIN_FILENO)
+        }
+        posix_spawn_file_actions_addopen(&fileActions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addopen(&fileActions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+
+        let argv: [UnsafeMutablePointer<CChar>?] =
+            ([executablePath] + arguments).map { strdup($0) } + [nil]
+        defer { for argument in argv { free(argument) } }
+
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, executablePath, &fileActions, &attributes, argv, environ)
+        Darwin.close(readFD)
+        guard status == 0 else {
+            Darwin.close(writeFD)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(status),
+                          userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(status))])
+        }
+        return (pid, writeFD)
     }
 
     /// The same detachment for a command that can only travel as a shell

@@ -389,6 +389,7 @@ final class UpdateService: ObservableObject {
         }
         // Quit so the installer can replace the bundle; it relaunches us.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            AppLifecycleMonitor.shared.record("update_terminate", detail: "mode=user expected=\(expectedVersion)")
             NSApp.terminate(nil)
         }
     }
@@ -418,6 +419,7 @@ final class UpdateService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if granted {
+                    AppLifecycleMonitor.shared.record("update_terminate", detail: "mode=admin expected=\(expectedVersion)")
                     NSApp.terminate(nil)
                 } else {
                     ExtraBrightnessService.shared.syncWithPreferences()

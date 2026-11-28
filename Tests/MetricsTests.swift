@@ -82,6 +82,7 @@ struct MetricsTests {
             ("updates", {
                 UpdateFeatureTests.run(suite)
                 LaunchAtLoginSettingsTests.run(suite)
+                AppLifecycleTests.run(suite)
                 PostUpdateStatusItemRecoveryTests.run(suite)
                 UpdateAdminInstallContract.run(suite)
                 UpdateHighlightsTests.run(suite)

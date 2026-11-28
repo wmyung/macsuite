@@ -69,12 +69,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var settingsFloatsForWhatsNew = false
     private var sigtermSource: DispatchSourceSignal?
     private var bundleDeletionWatchdogTimer: Timer?
-    private var bundleMissingStreak = 0
+    private var bundleWatchdogState = BundleWatchdogPolicy.WatchdogState()
+    private var bundleWatchdogObservers: [NSObjectProtocol] = []
+    private var lifecycleActivityToken: NSObjectProtocol?
 
     // MARK: - Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // Explicitly opt out of macOS automatic/sudden termination without
+        // disabling timer coalescing or wasting MacBook battery.
+        ProcessInfo.processInfo.disableAutomaticTermination(
+            "MacSuite stays active across sleep and wake"
+        )
+        ProcessInfo.processInfo.disableSuddenTermination()
+        lifecycleActivityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.automaticTerminationDisabled, .suddenTerminationDisabled],
+            reason: "MacSuite stays active across sleep and wake"
+        )
+        AppLifecycleMonitor.shared.start()
+        AppKeepAliveGuardian.shared.syncWithPreferences()
         // Before any window exists, so nothing is ever built with the wrong
         // appearance and then repainted.
         AppAppearanceController.shared.apply()
@@ -323,41 +337,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         UserDefaults.standard.removeObject(forKey: DefaultsKey.startupDidNotFinish)
     }
 
-    /// Ensures `SIGTERM` (e.g. `pkill -x MacSuite` or Activity Monitor Quit)
-    /// flows through `NSApp.terminate(nil)` so HID remaps, Tailscale mounts, and
-    /// all system states are restored cleanly before process exit.
+    /// Ensures `SIGTERM` (Activity Monitor Quit, `pkill -x MacSuite`, logout/shutdown,
+    /// `build.sh --install`, and `Tools/uninstall.sh`) flows through clean `NSApp.terminate(nil)`
+    /// so HID remaps, Tailscale mounts, and all system states are restored cleanly and the
+    /// keep-alive guardian does not resurrect an intentionally stopped process. Also records
+    /// `sigterm` in `lifecycle.log` so any unexpected external `SIGTERM` is immediately visible.
     private func installSigtermHandler() {
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { [weak self] in
             guard let self, !self.isTerminating else { return }
+            AppLifecycleMonitor.shared.record("sigterm")
             NSApp.terminate(nil)
         }
         source.resume()
         sigtermSource = source
     }
 
-    /// Detects when the user drags `MacSuite.app` to the Trash while it is still
-    /// running and cleanly restores keyboard HID mappings, Tailscale shares,
-    /// login item, and all services instead of leaving a broken Korean/English key.
+    /// Detects when the user drags a permanent `MacSuite.app` install to the Trash
+    /// while it is still running and cleanly restores keyboard HID mappings,
+    /// Tailscale shares, and all services instead of leaving a broken Korean/English key.
+    ///
+    /// Never arms for translocated downloads (`/AppTranslocation/`), mounted disk
+    /// images or external volumes (`/Volumes/`), or read-only locations, pauses
+    /// across system sleep and a 15-second post-wake grace window (on system wake or
+    /// display wake), requires strict POSIX `ENOENT` on both bundle and executable
+    /// while the parent directory still exists for 3 consecutive checks, and never
+    /// unregisters `SMAppService.mainApp`.
     private func startBundleDeletionWatchdog() {
         let path = Bundle.main.bundlePath
-        guard path.hasSuffix(".app"),
-              FileManager.default.fileExists(atPath: path) else { return }
+        let executablePath = Bundle.main.executablePath ?? ""
+        guard BundleWatchdogPolicy.shouldArmWatchdog(
+                bundlePath: path,
+                volumeIsReadOnly: AppLifecycleMonitor.volumeIsReadOnly
+              ),
+              BundleWatchdogPolicy.probeBundleMissing(
+                bundlePath: path,
+                executablePath: executablePath
+              ) == .present
+        else { return }
+
+        let center = NSWorkspace.shared.notificationCenter
+        bundleWatchdogObservers = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.bundleWatchdogState.noteSystemWillSleep()
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.bundleWatchdogState.noteSystemDidWake(now: ProcessInfo.processInfo.systemUptime)
+            },
+            center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.bundleWatchdogState.noteScreensDidWake(now: ProcessInfo.processInfo.systemUptime)
+            },
+        ]
+
         let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
             guard let self, !self.isTerminating else { return }
+            let installingUpdate: Bool
             if case .installing = UpdateService.shared.state {
-                self.bundleMissingStreak = 0
-                return
+                installingUpdate = true
+            } else {
+                installingUpdate = false
             }
-            if FileManager.default.fileExists(atPath: path) {
-                self.bundleMissingStreak = 0
-                return
-            }
-            self.bundleMissingStreak += 1
-            guard self.bundleMissingStreak >= 2 else { return }
-            self.bundleDeletionWatchdogTimer?.invalidate()
-            self.bundleDeletionWatchdogTimer = nil
+            let probe = BundleWatchdogPolicy.probeBundleMissing(
+                bundlePath: path,
+                executablePath: executablePath
+            )
+            let shouldTerminate = self.bundleWatchdogState.step(
+                probe: probe,
+                now: ProcessInfo.processInfo.systemUptime,
+                isInstallingUpdate: installingUpdate
+            )
+            guard shouldTerminate else { return }
+            self.stopBundleDeletionWatchdog()
+            AppKeepAliveGuardian.shared.disarmCleanly()
+            AppLifecycleMonitor.shared.record("bundle_watchdog_triggered", detail: "path=\(path)")
             // Restore ONLY MacSuite's recorded kernel/system state before quitting cleanly.
             TailIMEService.shared.stop()
             _ = HIDRemapper().restoreAll()
@@ -372,12 +425,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             WorldRadioService.shared.stop()
             AIPlaylistService.shared.stop()
             MicMuteService.shared.unmuteForTeardown()
-            try? SMAppService.mainApp.unregister()
             NSApp.terminate(nil)
         }
         timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         bundleDeletionWatchdogTimer = timer
+    }
+
+    private func stopBundleDeletionWatchdog() {
+        bundleDeletionWatchdogTimer?.invalidate()
+        bundleDeletionWatchdogTimer = nil
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in bundleWatchdogObservers {
+            center.removeObserver(observer)
+        }
+        bundleWatchdogObservers.removeAll()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -396,8 +462,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
-        bundleDeletionWatchdogTimer?.invalidate()
-        bundleDeletionWatchdogTimer = nil
+        AppKeepAliveGuardian.shared.disarmCleanly()
+        AppLifecycleMonitor.shared.record("will_terminate")
+        AppLifecycleMonitor.shared.stop()
+        if let token = lifecycleActivityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            lifecycleActivityToken = nil
+        }
+        stopBundleDeletionWatchdog()
         sigtermSource?.cancel()
         sigtermSource = nil
         CommandBarService.shared.restoreBorrowedInputSource()
@@ -535,10 +607,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // A hidden item is not on screen, whatever frame its window last had.
         guard statusController?.statusItem.isVisible == true,
               let frame = statusController?.statusItem.button?.window?.frame else { return false }
+        let screens = NSScreen.screens
         // The band test, not mere intersection: an item macOS never places
         // keeps a full-size window at the main display's bottom-left origin,
         // which intersects that screen and read as "appeared" (#1394).
-        return StatusItemPlacementSupport.isPlacedStatusFrame(frame, screenFrames: NSScreen.screens.map(\.frame))
+        guard StatusItemPlacementSupport.isPlacedStatusFrame(
+            frame,
+            screenFrames: screens.map(\.frame)
+        ) else { return false }
+        // On notched MacBooks, overflowing extras can stay in the top menu bar
+        // band while pushed behind the camera housing left of auxiliaryTopRightArea.
+        if let screen = screens.first(where: { $0.frame.intersects(frame) }),
+           StatusItemPlacementSupport.isOccludedByNotch(
+            frame,
+            screenFrame: screen.frame,
+            auxiliaryTopRight: screen.auxiliaryTopRightArea
+           ) {
+            return false
+        }
+        return true
     }
 
     private func iconIsSettling() -> Bool {

@@ -75,6 +75,7 @@ private final class TailscaleShareMountGuard {
         """
         let proc = Process()
         let pipe = Pipe()
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let sem = DispatchSemaphore(value: 0)
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = [
@@ -143,6 +144,7 @@ private final class CloudflaredProcessGuard {
         """
         let proc = Process()
         let pipe = Pipe()
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let sem = DispatchSemaphore(value: 0)
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = ["-c", script, "sh", String(targetPID), expectedExec, configMarker]

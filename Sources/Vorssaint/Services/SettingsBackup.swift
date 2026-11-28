@@ -227,7 +227,7 @@ enum SettingsBackup {
     }
 
     private static func failCommand(_ message: String) -> Never {
-        FileHandle.standardError.write(Data("SETTINGS: \(message)\n".utf8))
+        try? FileHandle.standardError.write(contentsOf: Data("SETTINGS: \(message)\n".utf8))
         exit(EXIT_FAILURE)
     }
 

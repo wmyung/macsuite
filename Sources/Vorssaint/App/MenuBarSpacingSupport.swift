@@ -363,6 +363,22 @@ enum StatusItemPlacementSupport {
         StatusItemAnchorSupport.isTrustworthyStatusFrame(frame, screenFrames: screenFrames)
     }
 
+    /// On notched MacBooks, overflowing menu bar extras are pushed left of
+    /// `auxiliaryTopRightArea` behind the camera housing while `isVisible` stays
+    /// `true` and the window frame remains inside the top menu bar band.
+    static func isOccludedByNotch(
+        _ frame: CGRect,
+        screenFrame: CGRect,
+        auxiliaryTopRight: CGRect?
+    ) -> Bool {
+        guard screenFrame.intersects(frame),
+              let rightArea = auxiliaryTopRight,
+              rightArea.width > 0 else {
+            return false
+        }
+        return frame.minX < rightArea.minX - 2
+    }
+
     /// While macOS is still settling a newborn status window, recovery must
     /// keep waiting instead of escalating to an identity reset or the
     /// "still hidden" alert (#1394).

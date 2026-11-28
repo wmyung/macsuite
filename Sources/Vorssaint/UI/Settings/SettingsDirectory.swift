@@ -328,7 +328,9 @@ enum SettingsDirectory {
         return [
             (categories.essentials, [
                 SettingsDirectoryItem(page: .general, title: s.tabGeneral, icon: "gearshape",
-                                       keywords: [s.launchAtLogin, s.languageLabel,
+                                       keywords: [s.launchAtLogin,
+                                                  FeatureStrings.generalSettings(language).keepAliveTitle,
+                                                  s.languageLabel,
                                                   FeatureStrings.appearance(language).label,
                                                   FeatureStrings.appearance(language).dark] + liquidGlass,
                                        // The first title of each feature places its sidebar row,

@@ -17,6 +17,7 @@ struct GeneralSettings: View {
     @State private var loginPending = false
     @State private var loginRefreshID = UUID()
     @AppStorage(DefaultsKey.hotkeyEnabled) private var hotkeyEnabled = true
+    @AppStorage(DefaultsKey.keepAliveOnUnexpectedExit) private var keepAliveOnUnexpectedExit = true
 
     private var text: GeneralSettingsStrings { FeatureStrings.generalSettings(l10n.language) }
     private var appearanceStrings: AppearanceStrings { FeatureStrings.appearance(l10n.language) }
@@ -72,6 +73,22 @@ struct GeneralSettings: View {
                     .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            SettingsRow(
+                symbol: "arrow.clockwise.circle",
+                title: text.keepAliveTitle,
+                caption: text.keepAliveCaption
+            ) {
+                Toggle(
+                    text.keepAliveTitle,
+                    isOn: $keepAliveOnUnexpectedExit
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .onChange(of: keepAliveOnUnexpectedExit) { _, _ in
+                    AppKeepAliveGuardian.shared.syncWithPreferences()
+                }
             }
             Divider()
             SettingsRow(symbol: "globe", title: l10n.s.languageLabel) {
