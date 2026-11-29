@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- MacSuite v1.5.9:
+  - **Replaced `고부담`/`중부담` (`HIGH LOAD`/`MODERATE`) Badges with Inline Active RAM Descriptions (`FeatureMemoryProfile` / `FeatureHubSettings` / `OnboardingView`)**:
+    - Removed heavy/moderate load capsule badges from Settings › Features and Onboarding since idle RAM reclamation handles background memory automatically.
+    - Added concise active RAM usage notes directly below each relevant feature's description (for all 13 features that previously carried load badges: `AI YouTube Playlist DJ`, `Screen Recorder`, `Media Tools`, `Camera Preview`, `YouTube Downloader`, `Window Switcher`, `Dock Preview`, `Temporary File Share`, `Clipboard History`, `Screen Watch`, `Wallpaper`, `Audio Mixer`, `Live Equalizer`), matching VoiceOver labels, tooltips, and metadata popovers across both Korean and English.
+
 ### Added
 - MacSuite v1.5.8:
   - **Automatic Idle RAM Reclamation (`IdleMemoryReclaimCoordinator` / `IdleMemoryReclaimPolicy`)**:

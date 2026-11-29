@@ -3333,47 +3333,40 @@ enum FeatureCatalogTests {
         suite.expect(!brightnessWorkQueueCode.contains("NotchSupport.routes(.brightness)"),
                "the app's overlay appears only with its own option, never in place of an island that shows nothing")
 
-        // MARK: Resource impact badges & idle RAM reclamation policy
+        // MARK: Active RAM descriptions & idle RAM reclamation policy
 
-        let highImpactFeatures = Set(AppFeature.allCases.filter { $0.resourceImpact.tier == .high })
-        let moderateImpactFeatures = Set(AppFeature.allCases.filter { $0.resourceImpact.tier == .moderate })
-        let expectedHigh: Set<AppFeature> = [
-            .aiPlaylistDJ, .screenRecorder, .cameraPreview, .youtubeDownloader, .mediaTools,
+        let memoryProfiledFeatures = Set(AppFeature.allCases.filter { $0.activeMemoryProfile != nil })
+        let expectedMemoryProfiled: Set<AppFeature> = [
+            .aiPlaylistDJ, .screenRecorder, .mediaTools, .cameraPreview, .youtubeDownloader,
+            .switcher, .dockPreview, .tailscaleFileShare, .clipboardHistory, .notchWatch,
+            .wallpaper, .mixer, .notchLiveEqualizer,
         ]
-        let expectedModerate: Set<AppFeature> = [
-            .mixer, .notchLiveEqualizer, .notchWatch, .switcher,
-            .dockPreview, .clipboardHistory, .wallpaper, .tailscaleFileShare,
-        ]
-        suite.expect(highImpactFeatures == expectedHigh,
-               "high-load badge marks exactly the 5 heavy AI/capture/media features")
-        suite.expect(moderateImpactFeatures == expectedModerate,
-               "moderate-load badge marks exactly the 8 audio-tap/watch/cache/tunnel features")
-        suite.expect(highImpactFeatures.isDisjoint(with: moderateImpactFeatures),
-               "high and moderate resource tiers are disjoint")
-        for feature in AppFeature.allCases {
-            let impact = feature.resourceImpact
-            let ko = impact.summary(language: .ko)
-            let en = impact.summary(language: .enUS)
+        suite.expect(memoryProfiledFeatures == expectedMemoryProfiled,
+               "active RAM descriptions cover all 13 features with notable runtime memory/media activity")
+        for feature in memoryProfiledFeatures {
+            guard let profile = feature.activeMemoryProfile else { continue }
+            let ko = profile.summary(language: .ko)
+            let en = profile.summary(language: .enUS)
             suite.expect(!ko.isEmpty && !en.isEmpty,
-                   "\(feature.rawValue) has non-empty Korean and English resource summaries")
+                   "\(feature.rawValue) has non-empty Korean and English active RAM notes")
             suite.expect(!ko.contains("\u{2014}") && !en.contains("\u{2014}"),
-                   "\(feature.rawValue) resource summaries contain no em-dashes")
-            suite.expect(impact.tier.showsSelectionBadge == (impact.tier != .light),
-                   "\(feature.rawValue) shows selection badge iff tier is high or moderate")
+                   "\(feature.rawValue) active RAM notes contain no em-dashes")
+            suite.expect(!ko.contains("고부담") && !ko.contains("중부담")
+                    && !en.contains("HIGH LOAD") && !en.contains("MODERATE"),
+                   "\(feature.rawValue) active RAM notes use plain memory wording without load-tier badges")
+            suite.expect((ko.contains("MB") || ko.contains("GB")) && (en.contains("MB") || en.contains("GB")),
+                   "\(feature.rawValue) active RAM notes include explicit memory size estimates")
         }
-        let autoReclaimFeatures = Set(AppFeature.allCases.filter { $0.resourceImpact.autoReclaimsWhenIdle })
+        let autoReclaimFeatures = Set(AppFeature.allCases.filter { $0.activeMemoryProfile?.autoReclaimsWhenIdle == true })
         suite.expect(autoReclaimFeatures == [.aiPlaylistDJ, .switcher, .dockPreview, .clipboardHistory, .wallpaper],
                "auto-reclaim metadata marks exactly the 5 worker/cache-backed features")
-        suite.expect(FeatureResourceTier.high.badgeLabel(language: .ko) == "고부담"
-                && FeatureResourceTier.high.badgeLabel(language: .enUS) == "HIGH LOAD"
-                && FeatureResourceTier.moderate.badgeLabel(language: .ko) == "중부담"
-                && FeatureResourceTier.moderate.badgeLabel(language: .enUS) == "MODERATE",
-               "resource badge labels match Korean and English copy")
         let koFooter = FeatureResourceStrings.idleReclaimFooter(language: .ko)
         let enFooter = FeatureResourceStrings.idleReclaimFooter(language: .enUS)
         suite.expect(!koFooter.isEmpty && !enFooter.isEmpty
-                && !koFooter.contains("\u{2014}") && !enFooter.contains("\u{2014}"),
-               "idle RAM reclamation footer copy is localized and contains no em-dashes")
+                && !koFooter.contains("\u{2014}") && !enFooter.contains("\u{2014}")
+                && !koFooter.contains("고부담") && !koFooter.contains("중부담")
+                && !enFooter.contains("High and moderate"),
+               "idle RAM reclamation footer copy is localized, neutral, and contains no em-dashes")
 
         suite.expect(!IdleMemoryReclaimPolicy.shouldReclaim(
             lastActivityUptime: 100, nowUptime: 500, idleThreshold: 180, isActivelyInUse: true),

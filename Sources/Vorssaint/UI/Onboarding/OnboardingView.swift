@@ -345,8 +345,7 @@ private struct PurposeStep: View {
         // being ticked here. It is shown and refused instead, exactly as the
         // hub row does it.
         let blocked = feature.installBlockedReason
-        let impact = feature.resourceImpact
-        let badgeColor: Color = impact.tier == .high ? .red : .orange
+        let memoryNote = feature.activeMemoryProfile?.summary(language: l10n.language)
         let card = Button {
             selectedPreset = nil
             if selected {
@@ -371,30 +370,20 @@ private struct PurposeStep: View {
                             .accessibilityHidden(true)
                     }
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(feature.hubTitle(l10n.s, hub: hub))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        if impact.tier.showsSelectionBadge {
-                            HStack(spacing: 3) {
-                                Image(systemName: impact.tier.symbolName)
-                                    .font(.system(size: 8, weight: .bold))
-                                Text(impact.tier.badgeLabel(language: l10n.language))
-                                    .font(.system(size: 8.5, weight: .bold))
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .foregroundStyle(badgeColor)
-                            .background(Capsule().fill(badgeColor.opacity(0.14)))
-                            .fixedSize()
-                            .accessibilityHidden(true)
-                        }
-                    }
+                    Text(feature.hubTitle(l10n.s, hub: hub))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
                     Text(feature.hubDescription(hub))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let memoryNote {
+                        Text(memoryNote)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -417,21 +406,15 @@ private struct PurposeStep: View {
         .accessibilityLabel(
             [
                 feature.hubTitle(l10n.s, hub: hub),
-                impact.tier.showsSelectionBadge ? impact.tier.badgeLabel(language: l10n.language) : nil,
                 feature.hubDescription(hub),
-                impact.tier.showsSelectionBadge ? impact.summary(language: l10n.language) : nil,
+                memoryNote,
                 blocked,
             ].compactMap { $0 }.joined(separator: ". ")
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
         // .help() never fires on a disabled control, so the tooltip sits on a
         // wrapper outside it, the same way the Features hub row does it.
-        let helpText = [
-            blocked,
-            impact.tier.showsSelectionBadge
-                ? "\(impact.tier.badgeLabel(language: l10n.language)): \(impact.summary(language: l10n.language))"
-                : nil,
-        ].compactMap { $0 }.joined(separator: "\n")
+        let helpText = [blocked, memoryNote].compactMap { $0 }.joined(separator: "\n")
         return HStack(spacing: 0) { card }.help(helpText)
     }
 

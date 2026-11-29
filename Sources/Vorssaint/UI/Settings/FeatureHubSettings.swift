@@ -679,20 +679,20 @@ private struct FeatureHubRow: View {
     /// row with its settings and Uninstall reachable.
     private var unsupportedReason: String? { feature.installBlockedReason }
 
-    private var resourceImpact: FeatureResourceImpact { feature.resourceImpact }
-
-    private var resourceBadgeColor: Color {
-        resourceImpact.tier == .high ? .red : .orange
-    }
+    private var memoryProfile: FeatureMemoryProfile? { feature.activeMemoryProfile }
 
     private var accessibilityTitle: String {
-        var parts = [feature.hubTitle(l10n.s, hub: hub)]
-        if feature == .notch { parts.append(hub.experimentalBadge) }
-        if feature.isBeta { parts.append(l10n.s.betaFeatureWarning) }
-        if resourceImpact.tier.showsSelectionBadge {
-            parts.append(resourceImpact.tier.badgeLabel(language: l10n.language))
-        }
-        return parts.joined(separator: ". ")
+        let title = feature.hubTitle(l10n.s, hub: hub)
+        if feature == .notch { return "\(title). \(hub.experimentalBadge)" }
+        return feature.isBeta ? "\(title). \(l10n.s.betaFeatureWarning)" : title
+    }
+
+    private var rowAccessibilityLabel: String {
+        [
+            accessibilityTitle,
+            feature.hubDescription(hub),
+            memoryProfile?.summary(language: l10n.language),
+        ].compactMap { $0 }.joined(separator: ". ")
     }
 
     private var energyLabel: String {
@@ -728,13 +728,13 @@ private struct FeatureHubRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(accessibilityTitle). \(feature.hubDescription(hub))")
+                .accessibilityLabel(rowAccessibilityLabel)
                 .accessibilityAddTraits(.isLink)
                 .accessibilityRemoveTraits(.isButton)
             } else {
                 rowContent(showsChevron: false)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(accessibilityTitle). \(feature.hubDescription(hub))")
+                    .accessibilityLabel(rowAccessibilityLabel)
                     .opacity(unsupportedReason == nil ? 1 : 0.4)
                     .saturation(unsupportedReason == nil ? 1 : 0)
             }
@@ -785,26 +785,17 @@ private struct FeatureHubRow: View {
                             .background(Capsule().fill(Color.accentColor))
                             .accessibilityHidden(true)
                     }
-                    if resourceImpact.tier.showsSelectionBadge {
-                        HStack(spacing: 3) {
-                            Image(systemName: resourceImpact.tier.symbolName)
-                                .font(.system(size: 8, weight: .bold))
-                            Text(resourceImpact.tier.badgeLabel(language: l10n.language))
-                                .font(.system(size: 8.5, weight: .bold))
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .foregroundStyle(resourceBadgeColor)
-                        .background(Capsule().fill(resourceBadgeColor.opacity(0.14)))
-                        .fixedSize()
-                        .help(resourceImpact.summary(language: l10n.language))
-                        .accessibilityHidden(true)
-                    }
                 }
                 Text(feature.hubDescription(hub))
                     .font(.caption)
                     .foregroundStyle(installed ? Color.secondary : Color.secondary.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true)
+                if let memoryNote = memoryProfile?.summary(language: l10n.language) {
+                    Text(memoryNote)
+                        .font(.caption2)
+                        .foregroundStyle(installed ? Color.secondary.opacity(0.85) : Color.secondary.opacity(0.6))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
             if showsChevron {
@@ -821,8 +812,8 @@ private struct FeatureHubRow: View {
     /// Use a readable label instead of a row of tiny, unexplained symbols.
     private var metadata: some View {
         var lines = feature.permissions.map { $0.name(hub) } + [energyLabel]
-        if resourceImpact.tier.showsSelectionBadge {
-            lines.append("\(resourceImpact.tier.badgeLabel(language: l10n.language)): \(resourceImpact.summary(language: l10n.language))")
+        if let memoryProfile {
+            lines.append(memoryProfile.summary(language: l10n.language))
         }
         let explanation = lines.joined(separator: "\n")
         return Button(feature.permissions.isEmpty ? energyLabel : hub.tabPermissions) {
@@ -851,16 +842,16 @@ private struct FeatureHubRow: View {
                     .accessibilityHidden(true)
                     Text(energyLabel)
                 }
-                if resourceImpact.tier.showsSelectionBadge {
+                if let memoryProfile {
                     GridRow {
-                        Image(systemName: resourceImpact.tier.symbolName)
-                            .foregroundStyle(resourceBadgeColor)
+                        Image(systemName: "memorychip")
+                            .foregroundStyle(.secondary)
                             .gridColumnAlignment(.center)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(resourceImpact.tier.badgeLabel(language: l10n.language)) · \(resourceImpact.summary(language: l10n.language))")
+                            Text(memoryProfile.summary(language: l10n.language))
                                 .fixedSize(horizontal: false, vertical: true)
-                            if resourceImpact.autoReclaimsWhenIdle {
+                            if memoryProfile.autoReclaimsWhenIdle {
                                 Text(FeatureResourceStrings.autoReclaimTag(language: l10n.language))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
