@@ -5,7 +5,8 @@
 
 Engines:
   - supertonic: Supertone Supertonic-3 (ONNX Runtime, ~99M / ~400MB, CPU-fast,
-                presets F1-F5 / M1-M5 + optional Voice Builder JSON style)
+                10 base presets F1-F5 / M1-M5 + 20 curated hypersphere-blended
+                radio/storytelling styles + standalone JSON export & custom JSON)
   - omnivoice:  OmniVoice 0.6B via mlx-audio (Apple Silicon MLX GPU, instant
                 zero-shot voice cloning from user-supplied local WAV sample)
 
@@ -16,8 +17,12 @@ Protocol (JSON-lines):
 """
 
 import argparse
+import errno
 import json
+import math
 import os
+import re
+import stat
 import sys
 import threading
 import time
@@ -81,24 +86,338 @@ def write_pcm16_wav(samples, sample_rate: int, output_path: str) -> float:
 
 
 class SupertonicBackend:
+    VALID_BASE_VOICES = frozenset({"F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"})
+    PRESET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
     def __init__(self) -> None:
         from supertonic import TTS
 
         self.tts = TTS(auto_download=True)
         self.style_cache = {}
+        self.base_ttl = None
+        self.base_dp = None
         self.sample_rate = int(getattr(self.tts, "sample_rate", 44100))
 
-    def _get_style(self, preset: str, custom_style_path: str):
+    def _ensure_base_tensors(self) -> None:
+        if self.base_ttl is not None and self.base_dp is not None:
+            return
+        import numpy as np
+
+        style_dir = self.tts.model_dir / "voice_styles"
+        ttl_map = {}
+        dp_map = {}
+        for name in sorted(self.VALID_BASE_VOICES):
+            p = style_dir / f"{name}.json"
+            if not p.is_file():
+                raise FileNotFoundError(f"Supertonic base style missing: {name}.json")
+            with open(p, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            ttl_map[name] = np.asarray(raw["style_ttl"]["data"], dtype=np.float32)
+            dp_map[name] = np.asarray(raw["style_dp"]["data"], dtype=np.float32)
+        self.base_ttl = ttl_map
+        self.base_dp = dp_map
+
+    @classmethod
+    def _normalize_weights(cls, raw_weights) -> dict:
+        if not isinstance(raw_weights, dict) or not raw_weights:
+            raise ValueError("Style recipe weights must be a non-empty object")
+        cleaned = {}
+        total = 0.0
+        for raw_k, raw_v in raw_weights.items():
+            k = str(raw_k).strip().upper()
+            if k not in cls.VALID_BASE_VOICES:
+                raise ValueError(f"Unknown base voice in style recipe: {k}")
+            w = float(raw_v)
+            if not math.isfinite(w) or w <= 0.0:
+                raise ValueError(f"Invalid weight for {k}: {raw_v}")
+            cleaned[k] = cleaned.get(k, 0.0) + w
+            total += w
+        if total <= 0.0 or not math.isfinite(total):
+            raise ValueError("Style recipe total weight must be positive")
+        return {k: v / total for k, v in sorted(cleaned.items())}
+
+    @staticmethod
+    def _blend_unit_hypersphere(tensors_map: dict, weights: dict):
+        import numpy as np
+
+        if len(weights) == 1:
+            only_key = next(iter(weights))
+            return np.array(tensors_map[only_key], dtype=np.float32, copy=True)
+        blended = None
+        for key, weight in weights.items():
+            term = tensors_map[key].astype(np.float64) * float(weight)
+            blended = term if blended is None else (blended + term)
+        # Official Supertonic-3 base vectors lie on the per-token unit hypersphere
+        # (||v||_2 == 1 along the last axis). Re-project so blends stay on manifold.
+        norms = np.linalg.norm(blended, axis=-1, keepdims=True)
+        projected = blended / np.maximum(norms, 1e-8)
+        return projected.astype(np.float32)
+
+    @staticmethod
+    def _normalize_macos_system_prefix(abs_path: str) -> str:
+        # On macOS, /var -> /private/var, /tmp -> /private/tmp, /etc -> /private/etc
+        # are OS-level root symlinks. Normalize only these system prefixes so user-space
+        # symlink ancestors are still rejected strictly via O_NOFOLLOW traversal.
+        for prefix, real_prefix in (("/var", "/private/var"), ("/tmp", "/private/tmp"), ("/etc", "/private/etc")):
+            if abs_path == prefix or abs_path.startswith(prefix + "/"):
+                return real_prefix + abs_path[len(prefix):]
+        return abs_path
+
+    @classmethod
+    def _open_dir_nofollow(cls, path: str, create_missing: bool = True, dir_mode: int = 0o700) -> int:
+        abs_path = cls._normalize_macos_system_prefix(os.path.abspath(path))
+        if not abs_path.startswith("/"):
+            raise ValueError("Path must be absolute")
+        parts = [p for p in abs_path.split("/") if p and p != "."]
+        if any(p == ".." for p in parts):
+            raise ValueError("Path traversal not allowed")
+
+        open_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        cur_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for comp in parts:
+                try:
+                    next_fd = os.open(comp, open_flags, dir_fd=cur_fd)
+                except FileNotFoundError:
+                    if not create_missing:
+                        raise
+                    try:
+                        os.mkdir(comp, dir_mode, dir_fd=cur_fd)
+                    except FileExistsError:
+                        pass
+                    next_fd = os.open(comp, open_flags, dir_fd=cur_fd)
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise ValueError(f"Refusing symlink or non-directory component: {comp}") from exc
+                    raise
+                os.close(cur_fd)
+                cur_fd = next_fd
+            return cur_fd
+        except Exception:
+            os.close(cur_fd)
+            raise
+
+    @staticmethod
+    def _write_json_in_dir(dir_fd: int, filename: str, payload: dict, mode: int = 0o600, allow_overwrite: bool = False) -> None:
+        if not filename or "/" in filename or "\\" in filename or filename in (".", ".."):
+            raise ValueError(f"Invalid leaf filename: {filename}")
+
+        try:
+            st = os.lstat(filename, dir_fd=dir_fd)
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError(f"Refusing to overwrite symlink: {filename}")
+            if not allow_overwrite:
+                raise FileExistsError(f"Refusing to overwrite existing file: {filename}")
+        except FileNotFoundError:
+            pass
+
+        tmp_name = f".{filename}.tmp.{os.getpid()}.{time.time_ns()}"
+        tmp_created = False
+        try:
+            fd = os.open(
+                tmp_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                mode,
+                dir_fd=dir_fd,
+            )
+            tmp_created = True
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+                f.flush()
+                os.fchmod(f.fileno(), mode)
+            if allow_overwrite:
+                # Re-verify target is not a symlink right before replacing inside pinned dir_fd.
+                try:
+                    st2 = os.lstat(filename, dir_fd=dir_fd)
+                    if stat.S_ISLNK(st2.st_mode):
+                        raise ValueError(f"Refusing to overwrite symlink: {filename}")
+                except FileNotFoundError:
+                    pass
+                os.replace(tmp_name, filename, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                tmp_created = False
+            else:
+                # Atomic non-overwriting commit: fails with FileExistsError if filename raced into place.
+                os.link(tmp_name, filename, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                os.unlink(tmp_name, dir_fd=dir_fd)
+                tmp_created = False
+        finally:
+            if tmp_created:
+                try:
+                    os.unlink(tmp_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+
+    @classmethod
+    def _write_json_atomic(cls, path: str, payload: dict, mode: int = 0o600, allow_overwrite: bool = True) -> None:
+        abs_path = os.path.abspath(path)
+        out_dir = os.path.dirname(abs_path)
+        leaf = os.path.basename(abs_path)
+        dir_fd = cls._open_dir_nofollow(out_dir, create_missing=True, dir_mode=0o700 if mode == 0o600 else 0o755)
+        try:
+            cls._write_json_in_dir(dir_fd, leaf, payload, mode=mode, allow_overwrite=allow_overwrite)
+        finally:
+            os.close(dir_fd)
+
+    def _build_recipe_style(self, recipe: dict):
+        self._ensure_base_tensors()
+        ttl_w = self._normalize_weights(recipe.get("ttl"))
+        dp_w = self._normalize_weights(recipe.get("dp"))
+        ttl_arr = self._blend_unit_hypersphere(self.base_ttl, ttl_w)
+        dp_arr = self._blend_unit_hypersphere(self.base_dp, dp_w)
+        preset_id = str(recipe.get("id") or "custom-blend").strip()
+        if not self.PRESET_ID_RE.match(preset_id):
+            preset_id = "custom-blend"
+        doc = {
+            "style_ttl": {
+                "dims": [int(x) for x in ttl_arr.shape],
+                "data": ttl_arr.tolist(),
+                "type": "float32",
+            },
+            "style_dp": {
+                "dims": [int(x) for x in dp_arr.shape],
+                "data": dp_arr.tolist(),
+                "type": "float32",
+            },
+            "metadata": {
+                "source": "macsuite-voice-style-catalog",
+                "preset_id": preset_id,
+                "category": str(recipe.get("category") or ""),
+                "gender": str(recipe.get("gender") or ""),
+                "name_ko": str(recipe.get("name_ko") or ""),
+                "name_en": str(recipe.get("name_en") or ""),
+                "description_ko": str(recipe.get("description_ko") or ""),
+                "description_en": str(recipe.get("description_en") or ""),
+                "recommended_speed": float(recipe.get("recommended_speed") or 1.05),
+                "recipe_ttl": {k: round(v, 4) for k, v in ttl_w.items()},
+                "recipe_dp": {k: round(v, 4) for k, v in dp_w.items()},
+                "base_model": str(getattr(self.tts, "model_name", "supertonic-3")),
+                "base_license": "BigScience Open RAIL-M",
+            },
+        }
+        return doc, ttl_arr, dp_arr, ttl_w, dp_w
+
+    def export_styles(self, req: dict) -> dict:
+        out_dir = str(req.get("output_dir") or "").strip()
+        if not out_dir:
+            raise ValueError("Missing output_dir")
+        abs_dir = os.path.abspath(out_dir)
+        styles = req.get("styles")
+        if not isinstance(styles, list) or not styles:
+            raise ValueError("Missing styles list")
+
+        is_private = bool(req.get("private", False))
+        allow_overwrite = bool(req.get("allow_overwrite", False))
+        file_mode = 0o600 if is_private else 0o644
+        dir_mode = 0o700 if is_private else 0o755
+        catalog_fp = str(req.get("catalog_fingerprint") or "")
+
+        validated = []
+        seen_ids = set()
+        for entry in styles:
+            if not isinstance(entry, dict):
+                continue
+            preset_id = str(entry.get("id") or "").strip()
+            if not self.PRESET_ID_RE.match(preset_id):
+                raise ValueError(f"Invalid preset_id: {preset_id}")
+            if preset_id.lower() in seen_ids:
+                raise ValueError(f"Duplicate preset_id: {preset_id}")
+            seen_ids.add(preset_id.lower())
+            validated.append((preset_id, entry))
+        if not validated:
+            raise ValueError("No valid style entries provided")
+
+        dir_fd = self._open_dir_nofollow(abs_dir, create_missing=True, dir_mode=dir_mode)
+        try:
+            if is_private:
+                try:
+                    os.fchmod(dir_fd, 0o700)
+                except OSError:
+                    pass
+
+            if not allow_overwrite:
+                planned_names = [f"{pid}.json" for pid, _ in validated] + ["catalog-index.json"]
+                for fname in planned_names:
+                    try:
+                        os.lstat(fname, dir_fd=dir_fd)
+                        raise FileExistsError(f"Refusing to overwrite existing file: {fname}")
+                    except FileNotFoundError:
+                        pass
+
+            written_files = []
+            index_entries = []
+            for preset_id, entry in validated:
+                doc, _, _, ttl_w, dp_w = self._build_recipe_style(entry)
+                filename = f"{preset_id}.json"
+                self._write_json_in_dir(dir_fd, filename, doc, mode=file_mode, allow_overwrite=allow_overwrite)
+                written_files.append(filename)
+                index_entries.append({
+                    "id": preset_id,
+                    "file": filename,
+                    "category": str(entry.get("category") or ""),
+                    "gender": str(entry.get("gender") or ""),
+                    "name_ko": str(entry.get("name_ko") or ""),
+                    "name_en": str(entry.get("name_en") or ""),
+                    "description_ko": str(entry.get("description_ko") or ""),
+                    "description_en": str(entry.get("description_en") or ""),
+                    "recommended_speed": float(entry.get("recommended_speed") or 1.05),
+                    "recipe_ttl": {k: round(v, 4) for k, v in ttl_w.items()},
+                    "recipe_dp": {k: round(v, 4) for k, v in dp_w.items()},
+                })
+
+            index_doc = {
+                "generator": "MacSuite AI Playlist DJ",
+                "base_model": str(getattr(self.tts, "model_name", "supertonic-3")),
+                "base_license": "BigScience Open RAIL-M",
+                "catalog_fingerprint": catalog_fp,
+                "count": len(index_entries),
+                "styles": index_entries,
+            }
+            self._write_json_in_dir(dir_fd, "catalog-index.json", index_doc, mode=file_mode, allow_overwrite=allow_overwrite)
+            return {
+                "count": len(written_files),
+                "files": written_files,
+                "output_dir": abs_dir,
+            }
+        finally:
+            os.close(dir_fd)
+
+    def _get_style(self, preset: str, custom_style_path: str, style_recipe, materialize_path: str):
         if custom_style_path and os.path.isfile(custom_style_path):
             st = os.stat(custom_style_path)
             key = ("custom", custom_style_path, st.st_mtime_ns, st.st_size)
             if key not in self.style_cache:
-                if len(self.style_cache) > 16:
+                if len(self.style_cache) > 32:
                     self.style_cache.clear()
                 self.style_cache[key] = self.tts.get_voice_style_from_path(custom_style_path)
             return self.style_cache[key]
+
+        if isinstance(style_recipe, dict) and style_recipe.get("ttl") and style_recipe.get("dp"):
+            ttl_w = self._normalize_weights(style_recipe.get("ttl"))
+            dp_w = self._normalize_weights(style_recipe.get("dp"))
+            preset_id = str(style_recipe.get("id") or preset or "blend").strip()
+            key = ("recipe", preset_id, tuple(ttl_w.items()), tuple(dp_w.items()))
+            if key not in self.style_cache:
+                from supertonic.core import Style
+
+                if len(self.style_cache) > 32:
+                    self.style_cache.clear()
+                doc, ttl_arr, dp_arr, _, _ = self._build_recipe_style(style_recipe)
+                if materialize_path:
+                    try:
+                        self._write_json_atomic(materialize_path, doc, mode=0o600)
+                    except Exception:
+                        pass
+                self.style_cache[key] = Style(ttl_arr, dp_arr)
+            elif materialize_path and not os.path.isfile(materialize_path):
+                try:
+                    doc, _, _, _, _ = self._build_recipe_style(style_recipe)
+                    self._write_json_atomic(materialize_path, doc, mode=0o600)
+                except Exception:
+                    pass
+            return self.style_cache[key]
+
         name = (preset or "F1").strip().upper()
-        if name not in {"F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"}:
+        if name not in self.VALID_BASE_VOICES:
             name = "F1"
         key = ("preset", name)
         if key not in self.style_cache:
@@ -123,6 +442,8 @@ class SupertonicBackend:
         style = self._get_style(
             str(req.get("preset") or "F1"),
             str(req.get("custom_style_path") or ""),
+            req.get("style_recipe"),
+            str(req.get("materialize_path") or ""),
         )
         wav, duration = self.tts.synthesize(
             text=text,
@@ -283,6 +604,13 @@ def main() -> int:
                     "output_path": req.get("output_path"),
                     "duration": round(dur, 2),
                 })
+                continue
+            if cmd == "export_styles":
+                if not hasattr(backend, "export_styles"):
+                    send_reply({"id": req_id, "ok": False, "error": "export_styles is only supported by Supertonic"})
+                    continue
+                res = backend.export_styles(req)
+                send_reply({"id": req_id, "ok": True, **res})
                 continue
             send_reply({"id": req_id, "ok": False, "error": f"Unknown command: {cmd}"})
         except Exception as exc:

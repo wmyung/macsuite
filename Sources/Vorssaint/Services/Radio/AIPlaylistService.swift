@@ -407,6 +407,13 @@ final class AIPlaylistService: ObservableObject {
         let clampedCount = min(max(trackCount, 5), AIPlaylistSupport.maxTrackCount)
         generationState = .curating(engineLabel: engine.shortBadge(korean: isKo))
 
+        let voiceSnapForTone = AIDJVoiceService.shared.synthesisSnapshot()
+        let djToneHint = AIDJVoiceStyleCatalog.toneGuidance(
+            for: voiceSnapForTone.cast,
+            engine: voiceSnapForTone.engine,
+            assets: voiceSnapForTone.assets
+        )
+
         curationQueue.async { [weak self] in
             guard let self, !isStale() else { return }
             self.loadPersistentStoresIfNeeded()
@@ -423,6 +430,7 @@ final class AIPlaylistService: ObservableObject {
                     preferredOllamaModel: preferredOllamaModel,
                     korean: isKo,
                     avoid: recentAvoid,
+                    djToneHint: djToneHint,
                     isCancelled: isStale
                 )
                 if isStale() { return }
@@ -462,6 +470,7 @@ final class AIPlaylistService: ObservableObject {
                                 preferredOllamaModel: preferredOllamaModel,
                                 korean: isKo,
                                 avoid: combinedAvoid,
+                                djToneHint: djToneHint,
                                 isCancelled: isStale
                             ) {
                                 stage2Plan = res2.plan
@@ -674,6 +683,12 @@ final class AIPlaylistService: ObservableObject {
             let combinedAvoid = Array((avoidCurrent + self.recentAvoidList(limit: 20)).prefix(40))
             let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
 
+            let voiceSnapForContinue = AIDJVoiceService.shared.synthesisSnapshot()
+            let continueToneHint = AIDJVoiceStyleCatalog.toneGuidance(
+                for: voiceSnapForContinue.cast,
+                engine: voiceSnapForContinue.engine,
+                assets: voiceSnapForContinue.assets
+            )
             var added = 0
             do {
                 if let curated = try AIPlaylistLLMClient.curate(
@@ -684,6 +699,7 @@ final class AIPlaylistService: ObservableObject {
                     korean: isKo,
                     avoid: combinedAvoid,
                     continuationNote: trimmedNote.isEmpty ? nil : trimmedNote,
+                    djToneHint: continueToneHint,
                     isCancelled: isStale
                 ) {
                     for seed in curated.plan.seeds {
@@ -841,6 +857,11 @@ final class AIPlaylistService: ObservableObject {
             self.loadPersistentStoresIfNeeded()
 
             let cleanSong = rawSong.trimmingCharacters(in: .whitespacesAndNewlines)
+            let letterToneHint = AIDJVoiceStyleCatalog.toneGuidance(
+                for: voiceSnap.cast,
+                engine: voiceSnap.engine,
+                assets: voiceSnap.assets
+            )
             let plan = AIPlaylistLLMClient.generateLetterPlan(
                 nickname: nickname,
                 story: story,
@@ -849,6 +870,7 @@ final class AIPlaylistService: ObservableObject {
                 korean: isKo,
                 choice: engine,
                 preferredOllamaModel: preferredOllamaModel,
+                djToneHint: letterToneHint,
                 isCancelled: isLetterStale
             )
             if isLetterStale() { return }

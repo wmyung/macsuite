@@ -381,5 +381,128 @@ enum AIPlaylistTests {
                          && !combined.contains("\u{2014}"),
                          "temporary file share quick guide is localized cleanly for \(lang.rawValue)")
         }
+
+        // 8. v1.5.6 Curated Supertonic-3 Voice Style Catalog (30 styles + 6 duo casts)
+        let allStyles = AIDJVoiceStyleCatalog.presets
+        suite.expect(allStyles.count == 30,
+                     "voice style catalog exposes 30 styles (20 curated + 10 originals), got \(allStyles.count)")
+        suite.expect(Set(allStyles.map { $0.id.lowercased() }).count == allStyles.count,
+                     "every voice style preset has a case-insensitively unique identifier")
+        suite.expect(AIDJVoiceStyleCatalog.presets(in: .radioDJ).count == 8
+                     && AIDJVoiceStyleCatalog.presets(in: .storyHealing).count == 5
+                     && AIDJVoiceStyleCatalog.presets(in: .listenerFavorites).count == 7
+                     && AIDJVoiceStyleCatalog.presets(in: .classicOriginals).count == 10,
+                     "all four voice style categories contain expected counts")
+
+        let safeIDRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"#)
+        var allRecipesValid = true
+        for p in allStyles {
+            let range = NSRange(p.id.startIndex..<p.id.endIndex, in: p.id)
+            let idOK = (safeIDRegex?.firstMatch(in: p.id, range: range) != nil)
+            let ttlSum = p.ttlWeights.values.reduce(0, +)
+            let dpSum = p.dpWeights.values.reduce(0, +)
+            let ttlKeysOK = !p.ttlWeights.isEmpty
+                && p.ttlWeights.keys.allSatisfy { AIDJVoiceStyleCatalog.baseVoiceSet.contains($0) }
+                && p.ttlWeights.values.allSatisfy { $0 > 0 && $0.isFinite }
+            let dpKeysOK = !p.dpWeights.isEmpty
+                && p.dpWeights.keys.allSatisfy { AIDJVoiceStyleCatalog.baseVoiceSet.contains($0) }
+                && p.dpWeights.values.allSatisfy { $0 > 0 && $0.isFinite }
+            let speedOK = p.recommendedSpeed >= 0.85 && p.recommendedSpeed <= 1.25
+            let textCombined = [p.nameKo, p.nameEn, p.taglineKo, p.taglineEn, p.toneHintEn].joined(separator: " ")
+            let textOK = !p.nameKo.isEmpty && !p.nameEn.isEmpty && !p.taglineKo.isEmpty && !p.taglineEn.isEmpty
+                && !p.toneHintEn.isEmpty && !textCombined.contains("\u{2014}")
+            if !(idOK && ttlKeysOK && dpKeysOK && abs(ttlSum - 1.0) < 0.001 && abs(dpSum - 1.0) < 0.001 && speedOK && textOK) {
+                allRecipesValid = false
+                break
+            }
+        }
+        suite.expect(allRecipesValid,
+                     "every voice style preset has safe ASCII ID, valid positive base weights summing to 1.0, bounded speed, and clean localized copy without em-dashes")
+
+        suite.expect(AIDJVoiceStyleCatalog.duoPresets.count == 6
+                     && AIDJVoiceStyleCatalog.duoPresets.allSatisfy { duo in
+                         let p1 = AIDJVoiceStyleCatalog.preset(for: duo.host1PresetID)
+                         let p2 = AIDJVoiceStyleCatalog.preset(for: duo.host2PresetID)
+                         return p1.id == duo.host1PresetID
+                             && p2.id == duo.host2PresetID
+                             && p1.id != p2.id
+                             && !duo.nameKo.contains("\u{2014}")
+                             && !duo.nameEn.contains("\u{2014}")
+                     },
+                     "all 6 curated two-host radio duo presets map to distinct valid styles")
+
+        suite.expect(AIDJVoiceStyleCatalog.sanitizedPresetID("  MIDNIGHT-FM-BARITONE ") == "midnight-fm-baritone"
+                     && AIDJVoiceStyleCatalog.sanitizedPresetID("m2") == "M2"
+                     && AIDJVoiceStyleCatalog.sanitizedPresetID("../evil") == "F1",
+                     "preset lookup normalizes curated & original IDs and falls back safely to F1 on invalid inputs")
+
+        var styledCast = AIDJVoiceCastConfig.default
+        let baseFP = styledCast.cacheFingerprint
+        styledCast.host1.supertonicPreset = "midnight-fm-baritone"
+        suite.expect(styledCast.cacheFingerprint != baseFP,
+                     "switching curated voice style preset changes cast cache fingerprint")
+
+        let toneHint = AIDJVoiceStyleCatalog.toneGuidance(for: styledCast, engine: .supertonic3)
+        let toneOff = AIDJVoiceStyleCatalog.toneGuidance(for: styledCast, engine: .off)
+        var overrideAssets = AIDJHostLocalAssets.empty
+        overrideAssets.replaceCustomStyle(filename: "custom.json", contentHash: "abc123", for: .primary)
+        overrideAssets.setCustomStyleConsent(true, for: .primary)
+        let toneOverridden = AIDJVoiceStyleCatalog.toneGuidance(for: styledCast, engine: .supertonic3, assets: overrideAssets)
+        suite.expect(toneHint?.contains("late-night FM") == true && toneOff == nil && toneOverridden == nil,
+                     "voice style tone guidance activates only for curated Supertonic-3 styles not overridden by external custom JSON")
+
+        let tonedPrompt = AIPlaylistSupport.buildCurationPrompt(
+            keyword: "올드팝", count: 10, korean: true, djToneHint: toneHint
+        )
+        let tonedLetter = AIDJVoiceSupport.buildLetterPrompt(
+            nickname: "청취자", story: "오늘 야근 후 집 가는 길이에요.", requestedSong: nil,
+            cast: styledCast, korean: true, djToneHint: toneHint
+        )
+        suite.expect(tonedPrompt.contains("late-night FM") && tonedLetter.contains("late-night FM"),
+                     "curation and postcard prompts reflect the active curated DJ speaking style")
+
+        let exportPayload = AIDJVoiceStyleCatalog.exportManifestPayload()
+        let exportJSON = try? JSONSerialization.data(withJSONObject: exportPayload)
+        var mutatedPayload = exportPayload
+        if !mutatedPayload.isEmpty {
+            mutatedPayload[0]["name_ko"] = "변경된 이름"
+        }
+        suite.expect(exportPayload.count == 30
+                     && (exportJSON?.count ?? 0) > 2000
+                     && AIDJVoiceStyleCatalog.catalogFingerprint.count == 32
+                     && AIDJVoiceStyleCatalog.catalogFingerprint(for: mutatedPayload) != AIDJVoiceStyleCatalog.catalogFingerprint,
+                     "style export manifest serializes all 30 recipes cleanly and catalogFingerprint changes on any metadata/recipe mutation")
+
+        // Strict Supertonic-3 style JSON validation (exact dims + finite non-boolean floats)
+        let validTTLRow = Array(repeating: 0.0625, count: 256)
+        let validDPRow = Array(repeating: 0.25, count: 16)
+        let validStyleDict: [String: Any] = [
+            "style_ttl": ["dims": [1, 50, 256], "data": [Array(repeating: validTTLRow, count: 50)]],
+            "style_dp": ["dims": [1, 8, 16], "data": [Array(repeating: validDPRow, count: 8)]],
+        ]
+        let validStyleData = (try? JSONSerialization.data(withJSONObject: validStyleDict)) ?? Data()
+        let wrongDimsData = Data("{\"style_ttl\":{\"dims\":[1,2,2],\"data\":[[[1,2],[3,4]]]},\"style_dp\":{\"dims\":[1,8,16],\"data\":[]}}".utf8)
+        let stringDataDict: [String: Any] = [
+            "style_ttl": ["dims": [1, 50, 256], "data": [Array(repeating: Array(repeating: "bad", count: 256), count: 50)]],
+            "style_dp": ["dims": [1, 8, 16], "data": [Array(repeating: validDPRow, count: 8)]],
+        ]
+        let stringStyleData = (try? JSONSerialization.data(withJSONObject: stringDataDict)) ?? Data()
+        let boolDataDict: [String: Any] = [
+            "style_ttl": ["dims": [1, 50, 256], "data": [Array(repeating: Array(repeating: true, count: 256), count: 50)]],
+            "style_dp": ["dims": [1, 8, 16], "data": [Array(repeating: validDPRow, count: 8)]],
+        ]
+        let boolStyleData = (try? JSONSerialization.data(withJSONObject: boolDataDict)) ?? Data()
+        suite.expect(AIDJVoiceSupport.validateSupertonicStyleJSON(validStyleData)
+                     && !AIDJVoiceSupport.validateSupertonicStyleJSON(wrongDimsData)
+                     && !AIDJVoiceSupport.validateSupertonicStyleJSON(stringStyleData)
+                     && !AIDJVoiceSupport.validateSupertonicStyleJSON(boolStyleData),
+                     "Supertonic style JSON validator accepts exact finite float tensors and rejects wrong dims, strings, and booleans")
+
+        // Ensure AIPlaylistStrings voice style label is clean in Korean & English
+        for lang in [AppLanguage.ko, .enUS] {
+            let s = FeatureStrings.aiPlaylistDJ(lang)
+            suite.expect(!s.voiceStyleCatalogLabel.isEmpty && !s.voiceStyleCatalogLabel.contains("\u{2014}"),
+                         "voiceStyleCatalogLabel localized cleanly for \(lang.rawValue)")
+        }
     }
 }

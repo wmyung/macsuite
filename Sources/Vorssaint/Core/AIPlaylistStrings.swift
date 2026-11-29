@@ -31,6 +31,7 @@ struct AIPlaylistStrings {
     let voiceBetweenTracksLabel: String
     let voiceHost1Label: String
     let voiceHost2Label: String
+    let voiceStyleCatalogLabel: String
     let postcardSection: String
     let postcardNicknamePlaceholder: String
     let postcardStoryPlaceholder: String
@@ -80,6 +81,7 @@ private extension AIPlaylistStrings {
         voiceBetweenTracksLabel: "Track-to-track DJ commentary",
         voiceHost1Label: "DJ 1 profile",
         voiceHost2Label: "DJ 2 profile",
+        voiceStyleCatalogLabel: "Voice style JSON pack (30 styles)",
         postcardSection: "Listener story postcard",
         postcardNicknamePlaceholder: "Nickname (optional)",
         postcardStoryPlaceholder: "Share a short story, mood, or moment for the DJ to read on air…",
@@ -119,6 +121,7 @@ private extension AIPlaylistStrings {
         voiceBetweenTracksLabel: "곡 사이 DJ 소개 멘트",
         voiceHost1Label: "DJ 1 설정",
         voiceHost2Label: "DJ 2 설정",
+        voiceStyleCatalogLabel: "보이스 스타일 JSON 모음 (30종)",
         postcardSection: "사연 엽서 보내기",
         postcardNicknamePlaceholder: "닉네임 (선택)",
         postcardStoryPlaceholder: "오늘의 기분이나 DJ가 읽어주었으면 하는 짧은 사연을 적어주세요…",

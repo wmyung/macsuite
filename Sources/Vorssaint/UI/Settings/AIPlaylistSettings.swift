@@ -604,8 +604,8 @@ struct AIPlaylistSettings: View {
                 symbol: "waveform.and.mic",
                 title: strings.voiceEngineLabel,
                 caption: isKo
-                    ? "Supertonic-3는 초경량 CPU 프리셋 모델, OmniVoice 0.6B는 Apple Silicon에서 5~30초 샘플로 즉시 보이스 클로닝을 지원합니다."
-                    : "Supertonic-3 runs lightweight presets on CPU; OmniVoice 0.6B runs on Apple Silicon MLX with instant 5-30s voice cloning."
+                    ? "Supertonic-3는 초경량 CPU 모델(라디오 DJ·힐링·취향별 30종 스타일 JSON 지원), OmniVoice 0.6B는 Apple Silicon에서 5~30초 샘플로 즉시 보이스 클로닝을 지원합니다."
+                    : "Supertonic-3 runs lightweight CPU voice styles (30 curated radio, storytelling & original JSON styles); OmniVoice 0.6B runs on Apple Silicon MLX with instant 5-30s cloning."
             ) {
                 Picker("", selection: $voice.engineKind) {
                     ForEach(AIDJVoiceEngineKind.allCases) { kind in
@@ -624,7 +624,7 @@ struct AIPlaylistSettings: View {
                     installed: voice.status.supertonicInstalled,
                     diskBytes: voice.status.supertonicDiskBytes,
                     supported: true,
-                    detail: isKo ? "초경량 ONNX (~400MB) · CPU 고속 · 10개 프리셋 + 스타일 JSON" : "Lightweight ONNX (~400 MB) · Fast CPU · 10 presets + style JSON",
+                    detail: isKo ? "초경량 ONNX (~400MB) · CPU 고속 · 30종 보이스 스타일 + JSON 내보내기" : "Lightweight ONNX (~400 MB) · Fast CPU · 30 voice styles + JSON export",
                     isKo: isKo
                 )
                 engineRuntimeRow(
@@ -681,6 +681,69 @@ struct AIPlaylistSettings: View {
                 SettingsRow(symbol: "text.bubble", title: strings.voiceBetweenTracksLabel) {
                     Toggle(strings.voiceBetweenTracksLabel, isOn: $voice.castConfig.speakBetweenTracks)
                         .labelsHidden()
+                }
+
+                if voice.engineKind == .supertonic3 {
+                    Divider()
+
+                    // Curated 2-host radio duo pairings
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(isKo ? "추천 라디오 DJ 듀오 조합" : "Curated two-host radio pairings")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(AIDJVoiceStyleCatalog.duoPresets) { duo in
+                                    let isActiveDuo = voice.castConfig.duoMode
+                                        && voice.castConfig.host1.sanitizedPreset == duo.host1PresetID
+                                        && voice.castConfig.host2.sanitizedPreset == duo.host2PresetID
+                                    Button {
+                                        voice.applyDuoPreset(duo)
+                                    } label: {
+                                        Text(duo.displayName(korean: isKo))
+                                            .font(.caption)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                isActiveDuo ? Color.accentColor.opacity(0.24) : Color.accentColor.opacity(0.10),
+                                                in: Capsule()
+                                            )
+                                            .overlay(
+                                                Capsule()
+                                                    .strokeBorder(isActiveDuo ? Color.accentColor : Color.clear, lineWidth: 1)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(duo.tagline(korean: isKo))
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsRow(
+                        symbol: "doc.badge.gearshape",
+                        title: strings.voiceStyleCatalogLabel,
+                        caption: isKo
+                            ? "라디오 DJ 8종 · 스토리텔링 5종 · 취향별 7종 · 기본 10종의 Supertonic 호환 .json 파일을 로컬에 생성해 내보냅니다."
+                            : "Generates standard Supertonic-compatible .json style files locally for all 30 curated & original voices."
+                    ) {
+                        HStack(spacing: 6) {
+                            if voice.isExportingStyles {
+                                ProgressView().controlSize(.small)
+                            }
+                            Button(isKo ? "JSON 30종 내보내기…" : "Export 30 JSONs…") {
+                                chooseStyleExportFolder()
+                            }
+                            .controlSize(.small)
+                            .disabled(!voice.status.supertonicInstalled || voice.isExportingStyles)
+
+                            Button(isKo ? "프리셋 폴더 열기" : "Open folder") {
+                                voice.openOrMaterializePresetStylesFolder()
+                            }
+                            .controlSize(.small)
+                            .disabled(!voice.status.supertonicInstalled || voice.isExportingStyles)
+                        }
+                    }
                 }
 
                 Divider()
@@ -849,36 +912,70 @@ struct AIPlaylistSettings: View {
             }
 
             if voice.engineKind == .supertonic3 {
+                let currentPreset = profileBinding.wrappedValue.resolvedStylePreset
+                let styleSelectionBinding = Binding<String>(
+                    get: { currentPreset.id },
+                    set: { newID in
+                        voice.applyStylePreset(newID, for: slot)
+                    }
+                )
+                let speedText = String(format: "%.2fx", locale: Locale.current, currentPreset.recommendedSpeed)
+
                 HStack(spacing: 10) {
-                    Text(isKo ? "프리셋" : "Preset")
+                    Text(isKo ? "보이스 스타일" : "Voice style")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(width: 72, alignment: .leading)
-                    Picker("", selection: profileBinding.supertonicPreset) {
-                        ForEach(AIDJHostProfile.availableSupertonicPresets, id: \.self) { p in
-                            Text(p).tag(p)
+                    Picker("", selection: styleSelectionBinding) {
+                        ForEach(AIDJVoiceStyleCategory.allCases) { category in
+                            Section(header: Text(category.title(korean: isKo))) {
+                                ForEach(AIDJVoiceStyleCatalog.presets(in: category)) { preset in
+                                    Text(preset.menuLabel(korean: isKo)).tag(preset.id)
+                                }
+                            }
                         }
                     }
+                    .pickerStyle(.menu)
                     .labelsHidden()
-                    .frame(width: 90)
+                    .frame(minWidth: 210, maxWidth: 280)
 
                     Spacer()
 
                     if hasCustomStyle {
-                        Text(isKo ? "커스텀 JSON 적용됨" : "Custom JSON loaded")
+                        let isCustomStyleConsented = voice.localAssets.customStyleConsent(for: slot)
+                        Text(isCustomStyleConsented
+                             ? (isKo ? "외부 JSON 적용됨" : "Custom JSON active")
+                             : (isKo ? "외부 JSON 대기 중" : "Custom JSON pending consent"))
                             .font(.caption2)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(isCustomStyleConsented ? Color.green : Color.orange)
                         Button(isKo ? "JSON 삭제" : "Remove JSON") {
                             voice.removeCustomStyle(for: slot)
                         }
                         .controlSize(.small)
                     } else {
-                        Button(isKo ? "스타일 JSON 불러오기" : "Import style JSON") {
+                        Button(isKo ? "외부 JSON 불러오기" : "Import JSON") {
                             chooseCustomStyleJSON(for: slot)
                         }
                         .controlSize(.small)
                     }
                 }
+
+                let isCustomStyleActive = hasCustomStyle && voice.localAssets.customStyleConsent(for: slot)
+                Text(isCustomStyleActive
+                     ? (isKo
+                        ? "외부 스타일 JSON이 선택되어 내장 프리셋보다 우선 적용되고 있습니다."
+                        : "An imported external style JSON is overriding the built-in preset.")
+                     : (hasCustomStyle
+                        ? (isKo
+                           ? "아래 동의 확인란을 체크하기 전까지는 선택한 내장 스타일(\(currentPreset.nameKo))이 사용됩니다."
+                           : "Until consent is confirmed below, the selected built-in style (\(currentPreset.nameEn)) stays active.")
+                        : (isKo
+                           ? "\(currentPreset.taglineKo) · 권장 \(speedText) · 파일명 \(currentPreset.jsonFileName)"
+                           : "\(currentPreset.taglineEn) · Rec. \(speedText) · \(currentPreset.jsonFileName)")))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 82)
             } else if voice.engineKind == .omnivoice {
                 HStack(spacing: 8) {
                     Text(isKo ? "목소리 샘플" : "Voice sample")
@@ -1230,6 +1327,24 @@ struct AIPlaylistSettings: View {
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
             voice.importCustomStyleJSON(from: url, for: slot) { _ in }
+        }
+    }
+
+    private func chooseStyleExportFolder() {
+        let isKo = l10n.language == .ko
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = isKo ? "여기에 폴더 생성" : "Export Here"
+        panel.message = isKo
+            ? "선택한 위치 안에 새 폴더(MacSuite-Voice-Styles)를 만들어 Supertonic-3 보이스 스타일 JSON 30종을 저장합니다."
+            : "Creates a new MacSuite-Voice-Styles folder inside the selected directory with all 30 Supertonic-3 voice style JSON files."
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            let exportDir = AIDJVoiceService.uniqueStyleExportFolderURL(inside: url)
+            voice.exportBuiltInStyleJSONs(to: exportDir, privateDirectory: false, allowOverwrite: false, revealInFinder: true)
         }
     }
 

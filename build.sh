@@ -696,6 +696,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Radio/WorldRadioSupport.swift
         Sources/Vorssaint/Core/WorldRadioStrings.swift
         Sources/Vorssaint/Services/Radio/AIPlaylistSupport.swift
+        Sources/Vorssaint/Services/Radio/AIDJVoiceStyleCatalog.swift
         Sources/Vorssaint/Services/Radio/AIDJVoiceSupport.swift
         Sources/Vorssaint/Core/AIPlaylistStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift

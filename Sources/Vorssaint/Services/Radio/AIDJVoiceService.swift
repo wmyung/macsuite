@@ -59,6 +59,7 @@ final class AIDJVoiceService: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var lastNotice: String?
     @Published private(set) var previewingSlot: AIDJHostSlot?
+    @Published private(set) var isExportingStyles: Bool = false
 
     @Published var engineKind: AIDJVoiceEngineKind {
         didSet {
@@ -134,6 +135,10 @@ final class AIDJVoiceService: ObservableObject {
 
     static var stylesDirectoryURL: URL {
         baseSupportDirectoryURL.appendingPathComponent("styles", isDirectory: true)
+    }
+
+    static var presetStylesDirectoryURL: URL {
+        stylesDirectoryURL.appendingPathComponent("presets", isDirectory: true)
     }
 
     static func venvDirectoryURL(for engine: AIDJVoiceEngineKind) -> URL {
@@ -275,6 +280,7 @@ final class AIDJVoiceService: ObservableObject {
             let omniInstalled = Self.isNativeAppleSilicon && Self.probeEngineInstalled(.omnivoice)
             let superBytes = Self.directorySize(Self.venvDirectoryURL(for: .supertonic3))
                 + Self.directorySize(Self.cacheDirectoryURL(for: .supertonic3))
+                + Self.directorySize(Self.presetStylesDirectoryURL)
             let omniBytes = Self.directorySize(Self.venvDirectoryURL(for: .omnivoice))
                 + Self.directorySize(Self.cacheDirectoryURL(for: .omnivoice))
             let installer = Self.findPythonInstaller()
@@ -423,6 +429,9 @@ final class AIDJVoiceService: ObservableObject {
             }
             try? FileManager.default.removeItem(at: Self.venvDirectoryURL(for: engine))
             try? FileManager.default.removeItem(at: Self.cacheDirectoryURL(for: engine))
+            if engine == .supertonic3 {
+                try? FileManager.default.removeItem(at: Self.presetStylesDirectoryURL)
+            }
             DispatchQueue.main.async {
                 if self.engineKind == engine {
                     self.engineKind = .off
@@ -690,11 +699,10 @@ final class AIDJVoiceService: ObservableObject {
                         : "Invalid Supertonic style JSON file (must be valid JSON <= 5 MB).")
                 }
                 let data = try Data(contentsOf: sourceURL)
-                guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      !obj.isEmpty else {
+                guard AIDJVoiceSupport.validateSupertonicStyleJSON(data) else {
                     throw VoiceError.invalidSample(isKo
-                        ? "유효한 Supertonic 스타일 JSON 파일(5MB 이하)이 아닙니다."
-                        : "Invalid Supertonic style JSON file (must be valid JSON <= 5 MB).")
+                        ? "유효한 Supertonic-3 스타일 JSON 파일이 아닙니다 (style_ttl [1,50,256] · style_dp [1,8,16] 숫자 배열 필요)."
+                        : "Invalid Supertonic-3 style JSON file (requires finite numeric style_ttl [1,50,256] and style_dp [1,8,16]).")
                 }
                 let contentHash = SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
                 try Self.ensurePrivateDirectories()
@@ -738,6 +746,155 @@ final class AIDJVoiceService: ObservableObject {
         lastNotice = L10n.shared.language == .ko
             ? "DJ \(slot.rawValue + 1) 커스텀 스타일 JSON을 삭제했습니다."
             : "Removed DJ \(slot.rawValue + 1) custom style JSON."
+    }
+
+    // MARK: - Built-in Voice Style Catalog & Standalone JSON Export
+
+    func applyStylePreset(_ presetID: String, for slot: AIDJHostSlot) {
+        let preset = AIDJVoiceStyleCatalog.preset(for: presetID)
+        var profile = castConfig.profile(for: slot)
+        profile.supertonicPreset = preset.id
+        profile.speed = preset.recommendedSpeed
+        castConfig.setProfile(profile, for: slot)
+    }
+
+    func applyDuoPreset(_ duo: AIDJVoiceDuoPreset) {
+        let isKo = L10n.shared.language == .ko
+        let p1 = AIDJVoiceStyleCatalog.preset(for: duo.host1PresetID)
+        let p2 = AIDJVoiceStyleCatalog.preset(for: duo.host2PresetID)
+        var next = castConfig
+        next.duoMode = true
+        next.host1.supertonicPreset = p1.id
+        next.host1.speed = p1.recommendedSpeed
+        next.host2.supertonicPreset = p2.id
+        next.host2.speed = p2.recommendedSpeed
+        castConfig = next
+        lastError = nil
+        lastNotice = isKo
+            ? "\(duo.nameKo) 조합을 적용했습니다 (\(p1.nameKo) · \(p2.nameKo))."
+            : "Applied \(duo.nameEn) (\(p1.nameEn) + \(p2.nameEn))."
+    }
+
+    /// Returns a collision-free subfolder URL inside `parentURL` (`MacSuite-Voice-Styles`,
+    /// `MacSuite-Voice-Styles-2`, ...) so user exports never overwrite existing files.
+    static func uniqueStyleExportFolderURL(inside parentURL: URL) -> URL {
+        let fm = FileManager.default
+        let baseName = "MacSuite-Voice-Styles"
+        let first = parentURL.appendingPathComponent(baseName, isDirectory: true)
+        if !fm.fileExists(atPath: first.path) {
+            return first
+        }
+        for idx in 2...999 {
+            let candidate = parentURL.appendingPathComponent("\(baseName)-\(idx)", isDirectory: true)
+            if !fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return parentURL.appendingPathComponent("\(baseName)-\(String(UUID().uuidString.prefix(8)).lowercased())", isDirectory: true)
+    }
+
+    /// Verifies that every expected preset JSON file AND a fresh `catalog-index.json` matching
+    /// `AIDJVoiceStyleCatalog.catalogFingerprint` exist in `dir`.
+    static func presetStylesFolderIsCompleteAndCurrent(at dir: URL) -> Bool {
+        let fm = FileManager.default
+        let indexURL = dir.appendingPathComponent("catalog-index.json", isDirectory: false)
+        guard let indexData = try? Data(contentsOf: indexURL),
+              let indexObj = try? JSONSerialization.jsonObject(with: indexData) as? [String: Any],
+              (indexObj["catalog_fingerprint"] as? String) == AIDJVoiceStyleCatalog.catalogFingerprint else {
+            return false
+        }
+        for preset in AIDJVoiceStyleCatalog.presets {
+            let fileURL = dir.appendingPathComponent(preset.jsonFileName, isDirectory: false)
+            guard let attrs = try? fm.attributesOfItem(atPath: fileURL.path),
+                  (attrs[.type] as? FileAttributeType) == .typeRegular else {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Exports all 30 built-in Supertonic-3 voice styles (20 curated radio/storytelling/taste blends
+    /// + 10 originals) as standalone Supertonic-compatible `.json` files plus `catalog-index.json`.
+    func exportBuiltInStyleJSONs(
+        to folderURL: URL,
+        privateDirectory: Bool = false,
+        allowOverwrite: Bool = false,
+        revealInFinder: Bool = true,
+        completion: ((Result<Int, Error>) -> Void)? = nil
+    ) {
+        guard !isExportingStyles else { return }
+        let isKo = L10n.shared.language == .ko
+        guard FileManager.default.isExecutableFile(atPath: Self.venvPythonURL(for: .supertonic3).path) else {
+            let err = VoiceError.engineNotInstalled(.supertonic3)
+            lastError = err.localizedDescription
+            completion?(.failure(err))
+            return
+        }
+
+        isExportingStyles = true
+        lastError = nil
+        lastNotice = isKo
+            ? "Supertonic-3 보이스 스타일 JSON 30종을 생성하는 중…"
+            : "Generating 30 Supertonic-3 voice style JSON files…"
+
+        let stylesPayload = AIDJVoiceStyleCatalog.exportManifestPayload()
+        let catalogFP = AIDJVoiceStyleCatalog.catalogFingerprint
+        workerQueue.async { [weak self] in
+            guard let self else { return }
+            do {
+                try self.ensureWorkerRunningLocked(engine: .supertonic3)
+                let reqID = UUID().uuidString
+                let req: [String: Any] = [
+                    "id": reqID,
+                    "cmd": "export_styles",
+                    "output_dir": folderURL.path,
+                    "private": privateDirectory,
+                    "allow_overwrite": allowOverwrite,
+                    "catalog_fingerprint": catalogFP,
+                    "styles": stylesPayload,
+                ]
+                let reply = try self.sendWorkerRequestLocked(reqID: reqID, payload: req, timeout: 60)
+                guard (reply["ok"] as? Bool) == true else {
+                    let msg = (reply["error"] as? String) ?? (isKo ? "스타일 JSON 내보내기에 실패했습니다." : "Failed to export voice style JSON files.")
+                    throw VoiceError.synthesisFailed(msg)
+                }
+                let count = (reply["count"] as? Int) ?? AIDJVoiceStyleCatalog.presets.count
+                DispatchQueue.main.async {
+                    self.isExportingStyles = false
+                    self.lastError = nil
+                    self.lastNotice = isKo
+                        ? "\(folderURL.lastPathComponent) 폴더에 Supertonic-3 보이스 스타일 JSON \(count)종과 catalog-index.json을 저장했습니다."
+                        : "Exported \(count) Supertonic-3 voice style JSON files and catalog-index.json to \(folderURL.lastPathComponent)."
+                    if revealInFinder {
+                        NSWorkspace.shared.open(folderURL)
+                    }
+                    if privateDirectory {
+                        self.refreshStatus()
+                    }
+                    completion?(.success(count))
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isExportingStyles = false
+                    self.lastError = error.localizedDescription
+                    completion?(.failure(error))
+                }
+            }
+        }
+    }
+
+    func openOrMaterializePresetStylesFolder() {
+        let dir = Self.presetStylesDirectoryURL
+        try? Self.ensurePrivateDirectories()
+        if !Self.presetStylesFolderIsCompleteAndCurrent(at: dir) {
+            if FileManager.default.isExecutableFile(atPath: Self.venvPythonURL(for: .supertonic3).path) {
+                exportBuiltInStyleJSONs(to: dir, privateDirectory: true, allowOverwrite: true, revealInFinder: true)
+            } else {
+                lastError = VoiceError.engineNotInstalled(.supertonic3).localizedDescription
+            }
+        } else {
+            NSWorkspace.shared.open(dir)
+        }
     }
 
     // MARK: - Synthesis & Preview
@@ -811,6 +968,7 @@ final class AIDJVoiceService: ObservableObject {
         }
 
         let profile = cast.profile(for: clip.hostSlot)
+        let stylePreset = profile.resolvedStylePreset
         let useConsentSample = assets.sampleConsent(for: clip.hostSlot) && (refSampleURL != nil)
         let useConsentStyle = assets.customStyleConsent(for: clip.hostSlot) && (customStyleURL != nil)
         let refPath = (engine == .omnivoice && useConsentSample) ? (refSampleURL?.path ?? "") : ""
@@ -823,7 +981,7 @@ final class AIDJVoiceService: ObservableObject {
             engine.rawValue,
             clip.lang,
             clip.spokenText,
-            profile.sanitizedPreset,
+            stylePreset.recipeFingerprint,
             String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), profile.clampedSpeed),
             refPath,
             refHash,
@@ -854,10 +1012,15 @@ final class AIDJVoiceService: ObservableObject {
             "speed": profile.clampedSpeed,
         ]
         if engine == .supertonic3 {
-            req["preset"] = profile.sanitizedPreset
+            req["preset"] = stylePreset.id
             req["steps"] = 8
             if !stylePath.isEmpty {
                 req["custom_style_path"] = stylePath
+            } else {
+                req["style_recipe"] = stylePreset.workerRecipePayload()
+                req["materialize_path"] = Self.presetStylesDirectoryURL
+                    .appendingPathComponent(stylePreset.jsonFileName, isDirectory: false)
+                    .path
             }
         } else {
             req["steps"] = 16
@@ -1249,7 +1412,7 @@ final class AIDJVoiceService: ObservableObject {
 
     private static func ensurePrivateDirectories() throws {
         let fm = FileManager.default
-        for dir in [baseSupportDirectoryURL, samplesDirectoryURL, stylesDirectoryURL] {
+        for dir in [baseSupportDirectoryURL, samplesDirectoryURL, stylesDirectoryURL, presetStylesDirectoryURL] {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         }

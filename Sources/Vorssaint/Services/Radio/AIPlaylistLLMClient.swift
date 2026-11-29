@@ -77,6 +77,7 @@ enum AIPlaylistLLMClient {
         korean: Bool = true,
         avoid: [String] = [],
         continuationNote: String? = nil,
+        djToneHint: String? = nil,
         isCancelled: () -> Bool
     ) throws -> AIPlaylistCurationResult? {
         let prompt = AIPlaylistSupport.buildCurationPrompt(
@@ -84,7 +85,8 @@ enum AIPlaylistLLMClient {
             count: trackCount,
             korean: korean,
             avoid: avoid,
-            continuationNote: continuationNote
+            continuationNote: continuationNote,
+            djToneHint: djToneHint
         )
 
         guard let response = try runPrompt(
@@ -115,6 +117,7 @@ enum AIPlaylistLLMClient {
         korean: Bool,
         choice: AIPlaylistEngineChoice,
         preferredOllamaModel: String?,
+        djToneHint: String? = nil,
         isCancelled: () -> Bool
     ) -> AIDJLetterPlan? {
         let prompt = AIDJVoiceSupport.buildLetterPrompt(
@@ -122,7 +125,8 @@ enum AIPlaylistLLMClient {
             story: story,
             requestedSong: requestedSong,
             cast: cast,
-            korean: korean
+            korean: korean,
+            djToneHint: djToneHint
         )
         return (try? runPrompt(
             prompt: prompt,

@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.5.5-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.5)
+[![Download](https://img.shields.io/badge/Release-v1.5.6-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.6)
 
 ---
 
@@ -19,18 +19,18 @@ Setting up a productive Mac usually means installing 10 to 15 separate menu bar 
 
 ---
 
-## Direct Download (`v1.5.5`)
+## Direct Download (`v1.5.6`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.5.5.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.5/MacSuite-1.5.5.dmg)** | `27.4 MB` | `3e72acb32267b80fb3652a1a953c6afb88d7ce0f0a2d17eab599ba4fcb4ff737` |
-| **Portable Archive** | **[MacSuite-1.5.5-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.5/MacSuite-1.5.5-arm64.zip)** | `27.4 MB` | `526493b82a7b6c906d2c271de697698544414ef420b241bf5578a6e595dcac4c` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.5/SHA256SUMS.txt)** | `176 B` | [Release v1.5.5 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.5.5) |
+| **Disk Image (Recommended)** | **[MacSuite-1.5.6.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.6/MacSuite-1.5.6.dmg)** | `27.5 MB` | `5871a7bf645b3a9303ff9b80e46ea84f07f94fb05239b0ffbbee4cee7b07331b` |
+| **Portable Archive** | **[MacSuite-1.5.6-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.6/MacSuite-1.5.6-arm64.zip)** | `27.4 MB` | `ac351a6f5364699bace6aaa2b3358b01e1430ced199b0e8e5f0c903f610c9196` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.6/SHA256SUMS.txt)** | `176 B` | [Release v1.5.6 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.5.6) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.5.5.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.5/MacSuite-1.5.5.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.5.6.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.6/MacSuite-1.5.6.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -48,7 +48,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | Capability Pillar | Apps It Replaces | How MacSuite Runs It (and Honest Scope) |
 |---|---|---|
 | **Menu Bar AI Token & Quota Bar** | `CodexBar`, `ClaudeBar` | **Standalone without Dynamic Island**: live Claude + default/profile Codex polling, dual session (5h) & weekly (7d) color gauge bars with percentages, Light/Dark auto-contrast, and diagnostic dropdown popover |
-| **AI YouTube Playlist DJ (Dual-Engine Voice)** | Web AI radio / music playlist makers | Keyword-driven YouTube music player & optional on-device Voice DJ (**Supertonic-3** CPU presets / **OmniVoice 0.6B** MLX instant local voice cloning with neutral `DJ 1`/`DJ 2` slots and listener story postcards) using **Codex CLI / Claude Code CLI / Apple On-Device AI / Ollama / keyless InnerTube search** |
+| **AI YouTube Playlist DJ (Dual-Engine Voice)** | Web AI radio / music playlist makers | Keyword-driven YouTube music player & optional on-device Voice DJ (**Supertonic-3** CPU engine with **30 curated radio/storytelling/taste voice styles + standalone `.json` export** / **OmniVoice 0.6B** MLX instant local voice cloning with neutral `DJ 1`/`DJ 2` slots and listener story postcards) using **Codex CLI / Claude Code CLI / Apple On-Device AI / Ollama / keyless InnerTube search** |
 | **Keyboard Shortcuts, Toggles & Karabiner Companion** | Global shortcut launchers *(+ complements `Karabiner-Elements`)* | Hybrid Carbon `RegisterEventHotKey` + background `CGEventTap` shortcuts with per-rule conflict detection, immediate 1-click toggles (Home/End, Korean `₩→\``, `Shift+Backspace→⌦`), **standalone Korean/English key switching without Karabiner (`Right ⌘`, `Caps Lock`, `Right ⌥`)**, plus clean **Karabiner-Elements Companion** popular toggle rule export (`macsuite-popular-toggles.json` + native `karabiner://` import, never editing `karabiner.json`) |
 | **Simplified Mouse Button & Side-Wheel Mapper** | Standard button utilities *(coexists cleanly with `Logi Options+`)* | Unified 2-step UI for Middle Click, Back/Forward/extra buttons, and side wheel → **18-action Window Layout**, **hold-button drag Window Move/Resize**, **Spaces drag**, **continuous thumb-wheel document/web zoom**, and optional per-app picker — never fighting `Logi Options+` over vendor firmware |
 | **18-Action Window Manager** | `Rectangle`, `Magnet`, `Moom` | All 18 Rectangle actions (`Maximize Height`, `Make Smaller`, `Make Larger`, `Almost Maximize`, `Restore`, halves/quarters/thirds/sixths/displays), 1-click Rectangle preset, read-only `com.knollsoft.Rectangle.plist` importer, and edge drag-snapping |
@@ -69,7 +69,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.5.5`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.5.6`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |
@@ -118,9 +118,9 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 - Adds **`Maximize Height`**, **`Make Smaller`**, and **`Make Larger`** alongside halves, quarters, thirds, sixths, Maximize, Almost Maximize, Center, Restore, and multi-display moves.
 - Includes configurable resize step points & Almost-Maximize margin, a **1-click Rectangle 18-action preset**, and a **read-only `com.knollsoft.Rectangle.plist` / JSON preview importer** merging `alternateDefaultShortcuts`, user overrides, explicit `{}` unassigned actions, and Backspace vs Forward Delete keyCodes.
 
-### 8. AI YouTube Playlist DJ (`Settings › Tools › AI YouTube Playlist DJ`) — *Upgraded in v1.5.5*
+### 8. AI YouTube Playlist DJ (`Settings › Tools › AI YouTube Playlist DJ`) — *Upgraded in v1.5.6*
 - Type any mood, genre, or activity keyword (or click a mood chip) for 2-stage parallel curation (`10 / 15 / 20 / 30 / 50` tracks + **"Add 10 more"** continuation) and direct keyless YouTube InnerTube precision matching (match-gated scoring, Topic/Official ranking, fallback video IDs, resolve cache, and recent-play history).
-- **Optional Dual-Engine Local Voice DJ (1-click isolated Install / Remove)**: turn on **Supertonic-3** (~400 MB ONNX Runtime, CPU-fast, 10 built-in presets `F1`–`F5`/`M1`–`M5` + custom Voice Builder JSON) or **OmniVoice 0.6B** (Apple Silicon native MLX GPU, instant cloning from user-supplied local 5–30s `.wav`/`.m4a`/`.mp3` samples with per-asset consent attestation and 1-click deletion) for neutral `DJ 1` / `DJ 2` opening intros, track-to-track commentary, and **Listener Story Postcards** (with immediate `109` / `988` crisis safety bypass).
+- **Optional Dual-Engine Local Voice DJ (1-click isolated Install / Remove)**: turn on **Supertonic-3** (~400 MB ONNX Runtime, CPU-fast, **30 categorized voice styles** across Radio DJ / Storytelling & Healing / Listener Favorites / Originals `F1`–`M5`, 6 one-click two-host duo pairings, **standalone 30-style `.json` exporter**, and custom style JSON import) or **OmniVoice 0.6B** (Apple Silicon native MLX GPU, instant cloning from user-supplied local 5–30s `.wav`/`.m4a`/`.mp3` samples with per-asset consent attestation and 1-click deletion) for neutral `DJ 1` / `DJ 2` opening intros, track-to-track commentary, and **Listener Story Postcards** (with immediate `109` / `988` crisis safety bypass).
 - **Selectable curation engine**: **Auto**, **Codex CLI**, **Claude Code CLI**, **weak-linked macOS 26 Apple On-Device AI (`FoundationModels`)**, **local Ollama (`127.0.0.1:11434`)**, or **keyless YouTube search** — coordinated cleanly with World Radio so audio never overlaps.
 
 ### 9. Offline QR Code Generator (`Settings › Files › QR Code Generator`) & Per-Monitor Display Rotation — *New in v1.3.0*

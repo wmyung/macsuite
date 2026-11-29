@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.5.6:
+  - **Curated Supertonic-3 Voice Style Catalog (30 Styles) & Standalone `.json` Exporter (`AIDJVoiceStyleCatalog` / `dj-voice-worker.py` / `AIPlaylistSettings`)**:
+    - Expanded Supertonic-3 from 10 raw base presets (`F1`–`F5`, `M1`–`M5`) to **30 categorized voice styles** selectable per DJ host (`DJ 1` / `DJ 2`): **8 Radio DJ Styles** (Midnight FM Baritone, Dawn Ballad Velvet, Morning Pop Sparkle, Drive-Time Witty Host, Indie Cafe Acoustic, Indie Stage Tenor, Chic Jazz Lounge, Evening Music Anchor), **5 Storytelling & Healing Voices** (Gentle Storybook Narrator, Warm Romantic Voice, Quiet Midnight Soother, Warm Empathetic Host, Calm Booktalk Essay), **7 Listener Favorites** (Bright Pop Star, Crisp Studio Announcer, Breezy Friendly Guy, Classic Cinema Alto, Energetic Workout MC, Retro Vinyl Crooner, Sunny Brunch Breeze), and all **10 Classic Supertonic Originals** (`F1`–`F5`, `M1`–`M5`).
+    - Added **6 one-click two-host radio duo pairings** (Midnight FM Duo, Trendy Pop & Warm Duo, Cinema Talk Duo, Indie Cafe Duo, Morning Drive Duo, Storybook & Booktalk Duo) that configure paired styles and recommended speaking speeds automatically.
+    - Synthesizes each blended voice style directly on-device via exact **per-token unit-hypersphere interpolation** over the user's locally installed Supertonic-3 `style_ttl` (`1×50×256`) and `style_dp` (`1×8×16`) tensors, keeping the GPL-3.0-or-later repository free of third-party model weights while automatically materializing real Supertonic-compatible `.json` files locally.
+    - Added **Export 30 Style JSONs (`JSON 30종 내보내기…`)** and **Open Presets Folder (`프리셋 폴더 열기`)** buttons in Settings › Tools › AI YouTube Playlist DJ to generate all 30 standalone Supertonic-3 `.json` style files plus a `catalog-index.json` guide to any Finder folder.
+    - Connected active curated voice archetypes' neutral speaking-style guidance to LLM curation and listener-postcard prompts so DJ commentary prose aligns with the selected radio persona, and tightened external custom style JSON import validation to verify required `style_ttl` and `style_dp` fields.
+
+### Added
 - MacSuite v1.5.5:
   - **Dual-Engine Local Voice DJ & Radio Curation Upgrade (`AIPlaylistDJ`)**:
     - Added optional on-device Voice DJ commentary supporting two user-installed, isolated local TTS engines under `~/Library/Application Support/com.wmyung.macsuite/dj-voice/` with 1-click Install / Remove and per-engine disk tracking: **Supertonic-3** (~400 MB ONNX Runtime, CPU-fast, 10 built-in presets `F1`–`F5` / `M1`–`M5` + custom Voice Builder JSON import) and **OmniVoice 0.6B** (Apple Silicon native MLX GPU, instant zero-shot cloning directly from user-supplied local 5–30s `.wav`/`.m4a`/`.mp3` samples via `/usr/bin/afconvert` with explicit consent attestation and 1-click deletion).
