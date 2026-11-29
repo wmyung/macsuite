@@ -131,7 +131,10 @@ struct NotchClipboardView: View {
                     .frame(width: 0, height: 0)
             }
         }
-        .onAppear(perform: appeared)
+        .onAppear {
+            if !preview { ClipboardImageStore.setSurfaceVisible(true, source: "notch_panel") }
+            appeared()
+        }
         .onChange(of: service.clipboardSearchRequest) { _, _ in if !preview { openSearch() } }
         .onChange(of: pinnedOnly) { _, _ in highlightedID = searchHighlight(keeping: nil) }
         .onChange(of: searchOpen) { _, open in
@@ -144,7 +147,10 @@ struct NotchClipboardView: View {
             if !focused, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchOpen = false }
         }
         .onDisappear {
-            if !preview { history.cancelSearch(on: searchSurface) }
+            if !preview {
+                ClipboardImageStore.setSurfaceVisible(false, source: "notch_panel")
+                history.cancelSearch(on: searchSurface)
+            }
             dwell?.task.cancel()
             closing?.task.cancel()
             if !preview { service.setPageLayer(.clipboard, close: nil) }

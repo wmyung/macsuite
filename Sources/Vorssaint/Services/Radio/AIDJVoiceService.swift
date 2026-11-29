@@ -12,7 +12,37 @@ import Foundation
 /// install/uninstall, single-worker warm subprocess lifecycle, local voice sample import via
 /// `/usr/bin/afconvert`, explicit consent enforcement, and RMS loudness matching.
 final class AIDJVoiceService: ObservableObject {
-    static let shared = AIDJVoiceService()
+    private static let sharedLock = NSLock()
+    private static var _hasSharedInstance = false
+    static let shared: AIDJVoiceService = {
+        sharedLock.lock()
+        _hasSharedInstance = true
+        sharedLock.unlock()
+        return AIDJVoiceService()
+    }()
+
+    private static var hasSharedInstance: Bool {
+        sharedLock.lock()
+        let loaded = _hasSharedInstance
+        sharedLock.unlock()
+        return loaded
+    }
+
+    /// Shortens the idle unload timer without instantiating `AIDJVoiceService`
+    /// when local voice synthesis was never used in this session.
+    static func scheduleIdleWorkerUnloadSoonIfLoaded(
+        after delay: TimeInterval = IdleMemoryReclaimPolicy.voiceWorkerStoppedGraceSeconds
+    ) {
+        guard hasSharedInstance else { return }
+        shared.scheduleIdleWorkerUnloadSoon(after: delay)
+    }
+
+    /// Terminates any running voice worker without instantiating `AIDJVoiceService`
+    /// if local voice synthesis was never used.
+    static func stopWorkerSyncIfLoaded() {
+        guard hasSharedInstance else { return }
+        shared.stopWorkerSync()
+    }
 
     struct EngineStatus: Equatable {
         var supertonicInstalled: Bool = false
@@ -69,9 +99,7 @@ final class AIDJVoiceService: ObservableObject {
             }
             updateSnapshotLocked()
             if engineKind != oldValue {
-                workerQueue.async { [weak self] in
-                    self?.stopWorkerLocked()
-                }
+                _ = stopWorker(bumpStopGeneration: true, waitSync: false)
             }
         }
     }
@@ -195,12 +223,21 @@ final class AIDJVoiceService: ObservableObject {
 
     private let workerProcessLock = NSLock()
     private var workerProcess: Process?
+    private var workerInstanceID: UUID?
     private var workerEngine: AIDJVoiceEngineKind?
     private var workerStdin: FileHandle?
     private var workerStdout: FileHandle?
     private var workerStderr: FileHandle?
     private var workerReady = false
+    private var workerStartingStopGeneration: UInt64?
+    private var workerStartingInstanceID: UUID?
+    private var pendingWorkCount = 0
+    private var workerStopGeneration: UInt64 = 0
+    private var workerActivityGeneration: UInt64 = 0
+    private var lastWorkerActivityUptime: TimeInterval = 0
+    private var idleUnloadWorkItem: DispatchWorkItem?
     private let replyLock = NSLock()
+    private var activeReplyInstanceID: UUID?
     private var pendingReplies: [String: (semaphore: DispatchSemaphore, payload: [String: Any]?)] = [:]
     private var startupSemaphore: DispatchSemaphore?
     private var startupPayload: [String: Any]?
@@ -229,6 +266,9 @@ final class AIDJVoiceService: ObservableObject {
             UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistDJLocalAssets)
         )
         updateSnapshotLocked()
+        IdleMemoryReclaimCoordinator.shared.register(key: "dj_voice_worker") { [weak self] trigger in
+            self?.handleIdleMemoryReclaim(trigger) ?? false
+        }
     }
 
     private func updateSnapshotLocked() {
@@ -436,11 +476,12 @@ final class AIDJVoiceService: ObservableObject {
     func uninstallEngine(_ engine: AIDJVoiceEngineKind) {
         guard engine != .off, installingEngine == nil else { return }
         let isKo = L10n.shared.language == .ko
+        // Unconditionally bump the stop generation so any queued or pre-startup request
+        // waiting on `workerQueue` cannot launch a worker before uninstall deletes the venv.
+        _ = stopWorker(bumpStopGeneration: true, waitSync: false)
         workerQueue.async { [weak self] in
             guard let self else { return }
-            if self.workerEngine == engine {
-                self.stopWorkerLocked()
-            }
+            self.stopWorkerLocked(bumpStopGeneration: true)
             try? FileManager.default.removeItem(at: Self.venvDirectoryURL(for: engine))
             try? FileManager.default.removeItem(at: Self.cacheDirectoryURL(for: engine))
             if engine == .supertonic3 {
@@ -906,10 +947,13 @@ final class AIDJVoiceService: ObservableObject {
 
         let stylesPayload = AIDJVoiceStyleCatalog.exportManifestPayload()
         let catalogFP = AIDJVoiceStyleCatalog.catalogFingerprint
+        let enqueuedStopGen = beginQueuedWorkerRequest()
         workerQueue.async { [weak self] in
             guard let self else { return }
+            defer { self.endQueuedWorkerRequest(scheduleIdleAfter: IdleMemoryReclaimPolicy.voiceWorkerIdleSeconds) }
             do {
-                try self.ensureWorkerRunningLocked(engine: .supertonic3)
+                try self.ensureWorkerNotStoppedLocked(expectedStopGeneration: enqueuedStopGen)
+                try self.ensureWorkerRunningLocked(engine: .supertonic3, expectedStopGeneration: enqueuedStopGen)
                 let reqID = UUID().uuidString
                 let req: [String: Any] = [
                     "id": reqID,
@@ -975,8 +1019,10 @@ final class AIDJVoiceService: ObservableObject {
         let refSampleURL = Self.resolvedSampleURL(for: clip.hostSlot, assets: snap.assets)
         let styleURL = Self.resolvedCustomStyleURL(for: clip.hostSlot, assets: snap.assets)
 
+        let enqueuedStopGen = beginQueuedWorkerRequest()
         workerQueue.async { [weak self] in
             guard let self else { return }
+            defer { self.endQueuedWorkerRequest(scheduleIdleAfter: IdleMemoryReclaimPolicy.voiceWorkerIdleSeconds) }
             do {
                 let url = try self.synthesizeClipSync(
                     clip: clip,
@@ -984,7 +1030,8 @@ final class AIDJVoiceService: ObservableObject {
                     cast: snap.cast,
                     assets: snap.assets,
                     refSampleURL: refSampleURL,
-                    customStyleURL: styleURL
+                    customStyleURL: styleURL,
+                    enqueuedStopGeneration: enqueuedStopGen
                 )
                 completion(.success(url))
             } catch {
@@ -1002,14 +1049,17 @@ final class AIDJVoiceService: ObservableObject {
         let snap = explicitSnapshot ?? synthesisSnapshot()
         let refSampleURL = Self.resolvedSampleURL(for: clip.hostSlot, assets: snap.assets)
         let styleURL = Self.resolvedCustomStyleURL(for: clip.hostSlot, assets: snap.assets)
+        let enqueuedStopGen = beginQueuedWorkerRequest()
         return try workerQueue.sync {
-            try self.synthesizeClipSync(
+            defer { self.endQueuedWorkerRequest(scheduleIdleAfter: IdleMemoryReclaimPolicy.voiceWorkerIdleSeconds) }
+            return try self.synthesizeClipSync(
                 clip: clip,
                 engine: snap.engine,
                 cast: snap.cast,
                 assets: snap.assets,
                 refSampleURL: refSampleURL,
-                customStyleURL: styleURL
+                customStyleURL: styleURL,
+                enqueuedStopGeneration: enqueuedStopGen
             )
         }
     }
@@ -1020,7 +1070,8 @@ final class AIDJVoiceService: ObservableObject {
         cast: AIDJVoiceCastConfig,
         assets: AIDJHostLocalAssets,
         refSampleURL: URL?,
-        customStyleURL: URL?
+        customStyleURL: URL?,
+        enqueuedStopGeneration: UInt64? = nil
     ) throws -> URL {
         guard engine != .off else { throw VoiceError.engineOff }
         if engine == .omnivoice && !Self.isNativeAppleSilicon {
@@ -1068,7 +1119,15 @@ final class AIDJVoiceService: ObservableObject {
             return outURL
         }
 
-        try ensureWorkerRunningLocked(engine: engine)
+        let localRequestOwned = (enqueuedStopGeneration == nil)
+        let effectiveStopGen = enqueuedStopGeneration ?? beginQueuedWorkerRequest()
+        defer {
+            if localRequestOwned {
+                endQueuedWorkerRequest(scheduleIdleAfter: IdleMemoryReclaimPolicy.voiceWorkerIdleSeconds)
+            }
+        }
+        try ensureWorkerNotStoppedLocked(expectedStopGeneration: effectiveStopGen)
+        try ensureWorkerRunningLocked(engine: engine, expectedStopGeneration: effectiveStopGen)
         let reqID = UUID().uuidString
         var req: [String: Any] = [
             "id": reqID,
@@ -1188,57 +1247,281 @@ final class AIDJVoiceService: ObservableObject {
         return Float(min(max(targetRMS / rms, 0.45), 1.65))
     }
 
-    // MARK: - Persistent Worker Subprocess Lifecycle
+    // MARK: - Persistent Worker Subprocess Lifecycle & Idle RAM Reclamation
 
-    /// Non-blocking termination safe to call from main thread on quit/disable/uninstall:
-    /// signals the active worker immediately under `workerProcessLock` so an in-flight
-    /// synthesis never stalls app termination, and wakes any blocked waiters immediately.
-    func stopWorkerSync() {
-        stopPreview()
+    private func beginQueuedWorkerRequest() -> UInt64 {
+        workerProcessLock.lock()
+        pendingWorkCount += 1
+        workerActivityGeneration &+= 1
+        lastWorkerActivityUptime = ProcessInfo.processInfo.systemUptime
+        let stopGen = workerStopGeneration
+        let oldWork = idleUnloadWorkItem
+        idleUnloadWorkItem = nil
+        workerProcessLock.unlock()
+        oldWork?.cancel()
+        return stopGen
+    }
+
+    private func endQueuedWorkerRequest(scheduleIdleAfter delay: TimeInterval) {
+        let clampedDelay = max(5, delay)
+        workerProcessLock.lock()
+        if pendingWorkCount > 0 {
+            pendingWorkCount -= 1
+        }
+        lastWorkerActivityUptime = ProcessInfo.processInfo.systemUptime
+        let shouldSchedule = (pendingWorkCount == 0) && (workerStartingStopGeneration == nil) && (workerProcess?.isRunning == true)
+        let expectedGen = workerActivityGeneration
+        let oldWork = idleUnloadWorkItem
+        idleUnloadWorkItem = nil
+        var newWork: DispatchWorkItem?
+        if shouldSchedule {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                if self.stopWorkerIfIdle(expectedActivityGeneration: expectedGen) {
+                    AppLifecycleMonitor.shared.record(
+                        "memory_reclaim",
+                        detail: "trigger=voice_idle reclaimed=dj_voice_worker"
+                    )
+                }
+            }
+            idleUnloadWorkItem = work
+            newWork = work
+        }
+        workerProcessLock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            workerQueue.asyncAfter(deadline: .now() + clampedDelay, execute: newWork)
+        }
+    }
+
+    private func ensureWorkerNotStoppedLocked(expectedStopGeneration: UInt64) throws {
+        workerProcessLock.lock()
+        let stopped = (workerStopGeneration != expectedStopGeneration)
+        workerProcessLock.unlock()
+        if stopped {
+            throw VoiceError.workerUnavailable("음성 워커가 중지되었습니다.")
+        }
+    }
+
+    /// Shortens the idle unload timeout (e.g. 30s after explicit playback stop) so
+    /// Supertonic-3 (~350-600 MB) or OmniVoice (~1.5-2.5 GB) releases RAM quickly once
+    /// the user stops listening, while still allowing instant resume during the grace window.
+    func scheduleIdleWorkerUnloadSoon(after delay: TimeInterval = IdleMemoryReclaimPolicy.voiceWorkerStoppedGraceSeconds) {
+        let clampedDelay = max(5, delay)
+        workerProcessLock.lock()
+        guard (workerProcess?.isRunning == true), pendingWorkCount == 0, workerStartingStopGeneration == nil else {
+            workerProcessLock.unlock()
+            return
+        }
+        let expectedGen = workerActivityGeneration
+        let oldWork = idleUnloadWorkItem
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.stopWorkerIfIdle(expectedActivityGeneration: expectedGen) {
+                AppLifecycleMonitor.shared.record(
+                    "memory_reclaim",
+                    detail: "trigger=voice_idle_stopped reclaimed=dj_voice_worker"
+                )
+            }
+        }
+        idleUnloadWorkItem = work
+        workerProcessLock.unlock()
+        oldWork?.cancel()
+        workerQueue.asyncAfter(deadline: .now() + clampedDelay, execute: work)
+    }
+
+    private func handleIdleMemoryReclaim(_ trigger: IdleMemoryReclaimTrigger) -> Bool {
+        switch trigger {
+        case .systemSleep, .memoryPressure(critical: true):
+            // Urgent OS reclaim: stop any running worker or abort an in-flight startup
+            // immediately without blocking the main thread, reporting true only when an
+            // active or starting worker was actually terminated/aborted.
+            return stopWorker(bumpStopGeneration: true, waitSync: false)
+        case .memoryPressure(critical: false):
+            // Non-critical warning: shed the worker immediately only when idle so active
+            // synthesis/export is never disrupted.
+            return stopWorkerIfIdle(expectedActivityGeneration: nil)
+        case .idleSweep(let now):
+            workerProcessLock.lock()
+            let running = (workerProcess?.isRunning == true)
+            let busy = (pendingWorkCount > 0) || (workerStartingStopGeneration != nil)
+            let lastUptime = lastWorkerActivityUptime
+            let expectedGen = workerActivityGeneration
+            workerProcessLock.unlock()
+            guard running,
+                  IdleMemoryReclaimPolicy.shouldReclaim(
+                      lastActivityUptime: lastUptime,
+                      nowUptime: now,
+                      idleThreshold: IdleMemoryReclaimPolicy.voiceWorkerIdleSeconds,
+                      isActivelyInUse: busy
+                  ) else {
+                return false
+            }
+            return stopWorkerIfIdle(expectedActivityGeneration: expectedGen)
+        }
+    }
+
+    @discardableResult
+    private func stopWorkerIfIdle(expectedActivityGeneration: UInt64?) -> Bool {
+        workerProcessLock.lock()
+        guard pendingWorkCount == 0, workerStartingStopGeneration == nil else {
+            workerProcessLock.unlock()
+            return false
+        }
+        if let expectedActivityGeneration, workerActivityGeneration != expectedActivityGeneration {
+            workerProcessLock.unlock()
+            return false
+        }
+        let proc = workerProcess
+        let wasRunning = (proc?.isRunning == true)
+        guard wasRunning else {
+            workerProcessLock.unlock()
+            return false
+        }
+        let instanceID = workerInstanceID
+        let stdin = workerStdin
+        let stdout = workerStdout
+        let stderr = workerStderr
+        let oldWork = idleUnloadWorkItem
+        workerStdin = nil
+        workerStdout = nil
+        workerStderr = nil
+        workerProcess = nil
+        workerInstanceID = nil
+        idleUnloadWorkItem = nil
+        workerReady = false
+        workerEngine = nil
+        workerActivityGeneration &+= 1
+        workerProcessLock.unlock()
+        oldWork?.cancel()
+
+        terminateDetachedWorker(
+            proc: proc,
+            instanceID: instanceID,
+            stdin: stdin,
+            stdout: stdout,
+            stderr: stderr,
+            waitSync: false
+        )
+        return true
+    }
+
+    @discardableResult
+    private func stopWorker(bumpStopGeneration: Bool, waitSync: Bool) -> Bool {
         workerProcessLock.lock()
         let stdin = workerStdin
         let stdout = workerStdout
         let stderr = workerStderr
         let proc = workerProcess
+        let instanceID = workerInstanceID ?? workerStartingInstanceID
+        let oldWork = idleUnloadWorkItem
+        let hadActive = (proc?.isRunning == true) || (workerStartingStopGeneration != nil)
         workerStdin = nil
         workerStdout = nil
         workerStderr = nil
         workerProcess = nil
+        workerInstanceID = nil
+        workerStartingStopGeneration = nil
+        workerStartingInstanceID = nil
+        idleUnloadWorkItem = nil
         workerReady = false
         workerEngine = nil
+        workerActivityGeneration &+= 1
+        if bumpStopGeneration {
+            workerStopGeneration &+= 1
+        }
         workerProcessLock.unlock()
+        oldWork?.cancel()
 
-        if let stdin {
-            let quitPayload = Data("{\"id\":\"quit\",\"cmd\":\"quit\"}\n".utf8)
-            try? stdin.write(contentsOf: quitPayload)
-            try? stdin.close()
-        }
-        stdout?.readabilityHandler = nil
-        try? stdout?.close()
-        stderr?.readabilityHandler = nil
-        try? stderr?.close()
-        if let proc, proc.isRunning {
-            let pid = proc.processIdentifier
-            proc.terminate()
-            let deadline = Date().addingTimeInterval(0.35)
-            while proc.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.03)
-            }
-            if proc.isRunning && pid > 0 {
-                _ = Darwin.kill(pid, SIGKILL)
-            }
-        }
-        failAllPendingReplies()
+        terminateDetachedWorker(
+            proc: proc,
+            instanceID: instanceID,
+            stdin: stdin,
+            stdout: stdout,
+            stderr: stderr,
+            waitSync: waitSync
+        )
+        return hadActive
     }
 
-    private func ensureWorkerRunningLocked(engine: AIDJVoiceEngineKind) throws {
+    private func terminateDetachedWorker(
+        proc: Process?,
+        instanceID: UUID?,
+        stdin: FileHandle?,
+        stdout: FileHandle?,
+        stderr: FileHandle?,
+        waitSync: Bool
+    ) {
+        stdout?.readabilityHandler = nil
+        stderr?.readabilityHandler = nil
+        if waitSync {
+            if let stdin {
+                let quitPayload = Data("{\"id\":\"quit\",\"cmd\":\"quit\"}\n".utf8)
+                try? stdin.write(contentsOf: quitPayload)
+                try? stdin.close()
+            }
+            try? stdout?.close()
+            try? stderr?.close()
+            if let proc, proc.isRunning {
+                let pid = proc.processIdentifier
+                proc.terminate()
+                let deadline = Date().addingTimeInterval(0.35)
+                while proc.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.03)
+                }
+                if proc.isRunning && pid > 0 {
+                    _ = Darwin.kill(pid, SIGKILL)
+                }
+            }
+            failAllPendingReplies(forInstanceID: instanceID)
+            return
+        }
+
+        // Non-blocking path safe for main-thread sleep/pressure/uninstall callbacks:
+        // signal SIGTERM and wake waiters immediately, then close pipes and enforce
+        // the 350ms SIGKILL fallback off the main thread.
+        if let proc, proc.isRunning {
+            proc.terminate()
+        }
+        failAllPendingReplies(forInstanceID: instanceID)
+        DispatchQueue.global(qos: .utility).async {
+            try? stdin?.close()
+            try? stdout?.close()
+            try? stderr?.close()
+        }
+        if let proc, proc.isRunning {
+            let pid = proc.processIdentifier
+            if pid > 0 {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
+                    if proc.isRunning {
+                        _ = Darwin.kill(pid, SIGKILL)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Terminates any running voice worker synchronously on quit/disable/uninstall,
+    /// bumps the stop generation so queued requests or mid-startup spawns cannot
+    /// launch a replacement process, and wakes blocked waiters immediately.
+    func stopWorkerSync() {
+        stopPreview()
+        _ = stopWorker(bumpStopGeneration: true, waitSync: true)
+    }
+
+    private func ensureWorkerRunningLocked(engine: AIDJVoiceEngineKind, expectedStopGeneration: UInt64) throws {
         workerProcessLock.lock()
+        if workerStopGeneration != expectedStopGeneration {
+            workerProcessLock.unlock()
+            throw VoiceError.workerUnavailable("음성 워커가 중지되었습니다.")
+        }
         let alreadyRunning = (workerProcess?.isRunning == true) && workerReady && (workerEngine == engine)
         workerProcessLock.unlock()
         if alreadyRunning {
             return
         }
-        stopWorkerLocked()
+        stopWorkerLocked(bumpStopGeneration: false)
+        try ensureWorkerNotStoppedLocked(expectedStopGeneration: expectedStopGeneration)
 
         guard let scriptURL = Self.workerScriptURL() else {
             throw VoiceError.workerUnavailable("dj-voice-worker.py 리소스를 찾을 수 없습니다.")
@@ -1265,8 +1548,10 @@ final class AIDJVoiceService: ObservableObject {
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
 
+        let instanceID = UUID()
         let startSem = DispatchSemaphore(value: 0)
         replyLock.lock()
+        activeReplyInstanceID = instanceID
         startupSemaphore = startSem
         startupPayload = nil
         recentStderrLines.removeAll()
@@ -1284,9 +1569,11 @@ final class AIDJVoiceService: ObservableObject {
             let text = String(decoding: data, as: UTF8.self)
             let lines = text.split(whereSeparator: \.isNewline).map { String($0.prefix(220)) }
             self?.replyLock.lock()
-            self?.recentStderrLines.append(contentsOf: lines)
-            if let count = self?.recentStderrLines.count, count > 24 {
-                self?.recentStderrLines.removeFirst(count - 24)
+            if self?.activeReplyInstanceID == instanceID {
+                self?.recentStderrLines.append(contentsOf: lines)
+                if let count = self?.recentStderrLines.count, count > 24 {
+                    self?.recentStderrLines.removeFirst(count - 24)
+                }
             }
             self?.replyLock.unlock()
         }
@@ -1299,7 +1586,7 @@ final class AIDJVoiceService: ObservableObject {
             let chunk = h.availableData
             if chunk.isEmpty {
                 h.readabilityHandler = nil
-                self?.failAllPendingReplies()
+                self?.failAllPendingReplies(forInstanceID: instanceID)
                 return
             }
             lineBufferLock.lock()
@@ -1312,17 +1599,63 @@ final class AIDJVoiceService: ObservableObject {
             }
             lineBufferLock.unlock()
             for line in extracted {
-                self?.handleWorkerReplyLine(line)
+                self?.handleWorkerReplyLine(line, instanceID: instanceID)
             }
         }
 
         proc.terminationHandler = { [weak self] _ in
-            self?.failAllPendingReplies()
+            self?.failAllPendingReplies(forInstanceID: instanceID)
         }
 
-        try proc.run()
         workerProcessLock.lock()
+        guard workerStopGeneration == expectedStopGeneration else {
+            workerProcessLock.unlock()
+            stdoutHandle.readabilityHandler = nil
+            stderrHandle.readabilityHandler = nil
+            try? stdinPipe.fileHandleForWriting.close()
+            try? stdoutHandle.close()
+            try? stderrHandle.close()
+            failAllPendingReplies(forInstanceID: instanceID)
+            throw VoiceError.workerUnavailable("음성 워커가 중지되었습니다.")
+        }
+        workerStartingStopGeneration = expectedStopGeneration
+        workerStartingInstanceID = instanceID
+        workerProcessLock.unlock()
+        defer {
+            workerProcessLock.lock()
+            if workerStartingInstanceID == instanceID {
+                workerStartingStopGeneration = nil
+                workerStartingInstanceID = nil
+            }
+            workerProcessLock.unlock()
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            stdoutHandle.readabilityHandler = nil
+            stderrHandle.readabilityHandler = nil
+            try? stdinPipe.fileHandleForWriting.close()
+            try? stdoutHandle.close()
+            try? stderrHandle.close()
+            failAllPendingReplies(forInstanceID: instanceID)
+            throw error
+        }
+        workerProcessLock.lock()
+        if workerStopGeneration != expectedStopGeneration {
+            workerProcessLock.unlock()
+            terminateDetachedWorker(
+                proc: proc,
+                instanceID: instanceID,
+                stdin: stdinPipe.fileHandleForWriting,
+                stdout: stdoutHandle,
+                stderr: stderrHandle,
+                waitSync: false
+            )
+            throw VoiceError.workerUnavailable("음성 워커가 중지되었습니다.")
+        }
         workerProcess = proc
+        workerInstanceID = instanceID
         workerEngine = engine
         workerStdin = stdinPipe.fileHandleForWriting
         workerStdout = stdoutHandle
@@ -1337,26 +1670,37 @@ final class AIDJVoiceService: ObservableObject {
         }
 
         replyLock.lock()
-        let readyInfo = startupPayload
+        let readyInfo = (activeReplyInstanceID == instanceID) ? startupPayload : nil
         let stderrTail = recentStderrLines.suffix(3).joined(separator: " | ")
-        startupSemaphore = nil
+        if activeReplyInstanceID == instanceID {
+            startupSemaphore = nil
+        }
         replyLock.unlock()
 
+        try ensureWorkerNotStoppedLocked(expectedStopGeneration: expectedStopGeneration)
         guard let readyInfo, (readyInfo["ready"] as? Bool) == true else {
             let reason = (readyInfo?["error"] as? String) ?? (stderrTail.isEmpty ? "음성 워커 초기화에 실패했습니다." : stderrTail)
             stopWorkerLocked()
             throw VoiceError.workerUnavailable(reason)
         }
         workerProcessLock.lock()
-        if workerProcess === proc {
+        let stillCurrent = (workerStopGeneration == expectedStopGeneration) && (workerProcess === proc) && (workerInstanceID == instanceID)
+        if stillCurrent {
             workerReady = true
         }
         workerProcessLock.unlock()
+        guard stillCurrent else {
+            throw VoiceError.workerUnavailable("음성 워커가 중지되었습니다.")
+        }
     }
 
-    private func handleWorkerReplyLine(_ lineData: Data) {
+    private func handleWorkerReplyLine(_ lineData: Data, instanceID: UUID) {
         guard let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { return }
         replyLock.lock()
+        guard activeReplyInstanceID == instanceID else {
+            replyLock.unlock()
+            return
+        }
         if obj["ready"] != nil, let sem = startupSemaphore {
             startupPayload = obj
             startupSemaphore = nil
@@ -1374,8 +1718,14 @@ final class AIDJVoiceService: ObservableObject {
         replyLock.unlock()
     }
 
-    private func failAllPendingReplies() {
+    private func failAllPendingReplies(forInstanceID instanceID: UUID?) {
+        guard let instanceID else { return }
         replyLock.lock()
+        guard activeReplyInstanceID == instanceID else {
+            replyLock.unlock()
+            return
+        }
+        activeReplyInstanceID = nil
         let startSem = startupSemaphore
         startupSemaphore = nil
         let pending = pendingReplies
@@ -1396,8 +1746,9 @@ final class AIDJVoiceService: ObservableObject {
         workerProcessLock.lock()
         let stdin = workerStdin
         let proc = workerProcess
+        let instanceID = workerInstanceID
         workerProcessLock.unlock()
-        guard let stdin, let proc, proc.isRunning else {
+        guard let stdin, let proc, let instanceID, proc.isRunning else {
             throw VoiceError.workerUnavailable("음성 워커가 실행 중이지 않습니다.")
         }
         let encoded = try JSONSerialization.data(withJSONObject: payload)
@@ -1406,6 +1757,10 @@ final class AIDJVoiceService: ObservableObject {
 
         let sem = DispatchSemaphore(value: 0)
         replyLock.lock()
+        guard activeReplyInstanceID == instanceID else {
+            replyLock.unlock()
+            throw VoiceError.workerUnavailable("음성 워커가 실행 중이지 않습니다.")
+        }
         pendingReplies[reqID] = (sem, nil)
         replyLock.unlock()
 
@@ -1435,48 +1790,8 @@ final class AIDJVoiceService: ObservableObject {
         return result
     }
 
-    private func stopWorkerLocked() {
-        workerProcessLock.lock()
-        let stdin = workerStdin
-        let stdout = workerStdout
-        let stderr = workerStderr
-        let proc = workerProcess
-        workerStdin = nil
-        workerStdout = nil
-        workerStderr = nil
-        workerProcess = nil
-        workerReady = false
-        workerEngine = nil
-        workerProcessLock.unlock()
-
-        if let stdin {
-            let quitPayload = Data("{\"id\":\"quit\",\"cmd\":\"quit\"}\n".utf8)
-            try? stdin.write(contentsOf: quitPayload)
-            try? stdin.close()
-        }
-        stdout?.readabilityHandler = nil
-        try? stdout?.close()
-        stderr?.readabilityHandler = nil
-        try? stderr?.close()
-
-        if let proc, proc.isRunning {
-            let pid = proc.processIdentifier
-            let deadline = Date().addingTimeInterval(0.8)
-            while proc.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            if proc.isRunning {
-                proc.terminate()
-                let termDeadline = Date().addingTimeInterval(0.6)
-                while proc.isRunning && Date() < termDeadline {
-                    Thread.sleep(forTimeInterval: 0.05)
-                }
-                if proc.isRunning && pid > 0 {
-                    _ = Darwin.kill(pid, SIGKILL)
-                }
-            }
-        }
-        failAllPendingReplies()
+    private func stopWorkerLocked(bumpStopGeneration: Bool = false) {
+        _ = stopWorker(bumpStopGeneration: bumpStopGeneration, waitSync: true)
     }
 
     // MARK: - Helpers

@@ -3333,6 +3333,77 @@ enum FeatureCatalogTests {
         suite.expect(!brightnessWorkQueueCode.contains("NotchSupport.routes(.brightness)"),
                "the app's overlay appears only with its own option, never in place of an island that shows nothing")
 
+        // MARK: Resource impact badges & idle RAM reclamation policy
+
+        let highImpactFeatures = Set(AppFeature.allCases.filter { $0.resourceImpact.tier == .high })
+        let moderateImpactFeatures = Set(AppFeature.allCases.filter { $0.resourceImpact.tier == .moderate })
+        let expectedHigh: Set<AppFeature> = [
+            .aiPlaylistDJ, .screenRecorder, .cameraPreview, .youtubeDownloader, .mediaTools,
+        ]
+        let expectedModerate: Set<AppFeature> = [
+            .mixer, .notchLiveEqualizer, .notchWatch, .switcher,
+            .dockPreview, .clipboardHistory, .wallpaper, .tailscaleFileShare,
+        ]
+        suite.expect(highImpactFeatures == expectedHigh,
+               "high-load badge marks exactly the 5 heavy AI/capture/media features")
+        suite.expect(moderateImpactFeatures == expectedModerate,
+               "moderate-load badge marks exactly the 8 audio-tap/watch/cache/tunnel features")
+        suite.expect(highImpactFeatures.isDisjoint(with: moderateImpactFeatures),
+               "high and moderate resource tiers are disjoint")
+        for feature in AppFeature.allCases {
+            let impact = feature.resourceImpact
+            let ko = impact.summary(language: .ko)
+            let en = impact.summary(language: .enUS)
+            suite.expect(!ko.isEmpty && !en.isEmpty,
+                   "\(feature.rawValue) has non-empty Korean and English resource summaries")
+            suite.expect(!ko.contains("\u{2014}") && !en.contains("\u{2014}"),
+                   "\(feature.rawValue) resource summaries contain no em-dashes")
+            suite.expect(impact.tier.showsSelectionBadge == (impact.tier != .light),
+                   "\(feature.rawValue) shows selection badge iff tier is high or moderate")
+        }
+        let autoReclaimFeatures = Set(AppFeature.allCases.filter { $0.resourceImpact.autoReclaimsWhenIdle })
+        suite.expect(autoReclaimFeatures == [.aiPlaylistDJ, .switcher, .dockPreview, .clipboardHistory, .wallpaper],
+               "auto-reclaim metadata marks exactly the 5 worker/cache-backed features")
+        suite.expect(FeatureResourceTier.high.badgeLabel(language: .ko) == "고부담"
+                && FeatureResourceTier.high.badgeLabel(language: .enUS) == "HIGH LOAD"
+                && FeatureResourceTier.moderate.badgeLabel(language: .ko) == "중부담"
+                && FeatureResourceTier.moderate.badgeLabel(language: .enUS) == "MODERATE",
+               "resource badge labels match Korean and English copy")
+        let koFooter = FeatureResourceStrings.idleReclaimFooter(language: .ko)
+        let enFooter = FeatureResourceStrings.idleReclaimFooter(language: .enUS)
+        suite.expect(!koFooter.isEmpty && !enFooter.isEmpty
+                && !koFooter.contains("\u{2014}") && !enFooter.contains("\u{2014}"),
+               "idle RAM reclamation footer copy is localized and contains no em-dashes")
+
+        suite.expect(!IdleMemoryReclaimPolicy.shouldReclaim(
+            lastActivityUptime: 100, nowUptime: 500, idleThreshold: 180, isActivelyInUse: true),
+               "idle reclaim never fires while a feature or panel is actively in use")
+        suite.expect(!IdleMemoryReclaimPolicy.shouldReclaim(
+            lastActivityUptime: 0, nowUptime: 500, idleThreshold: 180, isActivelyInUse: false),
+               "idle reclaim ignores zero/unrecorded activity timestamps")
+        suite.expect(!IdleMemoryReclaimPolicy.shouldReclaim(
+            lastActivityUptime: 100, nowUptime: 279.9, idleThreshold: 180, isActivelyInUse: false),
+               "idle reclaim waits until the full idle threshold elapses")
+        suite.expect(IdleMemoryReclaimPolicy.shouldReclaim(
+            lastActivityUptime: 100, nowUptime: 280.0, idleThreshold: 180, isActivelyInUse: false),
+               "idle reclaim triggers once the idle threshold elapses while inactive")
+        suite.expect(!IdleMemoryReclaimPolicy.shouldReclaim(
+            lastActivityUptime: 100, nowUptime: .nan, idleThreshold: 180, isActivelyInUse: false),
+               "idle reclaim rejects non-finite clock values")
+        let stale = Set(IdleMemoryReclaimPolicy.staleWindowIDs(
+            lastTouched: [1: 100, 2: 250, 3: 399, 4: 400],
+            nowUptime: 500,
+            maxAge: 300
+        ))
+        suite.expect(stale == [1],
+               "staleWindowIDs evicts only thumbnails at or beyond maxAge (300s)")
+        suite.expect(IdleMemoryReclaimPolicy.staleWindowIDs(
+            lastTouched: [10: 200, 20: 201],
+            nowUptime: 500,
+            maxAge: 300
+        ) == [10],
+               "staleWindowIDs boundary includes exact maxAge and preserves newer thumbnails")
+
     }
 }
 

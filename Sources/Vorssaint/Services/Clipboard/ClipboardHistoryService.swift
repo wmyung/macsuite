@@ -1350,9 +1350,11 @@ final class ClipboardHistoryService: ObservableObject {
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.makeKey()
+        ClipboardImageStore.setSurfaceVisible(true, source: "quick_panel")
     }
 
     func hideHistoryWindow() {
+        ClipboardImageStore.setSurfaceVisible(false, source: "quick_panel")
         cancelSearch(on: .quick)
         // What was copied in the panel is read now, as the panel's, so a copy
         // made right after in the app behind is credited to that app.
@@ -1773,6 +1775,217 @@ enum ClipboardImageStore {
         return cache
     }()
 
+    private static let cacheStateLock = NSLock()
+    private static var hasCachedImages = false
+    private static var lastAccessUptime: TimeInterval = 0
+    private static var visibleSources: Set<String> = []
+    private static var cacheGeneration: UInt64 = 0
+    private static var idleClearWorkItem: DispatchWorkItem?
+    private static var registeredWithReclaim = false
+
+    static func setSurfaceVisible(_ visible: Bool, source: String) {
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        cacheStateLock.lock()
+        if visible {
+            visibleSources.insert(source)
+            oldWork = idleClearWorkItem
+            idleClearWorkItem = nil
+        } else {
+            visibleSources.remove(source)
+        }
+        lastAccessUptime = ProcessInfo.processInfo.systemUptime
+        if visibleSources.isEmpty && (hasCachedImages || !fileIconPaths.isEmpty) {
+            oldWork = oldWork ?? idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        cacheStateLock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.clipboardImageCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+    }
+
+    private static func makeIdleClearWorkItemLocked() -> DispatchWorkItem {
+        DispatchWorkItem {
+            if clearMemoryCacheIfIdle(now: ProcessInfo.processInfo.systemUptime) {
+                AppLifecycleMonitor.shared.record(
+                    "memory_reclaim",
+                    detail: "trigger=clipboard_idle reclaimed=clipboard_image_cache"
+                )
+            }
+        }
+    }
+
+    private static func currentCacheGeneration() -> UInt64 {
+        cacheStateLock.lock()
+        let gen = cacheGeneration
+        cacheStateLock.unlock()
+        return gen
+    }
+
+    private static func touchCacheAccess() {
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        cacheStateLock.lock()
+        lastAccessUptime = ProcessInfo.processInfo.systemUptime
+        if visibleSources.isEmpty && (hasCachedImages || !fileIconPaths.isEmpty) {
+            oldWork = idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        cacheStateLock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.clipboardImageCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+    }
+
+    private static func storeThumbnailIfCurrent(
+        _ image: NSImage,
+        key: NSString,
+        cost: Int,
+        expectedGeneration: UInt64
+    ) {
+        var needsRegister = false
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        cacheStateLock.lock()
+        guard cacheGeneration == expectedGeneration else {
+            cacheStateLock.unlock()
+            return
+        }
+        thumbnails.setObject(image, forKey: key, cost: cost)
+        hasCachedImages = true
+        lastAccessUptime = ProcessInfo.processInfo.systemUptime
+        if !registeredWithReclaim {
+            registeredWithReclaim = true
+            needsRegister = true
+        }
+        if visibleSources.isEmpty {
+            oldWork = idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        cacheStateLock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.clipboardImageCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+        if needsRegister {
+            IdleMemoryReclaimCoordinator.shared.register(key: "clipboard_image_cache") { trigger in
+                handleMemoryReclaim(trigger)
+            }
+        }
+    }
+
+    private static func storeFileIconIfCurrent(
+        _ icon: NSImage,
+        path: String,
+        expectedGeneration: UInt64
+    ) {
+        var needsRegister = false
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        cacheStateLock.lock()
+        guard cacheGeneration == expectedGeneration else {
+            cacheStateLock.unlock()
+            return
+        }
+        fileIcons.setObject(icon, forKey: path as NSString)
+        fileIconPaths = fileIconPaths.filter { fileIcons.object(forKey: $0 as NSString) != nil }
+        fileIconPaths.insert(path)
+        hasCachedImages = true
+        lastAccessUptime = ProcessInfo.processInfo.systemUptime
+        if !registeredWithReclaim {
+            registeredWithReclaim = true
+            needsRegister = true
+        }
+        if visibleSources.isEmpty {
+            oldWork = idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        cacheStateLock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.clipboardImageCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+        if needsRegister {
+            IdleMemoryReclaimCoordinator.shared.register(key: "clipboard_image_cache") { trigger in
+                handleMemoryReclaim(trigger)
+            }
+        }
+    }
+
+    @discardableResult
+    static func clearMemoryCache() -> Bool {
+        cacheStateLock.lock()
+        let hadEntries = hasCachedImages || !fileIconPaths.isEmpty
+        cacheGeneration &+= 1
+        hasCachedImages = false
+        fileIconPaths.removeAll()
+        let oldWork = idleClearWorkItem
+        idleClearWorkItem = nil
+        thumbnails.removeAllObjects()
+        fileIcons.removeAllObjects()
+        cacheStateLock.unlock()
+        oldWork?.cancel()
+        return hadEntries
+    }
+
+    @discardableResult
+    private static func clearMemoryCacheIfIdle(now: TimeInterval) -> Bool {
+        cacheStateLock.lock()
+        let hadEntries = hasCachedImages || !fileIconPaths.isEmpty
+        guard hadEntries,
+              IdleMemoryReclaimPolicy.shouldReclaim(
+                  lastActivityUptime: lastAccessUptime,
+                  nowUptime: now,
+                  idleThreshold: IdleMemoryReclaimPolicy.clipboardImageCacheIdleSeconds,
+                  isActivelyInUse: !visibleSources.isEmpty
+              ) else {
+            cacheStateLock.unlock()
+            return false
+        }
+        cacheGeneration &+= 1
+        hasCachedImages = false
+        fileIconPaths.removeAll()
+        let oldWork = idleClearWorkItem
+        idleClearWorkItem = nil
+        thumbnails.removeAllObjects()
+        fileIcons.removeAllObjects()
+        cacheStateLock.unlock()
+        oldWork?.cancel()
+        return true
+    }
+
+    private static func handleMemoryReclaim(_ trigger: IdleMemoryReclaimTrigger) -> Bool {
+        switch trigger {
+        case .memoryPressure, .systemSleep:
+            return clearMemoryCache()
+        case .idleSweep(let now):
+            return clearMemoryCacheIfIdle(now: now)
+        }
+    }
+
     static var directory: URL? {
         PrivateFileStore.containerURL?
             .appendingPathComponent("ClipboardImages", isDirectory: true)
@@ -1797,8 +2010,10 @@ enum ClipboardImageStore {
     /// would drag the quick window.
     static func thumbnail(named name: String) -> NSImage? {
         if let cached = thumbnails.object(forKey: name as NSString) {
+            touchCacheAccess()
             return cached
         }
+        let gen = currentCacheGeneration()
         guard let directory else { return nil }
         let url = directory.appendingPathComponent(name)
         let options = [
@@ -1810,8 +2025,12 @@ enum ClipboardImageStore {
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
         else { return nil }
         let image = NSImage(cgImage: cgImage, size: .zero)
-        thumbnails.setObject(image, forKey: name as NSString,
-                             cost: cgImage.bytesPerRow * cgImage.height)
+        storeThumbnailIfCurrent(
+            image,
+            key: name as NSString,
+            cost: cgImage.bytesPerRow * cgImage.height,
+            expectedGeneration: gen
+        )
         return image
     }
 
@@ -1823,12 +2042,15 @@ enum ClipboardImageStore {
     }
 
     static func cachedThumbnail(_ source: ThumbnailSource) -> NSImage? {
+        let image: NSImage?
         switch source {
         case .stored(let name):
-            return thumbnails.object(forKey: name as NSString)
+            image = thumbnails.object(forKey: name as NSString)
         case .file(let path, let maxPixelSize):
-            return thumbnails.object(forKey: fileThumbnailKey(path: path, maxPixelSize: maxPixelSize))
+            image = thumbnails.object(forKey: fileThumbnailKey(path: path, maxPixelSize: maxPixelSize))
         }
+        if image != nil { touchCacheAccess() }
+        return image
     }
 
     /// The same downsample as the synchronous lookups, off the main thread.
@@ -1840,10 +2062,11 @@ enum ClipboardImageStore {
     static func loadThumbnail(_ source: ThumbnailSource) async -> NSImage? {
         if let cached = cachedThumbnail(source) { return cached }
         let request = ThumbnailRequest()
+        let enqueuedGen = currentCacheGeneration()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 thumbnailQueue.addOperation {
-                    guard !request.isCancelled else {
+                    guard !request.isCancelled, currentCacheGeneration() == enqueuedGen else {
                         continuation.resume(returning: nil)
                         return
                     }
@@ -1885,11 +2108,13 @@ enum ClipboardImageStore {
     /// The Finder icon for a path, cached: the workspace lookup is a round
     /// trip, and a list row asks for it every time it is drawn.
     static func fileIcon(atPath path: String) -> NSImage {
-        if let cached = fileIcons.object(forKey: path as NSString) { return cached }
+        if let cached = fileIcons.object(forKey: path as NSString) {
+            touchCacheAccess()
+            return cached
+        }
+        let gen = currentCacheGeneration()
         let icon = NSWorkspace.shared.icon(forFile: path)
-        fileIcons.setObject(icon, forKey: path as NSString)
-        fileIconPaths = fileIconPaths.filter { fileIcons.object(forKey: $0 as NSString) != nil }
-        fileIconPaths.insert(path)
+        storeFileIconIfCurrent(icon, path: path, expectedGeneration: gen)
         return icon
     }
 
@@ -1908,8 +2133,10 @@ enum ClipboardImageStore {
     static func fileThumbnail(atPath path: String, maxPixelSize: CGFloat = 480) -> NSImage? {
         let key = fileThumbnailKey(path: path, maxPixelSize: maxPixelSize)
         if let cached = thumbnails.object(forKey: key) {
+            touchCacheAccess()
             return cached
         }
+        let gen = currentCacheGeneration()
         guard isImageFile(atPath: path) else { return nil }
         let url = URL(fileURLWithPath: path)
         let options = [
@@ -1922,8 +2149,12 @@ enum ClipboardImageStore {
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
         else { return nil }
         let image = NSImage(cgImage: cgImage, size: .zero)
-        thumbnails.setObject(image, forKey: key,
-                             cost: cgImage.bytesPerRow * cgImage.height)
+        storeThumbnailIfCurrent(
+            image,
+            key: key,
+            cost: cgImage.bytesPerRow * cgImage.height,
+            expectedGeneration: gen
+        )
         return image
     }
 
@@ -1956,10 +2187,13 @@ enum ClipboardImageStore {
     }
 
     static func cleanup(keeping names: Set<String>, filePaths: Set<String>) {
-        for path in fileIconPaths where !filePaths.contains(path) {
+        cacheStateLock.lock()
+        let stalePaths = fileIconPaths.filter { !filePaths.contains($0) }
+        fileIconPaths.formIntersection(filePaths)
+        cacheStateLock.unlock()
+        for path in stalePaths {
             fileIcons.removeObject(forKey: path as NSString)
         }
-        fileIconPaths.formIntersection(filePaths)
         guard let directory,
               let files = try? FileManager.default.contentsOfDirectory(at: directory,
                                                                        includingPropertiesForKeys: nil)

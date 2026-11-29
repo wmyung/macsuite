@@ -15,13 +15,31 @@ import ScreenCaptureKit
 /// Without Screen Recording permission the provider stays silent and the
 /// switcher falls back to app icons.
 final class WindowPreviewProvider {
-    static let shared = WindowPreviewProvider()
+    private static let sharedLock = NSLock()
+    private static var _hasSharedInstance = false
+    static let shared: WindowPreviewProvider = {
+        sharedLock.lock()
+        _hasSharedInstance = true
+        sharedLock.unlock()
+        return WindowPreviewProvider()
+    }()
+
+    /// Clears cached thumbnails only if `WindowPreviewProvider` was already instantiated,
+    /// preserving lazy startup when Switcher and Dock Preview are uninstalled.
+    static func clearCacheIfLoaded() {
+        sharedLock.lock()
+        let loaded = _hasSharedInstance
+        sharedLock.unlock()
+        guard loaded else { return }
+        shared.clearCache()
+    }
 
     /// Longest thumbnail edge, in pixels (2x for Retina sharpness).
     private static let defaultMaxPixelSize: CGFloat = 640
 
     private var cache: [CGWindowID: CGImage] = [:]
     private var lastTouched: [CGWindowID: TimeInterval] = [:]
+    private var cacheGeneration: UInt64 = 0
     private static let cacheLimit = 48
     /// Eviction target; entries being refreshed may exceed it. Keep the existing
     /// budget: a smaller cache would discard more last-good previews of windows
@@ -30,24 +48,63 @@ final class WindowPreviewProvider {
     private var warmTask: Task<Void, Never>?
     private var activationToken: NSObjectProtocol?
     private var pendingWarmPid: pid_t?
-    private var pressureSource: DispatchSourceMemoryPressure?
 
     init() {
-        // Thumbnails are pure convenience; when the system runs out of memory
-        // they are the first thing this app sheds. They re-capture on the next
-        // invocation (Stage Manager parked windows fall back to app icons
-        // until their window becomes active again).
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .main)
-        source.setEventHandler { [weak self] in
-            self?.cache.removeAll()
-            self?.lastTouched.removeAll()
+        // Thumbnails are pure convenience; shed them on memory pressure (warning or
+        // critical), on system sleep, and after 5+ minutes without use so Switcher /
+        // Dock Preview never pin up to 64 MB while idle.
+        IdleMemoryReclaimCoordinator.shared.register(key: "window_previews") { [weak self] trigger in
+            guard let self else { return false }
+            return self.handleMemoryReclaim(trigger)
         }
-        source.resume()
-        pressureSource = source
     }
 
     deinit {
-        pressureSource?.cancel()
+        IdleMemoryReclaimCoordinator.shared.unregister(key: "window_previews")
+    }
+
+    func clearCache() {
+        let drop = {
+            self.cacheGeneration &+= 1
+            self.pendingWarmPid = nil
+            self.warmTask?.cancel()
+            self.warmTask = nil
+            self.cache.removeAll()
+            self.lastTouched.removeAll()
+        }
+        if Thread.isMainThread {
+            drop()
+        } else {
+            DispatchQueue.main.async(execute: drop)
+        }
+    }
+
+    private func handleMemoryReclaim(_ trigger: IdleMemoryReclaimTrigger) -> Bool {
+        assert(Thread.isMainThread)
+        switch trigger {
+        case .memoryPressure, .systemSleep:
+            let hadEntries = !cache.isEmpty
+            cacheGeneration &+= 1
+            pendingWarmPid = nil
+            warmTask?.cancel()
+            warmTask = nil
+            cache.removeAll()
+            lastTouched.removeAll()
+            return hadEntries
+        case .idleSweep(let now):
+            guard !cache.isEmpty else { return false }
+            let staleIDs = IdleMemoryReclaimPolicy.staleWindowIDs(
+                lastTouched: lastTouched,
+                nowUptime: now,
+                maxAge: IdleMemoryReclaimPolicy.windowPreviewIdleSeconds
+            )
+            guard !staleIDs.isEmpty else { return false }
+            for id in staleIDs {
+                cache[id] = nil
+                lastTouched[id] = nil
+            }
+            return true
+        }
     }
 
     func cachedPreview(for windowID: CGWindowID) -> CGImage? {
@@ -89,6 +146,7 @@ final class WindowPreviewProvider {
         // window becomes active again. Drop only windows that no longer exist,
         // then bound memory by dropping the least recently used extras.
         pruneCache(keeping: seen)
+        let captureGeneration = cacheGeneration
 
         return Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
@@ -122,7 +180,7 @@ final class WindowPreviewProvider {
                         let copy = Self.bitmapCopy(rectified)
                         await MainActor.run {
                             guard !Task.isCancelled, self.cache[target.id] == nil else { return }
-                            self.store(copy, for: target.id)
+                            self.store(copy, for: target.id, expectedGeneration: captureGeneration)
                             onUpdate(target.id, copy)
                         }
                     }
@@ -145,7 +203,7 @@ final class WindowPreviewProvider {
                 let scaled = Self.bitmapCopy(image, maxPixelSize: maxPixelSize)
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
-                    self.store(scaled, for: target.id)
+                    self.store(scaled, for: target.id, expectedGeneration: captureGeneration)
                     onUpdate(target.id, scaled)
                 }
             }
@@ -197,7 +255,7 @@ final class WindowPreviewProvider {
                         let copy = Self.bitmapCopy(rectified)
                         await MainActor.run {
                             guard !Task.isCancelled, self.cache[target.id] == nil else { return }
-                            self.store(copy, for: target.id)
+                            self.store(copy, for: target.id, expectedGeneration: captureGeneration)
                             onUpdate(target.id, copy)
                         }
                     }
@@ -207,7 +265,7 @@ final class WindowPreviewProvider {
                 let copy = Self.bitmapCopy(image, maxPixelSize: maxPixelSize)
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
-                    self.store(copy, for: target.id)
+                    self.store(copy, for: target.id, expectedGeneration: captureGeneration)
                     onUpdate(target.id, copy)
                 }
             }
@@ -400,7 +458,8 @@ final class WindowPreviewProvider {
         return Set(info.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
     }
 
-    private func store(_ image: CGImage, for id: CGWindowID) {
+    private func store(_ image: CGImage, for id: CGWindowID, expectedGeneration: UInt64) {
+        guard cacheGeneration == expectedGeneration else { return }
         cache[id] = image
         lastTouched[id] = ProcessInfo.processInfo.systemUptime
     }
@@ -462,6 +521,7 @@ final class WindowPreviewProvider {
             warmTask?.cancel()
             // Taken here, on the main queue, before the task starts.
             let snapshot = WindowEnumerator.snapshot()
+            let captureGeneration = self.cacheGeneration
             // Detached: this closure runs on the main queue, so a plain Task
             // would inherit the main actor, and the alpha check, the Stage
             // Manager strip rectification and the downscaled copy of every
@@ -490,7 +550,7 @@ final class WindowPreviewProvider {
                             let copy = Self.bitmapCopy(rectified)
                             await MainActor.run {
                                 guard !Task.isCancelled, self.cache[id] == nil else { return }
-                                self.store(copy, for: id)
+                                self.store(copy, for: id, expectedGeneration: captureGeneration)
                             }
                         }
                         continue
@@ -507,7 +567,7 @@ final class WindowPreviewProvider {
                     let scaled = Self.bitmapCopy(image, maxPixelSize: Self.defaultMaxPixelSize)
                     await MainActor.run {
                         guard !Task.isCancelled else { return }
-                        self.store(scaled, for: id)
+                        self.store(scaled, for: id, expectedGeneration: captureGeneration)
                     }
                 }
                 await MainActor.run { self.pruneCache(keeping: []) }

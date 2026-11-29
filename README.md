@@ -9,28 +9,28 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.5.7-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.7)
+[![Download](https://img.shields.io/badge/Release-v1.5.8-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.8)
 
 ---
 
 Setting up a productive Mac usually means installing 10 to 15 separate menu bar apps — `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, a PDF page tool, and a YouTube downloader — while staying cleanly out of the way of driver-level tools like `Karabiner-Elements` and `Logi Options+`.
 
-**MacSuite** consolidates all of them into **one native Apple Silicon Swift/AppKit app** with a modular **Settings › Features** catalog. Enable only the modules you want — uninstalled modules load zero background services and zero memory.
+**MacSuite** consolidates all of them into **one native Apple Silicon Swift/AppKit app** with a modular **Settings › Features** catalog. Enable only the modules you want — uninstalled modules load zero background services and zero memory, heavy/moderate modules display upfront **`HIGH LOAD` / `MODERATE`** indicators, and idle AI voice workers & thumbnail caches automatically release RAM when unused, on sleep, or under memory pressure.
 
 ---
 
-## Direct Download (`v1.5.7`)
+## Direct Download (`v1.5.8`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.5.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.7/MacSuite-1.5.7.dmg)** | `27.5 MB` | `feb13aa8432f950409530e637d9d06ad145f05c4898e44bcff63c39764b9633b` |
-| **Portable Archive** | **[MacSuite-1.5.7-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.7/MacSuite-1.5.7-arm64.zip)** | `27.5 MB` | `6676a15e315357cacd24179fdee47e0f38e43df05bc36a446cb1ccf45f5ffd38` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.7/SHA256SUMS.txt)** | `176 B` | [Release v1.5.7 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.5.7) |
+| **Disk Image (Recommended)** | **[MacSuite-1.5.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.8/MacSuite-1.5.8.dmg)** | `27.6 MB` | `de0bbd14413a9b821a820cb45329595c36b229f4cb961e46d5b66686e202b4c9` |
+| **Portable Archive** | **[MacSuite-1.5.8-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.8/MacSuite-1.5.8-arm64.zip)** | `27.5 MB` | `ed2efc87b238d8ff52d27623cf581731887e10b69c983f3decf682fef793584f` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.8/SHA256SUMS.txt)** | `176 B` | [Release v1.5.8 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.5.8) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.5.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.7/MacSuite-1.5.7.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.5.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.8/MacSuite-1.5.8.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -69,11 +69,11 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.5.7`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.5.8`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |
-| **Unused module overhead** | **Zero** (install/uninstall per module) | Separate background processes per app |
+| **Unused & idle RAM overhead** | **Zero when uninstalled + auto-reclaims idle AI workers & image/thumbnail caches** | Separate always-resident processes & caches |
 | **Keyboard ↔ Mouse ↔ Window integration** | **Shared native action engine** (buttons invoke window layouts & drags directly) | Fragile 3-app shortcut chains |
 | **Crash & uninstall cleanup** | **Kernel-pipe HID guards + exclusive `flock` + bundle-deletion watchdog** | Orphaned key remaps or lingering mounts |
 | **Telemetry / account lock-in** | **None (local-first, zero telemetry)** | Varies by vendor |

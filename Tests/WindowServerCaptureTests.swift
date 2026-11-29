@@ -15,6 +15,7 @@ enum WindowServerCaptureContract {
         static let rectifyContext = CIContext()
         var cache: [CGWindowID: CGImage] = [:]
         var lastTouched: [CGWindowID: TimeInterval] = [:]
+        var cacheGeneration: UInt64 = 0
         var warming = false
 
         func startWarming() { warming = true }

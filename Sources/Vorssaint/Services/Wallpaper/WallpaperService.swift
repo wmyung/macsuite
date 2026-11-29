@@ -139,11 +139,13 @@ final class WallpaperService: ObservableObject {
 
     func beginViewing(_ viewer: UUID) {
         galleryLifecycle.begin(viewer)
+        WallpaperThumbnailCache.setGalleryVisible(true)
         refresh(forceAppleRescan: false)
     }
 
     func endViewing(_ viewer: UUID) {
         guard galleryLifecycle.end(viewer) else { return }
+        WallpaperThumbnailCache.setGalleryVisible(false)
         isLoading = false
         bumpThumbGeneration()
     }
@@ -619,16 +621,22 @@ final class WallpaperService: ObservableObject {
     }
 }
 
-// panel thumbs; process lifetime, cleared on uninstall
+// panel thumbs; bounded by count & 24 MB byte cap, auto-cleared on idle, sleep, or memory pressure
 enum WallpaperThumbnailCache {
     private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 400
+        cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
 
     private static let lock = NSLock()
     private static var generation = UUID()
+    private static var hasEntries = false
+    private static var galleryVisible = false
+    private static var lastActivityUptime: TimeInterval = 0
+    private static var idleClearWorkItem: DispatchWorkItem?
+    private static var registeredWithReclaim = false
 
     private static let prefetchQueue = DispatchQueue(
         label: "com.vorssaint.utils.wallpaper-thumbs",
@@ -636,16 +644,153 @@ enum WallpaperThumbnailCache {
         attributes: .concurrent
     )
 
+    static func setGalleryVisible(_ visible: Bool) {
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        lock.lock()
+        galleryVisible = visible
+        lastActivityUptime = ProcessInfo.processInfo.systemUptime
+        if visible {
+            oldWork = idleClearWorkItem
+            idleClearWorkItem = nil
+        } else if hasEntries {
+            oldWork = idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        lock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.wallpaperThumbCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+    }
+
+    private static func makeIdleClearWorkItemLocked() -> DispatchWorkItem {
+        DispatchWorkItem {
+            if clearIfIdle(now: ProcessInfo.processInfo.systemUptime) {
+                AppLifecycleMonitor.shared.record(
+                    "memory_reclaim",
+                    detail: "trigger=wallpaper_idle reclaimed=wallpaper_thumbs"
+                )
+            }
+        }
+    }
+
     static func image(for url: URL, maxPixel: Int = 160) -> NSImage? {
-        cache.object(forKey: key(url, maxPixel))
+        guard let img = cache.object(forKey: key(url, maxPixel)) else { return nil }
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        lock.lock()
+        lastActivityUptime = ProcessInfo.processInfo.systemUptime
+        if !galleryVisible && hasEntries {
+            oldWork = idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        lock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.wallpaperThumbCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+        return img
     }
 
-    static func store(_ image: NSImage, for url: URL, maxPixel: Int = 160) {
-        cache.setObject(image, forKey: key(url, maxPixel))
+    static func store(
+        _ image: NSImage,
+        for url: URL,
+        maxPixel: Int = 160,
+        byteCost: Int = 0,
+        expectedGeneration: UUID? = nil
+    ) {
+        let cost = byteCost > 0 ? byteCost : max(1, Int(image.size.width * image.size.height) * 4)
+        var needsRegister = false
+        var oldWork: DispatchWorkItem?
+        var newWork: DispatchWorkItem?
+        lock.lock()
+        if let expectedGeneration, generation != expectedGeneration {
+            lock.unlock()
+            return
+        }
+        cache.setObject(image, forKey: key(url, maxPixel), cost: cost)
+        hasEntries = true
+        lastActivityUptime = ProcessInfo.processInfo.systemUptime
+        if !registeredWithReclaim {
+            registeredWithReclaim = true
+            needsRegister = true
+        }
+        if !galleryVisible {
+            oldWork = idleClearWorkItem
+            let work = makeIdleClearWorkItemLocked()
+            idleClearWorkItem = work
+            newWork = work
+        }
+        lock.unlock()
+        oldWork?.cancel()
+        if let newWork {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + IdleMemoryReclaimPolicy.wallpaperThumbCacheIdleSeconds,
+                execute: newWork
+            )
+        }
+        if needsRegister {
+            IdleMemoryReclaimCoordinator.shared.register(key: "wallpaper_thumbs") { trigger in
+                handleMemoryReclaim(trigger)
+            }
+        }
     }
 
-    static func clear() {
+    @discardableResult
+    static func clear() -> Bool {
+        lock.lock()
+        let hadEntries = hasEntries
+        generation = UUID()
+        hasEntries = false
+        let oldWork = idleClearWorkItem
+        idleClearWorkItem = nil
         cache.removeAllObjects()
+        lock.unlock()
+        oldWork?.cancel()
+        return hadEntries
+    }
+
+    @discardableResult
+    private static func clearIfIdle(now: TimeInterval) -> Bool {
+        lock.lock()
+        guard hasEntries,
+              IdleMemoryReclaimPolicy.shouldReclaim(
+                  lastActivityUptime: lastActivityUptime,
+                  nowUptime: now,
+                  idleThreshold: IdleMemoryReclaimPolicy.wallpaperThumbCacheIdleSeconds,
+                  isActivelyInUse: galleryVisible
+              ) else {
+            lock.unlock()
+            return false
+        }
+        generation = UUID()
+        hasEntries = false
+        let oldWork = idleClearWorkItem
+        idleClearWorkItem = nil
+        cache.removeAllObjects()
+        lock.unlock()
+        oldWork?.cancel()
+        return true
+    }
+
+    private static func handleMemoryReclaim(_ trigger: IdleMemoryReclaimTrigger) -> Bool {
+        switch trigger {
+        case .memoryPressure, .systemSleep:
+            return clear()
+        case .idleSweep(let now):
+            return clearIfIdle(now: now)
+        }
     }
 
     // bump so in-flight scan/decode loops bail out
@@ -703,12 +848,19 @@ enum WallpaperThumbnailCache {
 
     static func loadSync(url: URL, maxPixel: Int = 160, generation: UUID? = nil) -> NSImage? {
         if let hit = image(for: url, maxPixel: maxPixel) { return hit }
-        if let generation, currentGeneration != generation { return nil }
+        let expectedGen = generation ?? currentGeneration
+        if currentGeneration != expectedGen { return nil }
         guard let cgImage = decodeCGThumbnail(url: url, maxPixel: maxPixel) else { return nil }
-        if let generation, currentGeneration != generation { return nil }
+        if currentGeneration != expectedGen { return nil }
         let image = NSImage(cgImage: cgImage,
                             size: NSSize(width: cgImage.width, height: cgImage.height))
-        store(image, for: url, maxPixel: maxPixel)
+        store(
+            image,
+            for: url,
+            maxPixel: maxPixel,
+            byteCost: cgImage.bytesPerRow * cgImage.height,
+            expectedGeneration: expectedGen
+        )
         return image
     }
 

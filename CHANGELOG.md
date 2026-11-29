@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.5.8:
+  - **Automatic Idle RAM Reclamation (`IdleMemoryReclaimCoordinator` / `IdleMemoryReclaimPolicy`)**:
+    - Added a lazy-registered, event-driven memory reclamation coordinator responding to idle sweeps (every 5 minutes with 60s timer tolerance), system sleep (`NSWorkspace.willSleepNotification`), and macOS memory pressure (`.warning` and `.critical`) without ever instantiating unused services.
+    - **AI DJ Voice Worker (`AIDJVoiceService` / `AIPlaylistService`)**: Automatically unloads the persistent Python Supertonic-3 (~350–600 MB) or OmniVoice 0.6B (~1.5–2.5 GB) worker after 3 minutes of inactivity, 30 seconds after explicit playback stop, on system sleep, or under memory pressure; per-instance worker IDs and generation guards protect active synthesis during idle sweeps and warning pressure while immediately reclaiming on sleep or critical pressure.
+    - **Window Switcher / Dock Preview Thumbnails (`WindowPreviewProvider`)**: Evicts untouched window thumbnails after 5 minutes idle, clears immediately on `.warning`/`.critical` memory pressure and sleep, and clears immediately when both Switcher and Dock Preview are uninstalled.
+    - **Clipboard History Image/Icon Cache (`ClipboardImageStore` / `NotchClipboardView`)**: Clears decoded PNG thumbnails (up to 32 MB) and file icons 3 minutes after Quick Panel and Notch Clipboard surfaces close, on sleep/pressure, and on feature uninstall, with generation-guarded atomic inserts so in-flight decodes cannot repopulate a cleared cache.
+    - **Wallpaper Gallery Thumbnail Cache (`WallpaperThumbnailCache`)**: Added a 24 MB `totalCostLimit` alongside the 400-item count cap and auto-clears thumbnails 90 seconds after closing the gallery, on sleep, or under memory pressure, with generation-guarded atomic inserts.
+  - **Resource Impact Indicators in Feature Selection (`FeatureResourceImpact` / `FeatureHubSettings` / `OnboardingView`)**:
+    - Marked the 5 high-load features (`AI YouTube Playlist DJ`, `Screen Recorder`, `Camera Preview`, `YouTube Downloader`, `Media Tools`) with a red **`고부담` / `HIGH LOAD`** badge and the 8 moderate-load features (`Audio Mixer`, `Live Equalizer`, `Screen Watch`, `Window Switcher`, `Dock Preview`, `Clipboard History`, `Wallpaper`, `Temporary File Share`) with an orange **`중부담` / `MODERATE`** badge in both Settings › Features and Onboarding.
+    - Surfaced detailed RAM/CPU/disk estimates and idle RAM reclamation notes via tooltips, Feature Hub metadata popovers, VoiceOver accessibility labels, and selection footers.
+
+### Added
 - MacSuite v1.5.7:
   - **Distinct Default Host Names for All 30 Supertonic-3 Voice Styles (`AIDJVoiceStyleCatalog` / `AIDJVoiceService` / `AIPlaylistSettings`)**:
     - Assigned unique, non-celebrity Korean & English persona names to all 30 built-in Supertonic-3 voice styles (e.g. 태성/Arthur, 서연/Clara, 다솜/Hazel, 태호/Liam, 솔아/Nora, 하람/Noah, 세린/Elena, 정훈/Daniel, 소율/Lina, 도윤/Owen, 건우/Theo, 은서/Grace, 인호/Julian, 세아/Tessa, 지혜/Claire, 준영/Leo, 서영/Hannah, 다은/Maya, 상우/Miles, 하늘/Sora, plus 10 names for `F1`–`M5`).

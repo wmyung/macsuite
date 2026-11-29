@@ -243,8 +243,16 @@ final class FeatureRuntime: ObservableObject {
         .switcher: {
             WindowUseTracker.shared.syncWithFeatures()
             AppSwitcher.shared.syncWithPreferences()
+            if !AppFeature.switcher.isAvailable && !AppFeature.dockPreview.isAvailable {
+                WindowPreviewProvider.clearCacheIfLoaded()
+            }
         },
-        .dockPreview: { DockPreviewService.shared.syncWithPreferences() },
+        .dockPreview: {
+            DockPreviewService.shared.syncWithPreferences()
+            if !AppFeature.switcher.isAvailable && !AppFeature.dockPreview.isAvailable {
+                WindowPreviewProvider.clearCacheIfLoaded()
+            }
+        },
         .dockClick: { DockClickService.shared.syncWithPreferences() },
         .windowMaximizer: { WindowMaximizer.shared.syncWithPreferences() },
         .windowLayout: {
@@ -286,6 +294,9 @@ final class FeatureRuntime: ObservableObject {
             // capture toggle: uninstalling the feature stops it, turning history
             // off does not.
             ClipboardAutoClearService.shared.syncWithPreferences()
+            if !AppFeature.clipboardHistory.isAvailable {
+                ClipboardImageStore.clearMemoryCache()
+            }
         },
         .mediaTools: {
             NotchFileToolsService.shared.syncWithPreferences()
@@ -397,7 +408,7 @@ final class FeatureRuntime: ObservableObject {
         },
         .aiPlaylistDJ: {
             if !AppFeature.aiPlaylistDJ.isAvailable {
-                AIPlaylistService.shared.stopAndClearCache()
+                AIPlaylistService.stopAndClearCacheIfLoaded()
             }
         },
         .qrCodeGenerator: {},

@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             reason: "MacSuite stays active across sleep and wake"
         )
         AppLifecycleMonitor.shared.start()
+        IdleMemoryReclaimCoordinator.shared.start()
         AppKeepAliveGuardian.shared.syncWithPreferences()
         // Before any window exists, so nothing is ever built with the wrong
         // appearance and then repainted.
@@ -532,6 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         isTerminating = true
         AppKeepAliveGuardian.shared.disarmCleanly()
         AppLifecycleMonitor.shared.record("will_terminate")
+        IdleMemoryReclaimCoordinator.shared.stop()
         AppLifecycleMonitor.shared.stop()
         if let token = lifecycleActivityToken {
             ProcessInfo.processInfo.endActivity(token)
@@ -596,7 +598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
-        AIPlaylistService.shared.stopAndClearCache()
+        AIPlaylistService.stopAndClearCacheIfLoaded()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.
         AudioInputDeviceManager.shared.stop()

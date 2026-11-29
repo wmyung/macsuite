@@ -9,28 +9,28 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.5.7-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.7)
+[![Download](https://img.shields.io/badge/Release-v1.5.8-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.8)
 
 ---
 
 맥을 쾌적하게 세팅하려면 보통 유틸리티 앱을 10~15개씩 따로 설치하게 됩니다. `Rectangle`, `CodexBar`, `AlDente`, `Bartender`/`Ice`, `BetterDisplay`, `AirBuddy`, `noTunes`, `AltTab`, `Maccy`, `Dropover`, `Stats`, `AppCleaner`, `TailIME`, PDF 편집기, 유튜브 다운로더까지—각각 메뉴바 아이콘을 차지하고, 백그라운드 데몬을 띄우고, 별도 권한과 유료 구독을 요구합니다. `Karabiner-Elements`와 `Logi Options+` 같은 드라이버 레벨 도구와는 충돌 없이 깔끔하게 공존합니다.
 
-**MacSuite**는 이 모든 기능을 **Apple Silicon 네이티브 Swift/AppKit 앱 1개**로 통합했습니다. **설정 › 기능(Features)** 허브에서 **필요한 모듈만 켜서 설치**할 수 있어, 꺼 둔 모듈은 백그라운드 서비스도 메모리도 전혀 사용하지 않습니다.
+**MacSuite**는 이 모든 기능을 **Apple Silicon 네이티브 Swift/AppKit 앱 1개**로 통합했습니다. **설정 › 기능(Features)** 허브와 온보딩에서 **필요한 모듈만 켜서 설치**할 수 있고, 고부담·중부담 기능은 선택 화면에 **`고부담` / `중부담`** 배지로 미리 안내되며, 미사용 시 AI 보이스 워커와 썸네일·이미지 캐시 RAM을 자동으로 회수합니다.
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.5.7`)
+## 설치파일 바로 다운로드 (`v1.5.8`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.5.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.7/MacSuite-1.5.7.dmg)** | `27.5 MB` | `feb13aa8432f950409530e637d9d06ad145f05c4898e44bcff63c39764b9633b` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.5.7-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.7/MacSuite-1.5.7-arm64.zip)** | `27.5 MB` | `6676a15e315357cacd24179fdee47e0f38e43df05bc36a446cb1ccf45f5ffd38` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.7/SHA256SUMS.txt)** | `176 B` | [v1.5.7 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.5.7) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.5.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.8/MacSuite-1.5.8.dmg)** | `27.6 MB` | `de0bbd14413a9b821a820cb45329595c36b229f4cb961e46d5b66686e202b4c9` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.5.8-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.8/MacSuite-1.5.8-arm64.zip)** | `27.5 MB` | `ed2efc87b238d8ff52d27623cf581731887e10b69c983f3decf682fef793584f` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.8/SHA256SUMS.txt)** | `176 B` | [v1.5.8 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.5.8) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.5.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.7/MacSuite-1.5.7.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.5.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.8/MacSuite-1.5.8.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -69,11 +69,11 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.5.7`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.5.8`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |
-| **안 쓰는 기능 리소스** | **0** (모듈별 설치/해제 시 미로드) | 앱마다 상주 프로세스·데몬 실행 |
+| **미사용 · 유휴 RAM 리소스** | **해제 시 0 + 유휴 AI 워커·썸네일/이미지 캐시 RAM 자동 회수** | 앱마다 상주 프로세스·캐시 상시 점유 |
 | **키보드·마우스·창 제어 연계** | **공통 동작 엔진으로 직접 연결** (버튼 → 창 배치/드래그) | Karabiner ↔ Logi Options ↔ Rectangle 3중 단축키 우회 |
 | **앱 삭제·강제 종료 시 복구** | **커널 파이프 HID 가드 + 번들 삭제 감시 + 자동 원복** | 한영키·HID·공유 포트가 꼬인 채 남는 경우 빈번 |
 | **텔레메트리 / 클라우드 강제** | **없음 (로컬 우선, 계정 불필요)** | 벤더별 로그인·분석 수집 상이 |

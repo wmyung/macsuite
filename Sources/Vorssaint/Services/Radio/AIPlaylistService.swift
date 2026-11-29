@@ -87,7 +87,27 @@ private final class AIDJAudioPlayerDelegate: NSObject, AVAudioPlayerDelegate {
 /// - Unified single-owner music (`AVPlayer`) + local DJ voice (`AVAudioPlayer`) state machine
 ///   with background pre-synthesis, RMS loudness matching, and listener story postcards (with crisis bypass)
 final class AIPlaylistService: ObservableObject {
-    static let shared = AIPlaylistService()
+    private static let sharedLock = NSLock()
+    private static var _hasSharedInstance = false
+    static let shared: AIPlaylistService = {
+        sharedLock.lock()
+        _hasSharedInstance = true
+        sharedLock.unlock()
+        return AIPlaylistService()
+    }()
+
+    /// Stops playback and cleans caches only if `AIPlaylistService` was already
+    /// instantiated, preserving lazy startup on uninstall and app termination.
+    static func stopAndClearCacheIfLoaded() {
+        sharedLock.lock()
+        let loaded = _hasSharedInstance
+        sharedLock.unlock()
+        if loaded {
+            shared.stopAndClearCache()
+        } else {
+            AIDJVoiceService.stopWorkerSyncIfLoaded()
+        }
+    }
 
     private static var bundleFolderName: String {
         let bundleID = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,7 +337,7 @@ final class AIPlaylistService: ObservableObject {
 
     func stopAndClearCache() {
         stop()
-        AIDJVoiceService.shared.stopWorkerSync()
+        AIDJVoiceService.stopWorkerSyncIfLoaded()
         Self.cleanupStaleAudioCacheOnLaunch()
     }
 
@@ -343,6 +363,7 @@ final class AIPlaylistService: ObservableObject {
         pendingLetterPackage = nil
         queuedLetterSummary = nil
         stopDJSpeechOnly(invokeCompletion: false)
+        AIDJVoiceService.scheduleIdleWorkerUnloadSoonIfLoaded()
         tearDownPlayer()
         playbackState = .stopped
         loadingHint = ""

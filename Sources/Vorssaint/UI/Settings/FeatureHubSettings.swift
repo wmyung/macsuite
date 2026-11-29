@@ -40,6 +40,7 @@ struct FeatureHubSettings: View {
     private enum Tab { case features, permissions }
 
     private var hub: FeatureHubStrings { FeatureStrings.hub(l10n.language) }
+    private var idleReclaimFooterNote: String { FeatureResourceStrings.idleReclaimFooter(language: l10n.language) }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -96,6 +97,7 @@ struct FeatureHubSettings: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(hub.footerNote)
                         Text(hub.energyHelp)
+                        Text(idleReclaimFooterNote)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -677,10 +679,20 @@ private struct FeatureHubRow: View {
     /// row with its settings and Uninstall reachable.
     private var unsupportedReason: String? { feature.installBlockedReason }
 
+    private var resourceImpact: FeatureResourceImpact { feature.resourceImpact }
+
+    private var resourceBadgeColor: Color {
+        resourceImpact.tier == .high ? .red : .orange
+    }
+
     private var accessibilityTitle: String {
-        let title = feature.hubTitle(l10n.s, hub: hub)
-        if feature == .notch { return "\(title). \(hub.experimentalBadge)" }
-        return feature.isBeta ? "\(title). \(l10n.s.betaFeatureWarning)" : title
+        var parts = [feature.hubTitle(l10n.s, hub: hub)]
+        if feature == .notch { parts.append(hub.experimentalBadge) }
+        if feature.isBeta { parts.append(l10n.s.betaFeatureWarning) }
+        if resourceImpact.tier.showsSelectionBadge {
+            parts.append(resourceImpact.tier.badgeLabel(language: l10n.language))
+        }
+        return parts.joined(separator: ". ")
     }
 
     private var energyLabel: String {
@@ -773,6 +785,21 @@ private struct FeatureHubRow: View {
                             .background(Capsule().fill(Color.accentColor))
                             .accessibilityHidden(true)
                     }
+                    if resourceImpact.tier.showsSelectionBadge {
+                        HStack(spacing: 3) {
+                            Image(systemName: resourceImpact.tier.symbolName)
+                                .font(.system(size: 8, weight: .bold))
+                            Text(resourceImpact.tier.badgeLabel(language: l10n.language))
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .foregroundStyle(resourceBadgeColor)
+                        .background(Capsule().fill(resourceBadgeColor.opacity(0.14)))
+                        .fixedSize()
+                        .help(resourceImpact.summary(language: l10n.language))
+                        .accessibilityHidden(true)
+                    }
                 }
                 Text(feature.hubDescription(hub))
                     .font(.caption)
@@ -793,8 +820,11 @@ private struct FeatureHubRow: View {
 
     /// Use a readable label instead of a row of tiny, unexplained symbols.
     private var metadata: some View {
-        let explanation = (feature.permissions.map { $0.name(hub) } + [energyLabel])
-            .joined(separator: "\n")
+        var lines = feature.permissions.map { $0.name(hub) } + [energyLabel]
+        if resourceImpact.tier.showsSelectionBadge {
+            lines.append("\(resourceImpact.tier.badgeLabel(language: l10n.language)): \(resourceImpact.summary(language: l10n.language))")
+        }
+        let explanation = lines.joined(separator: "\n")
         return Button(feature.permissions.isEmpty ? energyLabel : hub.tabPermissions) {
             showingMetadata.toggle()
         }
@@ -820,6 +850,24 @@ private struct FeatureHubRow: View {
                     }
                     .accessibilityHidden(true)
                     Text(energyLabel)
+                }
+                if resourceImpact.tier.showsSelectionBadge {
+                    GridRow {
+                        Image(systemName: resourceImpact.tier.symbolName)
+                            .foregroundStyle(resourceBadgeColor)
+                            .gridColumnAlignment(.center)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(resourceImpact.tier.badgeLabel(language: l10n.language)) · \(resourceImpact.summary(language: l10n.language))")
+                                .fixedSize(horizontal: false, vertical: true)
+                            if resourceImpact.autoReclaimsWhenIdle {
+                                Text(FeatureResourceStrings.autoReclaimTag(language: l10n.language))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: 320, alignment: .leading)
+                    }
                 }
             }
             .padding(14)
