@@ -64,6 +64,9 @@ final class AIDJVoiceService: ObservableObject {
     @Published var engineKind: AIDJVoiceEngineKind {
         didSet {
             UserDefaults.standard.set(engineKind.rawValue, forKey: DefaultsKey.aiPlaylistDJVoiceEngine)
+            if engineKind == .supertonic3 && oldValue != .supertonic3 {
+                adoptDefaultStyleNamesIfGeneric()
+            }
             updateSnapshotLocked()
             if engineKind != oldValue {
                 workerQueue.async { [weak self] in
@@ -205,12 +208,23 @@ final class AIDJVoiceService: ObservableObject {
     private var previewPlayer: AVAudioPlayer?
 
     private init() {
-        self.engineKind = AIDJVoiceEngineKind.sanitized(
+        let loadedEngine = AIDJVoiceEngineKind.sanitized(
             UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJVoiceEngine)
         )
-        self.castConfig = AIDJVoiceSupport.decodeCastConfig(
+        var loadedCast = AIDJVoiceSupport.decodeCastConfig(
             UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistDJCastConfig)
         )
+        if loadedEngine == .supertonic3 {
+            let migrated = Self.adoptingDefaultStyleNamesIfGeneric(loadedCast, korean: L10n.shared.language == .ko)
+            if migrated != loadedCast {
+                loadedCast = migrated
+                if let data = AIDJVoiceSupport.encodeCastConfig(loadedCast) {
+                    UserDefaults.standard.set(data, forKey: DefaultsKey.aiPlaylistDJCastConfig)
+                }
+            }
+        }
+        self.engineKind = loadedEngine
+        self.castConfig = loadedCast
         self.localAssets = AIDJVoiceSupport.decodeLocalAssets(
             UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistDJLocalAssets)
         )
@@ -750,11 +764,52 @@ final class AIDJVoiceService: ObservableObject {
 
     // MARK: - Built-in Voice Style Catalog & Standalone JSON Export
 
+    private static func adoptingDefaultStyleNamesIfGeneric(_ cast: AIDJVoiceCastConfig, korean: Bool) -> AIDJVoiceCastConfig {
+        var next = cast
+        for slot in AIDJHostSlot.allCases {
+            var p = next.profile(for: slot)
+            if !p.hasCustomDisplayName && AIDJVoiceStyleCatalog.isGenericPlaceholderHostName(p.displayName) {
+                p.displayName = p.resolvedStylePreset.defaultHostName(korean: korean)
+                next.setProfile(p, for: slot)
+            }
+        }
+        return next
+    }
+
+    private func adoptDefaultStyleNamesIfGeneric() {
+        let next = Self.adoptingDefaultStyleNamesIfGeneric(castConfig, korean: L10n.shared.language == .ko)
+        if next != castConfig {
+            castConfig = next
+        }
+    }
+
+    func updateHostDisplayName(_ newName: String, for slot: AIDJHostSlot) {
+        var profile = castConfig.profile(for: slot)
+        profile.displayName = newName
+        profile.hasCustomDisplayName = !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        castConfig.setProfile(profile, for: slot)
+    }
+
     func applyStylePreset(_ presetID: String, for slot: AIDJHostSlot) {
+        let isKo = L10n.shared.language == .ko
         let preset = AIDJVoiceStyleCatalog.preset(for: presetID)
         var profile = castConfig.profile(for: slot)
         profile.supertonicPreset = preset.id
         profile.speed = preset.recommendedSpeed
+        profile.displayName = AIDJVoiceStyleCatalog.resolvedDisplayName(
+            currentName: profile.displayName,
+            hasCustomDisplayName: profile.hasCustomDisplayName,
+            for: preset,
+            korean: isKo
+        )
+        castConfig.setProfile(profile, for: slot)
+    }
+
+    func resetHostNameToStyleDefault(for slot: AIDJHostSlot) {
+        let isKo = L10n.shared.language == .ko
+        var profile = castConfig.profile(for: slot)
+        profile.hasCustomDisplayName = false
+        profile.displayName = profile.resolvedStylePreset.defaultHostName(korean: isKo)
         castConfig.setProfile(profile, for: slot)
     }
 
@@ -766,13 +821,25 @@ final class AIDJVoiceService: ObservableObject {
         next.duoMode = true
         next.host1.supertonicPreset = p1.id
         next.host1.speed = p1.recommendedSpeed
+        next.host1.displayName = AIDJVoiceStyleCatalog.resolvedDisplayName(
+            currentName: next.host1.displayName,
+            hasCustomDisplayName: next.host1.hasCustomDisplayName,
+            for: p1,
+            korean: isKo
+        )
         next.host2.supertonicPreset = p2.id
         next.host2.speed = p2.recommendedSpeed
+        next.host2.displayName = AIDJVoiceStyleCatalog.resolvedDisplayName(
+            currentName: next.host2.displayName,
+            hasCustomDisplayName: next.host2.hasCustomDisplayName,
+            for: p2,
+            korean: isKo
+        )
         castConfig = next
         lastError = nil
         lastNotice = isKo
-            ? "\(duo.nameKo) 조합을 적용했습니다 (\(p1.nameKo) · \(p2.nameKo))."
-            : "Applied \(duo.nameEn) (\(p1.nameEn) + \(p2.nameEn))."
+            ? "\(duo.nameKo) 조합을 적용했습니다 (\(p1.defaultNameKo)·\(p1.nameKo) / \(p2.defaultNameKo)·\(p2.nameKo))."
+            : "Applied \(duo.nameEn) (\(p1.defaultNameEn) · \(p1.nameEn) / \(p2.defaultNameEn) · \(p2.nameEn))."
     }
 
     /// Returns a collision-free subfolder URL inside `parentURL` (`MacSuite-Voice-Styles`,
@@ -1045,7 +1112,11 @@ final class AIDJVoiceService: ObservableObject {
     func speakPreview(for slot: AIDJHostSlot, volume: Float = 0.85) {
         guard engineKind != .off else { return }
         let isKo = L10n.shared.language == .ko
-        let name = castConfig.profile(for: slot).sanitizedDisplayName
+        let name = castConfig.profile(for: slot).effectiveDisplayName(
+            for: slot,
+            korean: isKo,
+            useStyleFallback: engineKind == .supertonic3
+        )
         let sampleText = isKo
             ? "안녕하세요, \(name)입니다. 오늘 분위기에 딱 맞는 음악으로 함께할게요."
             : "Hello, I'm \(name). Welcome to your curated music session."

@@ -792,7 +792,11 @@ final class AIPlaylistService: ObservableObject {
             djNotice = isKo
                 ? "마음이 많이 힘드시다면 자살예방 상담전화 109(24시간 무료)로 꼭 도움을 받아보세요."
                 : "If you are in distress, please reach out to 988 (24/7) or your local crisis helpline."
-            let crisisClips = AIDJVoiceSupport.safeCrisisClips(cast: voiceSnap.cast, korean: isKo)
+            let crisisClips = AIDJVoiceSupport.safeCrisisClips(
+                cast: voiceSnap.cast,
+                korean: isKo,
+                useStyleFallback: voiceSnap.engine == .supertonic3
+            )
             if let first = crisisClips.first {
                 activeDJSpeakerName = first.hostName
                 activeDJSubtitle = first.text
@@ -871,6 +875,7 @@ final class AIPlaylistService: ObservableObject {
                 choice: engine,
                 preferredOllamaModel: preferredOllamaModel,
                 djToneHint: letterToneHint,
+                useStyleFallback: voiceSnap.engine == .supertonic3,
                 isCancelled: isLetterStale
             )
             if isLetterStale() { return }
@@ -919,7 +924,8 @@ final class AIPlaylistService: ObservableObject {
                 plan: plan,
                 resolvedTrack: resolvedTrack,
                 cast: voiceSnap.cast,
-                korean: isKo
+                korean: isKo,
+                useStyleFallback: voiceSnap.engine == .supertonic3
             )
 
             let prepared: [PreparedSpeechClip] = voiceSnap.isReady
@@ -1030,7 +1036,8 @@ final class AIPlaylistService: ObservableObject {
             firstTrack: firstTrack,
             cast: voiceSnap.cast,
             korean: isKo,
-            hour: hour
+            hour: hour,
+            useStyleFallback: voiceSnap.engine == .supertonic3
         )
         guard !clips.isEmpty else {
             playTrack(at: index)
@@ -1501,7 +1508,8 @@ final class AIPlaylistService: ObservableObject {
             trackNumber: targetIdx + 1,
             cast: voiceSnap.cast,
             korean: isKo,
-            hour: hour
+            hour: hour,
+            useStyleFallback: voiceSnap.engine == .supertonic3
         )
         guard !clips.isEmpty else { return }
 

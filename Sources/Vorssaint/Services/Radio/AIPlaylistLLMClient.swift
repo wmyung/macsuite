@@ -118,6 +118,7 @@ enum AIPlaylistLLMClient {
         choice: AIPlaylistEngineChoice,
         preferredOllamaModel: String?,
         djToneHint: String? = nil,
+        useStyleFallback: Bool = true,
         isCancelled: () -> Bool
     ) -> AIDJLetterPlan? {
         let prompt = AIDJVoiceSupport.buildLetterPrompt(
@@ -126,7 +127,8 @@ enum AIPlaylistLLMClient {
             requestedSong: requestedSong,
             cast: cast,
             korean: korean,
-            djToneHint: djToneHint
+            djToneHint: djToneHint,
+            useStyleFallback: useStyleFallback
         )
         return (try? runPrompt(
             prompt: prompt,

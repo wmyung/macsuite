@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.5.7:
+  - **Distinct Default Host Names for All 30 Supertonic-3 Voice Styles (`AIDJVoiceStyleCatalog` / `AIDJVoiceService` / `AIPlaylistSettings`)**:
+    - Assigned unique, non-celebrity Korean & English persona names to all 30 built-in Supertonic-3 voice styles (e.g. 태성/Arthur, 서연/Clara, 다솜/Hazel, 태호/Liam, 솔아/Nora, 하람/Noah, 세린/Elena, 정훈/Daniel, 소율/Lina, 도윤/Owen, 건우/Theo, 은서/Grace, 인호/Julian, 세아/Tessa, 지혜/Claire, 준영/Leo, 서영/Hannah, 다은/Maya, 상우/Miles, 하늘/Sora, plus 10 names for `F1`–`M5`).
+    - Selecting a voice style or duo pairing automatically updates the host name when it is still a generic placeholder or another built-in style name, while preserving any custom name typed by the user; added a 1-click reset icon button to restore the active voice's default name anytime.
+    - Included `default_name_ko` and `default_name_en` in exported `.json` metadata, `catalog-index.json`, and `catalogFingerprint`.
+
+### Added
 - MacSuite v1.5.6:
   - **Curated Supertonic-3 Voice Style Catalog (30 Styles) & Standalone `.json` Exporter (`AIDJVoiceStyleCatalog` / `dj-voice-worker.py` / `AIPlaylistSettings`)**:
     - Expanded Supertonic-3 from 10 raw base presets (`F1`–`F5`, `M1`–`M5`) to **30 categorized voice styles** selectable per DJ host (`DJ 1` / `DJ 2`): **8 Radio DJ Styles** (Midnight FM Baritone, Dawn Ballad Velvet, Morning Pop Sparkle, Drive-Time Witty Host, Indie Cafe Acoustic, Indie Stage Tenor, Chic Jazz Lounge, Evening Music Anchor), **5 Storytelling & Healing Voices** (Gentle Storybook Narrator, Warm Romantic Voice, Quiet Midnight Soother, Warm Empathetic Host, Calm Booktalk Essay), **7 Listener Favorites** (Bright Pop Star, Crisp Studio Announcer, Breezy Friendly Guy, Classic Cinema Alto, Energetic Workout MC, Retro Vinyl Crooner, Sunny Brunch Breeze), and all **10 Classic Supertonic Originals** (`F1`–`F5`, `M1`–`M5`).

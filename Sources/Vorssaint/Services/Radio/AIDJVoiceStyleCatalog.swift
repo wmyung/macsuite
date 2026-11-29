@@ -38,6 +38,8 @@ struct AIDJVoiceStylePreset: Identifiable, Equatable {
     let id: String
     let category: AIDJVoiceStyleCategory
     let isFemale: Bool
+    let defaultNameKo: String
+    let defaultNameEn: String
     let nameKo: String
     let nameEn: String
     let taglineKo: String
@@ -55,6 +57,10 @@ struct AIDJVoiceStylePreset: Identifiable, Equatable {
         "\(id).json"
     }
 
+    func defaultHostName(korean: Bool) -> String {
+        korean ? defaultNameKo : defaultNameEn
+    }
+
     func displayName(korean: Bool) -> String {
         korean ? nameKo : nameEn
     }
@@ -67,7 +73,7 @@ struct AIDJVoiceStylePreset: Identifiable, Equatable {
     }
 
     func menuLabel(korean: Bool) -> String {
-        "\(displayName(korean: korean)) (\(genderBadge(korean: korean)))"
+        "\(defaultHostName(korean: korean)) · \(displayName(korean: korean)) (\(genderBadge(korean: korean)))"
     }
 
     func tagline(korean: Bool) -> String {
@@ -92,6 +98,8 @@ struct AIDJVoiceStylePreset: Identifiable, Equatable {
             "id": id,
             "category": category.rawValue,
             "gender": isFemale ? "female" : "male",
+            "default_name_ko": defaultNameKo,
+            "default_name_en": defaultNameEn,
             "name_ko": nameKo,
             "name_en": nameEn,
             "description_ko": taglineKo,
@@ -138,6 +146,8 @@ enum AIDJVoiceStyleCatalog {
             id: "midnight-fm-baritone",
             category: .radioDJ,
             isFemale: false,
+            defaultNameKo: "태성",
+            defaultNameEn: "Arthur",
             nameKo: "심야 올드팝 중저음 FM",
             nameEn: "Midnight FM Baritone",
             taglineKo: "깊고 여유로운 중저음으로 클래식 팝·록을 풀어내는 정통 심야 FM 스타일",
@@ -151,6 +161,8 @@ enum AIDJVoiceStyleCatalog {
             id: "dawn-ballad-velvet",
             category: .radioDJ,
             isFemale: true,
+            defaultNameKo: "서연",
+            defaultNameEn: "Clara",
             nameKo: "새벽 감성 벨벳 알토",
             nameEn: "Dawn Ballad Velvet",
             taglineKo: "따뜻하고 포근한 저음 알토로 새벽 발라드와 사연을 감싸주는 심야 라디오 톤",
@@ -164,6 +176,8 @@ enum AIDJVoiceStyleCatalog {
             id: "morning-pop-sparkle",
             category: .radioDJ,
             isFemale: true,
+            defaultNameKo: "다솜",
+            defaultNameEn: "Hazel",
             nameKo: "상쾌한 모닝 팝 쇼",
             nameEn: "Morning Pop Sparkle",
             taglineKo: "경쾌하고 산뜻한 하이톤과 리듬감으로 출근길 에너지를 깨우는 모닝 쇼 톤",
@@ -177,6 +191,8 @@ enum AIDJVoiceStyleCatalog {
             id: "drive-time-witty",
             category: .radioDJ,
             isFemale: false,
+            defaultNameKo: "태호",
+            defaultNameEn: "Liam",
             nameKo: "재치 있는 드라이브 쇼",
             nameEn: "Drive-Time Witty Host",
             taglineKo: "경쾌한 템포와 유쾌한 입담으로 퇴근길 드라이브를 살려주는 남성 진행자 톤",
@@ -190,6 +206,8 @@ enum AIDJVoiceStyleCatalog {
             id: "indie-cafe-cozy",
             category: .radioDJ,
             isFemale: true,
+            defaultNameKo: "솔아",
+            defaultNameEn: "Nora",
             nameKo: "인디 카페 어쿠스틱",
             nameEn: "Indie Cafe Acoustic",
             taglineKo: "포근하고 나긋한 감성으로 어쿠스틱·인디 음악을 들려주는 옥상 라디오 스타일",
@@ -203,6 +221,8 @@ enum AIDJVoiceStyleCatalog {
             id: "indie-stage-tenor",
             category: .radioDJ,
             isFemale: false,
+            defaultNameKo: "하람",
+            defaultNameEn: "Noah",
             nameKo: "감성 인디 보컬 테너",
             nameEn: "Indie Stage Tenor",
             taglineKo: "맑고 산뜻한 미성 테너로 밴드·어쿠스틱 선율을 소개하는 감성 뮤지션 톤",
@@ -216,6 +236,8 @@ enum AIDJVoiceStyleCatalog {
             id: "jazz-lounge-chic",
             category: .radioDJ,
             isFemale: true,
+            defaultNameKo: "세린",
+            defaultNameEn: "Elena",
             nameKo: "시크한 재즈 라운지",
             nameEn: "Chic Jazz Lounge",
             taglineKo: "세련되고 차분한 도시 감각으로 재즈·시티팝을 큐레이션하는 이브닝 라운지 톤",
@@ -229,6 +251,8 @@ enum AIDJVoiceStyleCatalog {
             id: "prime-evening-anchor",
             category: .radioDJ,
             isFemale: false,
+            defaultNameKo: "정훈",
+            defaultNameEn: "Daniel",
             nameKo: "또렷한 이브닝 뮤직쇼",
             nameEn: "Evening Music Anchor",
             taglineKo: "신뢰감 있고 명료한 발음으로 프라임타임 음악과 배경 이야기를 전하는 진행 톤",
@@ -244,6 +268,8 @@ enum AIDJVoiceStyleCatalog {
             id: "storybook-gentle",
             category: .storyHealing,
             isFemale: true,
+            defaultNameKo: "소율",
+            defaultNameEn: "Lina",
             nameKo: "동화 · 오디오북 나레이터",
             nameEn: "Gentle Storybook Narrator",
             taglineKo: "맑고 부드러운 숨결로 동화나 청취자 사연을 천천히 읽어주는 낭독 보이스",
@@ -257,6 +283,8 @@ enum AIDJVoiceStyleCatalog {
             id: "warm-sweet-baritone",
             category: .storyHealing,
             isFemale: false,
+            defaultNameKo: "도윤",
+            defaultNameEn: "Owen",
             nameKo: "다정한 로맨틱 보이스",
             nameEn: "Warm Romantic Voice",
             taglineKo: "부드럽고 예의 바른 미소가 느껴지는 따뜻한 청년 바리톤·테너 톤",
@@ -270,6 +298,8 @@ enum AIDJVoiceStyleCatalog {
             id: "midnight-asmr-bass",
             category: .storyHealing,
             isFemale: false,
+            defaultNameKo: "건우",
+            defaultNameEn: "Theo",
             nameKo: "고요한 수면 · 힐링 저음",
             nameEn: "Quiet Midnight Soother",
             taglineKo: "잠들기 전 빗소리·로파이와 함께 듣기 좋은 아주 차분한 초저음 힐링 보이스",
@@ -283,6 +313,8 @@ enum AIDJVoiceStyleCatalog {
             id: "empathetic-counselor",
             category: .storyHealing,
             isFemale: true,
+            defaultNameKo: "은서",
+            defaultNameEn: "Grace",
             nameKo: "따뜻한 공감 상담 톤",
             nameEn: "Warm Empathetic Host",
             taglineKo: "또렷하면서도 다정하게 마음을 어루만져 주는 사연 공감 특화 여성 보이스",
@@ -296,6 +328,8 @@ enum AIDJVoiceStyleCatalog {
             id: "calm-booktalk-essay",
             category: .storyHealing,
             isFemale: false,
+            defaultNameKo: "인호",
+            defaultNameEn: "Julian",
             nameKo: "차분한 북토크 · 에세이",
             nameEn: "Calm Booktalk Essay",
             taglineKo: "지적이고 정갈한 어조로 클래식·피아노·책 이야기를 엮어주는 에세이 진행 톤",
@@ -311,6 +345,8 @@ enum AIDJVoiceStyleCatalog {
             id: "bright-idol-charm",
             category: .listenerFavorites,
             isFemale: true,
+            defaultNameKo: "세아",
+            defaultNameEn: "Tessa",
             nameKo: "상큼한 하이톤 팝스타",
             nameEn: "Bright Pop Star",
             taglineKo: "톡톡 튀는 맑은 하이톤과 세련된 매력으로 팝·케이팝에 잘 어울리는 보이스",
@@ -324,6 +360,8 @@ enum AIDJVoiceStyleCatalog {
             id: "crisp-studio-announcer",
             category: .listenerFavorites,
             isFemale: true,
+            defaultNameKo: "지혜",
+            defaultNameEn: "Claire",
             nameKo: "또렷한 스튜디오 아나운서",
             nameEn: "Crisp Studio Announcer",
             taglineKo: "깔끔하고 정확한 발음으로 오랜 시간 들어도 편안한 표준 스튜디오 여성 톤",
@@ -337,6 +375,8 @@ enum AIDJVoiceStyleCatalog {
             id: "breezy-campus-friend",
             category: .listenerFavorites,
             isFemale: false,
+            defaultNameKo: "준영",
+            defaultNameEn: "Leo",
             nameKo: "편안한 캠퍼스 남사친",
             nameEn: "Breezy Friendly Guy",
             taglineKo: "부담 없이 친근하고 담백한 수다처럼 들리는 부드러운 일상 남성 보이스",
@@ -350,6 +390,8 @@ enum AIDJVoiceStyleCatalog {
             id: "classic-cinema-alto",
             category: .listenerFavorites,
             isFemale: true,
+            defaultNameKo: "서영",
+            defaultNameEn: "Hannah",
             nameKo: "담백한 클래식 시네마",
             nameEn: "Classic Cinema Alto",
             taglineKo: "과장 없이 진솔하고 깊이 있는 울림으로 OST·발라드를 소개하는 영화 해설 톤",
@@ -363,6 +405,8 @@ enum AIDJVoiceStyleCatalog {
             id: "energetic-workout-mc",
             category: .listenerFavorites,
             isFemale: true,
+            defaultNameKo: "다은",
+            defaultNameEn: "Maya",
             nameKo: "파워풀 운동 · 파티 MC",
             nameEn: "Energetic Workout MC",
             taglineKo: "빠르고 힘 있는 진행으로 러닝·운동·드라이브 텐션을 끌어올리는 에너지 보이스",
@@ -376,6 +420,8 @@ enum AIDJVoiceStyleCatalog {
             id: "retro-vinyl-crooner",
             category: .listenerFavorites,
             isFemale: false,
+            defaultNameKo: "상우",
+            defaultNameEn: "Miles",
             nameKo: "레트로 바이닐 크루너",
             nameEn: "Retro Vinyl Crooner",
             taglineKo: "아날로그 LP 감성에 어울리는 포근하고 그윽한 레트로 남성 크루너 톤",
@@ -389,6 +435,8 @@ enum AIDJVoiceStyleCatalog {
             id: "sunny-bossa-breeze",
             category: .listenerFavorites,
             isFemale: true,
+            defaultNameKo: "하늘",
+            defaultNameEn: "Sora",
             nameKo: "산뜻한 브런치 보사노바",
             nameEn: "Sunny Brunch Breeze",
             taglineKo: "햇살 좋은 주말 브런치와 보사노바·어쿠스틱에 어울리는 가볍고 부드러운 여성 톤",
@@ -404,8 +452,10 @@ enum AIDJVoiceStyleCatalog {
             id: "F1",
             category: .classicOriginals,
             isFemale: true,
-            nameKo: "F1 · 맑은 스튜디오 여성",
-            nameEn: "F1 · Clear Studio Female",
+            defaultNameKo: "윤서",
+            defaultNameEn: "Emma",
+            nameKo: "F1 맑은 스튜디오 여성",
+            nameEn: "F1 Clear Studio Female",
             taglineKo: "Supertonic 기본 프리셋 F1 · 또렷하고 균형 잡힌 중음역 스튜디오 톤",
             taglineEn: "Supertonic original F1 · Clear, balanced mid-range studio female voice",
             recommendedSpeed: 1.05,
@@ -417,8 +467,10 @@ enum AIDJVoiceStyleCatalog {
             id: "F2",
             category: .classicOriginals,
             isFemale: true,
-            nameKo: "F2 · 밝고 경쾌한 하이톤 여성",
-            nameEn: "F2 · Bright Cheerful Female",
+            defaultNameKo: "채아",
+            defaultNameEn: "Zoe",
+            nameKo: "F2 밝고 경쾌한 하이톤 여성",
+            nameEn: "F2 Bright Cheerful Female",
             taglineKo: "Supertonic 기본 프리셋 F2 · 생동감 있고 밝은 높은 톤",
             taglineEn: "Supertonic original F2 · Bright, lively, expressive youthful female voice",
             recommendedSpeed: 1.05,
@@ -430,8 +482,10 @@ enum AIDJVoiceStyleCatalog {
             id: "F3",
             category: .classicOriginals,
             isFemale: true,
-            nameKo: "F3 · 차분한 저음 알토 여성",
-            nameEn: "F3 · Warm Deep Alto Female",
+            defaultNameKo: "가은",
+            defaultNameEn: "Eva",
+            nameKo: "F3 차분한 저음 알토 여성",
+            nameEn: "F3 Warm Deep Alto Female",
             taglineKo: "Supertonic 기본 프리셋 F3 · 깊고 여유로운 저음 알토 톤",
             taglineEn: "Supertonic original F3 · Deep, calm, unhurried warm alto female voice",
             recommendedSpeed: 1.00,
@@ -443,8 +497,10 @@ enum AIDJVoiceStyleCatalog {
             id: "F4",
             category: .classicOriginals,
             isFemale: true,
-            nameKo: "F4 · 경쾌하고 빠른 진행 여성",
-            nameEn: "F4 · Crisp Upbeat Female",
+            defaultNameKo: "다연",
+            defaultNameEn: "Ruby",
+            nameKo: "F4 경쾌하고 빠른 진행 여성",
+            nameEn: "F4 Crisp Upbeat Female",
             taglineKo: "Supertonic 기본 프리셋 F4 · 자신감 있고 템포감 있는 진행 톤",
             taglineEn: "Supertonic original F4 · Brisk, confident, punchy female presenter voice",
             recommendedSpeed: 1.08,
@@ -456,8 +512,10 @@ enum AIDJVoiceStyleCatalog {
             id: "F5",
             category: .classicOriginals,
             isFemale: true,
-            nameKo: "F5 · 부드러운 낭독 · 힐링 여성",
-            nameEn: "F5 · Soft Gentle Female",
+            defaultNameKo: "하은",
+            defaultNameEn: "Lily",
+            nameKo: "F5 부드러운 낭독 · 힐링 여성",
+            nameEn: "F5 Soft Gentle Female",
             taglineKo: "Supertonic 기본 프리셋 F5 · 다정하고 포근한 오디오북 스타일",
             taglineEn: "Supertonic original F5 · Soft-spoken, gentle, soothing storytelling female voice",
             recommendedSpeed: 0.98,
@@ -469,8 +527,10 @@ enum AIDJVoiceStyleCatalog {
             id: "M1",
             category: .classicOriginals,
             isFemale: false,
-            nameKo: "M1 · 산뜻한 미성 남성",
-            nameEn: "M1 · Bright Youthful Male",
+            defaultNameKo: "준서",
+            defaultNameEn: "Ethan",
+            nameKo: "M1 산뜻한 미성 남성",
+            nameEn: "M1 Bright Youthful Male",
             taglineKo: "Supertonic 기본 프리셋 M1 · 밝고 친근한 테너 음역 남성 톤",
             taglineEn: "Supertonic original M1 · Bright, crisp, friendly youthful tenor male voice",
             recommendedSpeed: 1.05,
@@ -482,8 +542,10 @@ enum AIDJVoiceStyleCatalog {
             id: "M2",
             category: .classicOriginals,
             isFemale: false,
-            nameKo: "M2 · 묵직한 정통 중저음 남성",
-            nameEn: "M2 · Deep Classic Baritone",
+            defaultNameKo: "경민",
+            defaultNameEn: "Marcus",
+            nameKo: "M2 묵직한 정통 중저음 남성",
+            nameEn: "M2 Deep Classic Baritone",
             taglineKo: "Supertonic 기본 프리셋 M2 · 묵직하고 안정적인 저음 바리톤 톤",
             taglineEn: "Supertonic original M2 · Deep, resonant, composed baritone male voice",
             recommendedSpeed: 0.98,
@@ -495,8 +557,10 @@ enum AIDJVoiceStyleCatalog {
             id: "M3",
             category: .classicOriginals,
             isFemale: false,
-            nameKo: "M3 · 또렷한 방송 아나운서 남성",
-            nameEn: "M3 · Crisp Anchor Male",
+            defaultNameKo: "기훈",
+            defaultNameEn: "Nathan",
+            nameKo: "M3 또렷한 방송 아나운서 남성",
+            nameEn: "M3 Crisp Anchor Male",
             taglineKo: "Supertonic 기본 프리셋 M3 · 명료하고 속도감 있는 신뢰형 남성 톤",
             taglineEn: "Supertonic original M3 · Polished, authoritative, brisk broadcast male voice",
             recommendedSpeed: 1.05,
@@ -508,8 +572,10 @@ enum AIDJVoiceStyleCatalog {
             id: "M4",
             category: .classicOriginals,
             isFemale: false,
-            nameKo: "M4 · 따뜻하고 부드러운 남성",
-            nameEn: "M4 · Warm Soft Male",
+            defaultNameKo: "현민",
+            defaultNameEn: "Lucas",
+            nameKo: "M4 따뜻하고 부드러운 남성",
+            nameEn: "M4 Warm Soft Male",
             taglineKo: "Supertonic 기본 프리셋 M4 · 부드럽고 포근한 미드톤 남성 보이스",
             taglineEn: "Supertonic original M4 · Warm, soft-edged, gentle conversational male voice",
             recommendedSpeed: 1.02,
@@ -521,8 +587,10 @@ enum AIDJVoiceStyleCatalog {
             id: "M5",
             category: .classicOriginals,
             isFemale: false,
-            nameKo: "M5 · 그윽한 심야 저음 남성",
-            nameEn: "M5 · Deep Soothing Male",
+            defaultNameKo: "진호",
+            defaultNameEn: "Victor",
+            nameKo: "M5 그윽한 심야 저음 남성",
+            nameEn: "M5 Deep Soothing Male",
             taglineKo: "Supertonic 기본 프리셋 M5 · 낮고 고요하게 감싸주는 심야 낭독 톤",
             taglineEn: "Supertonic original M5 · Ultra-deep, soft-spoken, calming late-night male voice",
             recommendedSpeed: 0.95,
@@ -537,8 +605,8 @@ enum AIDJVoiceStyleCatalog {
             id: "duo-midnight-fm",
             nameKo: "심야 감성 FM 듀오",
             nameEn: "Midnight FM Duo",
-            taglineKo: "새벽 감성 벨벳 알토 + 심야 올드팝 중저음 FM",
-            taglineEn: "Dawn Ballad Velvet + Midnight FM Baritone",
+            taglineKo: "서연(새벽 감성 벨벳 알토) + 태성(심야 올드팝 중저음 FM)",
+            taglineEn: "Clara (Dawn Ballad Velvet) + Arthur (Midnight FM Baritone)",
             host1PresetID: "dawn-ballad-velvet",
             host2PresetID: "midnight-fm-baritone"
         ),
@@ -546,8 +614,8 @@ enum AIDJVoiceStyleCatalog {
             id: "duo-trendy-pop",
             nameKo: "트렌디 팝 · 다정 듀오",
             nameEn: "Trendy Pop & Warm Duo",
-            taglineKo: "상큼한 하이톤 팝스타 + 다정한 로맨틱 보이스",
-            taglineEn: "Bright Pop Star + Warm Romantic Voice",
+            taglineKo: "세아(상큼한 하이톤 팝스타) + 도윤(다정한 로맨틱 보이스)",
+            taglineEn: "Tessa (Bright Pop Star) + Owen (Warm Romantic Voice)",
             host1PresetID: "bright-idol-charm",
             host2PresetID: "warm-sweet-baritone"
         ),
@@ -555,8 +623,8 @@ enum AIDJVoiceStyleCatalog {
             id: "duo-cinema-talk",
             nameKo: "시네마 토크 듀오",
             nameEn: "Cinema Talk Duo",
-            taglineKo: "담백한 클래식 시네마 + 편안한 캠퍼스 남사친",
-            taglineEn: "Classic Cinema Alto + Breezy Friendly Guy",
+            taglineKo: "서영(담백한 클래식 시네마) + 준영(편안한 캠퍼스 남사친)",
+            taglineEn: "Hannah (Classic Cinema Alto) + Leo (Breezy Friendly Guy)",
             host1PresetID: "classic-cinema-alto",
             host2PresetID: "breezy-campus-friend"
         ),
@@ -564,8 +632,8 @@ enum AIDJVoiceStyleCatalog {
             id: "duo-indie-cafe",
             nameKo: "인디 카페 듀오",
             nameEn: "Indie Cafe Duo",
-            taglineKo: "인디 카페 어쿠스틱 + 감성 인디 보컬 테너",
-            taglineEn: "Indie Cafe Acoustic + Indie Stage Tenor",
+            taglineKo: "솔아(인디 카페 어쿠스틱) + 하람(감성 인디 보컬 테너)",
+            taglineEn: "Nora (Indie Cafe Acoustic) + Noah (Indie Stage Tenor)",
             host1PresetID: "indie-cafe-cozy",
             host2PresetID: "indie-stage-tenor"
         ),
@@ -573,8 +641,8 @@ enum AIDJVoiceStyleCatalog {
             id: "duo-morning-drive",
             nameKo: "모닝 · 드라이브 듀오",
             nameEn: "Morning Drive Duo",
-            taglineKo: "상쾌한 모닝 팝 쇼 + 재치 있는 드라이브 쇼",
-            taglineEn: "Morning Pop Sparkle + Drive-Time Witty Host",
+            taglineKo: "다솜(상쾌한 모닝 팝 쇼) + 태호(재치 있는 드라이브 쇼)",
+            taglineEn: "Hazel (Morning Pop Sparkle) + Liam (Drive-Time Witty Host)",
             host1PresetID: "morning-pop-sparkle",
             host2PresetID: "drive-time-witty"
         ),
@@ -582,8 +650,8 @@ enum AIDJVoiceStyleCatalog {
             id: "duo-story-booktalk",
             nameKo: "동화 · 북토크 듀오",
             nameEn: "Storybook & Booktalk Duo",
-            taglineKo: "동화 · 오디오북 나레이터 + 차분한 북토크 · 에세이",
-            taglineEn: "Gentle Storybook Narrator + Calm Booktalk Essay",
+            taglineKo: "소율(동화 · 오디오북 나레이터) + 인호(차분한 북토크 · 에세이)",
+            taglineEn: "Lina (Gentle Storybook Narrator) + Julian (Calm Booktalk Essay)",
             host1PresetID: "storybook-gentle",
             host2PresetID: "calm-booktalk-essay"
         ),
@@ -611,6 +679,28 @@ enum AIDJVoiceStyleCatalog {
 
     static func presets(in category: AIDJVoiceStyleCategory) -> [AIDJVoiceStylePreset] {
         presets.filter { $0.category == category }
+    }
+
+    /// Returns true if `rawName` is blank or one of the generic slot placeholders (`DJ`, `DJ 1`, `DJ 2`).
+    static func isGenericPlaceholderHostName(_ rawName: String) -> Bool {
+        let normalized = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty || normalized == "dj" || normalized == "dj 1" || normalized == "dj 2"
+    }
+
+    /// Computes the host display name after selecting `preset`: adopts the preset's built-in name
+    /// whenever the user has not explicitly customized the name (`hasCustomDisplayName == false`),
+    /// and strictly preserves any custom name typed by the user (`hasCustomDisplayName == true`).
+    static func resolvedDisplayName(
+        currentName: String,
+        hasCustomDisplayName: Bool,
+        for preset: AIDJVoiceStylePreset,
+        korean: Bool
+    ) -> String {
+        let trimmed = currentName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasCustomDisplayName && !trimmed.isEmpty {
+            return currentName
+        }
+        return preset.defaultHostName(korean: korean)
     }
 
     /// Concise neutral host-style guidance for LLM curation & postcard commentary prompts.
@@ -647,8 +737,8 @@ enum AIDJVoiceStyleCatalog {
     }
 
     /// Deterministic SHA-256 fingerprint over a full lossless sorted-key export manifest
-    /// (all preset IDs, names, descriptions, categories, genders, speeds, and exact weights)
-    /// so materialized preset folders automatically refresh on any catalog change.
+    /// (all preset IDs, host names, style names, descriptions, categories, genders, speeds,
+    /// and exact weights) so materialized preset folders automatically refresh on any change.
     static func catalogFingerprint(for manifest: [[String: Any]]) -> String {
         let data = (try? JSONSerialization.data(
             withJSONObject: manifest,

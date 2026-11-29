@@ -889,14 +889,43 @@ struct AIPlaylistSettings: View {
                 .disabled(!voice.isSelectedEngineReady || voice.previewingSlot != nil)
             }
 
+            let activePreset = profileBinding.wrappedValue.resolvedStylePreset
+            let styleDefaultName = activePreset.defaultHostName(korean: isKo)
+            let hostNameBinding = Binding<String>(
+                get: { voice.castConfig.profile(for: slot).displayName },
+                set: { voice.updateHostDisplayName($0, for: slot) }
+            )
+            let effectiveName = profileBinding.wrappedValue.effectiveDisplayName(
+                for: slot,
+                korean: isKo,
+                useStyleFallback: voice.engineKind == .supertonic3
+            )
             HStack(spacing: 10) {
                 Text(isKo ? "호스트 이름" : "Name")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(width: 72, alignment: .leading)
-                TextField(slot.defaultDisplayName, text: profileBinding.displayName)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 150)
+                TextField(
+                    voice.engineKind == .supertonic3 ? styleDefaultName : slot.defaultDisplayName,
+                    text: hostNameBinding
+                )
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 140)
+
+                if voice.engineKind == .supertonic3
+                    && (profileBinding.wrappedValue.hasCustomDisplayName || effectiveName != styleDefaultName) {
+                    Button {
+                        voice.resetHostNameToStyleDefault(for: slot)
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help(isKo
+                          ? "선택한 목소리 기본 이름(\(styleDefaultName))으로 복원"
+                          : "Reset to voice's default name (\(styleDefaultName))")
+                }
 
                 Spacer()
 

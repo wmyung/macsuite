@@ -401,15 +401,17 @@ enum AIPlaylistTests {
             let idOK = (safeIDRegex?.firstMatch(in: p.id, range: range) != nil)
             let ttlSum = p.ttlWeights.values.reduce(0, +)
             let dpSum = p.dpWeights.values.reduce(0, +)
+            let genderPrefix = p.isFemale ? "F" : "M"
             let ttlKeysOK = !p.ttlWeights.isEmpty
-                && p.ttlWeights.keys.allSatisfy { AIDJVoiceStyleCatalog.baseVoiceSet.contains($0) }
+                && p.ttlWeights.keys.allSatisfy { AIDJVoiceStyleCatalog.baseVoiceSet.contains($0) && $0.hasPrefix(genderPrefix) }
                 && p.ttlWeights.values.allSatisfy { $0 > 0 && $0.isFinite }
             let dpKeysOK = !p.dpWeights.isEmpty
-                && p.dpWeights.keys.allSatisfy { AIDJVoiceStyleCatalog.baseVoiceSet.contains($0) }
+                && p.dpWeights.keys.allSatisfy { AIDJVoiceStyleCatalog.baseVoiceSet.contains($0) && $0.hasPrefix(genderPrefix) }
                 && p.dpWeights.values.allSatisfy { $0 > 0 && $0.isFinite }
             let speedOK = p.recommendedSpeed >= 0.85 && p.recommendedSpeed <= 1.25
-            let textCombined = [p.nameKo, p.nameEn, p.taglineKo, p.taglineEn, p.toneHintEn].joined(separator: " ")
-            let textOK = !p.nameKo.isEmpty && !p.nameEn.isEmpty && !p.taglineKo.isEmpty && !p.taglineEn.isEmpty
+            let textCombined = [p.defaultNameKo, p.defaultNameEn, p.nameKo, p.nameEn, p.taglineKo, p.taglineEn, p.toneHintEn].joined(separator: " ")
+            let textOK = !p.defaultNameKo.isEmpty && !p.defaultNameEn.isEmpty
+                && !p.nameKo.isEmpty && !p.nameEn.isEmpty && !p.taglineKo.isEmpty && !p.taglineEn.isEmpty
                 && !p.toneHintEn.isEmpty && !textCombined.contains("\u{2014}")
             if !(idOK && ttlKeysOK && dpKeysOK && abs(ttlSum - 1.0) < 0.001 && abs(dpSum - 1.0) < 0.001 && speedOK && textOK) {
                 allRecipesValid = false
@@ -417,7 +419,35 @@ enum AIPlaylistTests {
             }
         }
         suite.expect(allRecipesValid,
-                     "every voice style preset has safe ASCII ID, valid positive base weights summing to 1.0, bounded speed, and clean localized copy without em-dashes")
+                     "every voice style preset has safe ASCII ID, gender-matched positive base weights summing to 1.0, bounded speed, unique host names, and clean copy without em-dashes")
+
+        suite.expect(Set(allStyles.map { $0.defaultNameKo.lowercased() }).count == allStyles.count
+                     && Set(allStyles.map { $0.defaultNameEn.lowercased() }).count == allStyles.count,
+                     "all 30 voice styles have distinct Korean and English default host names")
+
+        let fmPreset = AIDJVoiceStyleCatalog.preset(for: "midnight-fm-baritone")
+        let velvetPreset = AIDJVoiceStyleCatalog.preset(for: "dawn-ballad-velvet")
+        suite.expect(AIDJVoiceStyleCatalog.resolvedDisplayName(currentName: "DJ 1", hasCustomDisplayName: false, for: fmPreset, korean: true) == fmPreset.defaultNameKo
+                     && AIDJVoiceStyleCatalog.resolvedDisplayName(currentName: fmPreset.defaultNameKo, hasCustomDisplayName: false, for: velvetPreset, korean: true) == velvetPreset.defaultNameKo
+                     && AIDJVoiceStyleCatalog.resolvedDisplayName(currentName: "DJ 1", hasCustomDisplayName: false, for: fmPreset, korean: false) == fmPreset.defaultNameEn
+                     && AIDJVoiceStyleCatalog.resolvedDisplayName(currentName: "서연", hasCustomDisplayName: true, for: fmPreset, korean: true) == "서연"
+                     && AIDJVoiceStyleCatalog.resolvedDisplayName(currentName: "우리집 라디오", hasCustomDisplayName: true, for: velvetPreset, korean: true) == "우리집 라디오",
+                     "switching voice styles auto-adopts default names when not customized and strictly preserves user-entered names even if they match another preset name")
+
+        // Backward-compatible decoding of legacy v1.5.5/v1.5.6 profiles without hasCustomDisplayName
+        let legacyGenericJSON = Data(#"{"displayName":"DJ 1","supertonicPreset":"F1","speed":1.05,"consentAttested":false}"#.utf8)
+        let legacyCustomJSON = Data(#"{"displayName":"우리집 DJ","supertonicPreset":"M2","speed":0.95,"consentAttested":false}"#.utf8)
+        let decodedGeneric = try? JSONDecoder().decode(AIDJHostProfile.self, from: legacyGenericJSON)
+        let decodedCustom = try? JSONDecoder().decode(AIDJHostProfile.self, from: legacyCustomJSON)
+        suite.expect(decodedGeneric?.hasCustomDisplayName == false && decodedCustom?.hasCustomDisplayName == true,
+                     "legacy host profile decode infers hasCustomDisplayName cleanly for upgrades")
+
+        // Blank displayName falls back cleanly to active style's default name (matching UI placeholder)
+        let blankProfile = AIDJHostProfile(displayName: "   ", supertonicPreset: "midnight-fm-baritone", speed: 0.95, consentAttested: false, hasCustomDisplayName: false)
+        suite.expect(blankProfile.effectiveDisplayName(for: .primary, korean: true, useStyleFallback: true) == fmPreset.defaultNameKo
+                     && blankProfile.effectiveDisplayName(for: .primary, korean: false, useStyleFallback: true) == fmPreset.defaultNameEn
+                     && blankProfile.effectiveDisplayName(for: .primary, korean: true, useStyleFallback: false) == "DJ 1",
+                     "blank displayName resolves to style default name for Supertonic-3 and slot placeholder otherwise")
 
         suite.expect(AIDJVoiceStyleCatalog.duoPresets.count == 6
                      && AIDJVoiceStyleCatalog.duoPresets.allSatisfy { duo in

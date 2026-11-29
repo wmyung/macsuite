@@ -71,21 +71,67 @@ struct AIDJHostProfile: Codable, Equatable {
     var supertonicPreset: String
     var speed: Double
     var consentAttested: Bool
+    var hasCustomDisplayName: Bool
 
     static let availableSupertonicPresets: [String] = AIDJVoiceStyleCatalog.presets.map(\.id)
+
+    init(
+        displayName: String,
+        supertonicPreset: String,
+        speed: Double,
+        consentAttested: Bool,
+        hasCustomDisplayName: Bool = false
+    ) {
+        self.displayName = displayName
+        self.supertonicPreset = supertonicPreset
+        self.speed = speed
+        self.consentAttested = consentAttested
+        self.hasCustomDisplayName = hasCustomDisplayName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? "DJ"
+        displayName = decodedName
+        supertonicPreset = try c.decodeIfPresent(String.self, forKey: .supertonicPreset) ?? "F1"
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1.05
+        consentAttested = try c.decodeIfPresent(Bool.self, forKey: .consentAttested) ?? false
+        if let explicitCustom = try c.decodeIfPresent(Bool.self, forKey: .hasCustomDisplayName) {
+            hasCustomDisplayName = explicitCustom
+        } else {
+            // Backward-compatible upgrade from v1.5.5/v1.5.6: treat non-placeholder names as user-customized.
+            hasCustomDisplayName = !AIDJVoiceStyleCatalog.isGenericPlaceholderHostName(decodedName)
+        }
+    }
 
     static func defaultProfile(for slot: AIDJHostSlot) -> AIDJHostProfile {
         AIDJHostProfile(
             displayName: slot.defaultDisplayName,
             supertonicPreset: slot.defaultPreset,
             speed: 1.05,
-            consentAttested: false
+            consentAttested: false,
+            hasCustomDisplayName: false
         )
     }
 
     var sanitizedDisplayName: String {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "DJ" : String(trimmed.prefix(24))
+    }
+
+    /// Resolves the actual host name shown and spoken on air, matching the UI placeholder when blank.
+    func effectiveDisplayName(
+        for slot: AIDJHostSlot,
+        korean: Bool,
+        useStyleFallback: Bool = true
+    ) -> String {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return String(trimmed.prefix(24))
+        }
+        return useStyleFallback
+            ? resolvedStylePreset.defaultHostName(korean: korean)
+            : slot.defaultDisplayName
     }
 
     var sanitizedPreset: String {
@@ -135,8 +181,16 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
         let posix = Locale(identifier: "en_US_POSIX")
         return [
             duoMode ? "duo" : "solo",
-            host1.sanitizedDisplayName, host1.resolvedStylePreset.recipeFingerprint, String(format: "%.2f", locale: posix, host1.clampedSpeed), host1.consentAttested ? "1" : "0",
-            host2.sanitizedDisplayName, host2.resolvedStylePreset.recipeFingerprint, String(format: "%.2f", locale: posix, host2.clampedSpeed), host2.consentAttested ? "1" : "0",
+            host1.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            host1.hasCustomDisplayName ? "c1" : "c0",
+            host1.resolvedStylePreset.recipeFingerprint,
+            String(format: "%.2f", locale: posix, host1.clampedSpeed),
+            host1.consentAttested ? "1" : "0",
+            host2.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            host2.hasCustomDisplayName ? "c1" : "c0",
+            host2.resolvedStylePreset.recipeFingerprint,
+            String(format: "%.2f", locale: posix, host2.clampedSpeed),
+            host2.consentAttested ? "1" : "0",
             speakOpeningIntro ? "1" : "0",
             speakBetweenTracks ? "1" : "0",
         ].joined(separator: "|")
@@ -589,12 +643,13 @@ enum AIDJVoiceSupport {
         firstTrack: AIPlaylistTrack,
         cast: AIDJVoiceCastConfig,
         korean: Bool,
-        hour: Int
+        hour: Int,
+        useStyleFallback: Bool = true
     ) -> [AIDJSpeechClip] {
         guard cast.speakOpeningIntro else { return [] }
         let lang = korean ? "ko" : "en"
-        let host1 = cast.host1.sanitizedDisplayName
-        let host2 = cast.host2.sanitizedDisplayName
+        let host1 = cast.host1.effectiveDisplayName(for: .primary, korean: korean, useStyleFallback: useStyleFallback)
+        let host2 = cast.host2.effectiveDisplayName(for: .secondary, korean: korean, useStyleFallback: useStyleFallback)
         let artistSpoken = spokenArtist(for: firstTrack, korean: korean)
         let titleSpoken = spokenTitle(for: firstTrack, korean: korean)
         let displayArtist = firstTrack.artist.isEmpty ? firstTrack.channel : firstTrack.artist
@@ -661,7 +716,8 @@ enum AIDJVoiceSupport {
         trackNumber: Int,
         cast: AIDJVoiceCastConfig,
         korean: Bool,
-        hour: Int
+        hour: Int,
+        useStyleFallback: Bool = true
     ) -> [AIDJSpeechClip] {
         guard cast.speakBetweenTracks else { return [] }
         let lang = korean ? "ko" : "en"
@@ -684,8 +740,8 @@ enum AIDJVoiceSupport {
         if cast.duoMode {
             let firstSlot: AIDJHostSlot = (trackNumber % 2 == 0) ? .primary : .secondary
             let secondSlot: AIDJHostSlot = (firstSlot == .primary) ? .secondary : .primary
-            let firstName = cast.profile(for: firstSlot).sanitizedDisplayName
-            let secondName = cast.profile(for: secondSlot).sanitizedDisplayName
+            let firstName = cast.profile(for: firstSlot).effectiveDisplayName(for: firstSlot, korean: korean, useStyleFallback: useStyleFallback)
+            let secondName = cast.profile(for: secondSlot).effectiveDisplayName(for: secondSlot, korean: korean, useStyleFallback: useStyleFallback)
 
             let recapDisplay: String
             let recapSpoken: String
@@ -711,7 +767,7 @@ enum AIDJVoiceSupport {
                 AIDJSpeechClip(hostSlot: secondSlot, hostName: secondName, text: introDisplay, spokenText: introSpoken, lang: lang),
             ]
         } else {
-            let hostName = cast.host1.sanitizedDisplayName
+            let hostName = cast.host1.effectiveDisplayName(for: .primary, korean: korean, useStyleFallback: useStyleFallback)
             let display: String
             let spoken: String
             if korean {
@@ -766,8 +822,8 @@ enum AIDJVoiceSupport {
         return false
     }
 
-    static func safeCrisisClips(cast: AIDJVoiceCastConfig, korean: Bool) -> [AIDJSpeechClip] {
-        let hostName = cast.host1.sanitizedDisplayName
+    static func safeCrisisClips(cast: AIDJVoiceCastConfig, korean: Bool, useStyleFallback: Bool = true) -> [AIDJSpeechClip] {
+        let hostName = cast.host1.effectiveDisplayName(for: .primary, korean: korean, useStyleFallback: useStyleFallback)
         if korean {
             let msg = "마음이 많이 힘드셨겠어요. 지금 혼자 감당하지 않으셔도 괜찮습니다. 자살예방 상담전화 109번은 24시간 무료로 연결되니, 잠시 숨을 고르고 따뜻한 도움을 꼭 받아보시길 권해드려요."
             return [AIDJSpeechClip(hostSlot: .primary, hostName: hostName, text: msg, spokenText: msg, lang: "ko")]
@@ -841,15 +897,16 @@ enum AIDJVoiceSupport {
         requestedSong: String?,
         cast: AIDJVoiceCastConfig,
         korean: Bool,
-        djToneHint: String? = nil
+        djToneHint: String? = nil,
+        useStyleFallback: Bool = true
     ) -> String {
         let cleanNick = (nickname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let safeNick = cleanNick.isEmpty ? (korean ? "청취자" : "Listener") : String(cleanNick.prefix(40))
         let safeStory = String(story.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxLetterStoryChars))
         let safeReq = (requestedSong ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)
 
-        let host1 = cast.host1.sanitizedDisplayName
-        let host2 = cast.host2.sanitizedDisplayName
+        let host1 = cast.host1.effectiveDisplayName(for: .primary, korean: korean, useStyleFallback: useStyleFallback)
+        let host2 = cast.host2.effectiveDisplayName(for: .secondary, korean: korean, useStyleFallback: useStyleFallback)
         let hostModeLine = cast.duoMode
             ? "Two radio hosts are on air together: Host 1 is \"\(host1)\" and Host 2 is \"\(host2)\". Write 2-3 short alternating reaction turns (host: 1 or 2) after reading the story."
             : "One radio host is on air: Host 1 is \"\(host1)\". Write 1-2 warm, empathetic reaction sentences (host: 1) after reading the story."
@@ -947,10 +1004,11 @@ enum AIDJVoiceSupport {
         plan: AIDJLetterPlan?,
         resolvedTrack: AIPlaylistTrack?,
         cast: AIDJVoiceCastConfig,
-        korean: Bool
+        korean: Bool,
+        useStyleFallback: Bool = true
     ) -> [AIDJSpeechClip] {
         let lang = korean ? "ko" : "en"
-        let host1 = cast.host1.sanitizedDisplayName
+        let host1 = cast.host1.effectiveDisplayName(for: .primary, korean: korean, useStyleFallback: useStyleFallback)
         let cleanNick = (nickname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var clips: [AIDJSpeechClip] = []
 
@@ -990,7 +1048,7 @@ enum AIDJVoiceSupport {
         if let plan, !plan.reactions.isEmpty {
             for r in plan.reactions {
                 let slot = cast.duoMode ? r.hostSlot : .primary
-                let name = cast.profile(for: slot).sanitizedDisplayName
+                let name = cast.profile(for: slot).effectiveDisplayName(for: slot, korean: korean, useStyleFallback: useStyleFallback)
                 clips.append(AIDJSpeechClip(
                     hostSlot: slot,
                     hostName: name,
@@ -1015,7 +1073,7 @@ enum AIDJVoiceSupport {
         // 4. Song handoff
         if let track = resolvedTrack {
             let handoffSlot: AIDJHostSlot = cast.duoMode ? .secondary : .primary
-            let handoffName = cast.profile(for: handoffSlot).sanitizedDisplayName
+            let handoffName = cast.profile(for: handoffSlot).effectiveDisplayName(for: handoffSlot, korean: korean, useStyleFallback: useStyleFallback)
             let dispArtist = track.artist.isEmpty ? track.channel : track.artist
             let dispTitle = AIPlaylistSupport.extractTitleCore(track.title)
             let spkArtist = spokenArtist(for: track, korean: korean)
