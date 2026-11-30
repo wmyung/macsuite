@@ -4,7 +4,11 @@
 import AppKit
 import ApplicationServices
 import Foundation
-import SwiftUI
+
+private final class CursorBadgeNonKeyPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
 
 /// Pure geometry helper for positioning the floating `가` / `A` IME badge beside
 /// the focused text caret (converting CG top-left coordinates to Cocoa bottom-left)
@@ -53,11 +57,16 @@ enum CursorIndicatorGeometry {
 
 /// Non-activating translucent `가` / `A` floating badge shown briefly beside the
 /// active text caret (or pointer) whenever the local IME switches language.
+/// Uses a single persistent pure-AppKit non-key panel (never recreating `NSHostingView`)
+/// to avoid WindowServer constraint errors, XPC churn, or focus interference during rapid switching.
 final class CursorIMEIndicatorController {
     private var panel: NSPanel?
+    private var badgeView: NSView?
+    private var badgeLabel: NSTextField?
     private var hideWorkItem: DispatchWorkItem?
     private let axQueue = DispatchQueue(label: "com.wmyung.macsuite.tailime.cursor-indicator.ax", qos: .userInteractive)
     private var requestGeneration: UInt64 = 0
+    private var presentationGeneration: UInt64 = 0
 
     func show(language: InputLanguage) {
         guard language == .korean || language == .english else { return }
@@ -98,6 +107,7 @@ final class CursorIMEIndicatorController {
     func hide() {
         DispatchQueue.main.async { [weak self] in
             self?.requestGeneration &+= 1
+            self?.presentationGeneration &+= 1
             self?.hideWorkItem?.cancel()
             self?.hideWorkItem = nil
             self?.panel?.orderOut(nil)
@@ -106,15 +116,17 @@ final class CursorIMEIndicatorController {
 
     private func presentBadge(language: InputLanguage, origin: CGPoint) {
         hideWorkItem?.cancel()
+        presentationGeneration &+= 1
+        let gen = presentationGeneration
         let size = CursorIndicatorGeometry.panelSize
         let frame = NSRect(origin: origin, size: size)
 
         let p: NSPanel
         if let existing = panel {
             p = existing
-            p.setFrame(frame, display: true)
+            p.setFrame(frame, display: false)
         } else {
-            p = NSPanel(
+            p = CursorBadgeNonKeyPanel(
                 contentRect: frame,
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
@@ -126,22 +138,50 @@ final class CursorIMEIndicatorController {
             p.hasShadow = true
             p.ignoresMouseEvents = true
             p.hidesOnDeactivate = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+
+            let container = NSView(frame: NSRect(origin: .zero, size: size))
+            container.wantsLayer = true
+            container.layer?.cornerRadius = size.height / 2.0
+            container.layer?.masksToBounds = true
+            container.layer?.borderWidth = 0.8
+            container.layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+
+            let label = NSTextField(labelWithString: "")
+            label.font = .systemFont(ofSize: 12.5, weight: .bold)
+            label.textColor = .white
+            label.alignment = .center
+            label.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            ])
+
+            p.contentView = container
             panel = p
+            badgeView = container
+            badgeLabel = label
         }
 
-        p.contentView = NSHostingView(rootView: CursorIMEBadgeView(language: language))
+        let isKo = (language == .korean)
+        badgeLabel?.stringValue = isKo ? "가" : "A"
+        badgeView?.layer?.backgroundColor = (isKo
+            ? NSColor.controlAccentColor.withAlphaComponent(0.92)
+            : NSColor(calibratedWhite: 0.22, alpha: 0.90)).cgColor
+
         p.alphaValue = 1.0
         p.orderFrontRegardless()
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let panel = self.panel else { return }
+            guard let self, self.presentationGeneration == gen, let panel = self.panel else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.22
                 panel.animator().alphaValue = 0.0
             }, completionHandler: { [weak self] in
-                if self?.panel?.alphaValue == 0.0 {
-                    self?.panel?.orderOut(nil)
+                guard let self, self.presentationGeneration == gen else { return }
+                if self.panel?.alphaValue == 0.0 {
+                    self.panel?.orderOut(nil)
                 }
             })
         }
@@ -185,26 +225,5 @@ final class CursorIMEIndicatorController {
         var rect = CGRect.zero
         guard AXValueGetValue(boundsVal as! AXValue, .cgRect, &rect) else { return nil }
         return rect
-    }
-}
-
-private struct CursorIMEBadgeView: View {
-    let language: InputLanguage
-
-    var body: some View {
-        let isKo = (language == .korean)
-        Text(isKo ? "가" : "A")
-            .font(.system(size: 12.5, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: CursorIndicatorGeometry.panelSize.width,
-                   height: CursorIndicatorGeometry.panelSize.height)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isKo ? Color.accentColor.opacity(0.92) : Color(white: 0.22).opacity(0.90))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
-            )
     }
 }

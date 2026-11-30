@@ -55,6 +55,7 @@ final class RemoteCoordinator {
 
     // Pending remote receiver `expectSet` safety-net timers (cancelled if in-band carrier arrives first!)
     private var pendingExpectWork: DispatchWorkItem?
+    private var pendingCarrierSessionHoldGen: UInt64 = 0
     private var lastCarrierArrivalAt: TimeInterval = 0
     private var lastCarrierLanguage: InputLanguage?
 
@@ -121,6 +122,9 @@ final class RemoteCoordinator {
         remoteKeepaliveTimer = nil
         controllerExpiryWork?.cancel()
         controllerExpiryWork = nil
+        pendingExpectWork?.cancel()
+        pendingExpectWork = nil
+        pendingCarrierSessionHoldGen = 0
         activePairingPromptDeviceIDs.removeAll()
     }
 
@@ -902,11 +906,16 @@ final class RemoteCoordinator {
                 self.pendingExpectWork = nil
                 self.lastCarrierArrivalAt = ProcessInfo.processInfo.systemUptime
                 self.lastCarrierLanguage = targetLang
-                self.localEngine.switchTo(language: targetLang, allowHotkeyPulse: true) { [weak self] info in
+                if sessionHoldGen != 0 {
+                    self.pendingCarrierSessionHoldGen = sessionHoldGen
+                }
+                self.localEngine.switchTo(
+                    language: targetLang,
+                    allowHotkeyPulse: true,
+                    forceDirectWhenAtTarget: targetLang == .korean
+                ) { [weak self] info in
                     guard let self else { return }
-                    if sessionHoldGen != 0 {
-                        self.tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: sessionHoldGen)
-                    }
+                    self.flushPendingCarrierSessionHoldGate(matching: sessionHoldGen)
                     if let info {
                         self.broadcastLocalStateChange(info)
                     }
@@ -1060,8 +1069,13 @@ final class RemoteCoordinator {
             pendingExpectWork?.cancel()
             pendingExpectWork = nil
             markPairedControllerActive()
-            localEngine.switchTo(language: targetLang, allowHotkeyPulse: true) { [weak self] info in
+            localEngine.switchTo(
+                language: targetLang,
+                allowHotkeyPulse: true,
+                forceDirectWhenAtTarget: targetLang == .korean
+            ) { [weak self] info in
                 guard let self else { return }
+                self.flushPendingCarrierSessionHoldGate()
                 let resultLang = info?.language ?? targetLang
                 let ack = WireMessage(
                     cmd: .ack,
@@ -1130,8 +1144,13 @@ final class RemoteCoordinator {
                     self.udpEndpoint.send(message: ack, toIP: srcIP, port: srcPort, key: peerKey, nonce: incoming.packet.nonce)
                     return
                 }
-                self.localEngine.switchTo(language: targetLang, allowHotkeyPulse: true) { [weak self] info in
+                self.localEngine.switchTo(
+                    language: targetLang,
+                    allowHotkeyPulse: true,
+                    forceDirectWhenAtTarget: targetLang == .korean
+                ) { [weak self] info in
                     guard let self else { return }
+                    self.flushPendingCarrierSessionHoldGate()
                     let ack = WireMessage(
                         cmd: .ack,
                         senderDeviceID: self.identity.deviceID,
@@ -1367,6 +1386,22 @@ final class RemoteCoordinator {
     }
 
     // MARK: - Helpers
+
+    private func flushPendingCarrierSessionHoldGate(matching expected: UInt64? = nil) {
+        let genToFlush: UInt64
+        if let expected, expected != 0 {
+            if pendingCarrierSessionHoldGen == expected {
+                pendingCarrierSessionHoldGen = 0
+            }
+            genToFlush = expected
+        } else if pendingCarrierSessionHoldGen != 0 {
+            genToFlush = pendingCarrierSessionHoldGen
+            pendingCarrierSessionHoldGen = 0
+        } else {
+            return
+        }
+        tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: genToFlush)
+    }
 
     private func markPairedControllerActive() {
         // Short 30s authenticated window refreshed only by HMAC-authenticated UDP keepalive/commands.

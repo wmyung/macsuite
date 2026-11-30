@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.6.3:
+  - **TailIME Direct Per-Process TSM Switching (`InputSourceBridge` / `SwitchGenerationTracker` / `RemoteCoordinator`)**:
+    - Switched `LocalSwitchEngine.switchTo` to prefer direct per-process TSM Mach IPC (`com.apple.tsm.portname`, message ID 7) over macOS `TextInputSwitcher` hotkey pulses (`F18` / `Ctrl+Space`), resolving persistent `target app and typing focus mismatch` failures on Electron/Chromium/ViewBridge apps (such as Antigravity, VS Code, Chrome) where global TIS flipped to Korean without activating `KIM_Extension` (`Activate Server` / `Overriding keyboard`), while cutting switching latency from ~25–35 ms to ~4–9 ms.
+    - Enabled idempotent direct TSM resync for incoming remote Korean switches (`forceDirectWhenAtTarget`), fixed rapid double-tap alternation by respecting in-flight `pendingSwitchCompletion.targetLang` in `toggleKoreanEnglish`, skipped self-PID remote Mach IPC when MacSuite itself is focused, and retained `TISSelectInputSource` + optional hotkey pulse as an automatic fallback for non-TSM apps.
+  - **Zero-Churn Non-Key Floating IME Indicator & HUD (`CursorIMEIndicator` / `HUDPanel`)**:
+    - Replaced per-switch `NSHostingView` recreation in `CursorIMEIndicatorController` with a single persistent pure-AppKit non-key `NSPanel` (`canBecomeKey = false`, `canBecomeMain = false`) and added generation-guarded fade-out completion to both `CursorIMEIndicatorController` and `HUDPanelController`, eliminating WindowServer constraint errors, XPC/CoreSpotlight churn, and focus interference during rapid language switching.
+
 ### Added
 - MacSuite v1.6.2:
   - **Exact 3D Camera & Zoom Persistence (`SkyObservatorySupport` / `SkyObservatoryWebView` / `observatory.js` / `SkyObservatorySettings`)**:

@@ -667,6 +667,104 @@ enum TailIMETests {
             try checkEqual(tracker.canShortCircuitAlreadyAtTarget(true), true)
         }
 
+        test(suite, "InputSwitchPathPolicy prefers direct TSM over fragile TextInputSwitcher pulse and alternates rapid toggles") {
+            // Whenever direct TSM is available, always use directTSM (even with 2 sources + hotkey enabled)
+            // to bypass macOS TextInputSwitcher target-app vs typing-focus mismatch on Electron/ViewBridge apps.
+            try checkEqual(
+                InputSwitchPathPolicy.primaryPath(
+                    directTSMAvailable: true,
+                    allowHotkeyPulse: true,
+                    hadInFlightDirect: false,
+                    enabledSourceCount: 2,
+                    hasPreferredPulseHotkey: true
+                ),
+                .directTSM
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.primaryPath(
+                    directTSMAvailable: true,
+                    allowHotkeyPulse: false,
+                    hadInFlightDirect: false,
+                    enabledSourceCount: 2,
+                    hasPreferredPulseHotkey: true
+                ),
+                .directTSM
+            )
+            // Only fall back to hotkeyPulse when direct TSM symbols are unavailable and all pulse preconditions hold.
+            try checkEqual(
+                InputSwitchPathPolicy.primaryPath(
+                    directTSMAvailable: false,
+                    allowHotkeyPulse: true,
+                    hadInFlightDirect: false,
+                    enabledSourceCount: 2,
+                    hasPreferredPulseHotkey: true
+                ),
+                .hotkeyPulse
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.primaryPath(
+                    directTSMAvailable: false,
+                    allowHotkeyPulse: true,
+                    hadInFlightDirect: true,
+                    enabledSourceCount: 2,
+                    hasPreferredPulseHotkey: true
+                ),
+                .directTSM
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.primaryPath(
+                    directTSMAvailable: false,
+                    allowHotkeyPulse: true,
+                    hadInFlightDirect: false,
+                    enabledSourceCount: 3,
+                    hasPreferredPulseHotkey: true
+                ),
+                .directTSM
+            )
+            // Never pick relative hotkeyPulse when alreadyAtTarget is true (prevents Korean -> English inversion).
+            try checkEqual(
+                InputSwitchPathPolicy.primaryPath(
+                    directTSMAvailable: false,
+                    allowHotkeyPulse: true,
+                    hadInFlightDirect: false,
+                    enabledSourceCount: 2,
+                    hasPreferredPulseHotkey: true,
+                    alreadyAtTarget: true
+                ),
+                .directTSM
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.shouldForceDirectResync(forceDirectWhenAtTarget: true, directTSMAvailable: true),
+                true
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.shouldForceDirectResync(forceDirectWhenAtTarget: true, directTSMAvailable: false),
+                false
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.shouldForceDirectResync(forceDirectWhenAtTarget: false, directTSMAvailable: true),
+                false
+            )
+
+            // Rapid toggle alternation uses in-flight pendingTarget before stale OS-reported language.
+            try checkEqual(
+                InputSwitchPathPolicy.nextToggleLanguage(pendingTarget: nil, currentReported: .english),
+                .korean
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.nextToggleLanguage(pendingTarget: nil, currentReported: .korean),
+                .english
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.nextToggleLanguage(pendingTarget: .korean, currentReported: .english),
+                .english
+            )
+            try checkEqual(
+                InputSwitchPathPolicy.nextToggleLanguage(pendingTarget: .english, currentReported: .korean),
+                .korean
+            )
+        }
+
         // MARK: 4. Remote Resolver, Tailscale, SocketInspector & CSystemBridge
 
         test(suite, "Tailscale JSON parsing, CLI-less fallback, and IPv4/IPv6/interface validation") {

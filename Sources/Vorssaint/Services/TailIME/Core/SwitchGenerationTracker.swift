@@ -61,3 +61,53 @@ public final class SwitchGenerationTracker: @unchecked Sendable {
         return alreadyMatches && _inFlightDirectCount == 0
     }
 }
+
+/// Primary execution path selected for deterministic language switching.
+public enum InputSwitchExecutionPath: Equatable, Sendable {
+    case directTSM
+    case hotkeyPulse
+}
+
+/// Pure, testable decision logic for TailIME input source switching.
+public enum InputSwitchPathPolicy {
+    /// Prefers direct per-process TSM Mach IPC (`com.apple.tsm.portname`, message ID 7) whenever
+    /// available because macOS `TextInputSwitcher` hotkey pulses (`F18` / `Ctrl+Space`) are slower
+    /// (20-35ms vs 4-9ms) and can enter a persistent `target app and typing focus mismatch` state
+    /// on Electron/Chromium/ViewBridge apps where global TIS flips but `KIM_Extension` never activates.
+    /// Never selects a relative `.hotkeyPulse` toggle when `alreadyAtTarget` is true.
+    public static func primaryPath(
+        directTSMAvailable: Bool,
+        allowHotkeyPulse: Bool,
+        hadInFlightDirect: Bool,
+        enabledSourceCount: Int,
+        hasPreferredPulseHotkey: Bool,
+        alreadyAtTarget: Bool = false
+    ) -> InputSwitchExecutionPath {
+        if directTSMAvailable {
+            return .directTSM
+        }
+        if allowHotkeyPulse && !alreadyAtTarget && !hadInFlightDirect && enabledSourceCount == 2 && hasPreferredPulseHotkey {
+            return .hotkeyPulse
+        }
+        return .directTSM
+    }
+
+    /// Returns true only when forcing a direct TSM resync is safe and meaningful
+    /// (i.e. `forceDirectWhenAtTarget` is requested AND runtime TSM Mach IPC symbols are available).
+    public static func shouldForceDirectResync(
+        forceDirectWhenAtTarget: Bool,
+        directTSMAvailable: Bool
+    ) -> Bool {
+        forceDirectWhenAtTarget && directTSMAvailable
+    }
+
+    /// Computes the next toggle target language while respecting any in-flight switch target so
+    /// rapid double-taps always alternate deterministically instead of issuing duplicate switches.
+    public static func nextToggleLanguage(
+        pendingTarget: InputLanguage?,
+        currentReported: InputLanguage?
+    ) -> InputLanguage {
+        let effective = pendingTarget ?? currentReported ?? .english
+        return (effective == .korean) ? .english : .korean
+    }
+}
