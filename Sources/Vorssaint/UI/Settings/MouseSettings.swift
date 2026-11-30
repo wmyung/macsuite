@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import AppKit
 import SwiftUI
 
 /// The Mouse & Trackpad page: a legend of every mouse feature and whether it
@@ -50,6 +51,7 @@ struct MouseSettings: View {
     @AppStorage(DefaultsKey.mouseClickDebounceWindowMs) private var mouseClickDebounceWindow =
         Defaults.defaultMouseClickDebounceWindowMs
     @State private var smoothScrollMoreOptionsExpanded = false
+    @State private var systemNaturalScrolling = ScrollWheelSupport.systemNaturalScrollingEnabled()
 
     private var mouseClickDebounceText: MouseClickDebounceStrings {
         FeatureStrings.mouseClickDebounce(l10n.language)
@@ -126,6 +128,10 @@ struct MouseSettings: View {
         .toggleStyle(.switch)
         .onAppear {
             MiddleClickService.shared.refreshDragGestureConflict()
+            systemNaturalScrolling = ScrollWheelSupport.systemNaturalScrollingEnabled()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            systemNaturalScrolling = ScrollWheelSupport.systemNaturalScrollingEnabled()
         }
     }
 
@@ -195,8 +201,118 @@ struct MouseSettings: View {
     // MARK: - Scrolling
 
     private var scrollCard: some View {
-        SettingsCard(title: l10n.s.scrollSection) {
+        let isKo = l10n.language == .ko
+        let splitModeActive = ScrollWheelSupport.isLinearMouseSplitModeActive(
+            invertVertical: invertVertical,
+            systemNaturalScrolling: systemNaturalScrolling,
+            accessibilityGranted: permissions.accessibility,
+            tapRunning: inverter.isRunning
+        )
+        return SettingsCard(title: l10n.s.scrollSection) {
             if AppFeature.scrollInverter.isAvailable {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: splitModeActive ? "checkmark.circle.fill" : "computermouse")
+                            .foregroundStyle(splitModeActive ? Color.green : Color.accentColor)
+                        Text(isKo
+                             ? "트랙패드 유지 · 마우스 휠만 따로 반전 (LinearMouse 스타일)"
+                             : "Keep Trackpad Natural · Reverse Mouse Wheel Only (LinearMouse Style)")
+                            .font(.callout.weight(.semibold))
+                        Spacer()
+                        if !invertVertical {
+                            Button(isKo ? "마우스 휠만 반전 켜기" : "Enable Mouse Split") {
+                                invertVertical = true
+                                ScrollInverter.shared.syncWithPreferences()
+                                permissions.requestAccessibility()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        } else if !permissions.accessibility {
+                            Button(isKo ? "손쉬운 사용 권한 열기" : "Grant Accessibility") {
+                                permissions.requestAccessibility()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if invertVertical && (!permissions.accessibility || !inverter.isRunning) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text(permissions.accessibility
+                                 ? (isKo ? "마우스 휠 이벤트 탭이 대기 중입니다. 잠시 후 자동 연결됩니다." : "Mouse wheel event tap is not active yet.")
+                                 : (isKo ? "실제 마우스 휠 반전을 적용하려면 손쉬운 사용 권한이 필요합니다." : "Accessibility permission is required before mouse wheel reversal becomes active."))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(systemNaturalScrolling ? Color.green : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(splitModeActive
+                             ? (isKo
+                                ? "macOS 자연스러운 스크롤 켜짐 · 활성화됨: 트랙패드는 자연 스크롤 그대로, 외장 마우스 휠만 전통 방향으로 동작 중입니다."
+                                : "macOS Natural Scrolling is ON and active: trackpad stays natural while external mouse wheels scroll independently.")
+                             : systemNaturalScrolling
+                             ? (isKo
+                                ? "macOS 자연스러운 스크롤 켜짐: 위 버튼을 켜고 손쉬운 사용 권한을 허용하면 트랙패드는 자연 스크롤을 유지하고 외장 마우스 휠만 전통 방향으로 동작합니다."
+                                : "macOS Natural Scrolling is ON: enable mouse split above and grant Accessibility to reverse external mouse wheels while keeping the trackpad natural.")
+                             : (isKo
+                                ? "macOS 자연스러운 스크롤이 꺼져 있습니다. 트랙패드만 자연 스크롤로 두려면 시스템 설정에서 켜 주세요."
+                                : "macOS Natural Scrolling is OFF. Turn it on in System Settings if you want natural trackpad scrolling."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !systemNaturalScrolling {
+                            Spacer(minLength: 4)
+                            Button(isKo ? "트랙패드 설정" : "Trackpad Settings") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            if !AppFeature.linearScroll.isAvailable {
+                                FeatureRuntime.shared.setAvailable([.linearScroll], true)
+                            }
+                            linearScrollEnabled.toggle()
+                            ScrollInverter.shared.syncWithPreferences()
+                            if linearScrollEnabled { permissions.requestAccessibility() }
+                        } label: {
+                            Label(isKo ? "일정한 줄 스크롤 (Linear)" : "Linear Lines/Notch",
+                                  systemImage: (AppFeature.linearScroll.isAvailable && linearScrollEnabled) ? "checkmark.circle.fill" : "circle")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        Button {
+                            if !AppFeature.mouseAcceleration.isAvailable {
+                                FeatureRuntime.shared.setAvailable([.mouseAcceleration], true)
+                            }
+                            mouseAccelerationDisabled.toggle()
+                            MouseAccelerationService.shared.syncWithPreferences()
+                        } label: {
+                            Label(isKo ? "마우스 가속 끄기" : "Disable Mouse Acceleration",
+                                  systemImage: (AppFeature.mouseAcceleration.isAvailable && mouseAccelerationDisabled) ? "checkmark.circle.fill" : "circle")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+                .padding(10)
+                .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
                 SettingsRow(symbol: "arrow.up.arrow.down", title: l10n.s.invertVerticalScroll) {
                     Toggle(l10n.s.invertVerticalScroll, isOn: $invertVertical)
                         .labelsHidden()

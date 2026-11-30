@@ -7,8 +7,11 @@ import SwiftUI
 struct CommandBarSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = CommandBarService.shared
+    @ObservedObject private var features = FeatureRuntime.shared
+    @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var secureInput = SecureInputMonitor.shared
     @AppStorage(DefaultsKey.commandBarShortcutEnabled) private var shortcutEnabled = false
+    @AppStorage(DefaultsKey.commandBarShortcut) private var savedShortcutRaw = GlobalShortcut.commandBarDefault.storageValue
     @AppStorage(DefaultsKey.commandBarCompactMode) private var compactMode = false
     @AppStorage(DefaultsKey.commandBarEmojiSkinTone) private var emojiSkinTone = ""
     @AppStorage(DefaultsKey.commandBarASCIILayoutEnabled) private var asciiLayoutEnabled = false
@@ -35,14 +38,82 @@ struct CommandBarSettings: View {
     /// The examples do double duty: they say what the bar can do, which no
     /// list of toggles ever manages to.
     private var examples: [String] {
-        ["100 km to mi", "2+2*3", "brightness 40", "fire", "battery"].filter {
+        var list = ["100 km to mi", "2+2*3", "brightness 40", "fire", "battery"].filter {
             $0 != "battery" || PowerSampler.hasInternalBattery
+        }
+        if AppFeature.windowLayout.isAvailable {
+            list.insert(FeatureStrings.windowLayout(l10n.language).leftHalf, at: 0)
+        }
+        return list
+    }
+
+    private var activeShortcutLabel: String {
+        (GlobalShortcut(storageValue: savedShortcutRaw) ?? .commandBarDefault).displayString
+    }
+
+    private var hotkeyReady: Bool {
+        shortcutEnabled && service.isShortcutRegistered && service.isHotkeyLive && !service.shortcutRegistrationFailed
+    }
+
+    private var raycastWorkflowReady: Bool {
+        hotkeyReady
+            && AppFeature.windowLayout.isAvailable
+            && CommandBarPreferences.isEnabled(.apps, disabledRaw: disabledSources)
+            && CommandBarPreferences.isEnabled(.actions, disabledRaw: disabledSources)
+            && permissions.accessibility
+    }
+
+    private func enableRaycastWorkflow() {
+        if !AppFeature.windowLayout.isAvailable {
+            FeatureRuntime.shared.setAvailable([.windowLayout], true)
+        }
+        var disabled = CommandBarPreferences.disabledSources(from: disabledSources)
+        disabled.remove(.apps)
+        disabled.remove(.actions)
+        disabledSources = CommandBarPreferences.storageValue(for: disabled)
+        shortcutEnabled = true
+        CommandBarService.shared.syncWithPreferences()
+        if !permissions.accessibility {
+            permissions.requestAccessibility()
         }
     }
 
     var body: some View {
+        let isKo = l10n.language == .ko
+        let shortcutLabel = activeShortcutLabel
         Form {
             Section {
+                // One-click Raycast-style workflow card (shortcut app launch + window tiling)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: raycastWorkflowReady ? "checkmark.circle.fill" : "command.square")
+                            .foregroundStyle(raycastWorkflowReady ? Color.green : Color.accentColor)
+                        Text(isKo ? "\(shortcutLabel) 빠른 실행 · 창 정리 (Raycast 스타일)" : "\(shortcutLabel) App Launch & Window Tiling (Raycast Style)")
+                            .font(.callout.weight(.semibold))
+                        Spacer()
+                        if !raycastWorkflowReady {
+                            Button(isKo ? "한 번에 켜기" : "Enable All") {
+                                enableRaycastWorkflow()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                    Text(isKo
+                         ? "\(shortcutLabel) 한 번으로 설치된 앱 실행, 계산·단위 변환, 그리고 ‘왼쪽 반’, ‘최대화’, ‘창 정리’ 같은 윈도우 배치까지 바로 실행합니다."
+                         : "Press \(shortcutLabel) once to launch apps, run calculations, and arrange windows (e.g. Left Half, Maximize, Center) without touching the mouse.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        readinessChip(isKo ? "\(shortcutLabel) 단축키" : "\(shortcutLabel) Hotkey", ready: hotkeyReady)
+                        readinessChip(isKo ? "앱 실행" : "Apps", ready: CommandBarPreferences.isEnabled(.apps, disabledRaw: disabledSources))
+                        readinessChip(isKo ? "창 정리" : "Window Tiling", ready: AppFeature.windowLayout.isAvailable && CommandBarPreferences.isEnabled(.actions, disabledRaw: disabledSources))
+                        readinessChip(isKo ? "손쉬운 사용" : "Accessibility", ready: permissions.accessibility)
+                    }
+                }
+                .padding(.vertical, 2)
+
                 // One choice, open it or recenter it, so one row. Neither
                 // carries an icon: a ⌘ glyph in front of "Open the bar now"
                 // reads as the shortcut that opens it, which it is not.
@@ -538,6 +609,20 @@ struct CommandBarSettings: View {
     private func removePin(_ key: String) {
         pinsRaw = CommandBarPreferences.encodePins(
             CommandBarPreferences.decodePins(pinsRaw).filter { $0 != key })
+    }
+
+    private func readinessChip(_ label: String, ready: Bool) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(ready ? Color.green : Color.secondary.opacity(0.35))
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(ready ? .primary : .secondary)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.secondary.opacity(0.08), in: Capsule())
     }
 
     private func unhide(_ key: String) {

@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.5.9-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.9)
+[![Download](https://img.shields.io/badge/Release-v1.6.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.0)
 
 ---
 
@@ -19,18 +19,18 @@ Setting up a productive Mac usually means installing 10 to 15 separate menu bar 
 
 ---
 
-## Direct Download (`v1.5.9`)
+## Direct Download (`v1.6.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.5.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.9/MacSuite-1.5.9.dmg)** | `27.6 MB` | `60e4da220228618a711ec43bbcab6b27fcaeb1f49f3a4ddc92786d843b6cbd2f` |
-| **Portable Archive** | **[MacSuite-1.5.9-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.9/MacSuite-1.5.9-arm64.zip)** | `27.5 MB` | `87b5ffe6d0ba9c42983b059980240dd613b1c67317354cc65ac428f49739d146` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.9/SHA256SUMS.txt)** | `176 B` | [Release v1.5.9 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.5.9) |
+| **Disk Image (Recommended)** | **[MacSuite-1.6.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0.dmg)** | `27.7 MB` | `0bad4a1c0315e24a17943640ef54a30c7832c5a03f04e47b30dde9d4edb36793` |
+| **Portable Archive** | **[MacSuite-1.6.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0-arm64.zip)** | `27.6 MB` | `b92e848e700acf2b40e0ea0fd8a87dc7929504f409a9f5ba6a2f57ca397bfb6f` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.0/SHA256SUMS.txt)** | `176 B` | [Release v1.6.0 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.6.0) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.5.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.9/MacSuite-1.5.9.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.6.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -48,7 +48,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | Capability Pillar | Apps It Replaces | How MacSuite Runs It (and Honest Scope) |
 |---|---|---|
 | **Menu Bar AI Token & Quota Bar** | `CodexBar`, `ClaudeBar` | **Standalone without Dynamic Island**: live Claude + default/profile Codex polling, dual session (5h) & weekly (7d) color gauge bars with percentages, Light/Dark auto-contrast, and diagnostic dropdown popover |
-| **AI YouTube Playlist DJ (Dual-Engine Voice)** | Web AI radio / music playlist makers | Keyword-driven YouTube music player & optional on-device Voice DJ (**Supertonic-3** CPU engine with **30 curated radio/storytelling/taste voice styles + standalone `.json` export** / **OmniVoice 0.6B** MLX instant local voice cloning with neutral `DJ 1`/`DJ 2` slots and listener story postcards) using **Codex CLI / Claude Code CLI / Apple On-Device AI / Ollama / keyless InnerTube search** |
+| **AI YouTube Playlist DJ (Dual-Engine Voice)** | Web AI radio / music playlist makers | Keyword-driven YouTube music player & optional on-device Voice DJ (**Supertonic-3** CPU engine with **30 curated radio/storytelling/taste voice styles + standalone `.json` export** / **OmniVoice 0.6B** MLX instant local voice cloning, **custom DJ hosting style prompt + 6 example chips**, neutral `DJ 1`/`DJ 2` slots, and listener story postcards) using **Codex CLI / Claude Code CLI / Apple On-Device AI / Ollama / keyless InnerTube search** |
 | **Keyboard Shortcuts, Toggles & Karabiner Companion** | Global shortcut launchers *(+ complements `Karabiner-Elements`)* | Hybrid Carbon `RegisterEventHotKey` + background `CGEventTap` shortcuts with per-rule conflict detection, immediate 1-click toggles (Home/End, Korean `₩→\``, `Shift+Backspace→⌦`), **standalone Korean/English key switching without Karabiner (`Right ⌘`, `Caps Lock`, `Right ⌥`)**, plus clean **Karabiner-Elements Companion** popular toggle rule export (`macsuite-popular-toggles.json` + native `karabiner://` import, never editing `karabiner.json`) |
 | **Simplified Mouse Button & Side-Wheel Mapper** | Standard button utilities *(coexists cleanly with `Logi Options+`)* | Unified 2-step UI for Middle Click, Back/Forward/extra buttons, and side wheel → **18-action Window Layout**, **hold-button drag Window Move/Resize**, **Spaces drag**, **continuous thumb-wheel document/web zoom**, and optional per-app picker — never fighting `Logi Options+` over vendor firmware |
 | **18-Action Window Manager** | `Rectangle`, `Magnet`, `Moom` | All 18 Rectangle actions (`Maximize Height`, `Make Smaller`, `Make Larger`, `Almost Maximize`, `Restore`, halves/quarters/thirds/sixths/displays), 1-click Rectangle preset, read-only `com.knollsoft.Rectangle.plist` importer, and edge drag-snapping |
@@ -63,13 +63,13 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | **Bluetooth Earphones & Mic Lock** | `AirBuddy`, `ToothFairy` | Supports AirPods and standard Bluetooth audio (`Major Class 0x04`) earphones/headphones (Sony, Bose, Galaxy Buds, Beats, etc.) + automatic Mic Lock |
 | **Apple Music Blocker** | `noTunes` | Always-Block mode terminates Apple Music / iTunes launches without Accessibility permission |
 | **Window Switcher, Dock, Clipboard & Shelf** | `AltTab`, `DockDoor`, `Maccy`, `Dropover` | Thumbnail window switcher, Dock window previews, clipboard history & paste plain, text snippets, drag-and-drop file shelf |
-| **Volume Mixer, Monitor, Fan, Cleaner & More** | `SoundSource`, `iStat Menus`/`Stats`, `Macs Fan Control`, `AppCleaner`, `Amphetamine`, `CleanShot X` *(basics)*, `Boring.Notch` | Per-app volume mixer, menu bar CPU/GPU/RAM/network/disk/power monitors, SMC fan curves, screenshot/OCR/screen recorder/GIF, Command Bar, Radial Menu, Cleaner, App Uninstaller, Homebrew, Keep Awake, Dynamic Island |
+| **Volume Mixer, Monitor, Fan, Cleaner & More** | `SoundSource`, `iStat Menus`/`Stats`, `Macs Fan Control`, `AppCleaner`, `Amphetamine`, `CleanShot X` *(basics)*, `Raycast` *(launcher + window tiling)*, `GlideNote`, `LinearMouse`, `Boring.Notch` | Per-app volume mixer, menu bar monitors, SMC fan curves, screenshot/OCR/screen recorder/GIF, **`⌥Space` Command Bar (apps + bilingual window tiling)**, **Notch Scratchpad with live checklist progress, quick-add to-dos & auto-sort**, **LinearMouse-style trackpad-natural + mouse-only wheel split**, **Tailscale + RustDesk Privacy Mode helper & safe `--restore-display`**, Cleaner, App Uninstaller, Homebrew, Keep Awake, Dynamic Island |
 
 ---
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.5.9`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.6.0`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |

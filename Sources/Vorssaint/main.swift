@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import CoreGraphics
 import Darwin
 
 // Ignore SIGPIPE process-wide so writing to a closed child-guard pipe or socket
@@ -12,6 +13,11 @@ signal(SIGPIPE, SIG_IGN)
 // backup commands must leave files, input mappings and recovery journals alone.
 if let command = SettingsBackupSupport.command(in: CommandLine.arguments) {
     SettingsBackup.runCommandAndExit(command)
+}
+if TailscaleQuickSupport.shouldRestoreDisplay(arguments: CommandLine.arguments) {
+    CGDisplayRestoreColorSyncSettings()
+    print("Display ColorSync and gamma settings restored.")
+    exit(0)
 }
 
 SuperKeyMappingGuard.runIfRequestedAndExit()

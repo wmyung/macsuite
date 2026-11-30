@@ -25,6 +25,10 @@ struct QuickToolsSettings: View {
     @AppStorage(DefaultsKey.scratchpadCloseOnClickOutside) private var scratchpadCloseOnClickOutside = true
     @AppStorage(DefaultsKey.scratchpadBackgroundOpacity) private var scratchpadBackgroundOpacity = 0.0
     @AppStorage(DefaultsKey.scratchpadTextSize) private var scratchpadTextSize = ScratchpadSupport.defaultTextSize
+    @AppStorage(DefaultsKey.scratchpadAutoSortCompletedTasks) private var scratchpadAutoSortCompletedTasks = false
+    @AppStorage(DefaultsKey.notchScratchpad) private var notchScratchpad = true
+    @AppStorage(DefaultsKey.notchHomeModule) private var notchHomeModule = NotchModule.controls.rawValue
+    @AppStorage(DefaultsKey.notchReturnHome) private var notchReturnHome = false
     @AppStorage(DefaultsKey.micMuteMenuBarIndicator) private var micMenuBarIndicator = false
     @AppStorage(DefaultsKey.cleaningModeKeepScreenVisible) private var cleaningModeKeepScreenVisible = false
 
@@ -277,6 +281,12 @@ struct QuickToolsSettings: View {
                         .onChange(of: scratchpadCloseOnClickOutside) { _, _ in
                             ScratchpadService.shared.outsideClickPreferenceDidChange()
                         }
+                    Toggle(FeatureStrings.scratchpad(l10n.language).autoSortCompletedToggle,
+                           isOn: $scratchpadAutoSortCompletedTasks)
+                    Text(FeatureStrings.scratchpad(l10n.language).autoSortCompletedCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    glideNoteNotchRow
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(FeatureStrings.scratchpad(l10n.language).textSize)
@@ -368,6 +378,47 @@ struct QuickToolsSettings: View {
             get: { ScratchpadSupport.sanitizedTextSize(scratchpadTextSize) },
             set: { scratchpadTextSize = ScratchpadSupport.sanitizedTextSize($0) }
         )
+    }
+
+    private var glideNoteModeActive: Bool {
+        AppFeature.notch.isAvailable
+            && notchScratchpad
+            && notchHomeModule == NotchModule.scratchpad.rawValue
+            && notchReturnHome
+    }
+
+    @ViewBuilder
+    private var glideNoteNotchRow: some View {
+        let isKo = l10n.language == .ko
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: glideNoteModeActive ? "checkmark.circle.fill" : "macbook")
+                    .foregroundStyle(glideNoteModeActive ? Color.green : Color.accentColor)
+                Text(isKo ? "노치 클릭 시 바로 메모·할 일 열기 (GlideNote 스타일)" : "Open Notes & To-Dos Directly From Notch (GlideNote Style)")
+                    .font(.callout.weight(.medium))
+                Spacer()
+                if !glideNoteModeActive {
+                    Button(isKo ? "노치 기본 페이지로 설정" : "Set as Notch Home") {
+                        if !AppFeature.notch.isAvailable {
+                            FeatureRuntime.shared.setAvailable([.notch], true)
+                        }
+                        notchScratchpad = true
+                        notchHomeModule = NotchModule.scratchpad.rawValue
+                        notchReturnHome = true
+                        NotchService.shared.syncWithPreferences()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            Text(isKo
+                 ? "화면 상단 노치를 누르면 바로 메모·체크리스트 화면이 열립니다. 노치 안에서 '+ 할 일 추가'와 완료 체크를 바로 처리할 수 있습니다."
+                 : "Clicking the top notch opens your scratchpad and checklist right away so you can add and check off to-dos directly from the notch.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
     }
 }
 

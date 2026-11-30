@@ -533,6 +533,53 @@ enum AIPlaylistTests {
             let s = FeatureStrings.aiPlaylistDJ(lang)
             suite.expect(!s.voiceStyleCatalogLabel.isEmpty && !s.voiceStyleCatalogLabel.contains("\u{2014}"),
                          "voiceStyleCatalogLabel localized cleanly for \(lang.rawValue)")
+            suite.expect(!s.djHostingPromptTitle.isEmpty
+                         && !s.djHostingPromptCaption.isEmpty
+                         && !s.djHostingPromptPlaceholder.isEmpty
+                         && ![s.djHostingPromptTitle, s.djHostingPromptCaption, s.djHostingPromptPlaceholder].joined().contains("\u{2014}"),
+                         "djHostingPrompt strings localized cleanly without em-dashes for \(lang.rawValue)")
         }
+
+        // 9. v1.6.0 Custom DJ hosting style prompt & curated example chips
+        let hostingPresets = AIPlaylistSupport.djHostingPresets
+        suite.expect(hostingPresets.count == 6
+                     && Set(hostingPresets.map(\.id)).count == 6
+                     && hostingPresets.allSatisfy { p in
+                         !p.labelKo.isEmpty && !p.labelEn.isEmpty
+                             && !p.promptKo.isEmpty && !p.promptEn.isEmpty
+                             && ![p.labelKo, p.labelEn, p.promptKo, p.promptEn].joined().contains("\u{2014}")
+                     },
+                     "exposes 6 unique DJ hosting style presets with clean Korean/English copy")
+
+        let sanitizedHost = AIPlaylistSupport.sanitizeDJHostingPrompt("  <script>심야 라디오</script>\n차분하게  ")
+        suite.expect(!sanitizedHost.contains("<") && !sanitizedHost.contains(">") && sanitizedHost.contains("심야 라디오") && sanitizedHost.contains("차분하게"),
+                     "sanitizes angle brackets and newlines out of user DJ hosting style prompts")
+        let overlongHost = AIPlaylistSupport.sanitizeDJHostingPrompt(String(repeating: "가", count: 400))
+        suite.expect(overlongHost.count == AIPlaylistSupport.maxDJHostingPromptChars,
+                     "caps custom DJ hosting style prompt to safety character limit")
+
+        let hostedCuration = AIPlaylistSupport.buildCurationPrompt(
+            keyword: "밤 산책", count: 10, korean: true,
+            djHostingPrompt: "오랜 친구처럼 반말로 편하게 진행해줘"
+        )
+        let defaultCuration = AIPlaylistSupport.buildCurationPrompt(
+            keyword: "밤 산책", count: 10, korean: true, djHostingPrompt: "   "
+        )
+        suite.expect(hostedCuration.contains("<dj_hosting_style>오랜 친구처럼 반말로 편하게 진행해줘</dj_hosting_style>")
+                     && !defaultCuration.contains("<dj_hosting_style>"),
+                     "curation prompt embeds delimited custom DJ hosting style only when non-empty")
+
+        let hostedLetter = AIDJVoiceSupport.buildLetterPrompt(
+            nickname: "청취자", story: "퇴근길에 들을 노래 부탁해요.", requestedSong: nil,
+            cast: styledCast, korean: true,
+            djHostingPrompt: "유쾌하고 재치 있게 진행해줘"
+        )
+        let defaultLetter = AIDJVoiceSupport.buildLetterPrompt(
+            nickname: "청취자", story: "퇴근길에 들을 노래 부탁해요.", requestedSong: nil,
+            cast: styledCast, korean: true, djHostingPrompt: nil
+        )
+        suite.expect(hostedLetter.contains("<dj_hosting_style>유쾌하고 재치 있게 진행해줘</dj_hosting_style>")
+                     && !defaultLetter.contains("<dj_hosting_style>"),
+                     "listener postcard prompt embeds delimited custom DJ hosting style cleanly")
     }
 }

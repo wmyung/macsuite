@@ -43,6 +43,11 @@ struct AIPlaylistStrings {
     let skipDJTalkButton: String
     let crisisHelpTitle: String
     let crisisHelpBody: String
+    var djHostingPromptTitle: String = "DJ hosting style prompt"
+    var djHostingPromptCaption: String = "Guide the DJ’s tone, speech style, length, or commentary focus in a short prompt. Applies to upcoming playlists, added tracks, and listener postcards."
+    var djHostingPromptPlaceholder: String = "e.g. Host like a calm late-night FM show and include a quick story behind each song…"
+    var djHostingPromptExamplesLabel: String = "Examples"
+    var djHostingPromptClearButton: String = "Reset"
 }
 
 extension FeatureStrings {
@@ -132,6 +137,11 @@ private extension AIPlaylistStrings {
         continueSetButton: "10곡 더 고르기",
         skipDJTalkButton: "멘트 건너뛰기",
         crisisHelpTitle: "24시간 도움받을 수 있는 곳",
-        crisisHelpBody: "지금 마음이 많이 힘드시거나 혼자 감당하기 어려운 순간이라면, 자살예방 상담전화 109번(24시간 무료)이나 정신건강 상담전화 1577-0199로 바로 연락해 보세요. 해외에서는 988 또는 현지 긴급 상담전화를 이용하실 수 있습니다."
+        crisisHelpBody: "지금 마음이 많이 힘드시거나 혼자 감당하기 어려운 순간이라면, 자살예방 상담전화 109번(24시간 무료)이나 정신건강 상담전화 1577-0199로 바로 연락해 보세요. 해외에서는 988 또는 현지 긴급 상담전화를 이용하실 수 있습니다.",
+        djHostingPromptTitle: "DJ 진행 방식 프롬프트",
+        djHostingPromptCaption: "오프닝, 곡 소개, 사연 반응의 말투·길이·해설 포인트를 간단한 프롬프트로 지시합니다. 다음 선곡·추가 곡·사연부터 바로 반영됩니다.",
+        djHostingPromptPlaceholder: "예: 심야 라디오처럼 차분하고 시적으로 진행하고, 곡의 탄생 배경을 한 문장씩 곁들여줘…",
+        djHostingPromptExamplesLabel: "진행 방식 예시",
+        djHostingPromptClearButton: "초기화"
     )
 }

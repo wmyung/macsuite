@@ -16,10 +16,13 @@ struct ScratchpadView: View {
     @State private var renameDraft = ""
 
     @State private var hoveredPadID: UUID?
+    @State private var quickTodoDraft = ""
+    @State private var showingQuickTodo = false
 
     private var text: ScratchpadFeatureStrings { FeatureStrings.scratchpad(l10n.language) }
     private var isEmpty: Bool { service.text.isEmpty }
     private var textSize: CGFloat { CGFloat(ScratchpadSupport.sanitizedTextSize(storedTextSize)) }
+    private var taskSummary: ScratchpadSupport.TaskSummary { ScratchpadSupport.taskSummary(in: service.text) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,6 +37,7 @@ struct ScratchpadView: View {
             }
             editor
             if service.marksExpanded, !service.isPreviewing { formatBar }
+            if service.isPreviewing || showingQuickTodo { quickTodoBar }
             footer
         }
         .frame(minWidth: 280, minHeight: 220)
@@ -125,6 +129,11 @@ struct ScratchpadView: View {
                     Button(text.closePad, role: .destructive) { requestClose(selectedPad) }
                         .disabled(!service.canClosePad)
                 }
+                Divider()
+                Button(text.sortCompletedTasks) { service.sortCompletedTasksToBottom() }
+                    .disabled(taskSummary.completed == 0)
+                Button(text.clearCompletedTasks) { service.clearCompletedTasks() }
+                    .disabled(taskSummary.completed == 0)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .semibold))
@@ -330,15 +339,74 @@ struct ScratchpadView: View {
             .frame(height: 30)
     }
 
+    private var quickTodoBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "plus.circle")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            TextField(text.quickTodoPlaceholder, text: $quickTodoDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .onSubmit { submitQuickTodo() }
+            Button {
+                submitQuickTodo()
+            } label: {
+                Image(systemName: "return")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(quickTodoDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                     ? Color.secondary.opacity(0.4) : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .disabled(quickTodoDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .help(text.addTodoAction)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+    }
+
+    private func submitQuickTodo() {
+        let draft = quickTodoDraft
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        service.appendTask(draft)
+        quickTodoDraft = ""
+    }
+
     private var footer: some View {
-        HStack(spacing: 12) {
+        let summary = taskSummary
+        return HStack(spacing: 10) {
             // Outside the disabled group below: an empty pad is exactly where
             // someone reaches for a heading, and the chip is how they find one.
+            footerButton("checklist", text.addTodoAction,
+                         tint: (showingQuickTodo && !service.isPreviewing) ? .accentColor : nil) {
+                withAnimation(.easeOut(duration: 0.15)) { showingQuickTodo.toggle() }
+            }
             footerButton("textformat", text.formatMarks,
                          tint: service.marksExpanded ? .accentColor : nil) {
                 withAnimation(.easeOut(duration: 0.15)) { service.toggleMarks() }
             }
             .disabled(service.isPreviewing)
+
+            if summary.total > 0 {
+                Button {
+                    service.togglePreview()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: summary.remaining == 0 ? "checkmark.circle.fill" : "checklist")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("\(summary.completed)/\(summary.total)")
+                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(summary.remaining == 0 ? Color.green : Color.accentColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(service.isPreviewing ? text.editText : text.previewFormatting)
+            }
 
             Group {
                 footerButton(service.isPreviewing ? "pencil" : "eye",

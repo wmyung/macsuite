@@ -34,6 +34,17 @@ struct TailscaleQuickStrings {
     var fileShareRevokeButton: String = "Stop"
     var fileShareStopAllButton: String = "Stop All"
     var fileShareEmpty: String = "No active temporary links. Links stop automatically on expiry or app quit."
+    var rustDeskButton: String = "RustDesk"
+    var remotePrivacySection: String = "Remote Privacy Helper (RustDesk & Screen Sharing)"
+    var remotePrivacyRustDeskReadyFormat: String = "RustDesk %@ detected (built-in macOS Privacy Mode supported)"
+    var remotePrivacyRustDeskOlderFormat: String = "RustDesk %@ detected (update to 1.4+ for built-in macOS Privacy Mode)"
+    var remotePrivacyRustDeskMissing: String = "RustDesk is not installed. Install RustDesk 1.4+ to use built-in Privacy Mode over Tailscale."
+    var remotePrivacyRustDeskGuide: String = "On the host Mac, enable Direct IP Access in RustDesk Security settings, connect via Tailscale IP, then turn on Privacy Mode from the viewer toolbar."
+    var remotePrivacyScreenShareGuide: String = "Between Apple Silicon Macs, macOS Screen Sharing High Performance mode also creates an isolated virtual display."
+    var remotePrivacyRestoreCaption: String = "Safe recovery if an abrupt RustDesk Privacy Mode disconnect ever leaves your display dimmed (ColorSync gamma reset only, zero input lockout risk)."
+    var remotePrivacyRestoreButton: String = "Restore Display Gamma"
+    var remotePrivacyCopySSHRestoreButton: String = "Copy SSH Recovery Command"
+    var remotePrivacyOpenRustDeskButton: String = "Open RustDesk"
 }
 
 extension FeatureStrings {
@@ -70,7 +81,18 @@ extension FeatureStrings {
                 fileShareQRButton: "QR",
                 fileShareRevokeButton: "중지",
                 fileShareStopAllButton: "모두 중지",
-                fileShareEmpty: "활성화된 임시 공유 링크가 없습니다. 만료되거나 앱을 종료하면 주소가 자동으로 닫힙니다."
+                fileShareEmpty: "활성화된 임시 공유 링크가 없습니다. 만료되거나 앱을 종료하면 주소가 자동으로 닫힙니다.",
+                rustDeskButton: "RustDesk",
+                remotePrivacySection: "원격 프라이버시 도우미 (RustDesk · 화면 공유)",
+                remotePrivacyRustDeskReadyFormat: "RustDesk %@ 감지됨 (macOS 내장 프라이버시 모드 지원)",
+                remotePrivacyRustDeskOlderFormat: "RustDesk %@ 감지됨 (macOS 내장 프라이버시 모드는 1.4+에서 지원)",
+                remotePrivacyRustDeskMissing: "RustDesk가 설치되어 있지 않습니다. RustDesk 1.4+를 설치하면 Tailscale IP로 내장 프라이버시 모드를 바로 쓸 수 있습니다.",
+                remotePrivacyRustDeskGuide: "원격 대상 Mac의 RustDesk 보안 설정에서 ‘직접 IP 접근 허용’을 켠 뒤 위 목록의 RustDesk 버튼으로 연결하고, 뷰어 상단 툴바의 프라이버시 모드를 켜면 기기 앞 화면을 가린 채 원격 조종할 수 있습니다.",
+                remotePrivacyScreenShareGuide: "Apple Silicon Mac끼리는 macOS 화면 공유의 ‘고성능 모드’를 사용해 물리 모니터와 분리된 가상 디스플레이로 작업할 수도 있습니다.",
+                remotePrivacyRestoreCaption: "RustDesk 프라이버시 모드 연결이 비정상 종료되어 화면 감마가 어둡게 남았을 때 안전하게 복구합니다 (ColorSync 감마 초기화만 수행, 로컬 입력 잠금 위험 없음).",
+                remotePrivacyRestoreButton: "화면 감마 안전 복구",
+                remotePrivacyCopySSHRestoreButton: "SSH 복구 명령 복사",
+                remotePrivacyOpenRustDeskButton: "RustDesk 열기"
             )
         case .ja:
             return TailscaleQuickStrings(

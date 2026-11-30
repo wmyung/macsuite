@@ -716,11 +716,7 @@ enum CommandBarCatalog {
             let layoutArea = area(.windowLayout)
             let axTrouble = accessibilityTrouble()
             for action in WindowLayoutAction.allCases {
-                // The two ways of taking the whole screen answer to each
-                // other's names: someone typing "full screen" means either.
-                var keywords = layoutText.title
-                if action == .maximize { keywords += " " + layoutText.fullScreen }
-                if action == .fullScreen { keywords += " " + layoutText.maximize }
+                let keywords = action.commandBarKeywords(layoutText: layoutText)
                 entries.append(CommandBarEntry(
                     id: "action.layout.\(action.rawValue)",
                     title: action.title(layoutText),

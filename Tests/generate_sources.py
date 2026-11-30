@@ -1717,6 +1717,9 @@ def main():
           + "extension NotchCompactTests.ScratchpadService {\n"
           + declaration(scratchpad_service, "    func clear(")
           + declaration(scratchpad_service, "    func toggleTask(")
+          + declaration(scratchpad_service, "    func appendTask(")
+          + declaration(scratchpad_service, "    func sortCompletedTasksToBottom(")
+          + declaration(scratchpad_service, "    func clearCompletedTasks(")
           + "}\nextension NotchCompactTests.Floating {\n"
           + declaration(scratchpad_service, "    private func focusText(").replace("private func", "func", 1)
           + "}\nextension NotchCompactTests.Embedded {\n"

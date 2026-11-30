@@ -53,6 +53,12 @@ struct ScratchpadFeatureStrings {
     let markLink: String
     let formatMarks: String
     let textSize: String
+    var quickTodoPlaceholder: String = "Add a to-do item and press Return…"
+    var addTodoAction: String = "Add to-do"
+    var sortCompletedTasks: String = "Move completed tasks to bottom"
+    var clearCompletedTasks: String = "Clear completed tasks"
+    var autoSortCompletedToggle: String = "Move checked to-dos to bottom automatically"
+    var autoSortCompletedCaption: String = "When you check off a task in checklist view, move it to the bottom of its list (GlideNote style)."
 }
 
 extension FeatureStrings {
@@ -614,7 +620,13 @@ extension ScratchpadFeatureStrings {
         markCode: "코드",
         markLink: "링크",
         formatMarks: "서식",
-        textSize: "텍스트 크기"
+        textSize: "텍스트 크기",
+        quickTodoPlaceholder: "할 일을 입력하고 Enter로 추가…",
+        addTodoAction: "할 일 추가",
+        sortCompletedTasks: "완료한 할 일 아래로 정렬",
+        clearCompletedTasks: "완료한 할 일 지우기",
+        autoSortCompletedToggle: "체크한 할 일 자동으로 아래로 정렬",
+        autoSortCompletedCaption: "체크리스트에서 할 일을 완료하면 목록 맨 아래로 자동 정리합니다 (GlideNote 스타일)."
     )
 
     static let zhHans = ScratchpadFeatureStrings(

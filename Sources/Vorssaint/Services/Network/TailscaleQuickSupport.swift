@@ -46,6 +46,12 @@ struct TailscaleQuickSnapshot: Equatable {
     }
 }
 
+struct RustDeskInstallation: Equatable {
+    let appPath: String
+    let version: String?
+    let supportsMacPrivacyMode: Bool
+}
+
 /// Pure JSON parser and strict URL/argument validator for Tailscale Quick Panel.
 /// Never constructs shell command strings; rejects unsafe usernames or non-Tailscale IPs.
 enum TailscaleQuickSupport {
@@ -54,6 +60,14 @@ enum TailscaleQuickSupport {
         "/usr/local/bin/tailscale",
         "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
     ]
+
+    static let rustDeskSearchPaths: [String] = [
+        "/Applications/RustDesk.app",
+        (NSHomeDirectory() as NSString).appendingPathComponent("Applications/RustDesk.app"),
+    ]
+
+    static let restoreDisplayFlag = "--restore-display"
+    static let restoreDisplayCommand = "/Applications/MacSuite.app/Contents/MacOS/MacSuite --restore-display"
 
     static func parseStatusJSON(_ data: Data) -> TailscaleQuickSnapshot? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -137,5 +151,74 @@ enum TailscaleQuickSupport {
         guard TailscaleIPValidator.isTailscaleIP(trimmedIP) else { return nil }
         let hostToken = trimmedIP.contains(":") ? "[\(trimmedIP)]" : trimmedIP
         return URL(string: "vnc://\(hostToken)")
+    }
+
+    /// Formats a strictly validated Tailscale IP (and optional port) for RustDesk direct IP connection.
+    /// Brackets IPv6 only when a port suffix is attached or `bracketBareIPv6` is true.
+    static func rustDeskDirectTarget(ip: String, port: Int? = nil, bracketBareIPv6: Bool = true) -> String? {
+        let trimmedIP = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard TailscaleIPValidator.isTailscaleIP(trimmedIP) else { return nil }
+        let isIPv6 = trimmedIP.contains(":")
+        if let port {
+            guard (1...65_535).contains(port) else { return nil }
+            let hostToken = isIPv6 ? "[\(trimmedIP)]" : trimmedIP
+            return "\(hostToken):\(port)"
+        }
+        return (isIPv6 && bracketBareIPv6) ? "[\(trimmedIP)]" : trimmedIP
+    }
+
+    /// Builds a validated `rustdesk://connection/new/<tailscale-ip>` deep link using `URLComponents`
+    /// so IPv6 targets (and optional ports) remain RFC 3986 compliant in the path segment.
+    static func buildRustDeskURL(ip: String, port: Int? = nil) -> URL? {
+        guard let target = rustDeskDirectTarget(ip: ip, port: port, bracketBareIPv6: false) else { return nil }
+        var components = URLComponents()
+        components.scheme = "rustdesk"
+        components.host = "connection"
+        components.path = "/new/\(target)"
+        return components.url
+    }
+
+    /// Builds safe CLI arguments (`["--connect", target]`) for direct RustDesk launch fallback.
+    static func buildRustDeskConnectArguments(ip: String, port: Int? = nil) -> [String]? {
+        guard let target = rustDeskDirectTarget(ip: ip, port: port) else { return nil }
+        return ["--connect", target]
+    }
+
+    /// RustDesk 1.4+ ships built-in macOS Privacy Mode (`privacy_mode_impl_macos`).
+    static func versionSupportsMacPrivacyMode(_ version: String?) -> Bool {
+        guard let raw = version?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let numeric = raw.split(separator: "-", maxSplits: 1).first.map(String.init) ?? raw
+        let parts = numeric.split(separator: ".").compactMap { Int($0) }
+        guard let major = parts.first else { return false }
+        let minor = parts.count > 1 ? parts[1] : 0
+        return major > 1 || (major == 1 && minor >= 4)
+    }
+
+    /// Detects a locally installed RustDesk app bundle without launching it.
+    static func detectRustDesk(
+        searchPaths: [String] = rustDeskSearchPaths,
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        versionReader: (String) -> String? = { appPath in
+            let plistPath = (appPath as NSString).appendingPathComponent("Contents/Info.plist")
+            guard let dict = NSDictionary(contentsOfFile: plistPath) as? [String: Any] else { return nil }
+            return dict["CFBundleShortVersionString"] as? String
+        }
+    ) -> RustDeskInstallation? {
+        for path in searchPaths where exists(path) {
+            let version = versionReader(path)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanVersion = (version?.isEmpty == false) ? version : nil
+            return RustDeskInstallation(
+                appPath: path,
+                version: cleanVersion,
+                supportsMacPrivacyMode: versionSupportsMacPrivacyMode(cleanVersion)
+            )
+        }
+        return nil
+    }
+
+    static func shouldRestoreDisplay(arguments: [String]) -> Bool {
+        arguments.dropFirst().contains(restoreDisplayFlag)
     }
 }

@@ -74,5 +74,39 @@ enum TailscaleQuickTests {
         let vncV6 = TailscaleQuickSupport.buildVNCURL(ip: "fd7a:115c:a1e0::1")
         suite.expect(vncV6?.absoluteString == "vnc://[fd7a:115c:a1e0::1]",
                      "brackets IPv6 Tailscale address in vnc:// URL")
+
+        // MARK: Safe RustDesk integration & --restore-display CLI
+        suite.expect(TailscaleQuickSupport.buildRustDeskURL(ip: "100.64.0.20")?.absoluteString == "rustdesk://connection/new/100.64.0.20",
+                     "builds safe rustdesk:// deep link for Tailscale IPv4")
+        suite.expect(TailscaleQuickSupport.buildRustDeskURL(ip: "fd7a:115c:a1e0::1")?.absoluteString == "rustdesk://connection/new/fd7a:115c:a1e0::1",
+                     "builds valid RFC 3986 rustdesk:// deep link for Tailscale IPv6")
+        suite.expect(TailscaleQuickSupport.buildRustDeskURL(ip: "fd7a:115c:a1e0::1", port: 21118)?.path == "/new/[fd7a:115c:a1e0::1]:21118",
+                     "encodes Tailscale IPv6 + port cleanly in rustdesk:// deep link")
+        suite.expect(TailscaleQuickSupport.buildRustDeskURL(ip: "100.64.0.20", port: 21118)?.absoluteString == "rustdesk://connection/new/100.64.0.20:21118",
+                     "appends valid direct IP port to rustdesk:// URL")
+        suite.expect(TailscaleQuickSupport.buildRustDeskURL(ip: "192.168.1.50") == nil
+                     && TailscaleQuickSupport.buildRustDeskURL(ip: "100.64.0.20", port: 70000) == nil,
+                     "rejects non-Tailscale IPs and invalid ports for RustDesk links")
+        suite.expect(TailscaleQuickSupport.buildRustDeskConnectArguments(ip: "100.64.0.20") == ["--connect", "100.64.0.20"]
+                     && TailscaleQuickSupport.buildRustDeskConnectArguments(ip: "fd7a:115c:a1e0::1", port: 21118) == ["--connect", "[fd7a:115c:a1e0::1]:21118"]
+                     && TailscaleQuickSupport.buildRustDeskConnectArguments(ip: "8.8.8.8") == nil,
+                     "builds validated --connect arguments for Tailscale peers only")
+        suite.expect(TailscaleQuickSupport.versionSupportsMacPrivacyMode("1.4.9")
+                     && TailscaleQuickSupport.versionSupportsMacPrivacyMode("1.4.0-rc1")
+                     && TailscaleQuickSupport.versionSupportsMacPrivacyMode("2.0.0")
+                     && !TailscaleQuickSupport.versionSupportsMacPrivacyMode("1.3.9")
+                     && !TailscaleQuickSupport.versionSupportsMacPrivacyMode(nil),
+                     "detects RustDesk 1.4+ built-in macOS Privacy Mode support accurately")
+        let detectedRD = TailscaleQuickSupport.detectRustDesk(
+            searchPaths: ["/Applications/RustDesk.app"],
+            exists: { $0 == "/Applications/RustDesk.app" },
+            versionReader: { _ in "1.4.9" }
+        )
+        suite.expect(detectedRD == RustDeskInstallation(appPath: "/Applications/RustDesk.app", version: "1.4.9", supportsMacPrivacyMode: true),
+                     "detects local RustDesk installation metadata cleanly")
+        suite.expect(TailscaleQuickSupport.shouldRestoreDisplay(arguments: ["MacSuite", "--restore-display"])
+                     && !TailscaleQuickSupport.shouldRestoreDisplay(arguments: ["--restore-display"])
+                     && !TailscaleQuickSupport.shouldRestoreDisplay(arguments: ["MacSuite", "--selftest"]),
+                     "recognizes --restore-display CLI argument safely")
     }
 }

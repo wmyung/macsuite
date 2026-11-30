@@ -434,6 +434,10 @@ final class AIPlaylistService: ObservableObject {
             engine: voiceSnapForTone.engine,
             assets: voiceSnapForTone.assets
         )
+        let rawHostPrompt = AIPlaylistSupport.sanitizeDJHostingPrompt(
+            UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJHostPrompt)
+        )
+        let djHostingPrompt: String? = rawHostPrompt.isEmpty ? nil : rawHostPrompt
 
         curationQueue.async { [weak self] in
             guard let self, !isStale() else { return }
@@ -452,6 +456,7 @@ final class AIPlaylistService: ObservableObject {
                     korean: isKo,
                     avoid: recentAvoid,
                     djToneHint: djToneHint,
+                    djHostingPrompt: djHostingPrompt,
                     isCancelled: isStale
                 )
                 if isStale() { return }
@@ -492,6 +497,7 @@ final class AIPlaylistService: ObservableObject {
                                 korean: isKo,
                                 avoid: combinedAvoid,
                                 djToneHint: djToneHint,
+                                djHostingPrompt: djHostingPrompt,
                                 isCancelled: isStale
                             ) {
                                 stage2Plan = res2.plan
@@ -710,6 +716,10 @@ final class AIPlaylistService: ObservableObject {
                 engine: voiceSnapForContinue.engine,
                 assets: voiceSnapForContinue.assets
             )
+            let rawContinueHostPrompt = AIPlaylistSupport.sanitizeDJHostingPrompt(
+                UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJHostPrompt)
+            )
+            let continueHostPrompt: String? = rawContinueHostPrompt.isEmpty ? nil : rawContinueHostPrompt
             var added = 0
             do {
                 if let curated = try AIPlaylistLLMClient.curate(
@@ -721,6 +731,7 @@ final class AIPlaylistService: ObservableObject {
                     avoid: combinedAvoid,
                     continuationNote: trimmedNote.isEmpty ? nil : trimmedNote,
                     djToneHint: continueToneHint,
+                    djHostingPrompt: continueHostPrompt,
                     isCancelled: isStale
                 ) {
                     for seed in curated.plan.seeds {
@@ -887,6 +898,10 @@ final class AIPlaylistService: ObservableObject {
                 engine: voiceSnap.engine,
                 assets: voiceSnap.assets
             )
+            let rawLetterHostPrompt = AIPlaylistSupport.sanitizeDJHostingPrompt(
+                UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJHostPrompt)
+            )
+            let letterHostPrompt: String? = rawLetterHostPrompt.isEmpty ? nil : rawLetterHostPrompt
             let plan = AIPlaylistLLMClient.generateLetterPlan(
                 nickname: nickname,
                 story: story,
@@ -896,6 +911,7 @@ final class AIPlaylistService: ObservableObject {
                 choice: engine,
                 preferredOllamaModel: preferredOllamaModel,
                 djToneHint: letterToneHint,
+                djHostingPrompt: letterHostPrompt,
                 useStyleFallback: voiceSnap.engine == .supertonic3,
                 isCancelled: isLetterStale
             )

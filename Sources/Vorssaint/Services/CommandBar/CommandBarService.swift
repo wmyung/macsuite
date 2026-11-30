@@ -105,6 +105,8 @@ final class CommandBarService: ObservableObject {
     @Published private(set) var mode: Mode = .search
     @Published private(set) var presentationID = UUID()
     @Published private(set) var shortcutRegistrationFailed = false
+    @Published private(set) var isShortcutRegistered = false
+    var isHotkeyLive: Bool { hotkey.isRegistered }
     /// Rows whose own combination the system refused, because another app got
     /// there first. Shown in Settings so the key is not a mystery.
     @Published private(set) var refusedRowShortcutKeys: Set<String> = []
@@ -277,6 +279,7 @@ final class CommandBarService: ObservableObject {
                                             fallback: .commandBarDefault)
         shortcutRegistrationFailed = !hotkey.sync(enabled: enabled, shortcut: shortcut,
                                                   storageKey: DefaultsKey.commandBarShortcut)
+        isShortcutRegistered = hotkey.isRegistered
         reloadPreferenceCaches()
         syncRowHotkeys()
         if !available {
@@ -313,6 +316,7 @@ final class CommandBarService: ObservableObject {
     func suspend() {
         pendingAppShortcut.cancel()
         hotkey.unregister()
+        isShortcutRegistered = false
         for hotkey in rowHotkeys.values { hotkey.unregister() }
         rowHotkeys = [:]
         hide()

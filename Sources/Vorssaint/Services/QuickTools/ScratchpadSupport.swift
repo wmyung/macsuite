@@ -389,6 +389,348 @@ enum ScratchpadSupport {
 
     static let taskScheme = "vorssaint-task"
 
+    /// Summary of Markdown checklist items (`- [ ]`, `- []`, `- [x]`, `- [X]`) outside code fences.
+    struct TaskSummary: Equatable {
+        let total: Int
+        let completed: Int
+        var remaining: Int { max(0, total - completed) }
+    }
+
+    private struct ParsedTaskLine {
+        let indentWidth: Int
+        let quoteDepth: Int
+        let checked: Bool
+    }
+
+    private static let taskLineInfoRegex = try? NSRegularExpression(
+        pattern: #"^([ \t]*)((?:>[ \t]*)*)([-*+])[ \t]+\[( |x|X)?\](?:[ \t]|$)"#
+    )
+
+    private struct ActiveCodeFence {
+        let char: Character
+        let length: Int
+        let quoteDepth: Int
+    }
+
+    private struct FenceToken {
+        let char: Character
+        let length: Int
+        let quoteDepth: Int
+        let hasTrailingInfo: Bool
+        let infoHasBacktick: Bool
+    }
+
+    private static func stripQuotePrefix(from line: String) -> (quoteDepth: Int, remainder: Substring) {
+        var idx = line.startIndex
+        var depth = 0
+        while idx < line.endIndex {
+            var scan = idx
+            while scan < line.endIndex, line[scan] == " " || line[scan] == "\t" {
+                scan = line.index(after: scan)
+            }
+            if scan < line.endIndex, line[scan] == ">" {
+                depth += 1
+                idx = line.index(after: scan)
+                if idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
+                    idx = line.index(after: idx)
+                }
+            } else {
+                break
+            }
+        }
+        return (depth, line[idx...])
+    }
+
+    private static func parseFenceToken(_ line: String) -> FenceToken? {
+        let (quoteDepth, afterQuotes) = stripQuotePrefix(from: line)
+        // Per CommonMark, fenced code blocks allow at most 3 leading spaces (never a tab).
+        var leadingSpaces = 0
+        var scan = afterQuotes.startIndex
+        while scan < afterQuotes.endIndex, afterQuotes[scan] == " " {
+            leadingSpaces += 1
+            scan = afterQuotes.index(after: scan)
+        }
+        guard leadingSpaces <= 3 else { return nil }
+        let trimmed = afterQuotes[scan...]
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        var idx = trimmed.startIndex
+        var count = 0
+        while idx < trimmed.endIndex, trimmed[idx] == first {
+            count += 1
+            idx = trimmed.index(after: idx)
+        }
+        guard count >= 3 else { return nil }
+        let trailing = trimmed[idx...]
+        let nonSpaceTrailing = trailing.drop(while: { $0 == " " || $0 == "\t" })
+        return FenceToken(
+            char: first,
+            length: count,
+            quoteDepth: quoteDepth,
+            hasTrailingInfo: !nonSpaceTrailing.isEmpty,
+            infoHasBacktick: nonSpaceTrailing.contains("`")
+        )
+    }
+
+    private static func leadingIndentWidth(of slice: Substring) -> Int {
+        var width = 0
+        for ch in slice {
+            if ch == " " { width += 1 }
+            else if ch == "\t" { width += 4 }
+            else { break }
+        }
+        return width
+    }
+
+    private static func hasTrailingLineBreak(_ text: String) -> Bool {
+        guard let last = text.unicodeScalars.last else { return false }
+        return last == "\n" || last == "\r"
+    }
+
+    private static func parseTaskLine(_ content: String) -> ParsedTaskLine? {
+        let (quoteDepth, afterQuotes) = stripQuotePrefix(from: content)
+        let remainderStr = String(afterQuotes)
+        guard let regex = taskLineInfoRegex else { return nil }
+        let ns = remainderStr as NSString
+        guard let match = regex.firstMatch(in: remainderStr, range: NSRange(location: 0, length: ns.length)),
+              match.range(at: 2).length == 0 else {
+            return nil
+        }
+        let indentStr = ns.substring(with: match.range(at: 1))
+        let markRange = match.range(at: 4)
+        let mark = markRange.location != NSNotFound ? ns.substring(with: markRange) : ""
+        let checked = (mark == "x" || mark == "X")
+        return ParsedTaskLine(
+            indentWidth: leadingIndentWidth(of: indentStr[...]),
+            quoteDepth: quoteDepth,
+            checked: checked
+        )
+    }
+
+    private struct RawLine {
+        let content: String
+        let lineEnding: String
+        let inCodeFence: Bool
+        let quoteDepth: Int
+        let bodyIndentWidth: Int
+        let task: ParsedTaskLine?
+    }
+
+    private static func splitRawLines(_ text: String) -> [RawLine] {
+        guard !text.isEmpty else { return [] }
+        var result: [RawLine] = []
+        var activeFence: ActiveCodeFence?
+        let scalars = text.unicodeScalars
+        var i = scalars.startIndex
+        while i < scalars.endIndex {
+            let start = i
+            while i < scalars.endIndex, scalars[i] != "\n", scalars[i] != "\r" {
+                i = scalars.index(after: i)
+            }
+            let content = String(scalars[start..<i])
+            var ending = ""
+            if i < scalars.endIndex {
+                if scalars[i] == "\r" {
+                    ending = "\r"
+                    i = scalars.index(after: i)
+                    if i < scalars.endIndex, scalars[i] == "\n" {
+                        ending = "\r\n"
+                        i = scalars.index(after: i)
+                    }
+                } else {
+                    ending = "\n"
+                    i = scalars.index(after: i)
+                }
+            }
+
+            let (lineQuoteDepth, afterQuotes) = stripQuotePrefix(from: content)
+            let bodyIndent = leadingIndentWidth(of: afterQuotes)
+
+            // Leaving a blockquote automatically closes a code fence opened inside it.
+            if let fence = activeFence, lineQuoteDepth < fence.quoteDepth {
+                activeFence = nil
+            }
+
+            if let fence = activeFence {
+                if let token = parseFenceToken(content),
+                   token.quoteDepth == fence.quoteDepth,
+                   token.char == fence.char,
+                   token.length >= fence.length,
+                   !token.hasTrailingInfo {
+                    activeFence = nil
+                }
+                result.append(RawLine(
+                    content: content,
+                    lineEnding: ending,
+                    inCodeFence: true,
+                    quoteDepth: lineQuoteDepth,
+                    bodyIndentWidth: bodyIndent,
+                    task: nil
+                ))
+            } else if let token = parseFenceToken(content),
+                      !(token.char == "`" && token.infoHasBacktick) {
+                activeFence = ActiveCodeFence(char: token.char, length: token.length, quoteDepth: token.quoteDepth)
+                result.append(RawLine(
+                    content: content,
+                    lineEnding: ending,
+                    inCodeFence: true,
+                    quoteDepth: lineQuoteDepth,
+                    bodyIndentWidth: bodyIndent,
+                    task: nil
+                ))
+            } else {
+                let task = parseTaskLine(content)
+                result.append(RawLine(
+                    content: content,
+                    lineEnding: ending,
+                    inCodeFence: false,
+                    quoteDepth: lineQuoteDepth,
+                    bodyIndentWidth: bodyIndent,
+                    task: task
+                ))
+            }
+        }
+        return result
+    }
+
+    private static func isChildLine(_ next: RawLine, ofBaseIndent baseIndent: Int, baseQuote: Int) -> Bool {
+        guard !next.inCodeFence, next.quoteDepth == baseQuote else { return false }
+        let (_, afterQuotes) = stripQuotePrefix(from: next.content)
+        if afterQuotes.trimmingCharacters(in: .whitespaces).isEmpty { return false }
+        if let subTask = next.task {
+            return subTask.indentWidth > baseIndent
+        }
+        return next.bodyIndentWidth > baseIndent
+    }
+
+    private static func joinRawLines(_ lines: [RawLine], preserveTrailingNewline: Bool) -> String {
+        guard !lines.isEmpty else { return "" }
+        let defaultEnding = lines.first(where: { !$0.lineEnding.isEmpty })?.lineEnding ?? "\n"
+        var out = ""
+        for (idx, line) in lines.enumerated() {
+            out += line.content
+            if idx < lines.count - 1 {
+                out += line.lineEnding.isEmpty ? defaultEnding : line.lineEnding
+            } else if preserveTrailingNewline {
+                out += line.lineEnding.isEmpty ? defaultEnding : line.lineEnding
+            }
+        }
+        return out
+    }
+
+    /// Counts checklist items outside fenced code blocks.
+    static func taskSummary(in text: String) -> TaskSummary {
+        let lines = splitRawLines(text)
+        var total = 0
+        var completed = 0
+        for line in lines {
+            if let task = line.task {
+                total += 1
+                if task.checked { completed += 1 }
+            }
+        }
+        return TaskSummary(total: total, completed: completed)
+    }
+
+    /// Builds an undoable insertion edit that appends `- [ ] <item>` to the end of `text`.
+    static func appendTaskEdit(_ rawItem: String, in text: String) -> (range: NSRange, replacement: String)? {
+        let flattened = rawItem
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !flattened.isEmpty else { return nil }
+        var cleaned = flattened
+        for prefix in ["- [ ]", "* [ ]", "+ [ ]", "- []", "[ ]", "[]"] {
+            if cleaned == prefix {
+                return nil
+            }
+            if cleaned.hasPrefix(prefix + " ") || cleaned.hasPrefix(prefix + "\t") {
+                cleaned = String(cleaned.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                break
+            }
+        }
+        guard !cleaned.isEmpty else { return nil }
+        let ns = text as NSString
+        let needsLeadingNewline = !text.isEmpty && !hasTrailingLineBreak(text)
+        let replacement = (needsLeadingNewline ? "\n" : "") + "- [ ] " + cleaned
+        return (NSRange(location: ns.length, length: 0), replacement)
+    }
+
+    private static func sortTaskLines(_ lines: [RawLine]) -> [RawLine] {
+        var output: [RawLine] = []
+        var i = 0
+        while i < lines.count {
+            guard let startTask = lines[i].task else {
+                output.append(lines[i])
+                i += 1
+                continue
+            }
+            let baseIndent = startTask.indentWidth
+            let baseQuote = startTask.quoteDepth
+
+            var entries: [(checked: Bool, lines: [RawLine])] = []
+            while i < lines.count,
+                  let t = lines[i].task,
+                  t.indentWidth == baseIndent,
+                  t.quoteDepth == baseQuote {
+                let header = lines[i]
+                i += 1
+                var children: [RawLine] = []
+                while i < lines.count, isChildLine(lines[i], ofBaseIndent: baseIndent, baseQuote: baseQuote) {
+                    children.append(lines[i])
+                    i += 1
+                }
+                let sortedChildren = children.isEmpty ? [] : sortTaskLines(children)
+                entries.append((checked: t.checked, lines: [header] + sortedChildren))
+            }
+
+            for entry in entries where !entry.checked {
+                output.append(contentsOf: entry.lines)
+            }
+            for entry in entries where entry.checked {
+                output.append(contentsOf: entry.lines)
+            }
+        }
+        return output
+    }
+
+    /// GlideNote-style auto-sort: within each contiguous checklist block outside code fences,
+    /// stably moves checked `- [x]` items (and recursively sorts any indented child checklist items)
+    /// to the bottom of their block while leaving headings, prose, and code fences untouched.
+    static func moveCompletedTasksToBottom(in text: String) -> String {
+        let lines = splitRawLines(text)
+        guard !lines.isEmpty else { return text }
+        let trailingNewline = hasTrailingLineBreak(text)
+        let sorted = sortTaskLines(lines)
+        return joinRawLines(sorted, preserveTrailingNewline: trailingNewline)
+    }
+
+    /// Removes completed `- [x]` / `- [X]` checklist items (and their deeper-indented child lines)
+    /// outside fenced code blocks while preserving all other notes.
+    static func clearCompletedTasks(in text: String) -> String {
+        let lines = splitRawLines(text)
+        guard !lines.isEmpty else { return text }
+        let trailingNewline = hasTrailingLineBreak(text)
+
+        var kept: [RawLine] = []
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            if let task = line.task, task.checked {
+                let baseIndent = task.indentWidth
+                let baseQuote = task.quoteDepth
+                i += 1
+                while i < lines.count, isChildLine(lines[i], ofBaseIndent: baseIndent, baseQuote: baseQuote) {
+                    i += 1
+                }
+                continue
+            }
+            kept.append(line)
+            i += 1
+        }
+        return joinRawLines(kept, preserveTrailingNewline: trailingNewline && !kept.isEmpty)
+    }
+
     /// The edit that checks or unchecks the box whose `[` sits at UTF-16
     /// offset `box`, or nil when the text holds no box there any more.
     static func taskToggleEdit(box: Int, in text: String) -> (range: NSRange, replacement: String)? {

@@ -1666,5 +1666,13 @@ enum WindowLayoutFeatureTests {
                                             anchorTolerance: 36) == false,
                "window layout margin maximize rejects a merely centered small window")
 
+        // Cross-language Command Bar (⌥Space) window tiling keywords
+        let koLayout = FeatureStrings.windowLayout(.ko)
+        let leftKeywords = WindowLayoutAction.leftHalf.commandBarKeywords(layoutText: koLayout)
+        let maxKeywords = WindowLayoutAction.maximize.commandBarKeywords(layoutText: koLayout)
+        suite.expect(leftKeywords.contains("창 정리") && leftKeywords.contains("left half") && leftKeywords.contains("왼쪽"),
+                     "leftHalf exposes both Korean and English natural window-tiling keywords")
+        suite.expect(maxKeywords.contains("최대화") && maxKeywords.contains("maximize") && maxKeywords.contains(koLayout.fullScreen),
+                     "maximize preserves full-screen cross-keyword and bilingual search terms")
     }
 }

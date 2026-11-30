@@ -2,13 +2,16 @@
 // Copyright (C) 2026 MacSuite Contributors
 
 import AppKit
+import CoreGraphics
 import Foundation
 
-/// Live Tailscale status, quick SSH / Screen Sharing launcher, Ping probe, and Exit Node switcher.
+/// Live Tailscale status, quick SSH / Screen Sharing / RustDesk launcher, Ping probe,
+/// safe display gamma restore helper, and Exit Node switcher.
 final class TailscaleQuickService: ObservableObject {
     static let shared = TailscaleQuickService()
 
     @Published private(set) var snapshot: TailscaleQuickSnapshot = .empty
+    @Published private(set) var rustDesk: RustDeskInstallation?
     @Published private(set) var isRefreshing = false
     @Published private(set) var pingResults: [String: String] = [:]
     @Published private(set) var statusMessage: String?
@@ -53,9 +56,11 @@ final class TailscaleQuickService: ObservableObject {
         isRefreshing = true
         queue.async { [weak self] in
             let snap = Self.fetchSnapshotSync()
+            let detectedRustDesk = TailscaleQuickSupport.detectRustDesk()
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isRefreshing = false
+                self.rustDesk = detectedRustDesk
                 if self.isStarted || AppFeature.tailscaleQuick.isAvailable {
                     self.snapshot = snap
                 }
@@ -86,6 +91,73 @@ final class TailscaleQuickService: ObservableObject {
             return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    func openRustDesk(to peer: TailscaleQuickPeer) {
+        let isKo = L10n.shared.language == .ko
+        let installation = rustDesk ?? TailscaleQuickSupport.detectRustDesk()
+        rustDesk = installation
+        guard let installation else {
+            statusMessage = isKo
+                ? "RustDesk 앱이 설치되어 있지 않습니다 (/Applications/RustDesk.app)."
+                : "RustDesk is not installed (/Applications/RustDesk.app)."
+            return
+        }
+        guard let ip = peer.preferredIP,
+              let url = TailscaleQuickSupport.buildRustDeskURL(ip: ip) else {
+            statusMessage = isKo
+                ? "RustDesk 연결에 유효한 Tailscale IP가 없습니다."
+                : "Invalid Tailscale IP for RustDesk."
+            return
+        }
+        if NSWorkspace.shared.open(url) {
+            statusMessage = isKo
+                ? "RustDesk로 \(peer.hostName) (\(ip))에 연결합니다."
+                : "Opening RustDesk connection to \(peer.hostName) (\(ip))."
+            return
+        }
+        guard let args = TailscaleQuickSupport.buildRustDeskConnectArguments(ip: ip) else { return }
+        let appURL = URL(fileURLWithPath: installation.appPath)
+        let config = NSWorkspace.OpenConfiguration()
+        config.arguments = args
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { [weak self] _, error in
+            DispatchQueue.main.async {
+                if let error {
+                    self?.statusMessage = error.localizedDescription
+                } else {
+                    self?.statusMessage = isKo
+                        ? "RustDesk로 \(peer.hostName) (\(ip))에 연결합니다."
+                        : "Opening RustDesk connection to \(peer.hostName) (\(ip))."
+                }
+            }
+        }
+    }
+
+    func openRustDeskApp() {
+        let installation = rustDesk ?? TailscaleQuickSupport.detectRustDesk()
+        rustDesk = installation
+        guard let installation else { return }
+        let appURL = URL(fileURLWithPath: installation.appPath)
+        NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+    }
+
+    /// Safe, non-destructive Apple ColorSync gamma restore. Recovers from rare cases where
+    /// RustDesk's built-in Privacy Mode disconnects abruptly and leaves gamma dimmed.
+    func restoreDisplayGamma() {
+        CGDisplayRestoreColorSyncSettings()
+        let isKo = L10n.shared.language == .ko
+        statusMessage = isKo
+            ? "디스플레이 ColorSync·감마 설정을 안전하게 복구했습니다."
+            : "Restored display ColorSync and gamma settings."
+    }
+
+    func copyRestoreDisplayCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(TailscaleQuickSupport.restoreDisplayCommand, forType: .string)
+        let isKo = L10n.shared.language == .ko
+        statusMessage = isKo
+            ? "SSH 안전 복구 명령을 클립보드에 복사했습니다."
+            : "Copied safe SSH display restore command."
     }
 
     func pingPeer(_ peer: TailscaleQuickPeer) {

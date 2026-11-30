@@ -406,5 +406,139 @@ enum ScratchpadMarkTests {
         expect(lineBreak("plain text") == "plain text\n" && lineBreak("- [ ] split here", caretAt: 6) == "- [ ] \n- [ ] split here"
                && lineBreak("- item", caretAt: 1) == "-\n item",
                "Shift-Return outside a list is a plain line, and inside one splits the item at the caret")
+
+        // GlideNote-style checklist summary, quick-add, auto-sort, and clear completed.
+        let sampleChecklist = """
+        # Today
+        - [x] Done first
+        - [ ] Open one
+        - [X] Done second
+          - [x] Sub detail
+        - [] Bare open
+        ```
+        - [x] Ignore inside code fence
+        ```
+        """
+        let summary = ScratchpadSupport.taskSummary(in: sampleChecklist)
+        expect(summary == ScratchpadSupport.TaskSummary(total: 5, completed: 3) && summary.remaining == 2,
+               "taskSummary counts checked/unchecked items and ignores fenced code blocks, got \(summary)")
+
+        let appendEmpty = ScratchpadSupport.appendTaskEdit("Buy coffee", in: "")
+        expect(appendEmpty?.replacement == "- [ ] Buy coffee" && appendEmpty?.range == NSRange(location: 0, length: 0),
+               "appendTaskEdit writes a clean task on an empty pad")
+        let appendExisting = ScratchpadSupport.appendTaskEdit("- [ ] Ship v1.6.0\nnow", in: "Notes")
+        expect(appendExisting?.replacement == "\n- [ ] Ship v1.6.0 now",
+               "appendTaskEdit strips duplicate checkbox prefixes and flattens newlines")
+        expect(ScratchpadSupport.appendTaskEdit("   \n ", in: "Notes") == nil
+               && ScratchpadSupport.appendTaskEdit("- [ ]  ", in: "Notes") == nil,
+               "appendTaskEdit rejects blank task inputs")
+
+        let unsorted = """
+        # Tasks
+        - [x] Done A
+          - [x] Sub A
+        - [ ] Open 1
+        - [x] Done B
+        - [ ] Open 2
+
+        Notes paragraph
+        ```
+        - [x] Code done
+        - [ ] Code open
+        ```
+        """
+        let expectedSorted = """
+        # Tasks
+        - [ ] Open 1
+        - [ ] Open 2
+        - [x] Done A
+          - [x] Sub A
+        - [x] Done B
+
+        Notes paragraph
+        ```
+        - [x] Code done
+        - [ ] Code open
+        ```
+        """
+        let sortedOnce = ScratchpadSupport.moveCompletedTasksToBottom(in: unsorted)
+        expect(sortedOnce == expectedSorted && ScratchpadSupport.moveCompletedTasksToBottom(in: sortedOnce) == expectedSorted,
+               "moveCompletedTasksToBottom stably sinks checked items with children and leaves prose/code fences intact")
+
+        let clearedCompleted = ScratchpadSupport.clearCompletedTasks(in: unsorted)
+        let expectedCleared = """
+        # Tasks
+        - [ ] Open 1
+        - [ ] Open 2
+
+        Notes paragraph
+        ```
+        - [x] Code done
+        - [ ] Code open
+        ```
+        """
+        expect(clearedCompleted == expectedCleared,
+               "clearCompletedTasks removes checked tasks and their indented children while keeping open tasks and code blocks")
+
+        // CRLF line endings must split cleanly and never delete subsequent lines.
+        let crlfDoc = "- [x] Done CRLF\r\n- [ ] Keep CRLF\r\nPlain note\r\n"
+        expect(ScratchpadSupport.taskSummary(in: crlfDoc) == ScratchpadSupport.TaskSummary(total: 2, completed: 1),
+               "taskSummary handles CRLF line endings accurately")
+        expect(ScratchpadSupport.clearCompletedTasks(in: crlfDoc) == "- [ ] Keep CRLF\r\nPlain note\r\n",
+               "clearCompletedTasks preserves open tasks and prose in CRLF documents")
+        expect(ScratchpadSupport.moveCompletedTasksToBottom(in: crlfDoc) == "- [ ] Keep CRLF\r\n- [x] Done CRLF\r\nPlain note\r\n",
+               "moveCompletedTasksToBottom preserves CRLF line endings while sorting")
+        expect(ScratchpadSupport.appendTaskEdit("Next", in: "Line 1\r\n")?.replacement == "- [ ] Next",
+               "appendTaskEdit detects trailing CRLF without adding a duplicate newline")
+
+        // Nested 4-backtick fences, 4-space indented inner fences, quoted fences, and unclosed fences never lose lines.
+        let fencedEdgeCases = """
+        ````markdown
+        ```
+        - [x] Inside 4-backtick fence after 3-backtick inner line
+        ```
+        ````
+        ```
+            ```
+        - [x] Inside fence after 4-space indented inner backticks
+        ```
+        > ```
+        > - [x] Inside quoted fence
+        > ```
+        - [x] Real completed task
+        - [ ] Real open task
+        ```
+        - [x] Inside unclosed fence
+        """
+        let clearedFences = ScratchpadSupport.clearCompletedTasks(in: fencedEdgeCases)
+        expect(clearedFences.contains("- [x] Inside 4-backtick fence after 3-backtick inner line")
+               && clearedFences.contains("- [x] Inside fence after 4-space indented inner backticks")
+               && clearedFences.contains("> - [x] Inside quoted fence")
+               && clearedFences.contains("- [x] Inside unclosed fence")
+               && !clearedFences.contains("- [x] Real completed task")
+               && clearedFences.contains("- [ ] Real open task"),
+               "code fence length, 4-space indentation bound, blockquote fences, and unclosed fences protect inner tasks from deletion")
+
+        // Recursive sub-task sorting within parent tasks (mixed parent & child states).
+        let nestedTasks = """
+        - [x] Done parent
+          - [x] Done child A
+          - [ ] Open child B
+        - [ ] Open parent
+          - [x] Done child 1
+          - [ ] Open child 2
+          - [x] Done child 3
+        """
+        let expectedNestedSorted = """
+        - [ ] Open parent
+          - [ ] Open child 2
+          - [x] Done child 1
+          - [x] Done child 3
+        - [x] Done parent
+          - [ ] Open child B
+          - [x] Done child A
+        """
+        expect(ScratchpadSupport.moveCompletedTasksToBottom(in: nestedTasks) == expectedNestedSorted,
+               "moveCompletedTasksToBottom recursively sorts nested sub-tasks inside each parent")
     }
 }

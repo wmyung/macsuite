@@ -13,6 +13,7 @@ struct AIPlaylistSettings: View {
     @AppStorage(DefaultsKey.aiPlaylistPreferredEngine) private var engineRaw = AIPlaylistEngineChoice.auto.rawValue
     @AppStorage(DefaultsKey.aiPlaylistOllamaModel) private var ollamaModel = ""
     @AppStorage(DefaultsKey.aiPlaylistTrackCount) private var trackCount = 15
+    @AppStorage(DefaultsKey.aiPlaylistDJHostPrompt) private var djHostingPrompt = ""
 
     @State private var keyword = ""
     @State private var continueNote = ""
@@ -600,6 +601,10 @@ struct AIPlaylistSettings: View {
 
     private func voiceDJCard(isKo: Bool) -> some View {
         SettingsCard(title: strings.voiceDJSection) {
+            djHostingPromptEditor(isKo: isKo)
+
+            Divider()
+
             SettingsRow(
                 symbol: "waveform.and.mic",
                 title: strings.voiceEngineLabel,
@@ -777,6 +782,81 @@ struct AIPlaylistSettings: View {
                 }
                 .padding(8)
                 .background(Color.green.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+    }
+
+    private func djHostingPromptEditor(isKo: Bool) -> some View {
+        let trimmed = djHostingPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(strings.djHostingPromptTitle, systemImage: "text.quote")
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                if !trimmed.isEmpty {
+                    Text("\(min(trimmed.count, AIPlaylistSupport.maxDJHostingPromptChars))/\(AIPlaylistSupport.maxDJHostingPromptChars)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    Button(strings.djHostingPromptClearButton) {
+                        djHostingPrompt = ""
+                    }
+                    .controlSize(.mini)
+                }
+            }
+
+            Text(strings.djHostingPromptCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField(strings.djHostingPromptPlaceholder, text: $djHostingPrompt, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...4)
+                .onChange(of: djHostingPrompt) { _, newValue in
+                    if newValue.count > AIPlaylistSupport.maxDJHostingPromptChars {
+                        djHostingPrompt = String(newValue.prefix(AIPlaylistSupport.maxDJHostingPromptChars))
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(strings.djHostingPromptExamplesLabel)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(AIPlaylistSupport.djHostingPresets) { preset in
+                            let presetPrompt = preset.prompt(korean: isKo)
+                            let isSelected = (trimmed == presetPrompt)
+                            Button {
+                                djHostingPrompt = presetPrompt
+                            } label: {
+                                Text(preset.label(korean: isKo))
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        isSelected ? Color.accentColor.opacity(0.24) : Color.accentColor.opacity(0.10),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(presetPrompt)
+                        }
+                    }
+                }
+            }
+
+            if engineChoice == .youtubeDirect {
+                Text(isKo
+                     ? "현재 'YouTube 직접 검색' 모드입니다. 진행 방식 프롬프트는 Codex·Claude·Apple 로컬 AI·Ollama 선곡 또는 사연 엽서에서 적용됩니다."
+                     : "Direct YouTube Search skips LLM text generation. Hosting prompts apply with Codex, Claude, Apple AI, Ollama, or listener postcards.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

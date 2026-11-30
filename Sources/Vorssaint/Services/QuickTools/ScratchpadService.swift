@@ -309,19 +309,93 @@ final class ScratchpadService: NSObject, ObservableObject, NSWindowDelegate {
     /// back and the history typed before it stays. The island passes its own
     /// editor for the same undo there.
     func toggleTask(box: Int, through editor: NSTextView? = nil) {
+        let autoSort = UserDefaults.standard.bool(forKey: DefaultsKey.scratchpadAutoSortCompletedTasks)
         if let textView = editor ?? textView.flatMap({ $0.window === panel ? $0 : nil }) {
             // A live input-method composition holds a marked range into the
             // storage; editing around it leaves that range pointing at nothing.
             if textView.hasMarkedText() { textView.unmarkText() }
-            guard let edit = ScratchpadSupport.taskToggleEdit(box: box, in: textView.string) else { return }
+            let original = textView.string
+            guard let edit = ScratchpadSupport.taskToggleEdit(box: box, in: original) else { return }
             // Its own undo step, never folded into the typing before it.
             textView.breakUndoCoalescing()
+            if autoSort && edit.replacement == "x" {
+                let toggled = (original as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+                let sorted = ScratchpadSupport.moveCompletedTasksToBottom(in: toggled)
+                if sorted != toggled {
+                    let full = NSRange(location: 0, length: (original as NSString).length)
+                    guard textView.shouldChangeText(in: full, replacementString: sorted) else { return }
+                    textView.replaceCharacters(in: full, with: sorted)
+                    textView.didChangeText()
+                    flushSave()
+                    return
+                }
+            }
             guard textView.shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
             textView.replaceCharacters(in: edit.range, with: edit.replacement)
             textView.didChangeText()
         } else {
             guard let edit = ScratchpadSupport.taskToggleEdit(box: box, in: text) else { return }
+            var updated = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+            if autoSort && edit.replacement == "x" {
+                updated = ScratchpadSupport.moveCompletedTasksToBottom(in: updated)
+            }
+            text = updated
+        }
+        flushSave()
+    }
+
+    /// Appends a new unchecked `- [ ]` todo item cleanly through the editor's undo stack.
+    func appendTask(_ rawTitle: String, through editor: NSTextView? = nil) {
+        if let textView = editor ?? textView.flatMap({ $0.window === panel ? $0 : nil }) {
+            if textView.hasMarkedText() { textView.unmarkText() }
+            guard let edit = ScratchpadSupport.appendTaskEdit(rawTitle, in: textView.string) else { return }
+            textView.breakUndoCoalescing()
+            guard textView.shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
+            textView.replaceCharacters(in: edit.range, with: edit.replacement)
+            textView.didChangeText()
+        } else {
+            guard let edit = ScratchpadSupport.appendTaskEdit(rawTitle, in: text) else { return }
             text = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        }
+        flushSave()
+    }
+
+    /// Moves completed `- [x]` tasks to the bottom of their checklist blocks via undoable edit.
+    func sortCompletedTasksToBottom(through editor: NSTextView? = nil) {
+        let source = (editor ?? textView.flatMap({ $0.window === panel ? $0 : nil }))?.string ?? text
+        let sorted = ScratchpadSupport.moveCompletedTasksToBottom(in: source)
+        guard sorted != source else { return }
+        if let textView = editor ?? textView.flatMap({ $0.window === panel ? $0 : nil }) {
+            if textView.hasMarkedText() { textView.unmarkText() }
+            textView.breakUndoCoalescing()
+            let full = NSRange(location: 0, length: (textView.string as NSString).length)
+            guard textView.shouldChangeText(in: full, replacementString: sorted) else { return }
+            textView.replaceCharacters(in: full, with: sorted)
+            textView.didChangeText()
+        } else {
+            text = sorted
+        }
+        flushSave()
+    }
+
+    /// Removes completed `- [x]` tasks while keeping all remaining notes and undo support intact.
+    func clearCompletedTasks(through editor: NSTextView? = nil) {
+        let source = (editor ?? textView.flatMap({ $0.window === panel ? $0 : nil }))?.string ?? text
+        let cleaned = ScratchpadSupport.clearCompletedTasks(in: source)
+        guard cleaned != source else { return }
+        if let textView = editor ?? textView.flatMap({ $0.window === panel ? $0 : nil }) {
+            if textView.hasMarkedText() { textView.unmarkText() }
+            textView.breakUndoCoalescing()
+            let full = NSRange(location: 0, length: (textView.string as NSString).length)
+            guard textView.shouldChangeText(in: full, replacementString: cleaned) else { return }
+            textView.replaceCharacters(in: full, with: cleaned)
+            textView.didChangeText()
+        } else {
+            text = cleaned
+        }
+        if cleaned.isEmpty && isPreviewing {
+            isPreviewing = false
+            focusText()
         }
         flushSave()
     }

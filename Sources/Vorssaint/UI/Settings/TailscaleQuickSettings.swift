@@ -39,6 +39,7 @@ struct TailscaleQuickSettings: View {
                 fileShareCard
                 selfCard
                 peersCard
+                remotePrivacyCard
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
@@ -153,6 +154,9 @@ struct TailscaleQuickSettings: View {
                                     if peer.os.lowercased().contains("mac") {
                                         Button(strings.screenShareButton) { service.openScreenSharing(to: peer) }
                                     }
+                                    if service.rustDesk != nil {
+                                        Button(strings.rustDeskButton) { service.openRustDesk(to: peer) }
+                                    }
                                     Button(strings.pingButton) { service.pingPeer(peer) }
                                 }
                                 .buttonStyle(.bordered)
@@ -161,6 +165,81 @@ struct TailscaleQuickSettings: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - Safe Remote Privacy Helper (RustDesk Built-in Privacy Mode & ColorSync Restore)
+
+    private var remotePrivacyCard: some View {
+        SettingsCard(title: strings.remotePrivacySection) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(service.rustDesk?.supportsMacPrivacyMode == true ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                if let rd = service.rustDesk {
+                    let ver = rd.version ?? "installed"
+                    Text(String(
+                        format: rd.supportsMacPrivacyMode
+                            ? strings.remotePrivacyRustDeskReadyFormat
+                            : strings.remotePrivacyRustDeskOlderFormat,
+                        ver
+                    ))
+                    .font(.callout.weight(.medium))
+                } else {
+                    Text(strings.remotePrivacyRustDeskMissing)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if service.rustDesk != nil {
+                    Button(strings.remotePrivacyOpenRustDeskButton) {
+                        service.openRustDeskApp()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Label(strings.remotePrivacyRustDeskGuide, systemImage: "eye.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Label(strings.remotePrivacyScreenShareGuide, systemImage: "display.2")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(strings.remotePrivacyRestoreCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button {
+                        service.restoreDisplayGamma()
+                    } label: {
+                        Label(strings.remotePrivacyRestoreButton, systemImage: "sun.max")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button {
+                        service.copyRestoreDisplayCommand()
+                    } label: {
+                        Label(strings.remotePrivacyCopySSHRestoreButton, systemImage: "terminal")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Text(TailscaleQuickSupport.restoreDisplayCommand)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
             }
         }
     }

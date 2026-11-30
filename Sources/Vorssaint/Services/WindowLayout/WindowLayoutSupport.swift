@@ -290,6 +290,58 @@ enum WindowLayoutAction: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Cross-language natural search terms for Command Bar (⌥Space) window arrangement,
+    /// so queries like "창 정리", "화면 분할", "left", "tile", or "maximize" resolve immediately.
+    func commandBarKeywords(layoutText: WindowLayoutFeatureStrings) -> String {
+        var terms = [layoutText.title, "window tile arrange split 창 정리 화면 분할"]
+        switch self {
+        case .leftHalf:
+            terms.append("left half 왼쪽 반 좌측")
+        case .rightHalf:
+            terms.append("right half 오른쪽 반 우측")
+        case .topHalf:
+            terms.append("top half 위쪽 상단 반")
+        case .bottomHalf:
+            terms.append("bottom half 아래쪽 하단 반")
+        case .centerHalf:
+            terms.append("center half 가운데 반")
+        case .maximize:
+            terms.append(layoutText.fullScreen)
+            terms.append("maximize full screen 최대화 전체 화면 꽉 차게")
+        case .fullScreen:
+            terms.append(layoutText.maximize)
+            terms.append("full screen maximize 전체 화면 최대화")
+        case .marginMaximize:
+            terms.append("almost maximize margin 여백 최대화")
+        case .maximizeHeight:
+            terms.append("maximize height 세로 최대화 높이")
+        case .center:
+            terms.append("center middle 가운데 중앙")
+        case .restore:
+            terms.append("restore undo reset 되돌리기 원래 크기")
+        case .makeSmaller:
+            terms.append("smaller shrink 작게 축소")
+        case .makeLarger:
+            terms.append("larger grow 크게 확대")
+        case .previousDisplay:
+            terms.append("previous display monitor 이전 모니터 화면 이동")
+        case .nextDisplay:
+            terms.append("next display monitor 다음 모니터 화면 이동")
+        case .topLeft, .topRight, .bottomLeft, .bottomRight:
+            terms.append("corner quarter 모서리 4분할")
+        case .leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .centerTwoThirds,
+             .topThird, .middleThird, .bottomThird, .topTwoThirds, .bottomTwoThirds:
+            terms.append("third 3분할 삼등분")
+        case .topQuarter, .upperMiddleQuarter, .lowerMiddleQuarter, .bottomQuarter,
+             .leftQuarter, .leftMiddleQuarter, .rightMiddleQuarter, .rightQuarter:
+            terms.append("quarter 4분할 사등분")
+        case .topLeftSixth, .topCenterSixth, .topRightSixth,
+             .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth:
+            terms.append("sixth 6분할 육등분")
+        }
+        return terms.joined(separator: " ")
+    }
+
     /// Shared by every place that presents an individual placement action.
     var symbolName: String {
         switch self {

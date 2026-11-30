@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.6.0:
+  - **Safe RustDesk & Remote Privacy Helper (`TailscaleQuickService` / `TailscaleQuickSettings` / `main.swift`)**:
+    - Auto-detects locally installed `/Applications/RustDesk.app` and version (`1.4+` built-in macOS Privacy Mode support), adding 1-click **`RustDesk`** Tailscale-IP quick-connect buttons per peer (`rustdesk://connection/new/<tailscale-ip>` with validated `--connect` fallback).
+    - Added a safe **Remote Privacy Helper (`원격 프라이버시 도우미`)** card guiding users through RustDesk's built-in Privacy Mode and Apple Silicon High Performance Screen Sharing (`vnc://`), plus a non-destructive 1-click **`Restore Display Gamma` (`CGDisplayRestoreColorSyncSettings()`)** button and safe SSH CLI flag **`MacSuite --restore-display`** (zero local HID hijacking or lockout risk).
+  - **Raycast-Style `⌥Space` Launcher & Window Tiling Enhancements (`CommandBarSettings` / `CommandBarCatalog` / `WindowLayoutSupport`)**:
+    - Added bilingual Korean/English natural search keywords (`창 정리`, `화면 분할`, `왼쪽`, `최대화`, `left half`, `tile`, `maximize`, `center`, etc.) to all 45 window layout actions in `⌥Space` Command Bar.
+    - Added a 1-click **`⌥Space App Launch & Window Tiling`** quick-enable strip and window-tiling example chip in Command Bar settings.
+  - **GlideNote-Style Notch Notes & Checklist Upgrades (`ScratchpadSupport` / `ScratchpadService` / `NotchScratchpadView` / `ScratchpadView` / `QuickToolsSettings`)**:
+    - Added live task progress pills (`completed/total`), inline **`+ Add to-do` (`+ 할 일 추가`)** quick-entry bar usable right inside checklist view, undoable **`Move completed tasks to bottom`** and **`Clear completed tasks`** actions, and an optional automatic GlideNote-style sort-on-check preference (`scratchpadAutoSortCompletedTasks`).
+    - Added a 1-click **`Set as Notch Home (GlideNote Style)`** button in Scratchpad settings so clicking the notch opens notes & checklists directly.
+  - **LinearMouse-Style Split Scroll Quick Controls (`ScrollWheelSupport` / `MouseSettings`)**:
+    - Added a live macOS Natural Scrolling (`com.apple.swipescrolldirection`) indicator and 1-click **`Keep Trackpad Natural · Reverse Mouse Wheel Only`** setup card in Mouse & Trackpad settings, paired with quick toggles for discrete **`Linear Lines/Notch`** scrolling and **`Disable Mouse Acceleration`**.
+  - **AI Playlist DJ Hosting Style Prompt & Example Chips (`AIPlaylistSupport` / `AIDJVoiceSupport` / `AIPlaylistLLMClient` / `AIPlaylistService` / `AIPlaylistSettings`)**:
+    - Added a customizable **`DJ hosting style prompt` (`DJ 진행 방식 프롬프트`)** field with **6 curated example chips** (Late-night FM, Witty duo banter, Music critic notes, Short & minimal, Casual friend, Morning drive hype) safely delimited inside `<dj_hosting_style>` for playlist intros, track commentary, continuation sets, and listener postcards (bypassed cleanly during crisis safety handling).
+
 ### Changed
 - MacSuite v1.5.9:
   - **Replaced `고부담`/`중부담` (`HIGH LOAD`/`MODERATE`) Badges with Inline Active RAM Descriptions (`FeatureMemoryProfile` / `FeatureHubSettings` / `OnboardingView`)**:

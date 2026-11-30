@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.5.9-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.5.9)
+[![Download](https://img.shields.io/badge/Release-v1.6.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.0)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.5.9`)
+## 설치파일 바로 다운로드 (`v1.6.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.5.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.9/MacSuite-1.5.9.dmg)** | `27.6 MB` | `60e4da220228618a711ec43bbcab6b27fcaeb1f49f3a4ddc92786d843b6cbd2f` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.5.9-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.5.9/MacSuite-1.5.9-arm64.zip)** | `27.5 MB` | `87b5ffe6d0ba9c42983b059980240dd613b1c67317354cc65ac428f49739d146` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.5.9/SHA256SUMS.txt)** | `176 B` | [v1.5.9 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.5.9) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.6.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0.dmg)** | `27.7 MB` | `0bad4a1c0315e24a17943640ef54a30c7832c5a03f04e47b30dde9d4edb36793` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.6.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0-arm64.zip)** | `27.6 MB` | `b92e848e700acf2b40e0ea0fd8a87dc7929504f409a9f5ba6a2f57ca397bfb6f` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.0/SHA256SUMS.txt)** | `176 B` | [v1.6.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.5.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.5.9/MacSuite-1.5.9.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.6.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -48,7 +48,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | 기능 영역 | 대체하는 기존 앱 | MacSuite 구현 방식 및 범위 |
 |---|---|---|
 | **메뉴바 AI 토큰 · 한도 게이지** | `CodexBar`, `ClaudeBar` | **Dynamic Island 없이도 독립 실행**: Claude + 기본/프로필 Codex 실시간 한도 폴링, 퍼센트+이중 색상 게이지 바, 라이트/다크 자동 대비, 인증 진단 팝오버 |
-| **AI 유튜브 플레이리스트 DJ (듀얼 로컬 보이스)** | 웹 AI 라디오 · 음악 플레이리스트 앱 | 키워드 기반 2단계 고속 선곡 + YouTube InnerTube 정밀 매칭, 선택형 로컬 보이스 DJ(**Supertonic-3** 라디오 DJ·힐링·취향별 **30종 보이스 스타일 + `.json` 내보내기** / **OmniVoice 0.6B** Apple Silicon MLX 샘플 즉시 클로닝, 중립 `DJ 1`·`DJ 2` 슬롯, **사연 엽서** 및 109/988 위기 안전 보호) |
+| **AI 유튜브 플레이리스트 DJ (듀얼 로컬 보이스)** | 웹 AI 라디오 · 음악 플레이리스트 앱 | 키워드 기반 2단계 고속 선곡 + YouTube InnerTube 정밀 매칭, **DJ 진행 방식 프롬프트 + 예시 칩 6종**, 선택형 로컬 보이스 DJ(**Supertonic-3** 라디오 DJ·힐링·취향별 **30종 보이스 스타일 + `.json` 내보내기** / **OmniVoice 0.6B** Apple Silicon MLX 샘플 즉시 클로닝, 중립 `DJ 1`·`DJ 2` 슬롯, **사연 엽서** 및 109/988 위기 안전 보호) |
 | **단축키 · 인기 토글 · Karabiner 동반자** | 전역 단축키 런처 *(+ `Karabiner-Elements` 공식 연동)* | Carbon `RegisterEventHotKey` + 백그라운드 `CGEventTap` 단축키(충돌 감지 포함), 즉시 동작 인기 토글(Home/End, 한글 `₩→\``, `Shift+Backspace→⌦`), **Karabiner 없이도 동작하는 한영키 변경(`오른쪽 ⌘`·`Caps Lock`·`오른쪽 ⌥`)**, 저수준 키 변경은 `karabiner.json`을 건드리지 않고 공식 Complex Modifications 규칙 파일(`macsuite-popular-toggles.json`)로 생성해 불러오기 |
 | **단순화된 마우스 버튼 · 가로 휠 동작** | 표준 마우스 버튼 유틸리티 *(`Logi Options+`와 충돌 없이 공존)* | 2단계 통합 UI(버튼 누르기 → 동작 고르기)로 가운데 클릭·사이드 버튼·가로 휠에 **18종 창 배치**, **드래그 창 이동/크기 조절**, **Spaces 드래그**, **엄지 휠 연속 확대/축소**, 특정 앱 선택기까지 깔끔하게 구성 (`Logi Options+`의 로지텍 전용 펌웨어는 건드리지 않음) |
 | **18종 창 배치 · 스냅 제어** | `Rectangle`, `Magnet`, `Moom` | `높이 최대화`, `작게`, `크게`, `거의 최대화`, `복원`, 절반/4분할/3분할/6분할/모니터 이동 등 18종+ 전체 내장, 원클릭 Rectangle 프리셋, 읽기 전용 `com.knollsoft.Rectangle.plist` 가져오기, 가장자리 드래그 스냅 |
@@ -63,13 +63,13 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | **블루투스 이어폰 & 마이크 고정** | `AirBuddy`, `ToothFairy` | AirPods 및 Sony·Bose·Galaxy Buds·Beats 등 표준 블루투스 오디오(`0x04`) 원클릭 연결/해제 + **마이크 고정(SCO 음질 저하 완화)** |
 | **Apple Music 실행 차단** | `noTunes` | Always-Block 활성화 중 Apple Music / iTunes 실행 즉시 종료(손쉬운 사용 권한 불필요) |
 | **창 전환 · Dock · 클립보드 · 셸프** | `AltTab`, `DockDoor`, `Maccy`, `Dropover` | 썸네일 창 전환기, Dock 창 미리보기, 클립보드 히스토리·서식 없는 붙여넣기, 텍스트 스니펫, 드래그 파일 셸프 |
-| **볼륨 믹서 · 모니터 · 팬 · 정리** | `SoundSource`, `iStat Menus`/`Stats`, `Macs Fan Control`, `AppCleaner`, `Amphetamine`, `CleanShot X`*(기본)*, `Boring.Notch` | 앱별 볼륨 믹서, 메뉴바 CPU/GPU/RAM/네트워크/디스크/전력 모니터, SMC 팬 곡선 제어, 스크린샷·OCR·화면 녹화/GIF, Command Bar, Radial Menu, 클리너, 앱 제거기, Homebrew 관리, Keep Awake, Dynamic Island |
+| **볼륨 믹서 · 모니터 · 팬 · 정리 · 신규 Mac 필수 기능** | `SoundSource`, `iStat Menus`/`Stats`, `Macs Fan Control`, `AppCleaner`, `Amphetamine`, `CleanShot X`*(기본)*, `Raycast`*(실행·창 정리)*, `GlideNote`, `LinearMouse`, `Boring.Notch` | 앱별 볼륨 믹서, 메뉴바 모니터, SMC 팬 곡선 제어, 스크린샷·OCR·화면 녹화/GIF, **`⌥Space` 커맨드 바(앱 실행 + 한국어/영어 창 정리)**, **노치 메모·체크리스트(실시간 진행 배지·빠른 할 일 추가·완료 항목 자동 정렬)**, **LinearMouse 스타일 트랙패드 유지·마우스 휠만 반전**, **Tailscale·RustDesk 프라이버시 도우미 & 안전 감마 복구(`--restore-display`)**, 클리너, 앱 제거기, Homebrew, Keep Awake, Dynamic Island |
 
 ---
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.5.9`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.6.0`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

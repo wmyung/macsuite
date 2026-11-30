@@ -422,6 +422,28 @@ extension ScrollWheelSupport {
         return min(max(value, linesPerNotchRange.lowerBound), linesPerNotchRange.upperBound)
     }
 
+    /// Reads macOS global "Natural scrolling" (`com.apple.swipescrolldirection`),
+    /// which defaults to `true` on a fresh Mac when the key has not been written yet.
+    static func systemNaturalScrollingEnabled(
+        globalDomain: [String: Any]? = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)
+    ) -> Bool {
+        guard let raw = globalDomain?["com.apple.swipescrolldirection"] else { return true }
+        if let boolVal = raw as? Bool { return boolVal }
+        if let numVal = raw as? NSNumber { return numVal.boolValue }
+        return true
+    }
+
+    /// True when macOS Natural Scrolling stays on for the trackpad while MacSuite
+    /// actively reverses external mouse wheel scrolling only (LinearMouse split-direction mode).
+    static func isLinearMouseSplitModeActive(
+        invertVertical: Bool,
+        systemNaturalScrolling: Bool = systemNaturalScrollingEnabled(),
+        accessibilityGranted: Bool = true,
+        tapRunning: Bool = true
+    ) -> Bool {
+        invertVertical && systemNaturalScrolling && accessibilityGranted && tapRunning
+    }
+
     /// The notch count of a discrete wheel event. macOS scales every notch by
     /// how fast the wheel turns, in both directions: a slow notch can arrive as
     /// a tenth of a line while its line count still reads one. Any event whose

@@ -19,10 +19,13 @@ struct NotchScratchpadView: View {
     @State private var loadFailed = false
     @State private var copied = false
     @State private var hoveredPadID: UUID?
+    @State private var quickTodoDraft = ""
+    @State private var showingQuickTodo = false
     @State private var editor = EditorHandle()
     @AppStorage(DefaultsKey.scratchpadTextSize) private var storedTextSize = ScratchpadSupport.defaultTextSize
     private var text: ScratchpadFeatureStrings { FeatureStrings.scratchpad(l10n.language) }
     private var textSize: CGFloat { CGFloat(ScratchpadSupport.sanitizedTextSize(storedTextSize)) }
+    private var taskSummary: ScratchpadSupport.TaskSummary { ScratchpadSupport.taskSummary(in: pad.text) }
     private static let editorInset = NSSize(width: 6, height: 6)
 
     /// Holds the editor's text view so a tab change can aim the caret at it
@@ -83,6 +86,10 @@ struct NotchScratchpadView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .modifier(NotchControlSurface(cornerRadius: 12, interactive: false))
+
+                    if pad.isPreviewing || showingQuickTodo {
+                        quickTodoBar
+                    }
                 }
             }
         }
@@ -177,8 +184,66 @@ struct NotchScratchpadView: View {
         }
     }
 
-    private var noteActions: some View {
+    private var quickTodoBar: some View {
         HStack(spacing: 6) {
+            Image(systemName: "plus.circle")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.65))
+            TextField(text.quickTodoPlaceholder, text: $quickTodoDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white)
+                .onSubmit { submitQuickTodo() }
+            Button {
+                submitQuickTodo()
+            } label: {
+                Image(systemName: "return")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(quickTodoDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                     ? .white.opacity(0.25) : .white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+            .disabled(quickTodoDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .help(text.addTodoAction)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func submitQuickTodo() {
+        let draft = quickTodoDraft
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pad.appendTask(draft, through: editor.view)
+        quickTodoDraft = ""
+    }
+
+    private var noteActions: some View {
+        let summary = taskSummary
+        return HStack(spacing: 6) {
+            if summary.total > 0 {
+                Button {
+                    pad.togglePreview()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: summary.remaining == 0 ? "checkmark.circle.fill" : "checklist")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("\(summary.completed)/\(summary.total)")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(summary.remaining == 0 ? Color.green : .white.opacity(0.88))
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(.white.opacity(pad.isPreviewing ? 0.16 : 0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(pad.isPreviewing ? text.editText : text.previewFormatting)
+            }
+            NotchIconButton(symbol: "checklist",
+                            title: text.addTodoAction,
+                            selected: showingQuickTodo && !pad.isPreviewing) {
+                withAnimation(.easeOut(duration: 0.15)) { showingQuickTodo.toggle() }
+            }
             NotchIconButton(symbol: "textformat",
                             title: text.formatMarks,
                             selected: pad.marksExpanded) {
@@ -219,6 +284,13 @@ struct NotchScratchpadView: View {
             },
             NotchMenuItem(title: text.closePad, enabled: current != nil && pad.canClosePad) {
                 if let current { requestClose(current) }
+            },
+            .separator,
+            NotchMenuItem(title: text.sortCompletedTasks, enabled: taskSummary.completed > 0) {
+                pad.sortCompletedTasksToBottom(through: editor.view)
+            },
+            NotchMenuItem(title: text.clearCompletedTasks, enabled: taskSummary.completed > 0) {
+                pad.clearCompletedTasks(through: editor.view)
             },
             .separator,
             NotchMenuItem(title: text.exportAction, enabled: !pad.text.isEmpty) {
