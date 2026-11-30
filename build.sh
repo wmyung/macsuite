@@ -973,7 +973,7 @@ if [[ -d Resources/SkyObservatory ]]; then
     cp -R Resources/SkyObservatory/. "$STAGE/Contents/Resources/SkyObservatory/"
 fi
 for sky_req in observatory.html observatory.js three.js astro.js ATTRIBUTION.txt \
-    data/stars.json data/const.json data/cities.json \
+    data/stars.json data/const.json data/cities.json data/nasa-gallery.json \
     tex/earth.jpg tex/night.jpg tex/milkyway.jpg tex/moon.jpg; do
     if [[ ! -s "$STAGE/Contents/Resources/SkyObservatory/$sky_req" ]]; then
         echo "Sky Observatory bundled asset is missing: $sky_req" >&2

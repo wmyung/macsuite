@@ -22,6 +22,11 @@ import * as THREE from './three.js';
     const n = Number(v);
     return Number.isFinite(n) ? n : fb;
   };
+  const finiteOrNull = (v) => {
+    if (v === '' || v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
   const lerp = (a, b, t) => a + (b - a) * t;
   const smooth = (a, b, x) => {
     const t = clamp((x - a) / (b - a), 0, 1);
@@ -88,6 +93,12 @@ import * as THREE from './three.js';
     azimuth: 180,
     altitude: 24,
     fov: 72,
+    earthDistance: 3.25,
+    earthTheta: null,
+    earthPhi: null,
+    spaceDistance: 14.5,
+    spaceTheta: null,
+    spacePhi: null,
     moonScale: 2.2,
     cycleIntervalSec: 180,
     timeScale: 1,
@@ -97,6 +108,8 @@ import * as THREE from './three.js';
   let activeMode = 'ground';
   let cycleIndex = 0;
   let lastCycleAt = performance.now();
+  let cycleFadeTimer = null;
+  let userPaused = false;
   let paused = false;
   let contextLost = false;
   let ready = false;
@@ -152,7 +165,7 @@ import * as THREE from './three.js';
   }, false);
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
-    paused = false;
+    paused = userPaused;
     dirty = true;
   }, false);
 
@@ -1025,6 +1038,19 @@ vec3 refr(vec3 d){
     if (!eclBuiltFor || Math.abs(eclBuiltFor - ST.T) > 0.05) buildEcliptic();
   }
 
+  function observerBaseTheta() {
+    if (!ST) return 0;
+    const lat = CFG.lat * D2R;
+    const lon = CFG.lon * D2R + ST.gmst * D2R;
+    const v = new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon));
+    return Math.atan2(v.x, v.z);
+  }
+
+  function normSignedPi(a) {
+    let x = ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    return x;
+  }
+
   function aimOrbitForMode(m, immediate) {
     if (!ST || !P.orb) return;
     const lat = CFG.lat * D2R;
@@ -1032,15 +1058,17 @@ vec3 refr(vec3 d){
     const v = new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon));
     const baseTh = Math.atan2(v.x, v.z);
     if (m === 'earth') {
-      // Frame the observer's side with a slight oblique angle so the solar day/night terminator & city lights gleam!
-      P.orb.tth = baseTh - 0.35;
-      P.orb.tph = clamp(Math.acos(v.y) + 0.14, 0.35, Math.PI - 0.35);
-      P.orb.td = 3.25;
+      const thOff = CFG.earthTheta != null ? CFG.earthTheta : -0.35;
+      const phi = CFG.earthPhi != null ? CFG.earthPhi : clamp(Math.acos(v.y) + 0.14, 0.35, Math.PI - 0.35);
+      P.orb.tth = baseTh + thOff;
+      P.orb.tph = clamp(phi, 0.15, Math.PI - 0.15);
+      P.orb.td = clamp(CFG.earthDistance, 1.65, 14.0);
     } else if (m === 'space') {
-      // Show the iconic 3D celestial sphere enveloping Earth + Moon orbit + constellations
-      P.orb.tth = baseTh + 0.45;
-      P.orb.tph = clamp(1.18, 0.45, Math.PI - 0.45);
-      P.orb.td = 14.5;
+      const thOff = CFG.spaceTheta != null ? CFG.spaceTheta : 0.45;
+      const phi = CFG.spacePhi != null ? CFG.spacePhi : 1.18;
+      P.orb.tth = baseTh + thOff;
+      P.orb.tph = clamp(phi, 0.15, Math.PI - 0.15);
+      P.orb.td = clamp(CFG.spaceDistance, 3.0, 160.0);
     }
     if (immediate) {
       P.orb.th = P.orb.tth;
@@ -1090,7 +1118,7 @@ vec3 refr(vec3 d){
 
   function updateGround(now, dtSec) {
     const st = ST;
-    if (CFG.autoDrift && !dragState.active && !CFG.snapshotMode) {
+    if (CFG.autoDrift && !dragState.active && !CFG.snapshotMode && !CFG.interactive) {
       viewState.az = A.norm360(viewState.az + dtSec * 0.65);
     }
     const c = G.cam;
@@ -1282,7 +1310,7 @@ vec3 refr(vec3 d){
     P.moonOrbit.visible = !isEarthMode;
 
     const b = P.orb;
-    if (CFG.autoDrift && !dragState.active && !CFG.snapshotMode) {
+    if (CFG.autoDrift && !dragState.active && !CFG.snapshotMode && !CFG.interactive) {
       b.tth += dtSec * (isEarthMode ? 0.032 : 0.042);
     }
     b.th = lerp(b.th, b.tth, 0.14);
@@ -1461,11 +1489,82 @@ vec3 refr(vec3 d){
     hudPlace.textContent = `${CFG.locationName}${moonInfo}`;
   }
 
-  // ---------------- Interactive Drag/Zoom (Settings Preview only) ----------------
-  const dragState = { active: false, x: 0, y: 0 };
+  // ---------------- Interactive Drag/Zoom & Camera Sync (Settings Preview) ----------------
+  let cameraEmitTimer = null;
+  function postCameraNow() {
+    if (cameraEmitTimer) {
+      clearTimeout(cameraEmitTimer);
+      cameraEmitTimer = null;
+    }
+    if (!CFG.interactive || !ready) return;
+    let payload = null;
+    if (activeMode === 'ground') {
+      CFG.azimuth = A.norm360(viewState.az);
+      CFG.altitude = clamp(viewState.alt, -20, 85);
+      CFG.fov = clamp(viewState.fov, 22, 115);
+      payload = {
+        mode: 'ground',
+        azimuth: Number(CFG.azimuth.toFixed(2)),
+        altitude: Number(CFG.altitude.toFixed(2)),
+        fov: Number(CFG.fov.toFixed(2)),
+      };
+    } else if ((activeMode === 'earth' || activeMode === 'space') && P.orb) {
+      const thOff = normSignedPi(P.orb.tth - observerBaseTheta());
+      const phi = clamp(P.orb.tph, 0.15, Math.PI - 0.15);
+      const minD = activeMode === 'earth' ? 1.65 : 3.0;
+      const maxD = activeMode === 'earth' ? 14.0 : 160.0;
+      const dist = clamp(P.orb.td, minD, maxD);
+      if (activeMode === 'earth') {
+        CFG.earthDistance = dist;
+        CFG.earthTheta = thOff;
+        CFG.earthPhi = phi;
+      } else {
+        CFG.spaceDistance = dist;
+        CFG.spaceTheta = thOff;
+        CFG.spacePhi = phi;
+      }
+      payload = {
+        mode: activeMode,
+        distance: Number(dist.toFixed(3)),
+        theta: Number(thOff.toFixed(4)),
+        phi: Number(phi.toFixed(4)),
+      };
+    }
+    if (payload) {
+      try {
+        window.webkit?.messageHandlers?.skyCamera?.postMessage(payload);
+      } catch (_) {}
+    }
+  }
+
+  function scheduleCameraEmit(immediate) {
+    if (!CFG.interactive || !ready) return;
+    if (immediate) {
+      postCameraNow();
+      return;
+    }
+    if (cameraEmitTimer) return;
+    cameraEmitTimer = setTimeout(postCameraNow, 150);
+  }
+
+  function applyZoomFactor(factor) {
+    const k = clamp(finiteOr(factor, 1), 0.5, 2.0);
+    if (activeMode === 'ground') {
+      viewState.fov = clamp(viewState.fov * k, 22, 115);
+    } else if (P.orb) {
+      const minD = activeMode === 'earth' ? 1.65 : 3.0;
+      const maxD = activeMode === 'earth' ? 14.0 : 160.0;
+      P.orb.td = clamp(P.orb.td * k, minD, maxD);
+    }
+    dirty = true;
+    scheduleCameraEmit(false);
+  }
+
+  const dragState = { active: false, moved: false, x: 0, y: 0 };
   canvas.addEventListener('pointerdown', (e) => {
     if (!CFG.interactive) return;
     dragState.active = true;
+    dragState.moved = false;
     dragState.x = e.clientX;
     dragState.y = e.clientY;
     canvas.classList.add('drag');
@@ -1475,21 +1574,26 @@ vec3 refr(vec3 d){
     if (!CFG.interactive || !dragState.active) return;
     const dx = e.clientX - dragState.x;
     const dy = e.clientY - dragState.y;
+    if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2) dragState.moved = true;
     dragState.x = e.clientX;
     dragState.y = e.clientY;
     if (activeMode === 'ground') {
       const s = viewState.fov / Math.max(200, VH);
       viewState.az = A.norm360(viewState.az - dx * s);
-      viewState.alt = clamp(viewState.alt + dy * s, -30, 85);
+      viewState.alt = clamp(viewState.alt + dy * s, -20, 85);
     } else if (P.orb) {
       P.orb.tth -= dx * 0.008;
       P.orb.tph = clamp(P.orb.tph - dy * 0.008, 0.15, Math.PI - 0.15);
     }
     dirty = true;
+    scheduleCameraEmit(false);
   });
   const endDrag = () => {
+    const wasMoved = dragState.moved;
     dragState.active = false;
+    dragState.moved = false;
     canvas.classList.remove('drag');
+    if (wasMoved) scheduleCameraEmit(true);
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
@@ -1497,14 +1601,7 @@ vec3 refr(vec3 d){
     if (!CFG.interactive) return;
     e.preventDefault();
     const k = e.deltaY > 0 ? 1.08 : 0.92;
-    if (activeMode === 'ground') {
-      viewState.fov = clamp(viewState.fov * k, 22, 115);
-    } else if (P.orb) {
-      const minD = activeMode === 'earth' ? 1.85 : 3.5;
-      const maxD = activeMode === 'earth' ? 12 : 120;
-      P.orb.td = clamp(P.orb.td * k, minD, maxD);
-    }
-    dirty = true;
+    applyZoomFactor(k);
   }, { passive: false });
 
   // ---------------- Resize & Mode Switching ----------------
@@ -1520,16 +1617,28 @@ vec3 refr(vec3 d){
   window.addEventListener('resize', resize);
 
   function switchActiveMode(nextMode, fade) {
+    if (cycleFadeTimer) {
+      clearTimeout(cycleFadeTimer);
+      cycleFadeTimer = null;
+      stageEl.classList.remove('fading');
+    }
     const target = ['ground', 'space', 'earth'].includes(nextMode) ? nextMode : 'ground';
     const apply = () => {
       activeMode = target;
-      if (target === 'space' || target === 'earth') aimOrbitForMode(target, true);
+      if (target === 'ground') {
+        viewState.az = CFG.azimuth;
+        viewState.alt = CFG.altitude;
+        viewState.fov = CFG.fov;
+      } else if (target === 'space' || target === 'earth') {
+        aimOrbitForMode(target, true);
+      }
       lastHudSec = -1;
       dirty = true;
     };
     if (fade && target !== activeMode) {
       stageEl.classList.add('fading');
-      setTimeout(() => {
+      cycleFadeTimer = setTimeout(() => {
+        cycleFadeTimer = null;
         apply();
         stageEl.classList.remove('fading');
       }, 420);
@@ -1545,13 +1654,25 @@ vec3 refr(vec3 d){
     const prevAz = CFG.azimuth;
     const prevAlt = CFG.altitude;
     const prevFov = CFG.fov;
+    const prevEarthD = CFG.earthDistance;
+    const prevEarthTh = CFG.earthTheta;
+    const prevEarthPh = CFG.earthPhi;
+    const prevSpaceD = CFG.spaceDistance;
+    const prevSpaceTh = CFG.spaceTheta;
+    const prevSpacePh = CFG.spacePhi;
     Object.assign(CFG, patch);
     CFG.lat = clamp(finiteOr(CFG.lat, 37.5665), -90, 90);
     CFG.lon = clamp(finiteOr(CFG.lon, 126.9780), -180, 180);
     CFG.fps = clamp(finiteOr(CFG.fps, 24), 5, 60);
-    CFG.fov = clamp(finiteOr(CFG.fov, 72), 25, 115);
+    CFG.fov = clamp(finiteOr(CFG.fov, 72), 22, 115);
     CFG.altitude = clamp(finiteOr(CFG.altitude, 24), -20, 85);
     CFG.azimuth = A.norm360(finiteOr(CFG.azimuth, 180));
+    CFG.earthDistance = clamp(finiteOr(CFG.earthDistance, 3.25), 1.65, 14.0);
+    CFG.earthTheta = finiteOrNull(CFG.earthTheta);
+    CFG.earthPhi = CFG.earthPhi == null ? null : clamp(finiteOr(CFG.earthPhi, 1.05), 0.15, Math.PI - 0.15);
+    CFG.spaceDistance = clamp(finiteOr(CFG.spaceDistance, 14.5), 3.0, 160.0);
+    CFG.spaceTheta = finiteOrNull(CFG.spaceTheta);
+    CFG.spacePhi = CFG.spacePhi == null ? null : clamp(finiteOr(CFG.spacePhi, 1.18), 0.15, Math.PI - 0.15);
     CFG.cycleIntervalSec = clamp(finiteOr(CFG.cycleIntervalSec, 180), 15, 3600);
     CFG.timeScale = clamp(finiteOr(CFG.timeScale, 1), 1, 3600);
 
@@ -1561,19 +1682,31 @@ vec3 refr(vec3 d){
     if (CFG.altitude !== prevAlt) viewState.alt = CFG.altitude;
     if (CFG.fov !== prevFov) viewState.fov = CFG.fov;
 
+    const earthCamChanged = CFG.earthDistance !== prevEarthD || CFG.earthTheta !== prevEarthTh || CFG.earthPhi !== prevEarthPh;
+    const spaceCamChanged = CFG.spaceDistance !== prevSpaceD || CFG.spaceTheta !== prevSpaceTh || CFG.spacePhi !== prevSpacePh;
+
     if (ready) {
       if (CFG.landscape !== prevLand) buildLand();
       computeState();
+      if (CFG.mode !== 'cycle' && cycleFadeTimer) {
+        clearTimeout(cycleFadeTimer);
+        cycleFadeTimer = null;
+        stageEl.classList.remove('fading');
+      }
       if (CFG.mode === 'cycle') {
         if (prevMode !== 'cycle') {
           cycleIndex = 0;
           lastCycleAt = performance.now();
           switchActiveMode(CYCLE_ORDER[0], false);
+        } else if ((activeMode === 'earth' && earthCamChanged) || (activeMode === 'space' && spaceCamChanged)) {
+          aimOrbitForMode(activeMode, !!CFG.snapshotMode);
         }
       } else if (CFG.mode !== activeMode) {
         switchActiveMode(CFG.mode, false);
-      } else if (activeMode === 'space' || activeMode === 'earth') {
-        aimOrbitForMode(activeMode, false);
+      } else if (activeMode === 'earth' && (earthCamChanged || !dragState.active)) {
+        aimOrbitForMode('earth', !!CFG.snapshotMode);
+      } else if (activeMode === 'space' && (spaceCamChanged || !dragState.active)) {
+        aimOrbitForMode('space', !!CFG.snapshotMode);
       }
       lastHudSec = -1;
       dirty = true;
@@ -1644,11 +1777,40 @@ vec3 refr(vec3 d){
       applyConfig(patch);
     },
     setPaused(flag) {
-      paused = !!flag;
+      userPaused = !!flag;
+      paused = userPaused || contextLost;
       if (!paused && ready) {
         lastFrameAt = performance.now();
         dirty = true;
       }
+    },
+    zoomBy(factor) {
+      if (!ready) return;
+      applyZoomFactor(factor);
+      postCameraNow();
+    },
+    resetCamera(targetMode) {
+      const m = targetMode || activeMode;
+      if (m === 'ground') {
+        CFG.azimuth = 180;
+        CFG.altitude = 24;
+        CFG.fov = 72;
+        viewState.az = 180;
+        viewState.alt = 24;
+        viewState.fov = 72;
+      } else if (m === 'earth') {
+        CFG.earthDistance = 3.25;
+        CFG.earthTheta = null;
+        CFG.earthPhi = null;
+        if (activeMode === 'earth') aimOrbitForMode('earth', true);
+      } else if (m === 'space') {
+        CFG.spaceDistance = 14.5;
+        CFG.spaceTheta = null;
+        CFG.spacePhi = null;
+        if (activeMode === 'space') aimOrbitForMode('space', true);
+      }
+      dirty = true;
+      if (ready) renderFrame(performance.now(), 0);
     },
     renderNow() {
       if (!ready || contextLost) return false;

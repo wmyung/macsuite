@@ -31,8 +31,8 @@ private final class SkyScreenSaverWindow: NSWindow {
     }
 }
 
-/// Manages MacSuite’s offline real-time 3D Sky Observatory Live Desktop Wallpaper,
-/// Live Screen Saver, and 1-click Static Sky Wallpaper Snapshot.
+/// Manages MacSuite’s offline real-time 3D Sky Observatory & Curated NASA Space Photo
+/// Live Desktop Wallpaper, Live Screen Saver, and 1-click Static Wallpaper Snapshot.
 final class SkyObservatoryService: ObservableObject {
     static let shared = SkyObservatoryService()
 
@@ -44,32 +44,57 @@ final class SkyObservatoryService: ObservableObject {
     @Published private(set) var statusMessage: String?
     @Published private(set) var lastError: String?
 
+    struct DisplayedNASAPhoto {
+        let photo: SkyObservatoryNASAPhoto
+        let image: NSImage
+    }
+
+    @Published private(set) var displayedNASAPhoto: DisplayedNASAPhoto?
+    @Published private(set) var isLoadingNASAPhoto = false
+
+    var currentNASAPhoto: SkyObservatoryNASAPhoto? { displayedNASAPhoto?.photo }
+    var currentNASAImage: NSImage? { displayedNASAPhoto?.image }
+
+    private enum SurfaceRenderer {
+        case web(SkyObservatoryWebHost)
+        case nasa(SkyNASAPhotoCanvasView)
+
+        func setPaused(_ paused: Bool) {
+            switch self {
+            case .web(let host): host.setPaused(paused)
+            case .nasa(let view): view.setPaused(paused)
+            }
+        }
+
+        func teardown() {
+            switch self {
+            case .web(let host): host.teardown()
+            case .nasa(let view):
+                view.teardown()
+                view.removeFromSuperview()
+            }
+        }
+    }
+
     private struct SurfaceWindow {
         let window: NSWindow
-        let host: SkyObservatoryWebHost
+        let renderer: SurfaceRenderer
     }
 
     private var wallpaperSurfaces: [SurfaceWindow] = []
+    private var wallpaperUsesNASAMode = false
     private var screenSaverSurfaces: [SurfaceWindow] = []
+    private var screenSaverUsesNASAMode = false
+
     private var snapshotWindow: NSWindow?
     private var snapshotHost: SkyObservatoryWebHost?
     private let snapshotGenerationLock = NSLock()
     private var snapshotToken = UUID()
 
-    private func setSnapshotGeneration(_ token: UUID) {
-        snapshotGenerationLock.lock()
-        snapshotToken = token
-        snapshotGenerationLock.unlock()
-    }
-
-    private func currentSnapshotGeneration() -> UUID {
-        snapshotGenerationLock.lock()
-        let current = snapshotToken
-        snapshotGenerationLock.unlock()
-        return current
-    }
-
     private var idlePollTimer: Timer?
+    private var nasaRotationTimer: Timer?
+    private var nasaRotationTimerInterval: TimeInterval?
+    private var nasaFetchToken = UUID()
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
     private var screenSaverActivatedUptime: TimeInterval = 0
@@ -90,6 +115,23 @@ final class SkyObservatoryService: ObservableObject {
         AppFeature.skyObservatory.isAvailable
     }
 
+    var nasaCatalogCount: Int {
+        SkyObservatoryNASAGalleryStore.shared.photos.count
+    }
+
+    private func setSnapshotGeneration(_ token: UUID) {
+        snapshotGenerationLock.lock()
+        snapshotToken = token
+        snapshotGenerationLock.unlock()
+    }
+
+    private func currentSnapshotGeneration() -> UUID {
+        snapshotGenerationLock.lock()
+        let current = snapshotToken
+        snapshotGenerationLock.unlock()
+        return current
+    }
+
     func syncWithPreferences() {
         guard isAvailable else {
             stopAll()
@@ -108,6 +150,7 @@ final class SkyObservatoryService: ObservableObject {
         }
 
         updateIdleTimer()
+        updateNASARotationTimer()
     }
 
     func stopAll() {
@@ -116,6 +159,14 @@ final class SkyObservatoryService: ObservableObject {
         cancelSnapshotCapture()
         idlePollTimer?.invalidate()
         idlePollTimer = nil
+        nasaRotationTimer?.invalidate()
+        nasaRotationTimer = nil
+        nasaRotationTimerInterval = nil
+        nasaFetchToken = UUID()
+        isLoadingNASAPhoto = false
+        SkyObservatoryNASAGalleryStore.shared.cancelAllDownloads()
+        SkyObservatoryNASAGalleryStore.shared.clearMemoryCache()
+        displayedNASAPhoto = nil
         IdleMemoryReclaimCoordinator.shared.unregister(key: "sky_observatory")
     }
 
@@ -136,8 +187,10 @@ final class SkyObservatoryService: ObservableObject {
 
         ensureObserversInstalled()
 
+        let wallpaperRendererKindChanged = old.wallpaperMode.isNASAPhotoMode != next.wallpaperMode.isNASAPhotoMode
         let layoutChanged = old.wallpaperEnabled != next.wallpaperEnabled
             || old.wallpaperAllDisplays != next.wallpaperAllDisplays
+            || wallpaperRendererKindChanged
 
         if next.wallpaperEnabled {
             if layoutChanged || wallpaperSurfaces.isEmpty {
@@ -151,15 +204,122 @@ final class SkyObservatoryService: ObservableObject {
         }
 
         if isScreenSaverActive {
-            pushConfigToScreenSaverWindows()
+            let ssKindChanged = old.screenSaverMode.isNASAPhotoMode != next.screenSaverMode.isNASAPhotoMode
+            if ssKindChanged {
+                stopScreenSaver()
+                startScreenSaver(preview: true)
+            } else {
+                pushConfigToScreenSaverWindows()
+            }
         }
 
         updateIdleTimer()
+        updateNASARotationTimer()
+    }
+
+    /// Saves camera/zoom adjustments from the interactive Settings 3D Preview directly into
+    /// persistent settings and mirrors them immediately to any active 3D wallpaper or screen saver.
+    func applyPreviewCamera(_ update: SkyObservatoryCameraUpdate) {
+        updateConfig { cfg in
+            cfg = cfg.applyingCameraUpdate(update)
+        }
+    }
+
+    func resetCamera(for mode: SkyObservatoryViewMode) {
+        updateConfig { cfg in
+            cfg = cfg.resettingCamera(for: mode)
+        }
     }
 
     func toggleLiveWallpaper() {
         guard isAvailable else { return }
         updateConfig { $0.wallpaperEnabled.toggle() }
+    }
+
+    // MARK: - Curated NASA Space Photo Gallery
+
+    func ensureInitialNASAPhotoLoaded() {
+        guard isAvailable else { return }
+        if currentNASAPhoto != nil && currentNASAImage != nil { return }
+        if let saved = SkyObservatoryNASAGalleryStore.shared.photo(withID: config.nasaPhotoCurrentID) {
+            loadNASAPhoto(saved, animated: false)
+        } else {
+            nextRandomNASAPhoto()
+        }
+    }
+
+    func nextRandomNASAPhoto() {
+        guard isAvailable else { return }
+        let excluding = currentNASAPhoto?.id ?? config.nasaPhotoCurrentID
+        guard let next = SkyObservatoryNASAGalleryStore.shared.pickRandom(excludingID: excluding) else {
+            return
+        }
+        loadNASAPhoto(next, animated: true)
+    }
+
+    private func loadNASAPhoto(_ photo: SkyObservatoryNASAPhoto, animated: Bool) {
+        let token = UUID()
+        nasaFetchToken = token
+        isLoadingNASAPhoto = true
+
+        SkyObservatoryNASAGalleryStore.shared.fetchImage(for: photo) { [weak self] image, resolvedPhoto in
+            guard let self, self.isAvailable, self.nasaFetchToken == token else { return }
+            self.isLoadingNASAPhoto = false
+            if let image {
+                // Publish metadata and image as one atomic value so subscribers never observe a mismatch.
+                self.displayedNASAPhoto = DisplayedNASAPhoto(photo: resolvedPhoto, image: image)
+                if resolvedPhoto.validatedImageURL != nil,
+                   self.config.nasaPhotoCurrentID != resolvedPhoto.id {
+                    self.config.nasaPhotoCurrentID = resolvedPhoto.id
+                    self.persistConfig()
+                }
+                self.pushNASAPhotoToActiveSurfaces(image: image, photo: resolvedPhoto, animated: animated)
+            }
+        }
+    }
+
+    private func pushNASAPhotoToActiveSurfaces(image: NSImage, photo: SkyObservatoryNASAPhoto, animated: Bool) {
+        for surface in wallpaperSurfaces {
+            if case .nasa(let view) = surface.renderer {
+                view.display(image: image, photo: photo, animated: animated)
+            }
+        }
+        for surface in screenSaverSurfaces {
+            if case .nasa(let view) = surface.renderer {
+                view.display(image: image, photo: photo, animated: animated)
+            }
+        }
+    }
+
+    private func updateNASARotationTimer() {
+        let wallpaperNeedsNASA = isWallpaperRunning && wallpaperUsesNASAMode && !isWallpaperPaused
+        let screenSaverNeedsNASA = isScreenSaverActive && screenSaverUsesNASAMode
+        guard isAvailable, wallpaperNeedsNASA || screenSaverNeedsNASA else {
+            nasaRotationTimer?.invalidate()
+            nasaRotationTimer = nil
+            nasaRotationTimerInterval = nil
+            return
+        }
+
+        let interval = TimeInterval(max(60, config.nasaPhotoIntervalSeconds))
+        // Preserve an already running timer with the same interval so app switching
+        // or periodic idle memory sweeps never starve automatic photo rotation.
+        if nasaRotationTimer != nil && nasaRotationTimerInterval == interval {
+            return
+        }
+
+        nasaRotationTimer?.invalidate()
+        nasaRotationTimer = nil
+        nasaRotationTimerInterval = interval
+
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.isScreenLocked || self.isDisplayAsleep { return }
+            self.nextRandomNASAPhoto()
+        }
+        timer.tolerance = min(15.0, interval * 0.1)
+        RunLoop.main.add(timer, forMode: .common)
+        nasaRotationTimer = timer
     }
 
     // MARK: - Live Desktop Wallpaper
@@ -183,6 +343,8 @@ final class SkyObservatoryService: ObservableObject {
         let level = NSWindow.Level(rawValue: SkyObservatoryIdlePolicy.desktopWallpaperWindowLevel())
         let language = L10n.shared.language
         let bgColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0)
+        let useNASA = config.wallpaperMode.isNASAPhotoMode
+        wallpaperUsesNASAMode = useNASA
 
         for screen in screens {
             let window = SkyDesktopWallpaperWindow(
@@ -200,42 +362,74 @@ final class SkyObservatoryService: ObservableObject {
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
 
-            guard let host = SkyObservatoryWebHost(
-                frame: NSRect(origin: .zero, size: screen.frame.size),
-                surface: .wallpaper,
-                config: config,
-                language: language,
-                allowsInteraction: false
-            ) else {
-                window.close()
-                continue
+            if useNASA {
+                let photoView = SkyNASAPhotoCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                photoView.autoresizingMask = [.width, .height]
+                photoView.configure(
+                    showHUD: config.wallpaperShowHUD,
+                    showCaption: config.nasaPhotoShowCaption,
+                    kenBurns: config.nasaPhotoKenBurns,
+                    language: language
+                )
+                if let img = currentNASAImage, let photo = currentNASAPhoto {
+                    photoView.display(image: img, photo: photo, animated: false)
+                }
+                window.contentView = photoView
+                window.orderBack(nil)
+                wallpaperSurfaces.append(SurfaceWindow(window: window, renderer: .nasa(photoView)))
+            } else {
+                guard let host = SkyObservatoryWebHost(
+                    frame: NSRect(origin: .zero, size: screen.frame.size),
+                    surface: .wallpaper,
+                    config: config,
+                    language: language,
+                    allowsInteraction: false
+                ) else {
+                    window.close()
+                    continue
+                }
+                window.contentView = host.webView
+                window.orderBack(nil)
+                wallpaperSurfaces.append(SurfaceWindow(window: window, renderer: .web(host)))
             }
-
-            window.contentView = host.webView
-            window.orderBack(nil)
-            wallpaperSurfaces.append(SurfaceWindow(window: window, host: host))
         }
 
         isWallpaperRunning = !wallpaperSurfaces.isEmpty
+        if useNASA {
+            ensureInitialNASAPhotoLoaded()
+        }
         refreshWallpaperPauseState()
+        updateNASARotationTimer()
     }
 
     private func teardownWallpaperWindows() {
         for surface in wallpaperSurfaces {
-            surface.host.teardown()
+            surface.renderer.teardown()
             surface.window.orderOut(nil)
             surface.window.contentView = nil
             surface.window.close()
         }
         wallpaperSurfaces.removeAll()
+        wallpaperUsesNASAMode = false
         isWallpaperRunning = false
         isWallpaperPaused = false
+        updateNASARotationTimer()
     }
 
     private func pushConfigToWallpaperWindows() {
         let language = L10n.shared.language
         for surface in wallpaperSurfaces {
-            surface.host.apply(config: config, surface: .wallpaper, language: language)
+            switch surface.renderer {
+            case .web(let host):
+                host.apply(config: config, surface: .wallpaper, language: language)
+            case .nasa(let view):
+                view.configure(
+                    showHUD: config.wallpaperShowHUD,
+                    showCaption: config.nasaPhotoShowCaption,
+                    kenBurns: config.nasaPhotoKenBurns,
+                    language: language
+                )
+            }
         }
     }
 
@@ -254,12 +448,14 @@ final class SkyObservatoryService: ObservableObject {
         )
         isWallpaperPaused = shouldPause
         for surface in wallpaperSurfaces {
-            surface.host.setPaused(shouldPause)
+            surface.renderer.setPaused(shouldPause)
         }
+        updateNASARotationTimer()
     }
 
     private func detectFullscreenAppOnMainSpace() -> Bool {
-        guard let screens = NSScreen.screens as [NSScreen]?, !screens.isEmpty else { return false }
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return false }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
@@ -295,6 +491,8 @@ final class SkyObservatoryService: ObservableObject {
         guard !screens.isEmpty else { return }
 
         ensureObserversInstalled()
+        let useNASA = config.screenSaverMode.isNASAPhotoMode
+        screenSaverUsesNASAMode = useNASA
         isScreenSaverActive = true
         refreshWallpaperPauseState()
 
@@ -325,27 +523,43 @@ final class SkyObservatoryService: ObservableObject {
                 }
             }
 
-            guard let host = SkyObservatoryWebHost(
-                frame: NSRect(origin: .zero, size: screen.frame.size),
-                surface: .screenSaver,
-                config: config,
-                language: language,
-                allowsInteraction: false
-            ) else {
-                window.close()
-                continue
+            if useNASA {
+                let photoView = SkyNASAPhotoCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                photoView.autoresizingMask = [.width, .height]
+                photoView.configure(
+                    showHUD: config.screenSaverShowHUD,
+                    showCaption: config.nasaPhotoShowCaption,
+                    kenBurns: config.nasaPhotoKenBurns,
+                    language: language
+                )
+                if let img = currentNASAImage, let photo = currentNASAPhoto {
+                    photoView.display(image: img, photo: photo, animated: false)
+                }
+                window.contentView = photoView
+                window.orderFrontRegardless()
+                if primaryWindow == nil { primaryWindow = window }
+                screenSaverSurfaces.append(SurfaceWindow(window: window, renderer: .nasa(photoView)))
+            } else {
+                guard let host = SkyObservatoryWebHost(
+                    frame: NSRect(origin: .zero, size: screen.frame.size),
+                    surface: .screenSaver,
+                    config: config,
+                    language: language,
+                    allowsInteraction: false
+                ) else {
+                    window.close()
+                    continue
+                }
+                window.contentView = host.webView
+                window.orderFrontRegardless()
+                if primaryWindow == nil { primaryWindow = window }
+                screenSaverSurfaces.append(SurfaceWindow(window: window, renderer: .web(host)))
             }
-
-            window.contentView = host.webView
-            window.orderFrontRegardless()
-            if primaryWindow == nil {
-                primaryWindow = window
-            }
-            screenSaverSurfaces.append(SurfaceWindow(window: window, host: host))
         }
 
         guard !screenSaverSurfaces.isEmpty else {
             isScreenSaverActive = false
+            screenSaverUsesNASAMode = false
             refreshWallpaperPauseState()
             return
         }
@@ -360,6 +574,15 @@ final class SkyObservatoryService: ObservableObject {
             cursorHidden = true
         }
 
+        if useNASA {
+            if currentNASAImage == nil || !preview {
+                nextRandomNASAPhoto()
+            } else {
+                ensureInitialNASAPhotoLoaded()
+            }
+        }
+
+        updateNASARotationTimer()
         installScreenSaverDismissMonitors(allowGracePeriod: preview)
     }
 
@@ -370,22 +593,34 @@ final class SkyObservatoryService: ObservableObject {
             cursorHidden = false
         }
         for surface in screenSaverSurfaces {
-            surface.host.teardown()
+            surface.renderer.teardown()
             surface.window.orderOut(nil)
             surface.window.contentView = nil
             surface.window.close()
         }
         screenSaverSurfaces.removeAll()
+        screenSaverUsesNASAMode = false
         if isScreenSaverActive {
             isScreenSaverActive = false
             refreshWallpaperPauseState()
         }
+        updateNASARotationTimer()
     }
 
     private func pushConfigToScreenSaverWindows() {
         let language = L10n.shared.language
         for surface in screenSaverSurfaces {
-            surface.host.apply(config: config, surface: .screenSaver, language: language)
+            switch surface.renderer {
+            case .web(let host):
+                host.apply(config: config, surface: .screenSaver, language: language)
+            case .nasa(let view):
+                view.configure(
+                    showHUD: config.screenSaverShowHUD,
+                    showCaption: config.nasaPhotoShowCaption,
+                    kenBurns: config.nasaPhotoKenBurns,
+                    language: language
+                )
+            }
         }
     }
 
@@ -398,7 +633,6 @@ final class SkyObservatoryService: ObservableObject {
 
         let shouldDismiss: (NSEvent) -> Bool = { [weak self] event in
             guard let self, self.isScreenSaverActive else { return false }
-            // Escape always dismisses immediately with zero grace delay.
             if event.type == .keyDown && event.keyCode == 53 {
                 return true
             }
@@ -480,7 +714,7 @@ final class SkyObservatoryService: ObservableObject {
         }
     }
 
-    // MARK: - 1-Click Static Sky Wallpaper Snapshot
+    // MARK: - 1-Click Static Sky / NASA Wallpaper Snapshot
 
     func applyCurrentSkyAsStaticWallpaper(mode: SkyObservatoryViewMode? = nil) {
         guard isAvailable else { return }
@@ -493,6 +727,11 @@ final class SkyObservatoryService: ObservableObject {
         isCapturingSnapshot = true
         lastError = nil
         statusMessage = strings.staticWallpaperApplying
+
+        if targetMode == .nasaPhoto {
+            applyStaticNASAPhotoWallpaper(token: token)
+            return
+        }
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let rawSize = screen?.frame.size ?? NSSize(width: 1920, height: 1080)
@@ -546,11 +785,43 @@ final class SkyObservatoryService: ObservableObject {
         snapshotWindow = offscreenWindow
         snapshotHost = host
 
-        // Fail cleanly if WebGL or textures never report ready (never apply a blank frame).
         DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
             guard let self, self.currentSnapshotGeneration() == token, !handled else { return }
             handled = true
             self.failStaticWallpaperSnapshot(token: token)
+        }
+    }
+
+    private func applyStaticNASAPhotoWallpaper(token: UUID) {
+        let applyImage: (NSImage) -> Void = { [weak self] image in
+            guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else { return }
+            guard let pngData = SkyObservatoryNASAGalleryStore.shared.pngData(from: image),
+                  let fileURL = self.writeSnapshotPNG(pngData) else {
+                self.failStaticWallpaperSnapshot(token: token)
+                return
+            }
+            self.finishApplyingStaticWallpaperFile(fileURL, token: token)
+        }
+
+        if let existing = currentNASAImage {
+            applyImage(existing)
+            return
+        }
+
+        guard let targetPhoto = currentNASAPhoto
+            ?? SkyObservatoryNASAGalleryStore.shared.pickRandom(excludingID: nil) else {
+            failStaticWallpaperSnapshot(token: token)
+            return
+        }
+
+        SkyObservatoryNASAGalleryStore.shared.fetchImage(for: targetPhoto) { [weak self] image, resolved in
+            guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else { return }
+            guard let image else {
+                self.failStaticWallpaperSnapshot(token: token)
+                return
+            }
+            self.displayedNASAPhoto = DisplayedNASAPhoto(photo: resolved, image: image)
+            applyImage(image)
         }
     }
 
@@ -575,9 +846,7 @@ final class SkyObservatoryService: ObservableObject {
 
     private func finishStaticWallpaperSnapshot(token: UUID) {
         guard isAvailable, currentSnapshotGeneration() == token, let host = snapshotHost else { return }
-        let strings = FeatureStrings.skyObservatory(L10n.shared.language)
 
-        // Re-check WebGL readiness right before snapshot in case the GPU context was lost after ready.
         host.webView.evaluateJavaScript("Boolean(window.MACSUITE_SKY && window.MACSUITE_SKY.isReady())") { [weak self] result, error in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isAvailable, self.currentSnapshotGeneration() == token,
@@ -597,42 +866,42 @@ final class SkyObservatoryService: ObservableObject {
                         guard snapError == nil, let image,
                               let pngData = self.pngData(from: image),
                               let fileURL = self.writeSnapshotPNG(pngData) else {
-                            self.isCapturingSnapshot = false
-                            self.statusMessage = nil
-                            self.lastError = strings.staticWallpaperFailed
+                            self.failStaticWallpaperSnapshot(token: token)
                             return
                         }
-
-                        self.applyDesktopImageURL(fileURL, token: token) { [weak self] applied, safeToSweepOld in
-                            guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else {
-                                if !applied { try? FileManager.default.removeItem(at: fileURL) }
-                                return
-                            }
-                            self.isCapturingSnapshot = false
-                            if applied {
-                                if safeToSweepOld {
-                                    self.sweepOldSnapshots(keeping: fileURL)
-                                }
-                                self.lastError = nil
-                                self.statusMessage = strings.staticWallpaperSuccess
-                            } else {
-                                try? FileManager.default.removeItem(at: fileURL)
-                                self.statusMessage = nil
-                                self.lastError = strings.staticWallpaperFailed
-                            }
-                        }
+                        self.finishApplyingStaticWallpaperFile(fileURL, token: token)
                     }
                 }
             }
         }
     }
 
-    private func pngData(from image: NSImage) -> Data? {
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else {
-            return nil
+    private func finishApplyingStaticWallpaperFile(_ fileURL: URL, token: UUID) {
+        let strings = FeatureStrings.skyObservatory(L10n.shared.language)
+        let appliedAllDisplaysMode = config.wallpaperAllDisplays
+        applyDesktopImageURL(fileURL, token: token) { [weak self] applied, safeToSweepOld in
+            guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else {
+                return
+            }
+            self.isCapturingSnapshot = false
+            if applied {
+                if safeToSweepOld {
+                    self.sweepOldSnapshots(keeping: fileURL)
+                } else if !appliedAllDisplaysMode {
+                    self.pruneExcessSingleDisplaySnapshots(protecting: fileURL)
+                }
+                self.lastError = nil
+                self.statusMessage = strings.staticWallpaperSuccess
+            } else {
+                try? FileManager.default.removeItem(at: fileURL)
+                self.statusMessage = nil
+                self.lastError = strings.staticWallpaperFailed
+            }
         }
-        return rep.representation(using: .png, properties: [:])
+    }
+
+    private func pngData(from image: NSImage) -> Data? {
+        SkyObservatoryNASAGalleryStore.shared.pngData(from: image)
     }
 
     private func snapshotDirectory() -> URL? {
@@ -667,6 +936,38 @@ final class SkyObservatoryService: ObservableObject {
         }
         for url in existing where url.lastPathComponent.hasPrefix("sky-wallpaper-") && url != currentURL {
             try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func pruneExcessSingleDisplaySnapshots(protecting currentURL: URL) {
+        guard let folder = snapshotDirectory() else { return }
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        guard let urls = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else {
+            return
+        }
+        let files: [SkyObservatoryNASACatalog.CachedFileInfo] = urls.compactMap { url in
+            guard url.lastPathComponent.hasPrefix("sky-wallpaper-"),
+                  let values = try? url.resourceValues(forKeys: keys) else { return nil }
+            return SkyObservatoryNASACatalog.CachedFileInfo(
+                url: url,
+                bytes: Int64(values.fileSize ?? 0),
+                modified: values.contentModificationDate ?? .distantPast
+            )
+        }
+        var protected: Set<URL> = [currentURL.standardizedFileURL]
+        for screen in NSScreen.screens {
+            if let activeURL = NSWorkspace.shared.desktopImageURL(for: screen) {
+                protected.insert(activeURL.standardizedFileURL)
+            }
+        }
+        let excess = SkyObservatoryIdlePolicy.excessSingleDisplaySnapshotURLs(
+            files: files,
+            keepingMostRecent: 12,
+            protectedURLs: protected
+        )
+        for url in excess {
+            try? fm.removeItem(at: url)
         }
     }
 
@@ -802,19 +1103,16 @@ final class SkyObservatoryService: ObservableObject {
             stopScreenSaver()
             refreshWallpaperPauseState()
             cancelSnapshotCapture()
+            SkyObservatoryNASAGalleryStore.shared.clearMemoryCache()
             return hadScreenSaver || hadSnapshot
-        case .memoryPressure(let critical):
+        case .memoryPressure:
             var reclaimed = false
             if !isCapturingSnapshot && snapshotHost != nil {
                 teardownSnapshotHost()
                 reclaimed = true
             }
-            if critical && isWallpaperPaused && !wallpaperSurfaces.isEmpty {
-                // Under critical memory pressure, pause is already active; keep user preference intact.
-                refreshWallpaperPauseState()
-            } else {
-                refreshWallpaperPauseState()
-            }
+            SkyObservatoryNASAGalleryStore.shared.clearMemoryCache()
+            refreshWallpaperPauseState()
             return reclaimed
         case .idleSweep:
             refreshWallpaperPauseState()

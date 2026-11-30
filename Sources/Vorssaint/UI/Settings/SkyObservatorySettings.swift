@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 MacSuite Contributors
 
+import AppKit
 import SwiftUI
 
 struct SkyObservatorySettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = SkyObservatoryService.shared
+    @StateObject private var previewBridge = SkyObservatoryPreviewBridge()
 
     @State private var previewMode: SkyObservatoryViewMode = .earth
     @State private var customLatText = ""
@@ -30,6 +32,7 @@ struct SkyObservatorySettings: View {
                 previewCard(isKo: isKo)
                 wallpaperCard(isKo: isKo)
                 screenSaverCard(isKo: isKo)
+                nasaGalleryCard(isKo: isKo)
                 locationCard(isKo: isKo)
                 appearanceCard(isKo: isKo)
 
@@ -53,38 +56,57 @@ struct SkyObservatorySettings: View {
         .onAppear {
             previewMode = service.config.wallpaperMode == .cycle ? .earth : service.config.wallpaperMode
             syncCoordinateFields()
+            if previewMode == .nasaPhoto || service.config.wallpaperMode == .nasaPhoto || service.config.screenSaverMode == .nasaPhoto {
+                service.ensureInitialNASAPhotoLoaded()
+            }
         }
         .onChange(of: service.config.location) { _, _ in
             syncCoordinateFields()
         }
+        .onChange(of: previewMode) { _, newMode in
+            if newMode == .nasaPhoto {
+                service.ensureInitialNASAPhotoLoaded()
+            }
+        }
     }
 
-    // MARK: - Live 3D Preview Card
+    // MARK: - Live 3D & NASA Photo Preview Card
 
     private func previewCard(isKo: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(strings.previewSection, systemImage: "moon.stars.fill")
+                Label(strings.previewSection, systemImage: previewMode.symbolName)
                     .font(.headline)
                 Spacer()
-                Text(service.config.location.displayName(language: l10n.language))
+                Text(previewMode == .nasaPhoto
+                     ? (service.currentNASAPhoto?.credit ?? "NASA")
+                     : service.config.location.displayName(language: l10n.language))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
 
             ZStack(alignment: .topTrailing) {
-                SkyObservatoryPreviewView(
-                    config: service.config,
-                    mode: previewMode,
-                    language: l10n.language
-                )
-                .frame(height: 270)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                )
-
+                if previewMode == .nasaPhoto {
+                    nasaPreviewSurface(isKo: isKo)
+                } else {
+                    SkyObservatoryPreviewView(
+                        config: service.config,
+                        mode: previewMode,
+                        language: l10n.language,
+                        bridge: previewBridge,
+                        onCameraChange: { update in
+                            service.applyPreviewCamera(update)
+                        }
+                    )
+                }
+            }
+            .frame(height: 270)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+            )
+            .overlay(alignment: .topTrailing) {
                 Text(strings.modeLabel(previewMode))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
@@ -94,13 +116,14 @@ struct SkyObservatorySettings: View {
                     .padding(10)
             }
 
-            HStack(spacing: 8) {
-                ForEach([SkyObservatoryViewMode.ground, .earth, .space]) { mode in
+            HStack(spacing: 6) {
+                ForEach([SkyObservatoryViewMode.ground, .earth, .space, .nasaPhoto]) { mode in
                     Button {
                         previewMode = mode
                     } label: {
-                        Label(strings.modeLabel(mode), systemImage: mode.symbolName)
+                        Label(shortPreviewTabLabel(mode, isKo: isKo), systemImage: mode.symbolName)
                             .font(.callout.weight(previewMode == mode ? .semibold : .regular))
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                     }
@@ -109,9 +132,73 @@ struct SkyObservatorySettings: View {
                 }
             }
 
-            Text(strings.previewHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if previewMode == .nasaPhoto {
+                HStack(spacing: 8) {
+                    Button {
+                        service.nextRandomNASAPhoto()
+                    } label: {
+                        Label(strings.nasaNextRandomButton, systemImage: "shuffle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(service.isLoadingNASAPhoto)
+
+                    if let sourceURL = service.currentNASAPhoto?.validatedSourceURL {
+                        Button {
+                            NSWorkspace.shared.open(sourceURL)
+                        } label: {
+                            Label(strings.nasaOpenSourceButton, systemImage: "arrow.up.right.square")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Spacer()
+
+                    Text(String(format: strings.nasaCatalogSummaryFormat, locale: l10n.language == .ko ? Locale(identifier: "ko_KR") : Locale(identifier: "en_US"), service.nasaCatalogCount))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(cameraReadout(for: previewMode, isKo: isKo))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Button {
+                        previewBridge.zoomOut()
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(strings.zoomOutButton)
+
+                    Button {
+                        previewBridge.zoomIn()
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(strings.zoomInButton)
+
+                    Button(strings.resetViewButton) {
+                        service.resetCamera(for: previewMode)
+                        previewBridge.resetCamera(for: previewMode)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Text(strings.previewHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -119,6 +206,106 @@ struct SkyObservatorySettings: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    private func nasaPreviewSurface(isKo: Bool) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Color(red: 0.008, green: 0.016, blue: 0.039)
+
+            if let image = service.currentNASAImage {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            } else {
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(strings.nasaLoadingPhoto)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            LinearGradient(
+                colors: [Color.black.opacity(0.75), Color.black.opacity(0.18), .clear],
+                startPoint: .bottom,
+                endPoint: .top
+            )
+            .frame(height: 110)
+
+            if let photo = service.currentNASAPhoto {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(photo.displayTitle(language: l10n.language))
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        Text(photo.credit)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.75), in: Capsule())
+
+                        if let dist = SkyObservatoryNASACatalog.formattedDistance(photo.distanceLy, language: l10n.language) {
+                            Text(dist)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+
+                        let sub = photo.displaySubtitle(language: l10n.language)
+                        if !sub.isEmpty && sub != photo.displayTitle(language: l10n.language) {
+                            Text(sub)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private func shortPreviewTabLabel(_ mode: SkyObservatoryViewMode, isKo: Bool) -> String {
+        switch mode {
+        case .ground: return isKo ? "땅의 하늘" : "Ground"
+        case .earth: return isKo ? "지구" : "Earth"
+        case .space: return isKo ? "천구" : "Sphere"
+        case .nasaPhoto: return isKo ? "NASA 사진" : "NASA Photos"
+        case .cycle: return strings.modeCycle
+        }
+    }
+
+    private func cameraReadout(for mode: SkyObservatoryViewMode, isKo: Bool) -> String {
+        let posix = Locale(identifier: "en_US_POSIX")
+        switch mode {
+        case .ground:
+            let az = Int(service.config.azimuth.rounded())
+            let alt = Int(service.config.altitude.rounded())
+            let fov = Int(service.config.fov.rounded())
+            return isKo
+                ? "저장된 시점 · 방위 \(az)° · 고도 \(alt)° · 시야각 \(fov)°"
+                : "Saved view · Az \(az)° · Alt \(alt)° · FOV \(fov)°"
+        case .earth:
+            let dist = String(format: "%.2f", locale: posix, service.config.earthDistance)
+            let zoomRatio = String(format: "%.1f", locale: posix, SkyObservatoryConfig.defaultEarthDistance / max(service.config.earthDistance, 0.1))
+            return isKo
+                ? "저장된 지구 확대 · \(zoomRatio)× (거리 \(dist))"
+                : "Saved Earth zoom · \(zoomRatio)× (dist \(dist))"
+        case .space:
+            let dist = String(format: "%.1f", locale: posix, service.config.spaceDistance)
+            let zoomRatio = String(format: "%.1f", locale: posix, SkyObservatoryConfig.defaultSpaceDistance / max(service.config.spaceDistance, 0.1))
+            return isKo
+                ? "저장된 천구 확대 · \(zoomRatio)× (거리 \(dist))"
+                : "Saved Sphere zoom · \(zoomRatio)× (dist \(dist))"
+        case .cycle, .nasaPhoto:
+            return strings.previewCameraSyncedNote
+        }
     }
 
     // MARK: - Live Desktop Wallpaper Card
@@ -160,16 +347,18 @@ struct SkyObservatorySettings: View {
 
             Toggle(strings.wallpaperAllDisplaysToggle, isOn: binding(\.wallpaperAllDisplays))
 
-            HStack {
-                Text(strings.wallpaperFPSLabel)
-                Spacer()
-                Picker("", selection: binding(\.wallpaperFPS)) {
-                    ForEach(SkyObservatoryFPS.allCases) { fps in
-                        Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
+            if !service.config.wallpaperMode.isNASAPhotoMode {
+                HStack {
+                    Text(strings.wallpaperFPSLabel)
+                    Spacer()
+                    Picker("", selection: binding(\.wallpaperFPS)) {
+                        ForEach(SkyObservatoryFPS.allCases) { fps in
+                            Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
-                .labelsHidden()
-                .frame(width: 190)
             }
 
             Toggle(strings.wallpaperPauseFullscreenToggle, isOn: binding(\.wallpaperPauseOnFullscreen))
@@ -182,8 +371,10 @@ struct SkyObservatorySettings: View {
                     service.applyCurrentSkyAsStaticWallpaper(mode: previewMode)
                 } label: {
                     Label(
-                        service.isCapturingSnapshot ? strings.staticWallpaperApplying : strings.applyStaticWallpaperButton,
-                        systemImage: "camera.aperture"
+                        service.isCapturingSnapshot
+                            ? strings.staticWallpaperApplying
+                            : (previewMode == .nasaPhoto ? strings.applyNASAPhotoStaticButton : strings.applyStaticWallpaperButton),
+                        systemImage: previewMode == .nasaPhoto ? "photo.badge.checkmark" : "camera.aperture"
                     )
                 }
                 .buttonStyle(.bordered)
@@ -247,16 +438,18 @@ struct SkyObservatorySettings: View {
                 .frame(width: 150)
             }
 
-            HStack {
-                Text(strings.screenSaverFPSLabel)
-                Spacer()
-                Picker("", selection: binding(\.screenSaverFPS)) {
-                    ForEach(SkyObservatoryFPS.allCases) { fps in
-                        Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
+            if !service.config.screenSaverMode.isNASAPhotoMode {
+                HStack {
+                    Text(strings.screenSaverFPSLabel)
+                    Spacer()
+                    Picker("", selection: binding(\.screenSaverFPS)) {
+                        ForEach(SkyObservatoryFPS.allCases) { fps in
+                            Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
-                .labelsHidden()
-                .frame(width: 190)
             }
 
             Toggle(strings.screenSaverHUDToggle, isOn: binding(\.screenSaverShowHUD))
@@ -275,6 +468,65 @@ struct SkyObservatorySettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: - NASA Random Space Photo Gallery Card
+
+    private func nasaGalleryCard(isKo: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(strings.nasaGallerySection, systemImage: "photo.stack.fill")
+                .font(.headline)
+
+            Text(String(format: strings.nasaCatalogSummaryFormat, locale: isKo ? Locale(identifier: "ko_KR") : Locale(identifier: "en_US"), service.nasaCatalogCount))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Text(strings.nasaPhotoIntervalLabel)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { SkyObservatoryPhotoInterval(rawValue: service.config.nasaPhotoIntervalSeconds) ?? .fiveMinutes },
+                    set: { newVal in service.updateConfig { $0.nasaPhotoIntervalSeconds = newVal.rawValue } }
+                )) {
+                    ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
+                        Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+
+            Toggle(strings.nasaPhotoCaptionToggle, isOn: binding(\.nasaPhotoShowCaption))
+            Toggle(strings.nasaPhotoKenBurnsToggle, isOn: binding(\.nasaPhotoKenBurns))
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Button {
+                    service.nextRandomNASAPhoto()
+                } label: {
+                    Label(strings.nasaNextRandomButton, systemImage: "shuffle")
+                }
+                .buttonStyle(.bordered)
+                .disabled(service.isLoadingNASAPhoto)
+
+                Button {
+                    service.applyCurrentSkyAsStaticWallpaper(mode: .nasaPhoto)
+                } label: {
+                    Label(strings.applyNASAPhotoStaticButton, systemImage: "photo.badge.checkmark")
+                }
+                .buttonStyle(.bordered)
+                .disabled(service.isCapturingSnapshot)
+
+                Spacer()
             }
         }
         .padding(16)
@@ -404,7 +656,7 @@ struct SkyObservatorySettings: View {
             HStack {
                 Text(strings.fovLabel)
                 Spacer()
-                Slider(value: binding(\.fov), in: 35...105, step: 1)
+                Slider(value: binding(\.fov), in: 22...115, step: 1)
                     .frame(width: 180)
                 Text("\(Int(service.config.fov.rounded()))°")
                     .monospacedDigit()

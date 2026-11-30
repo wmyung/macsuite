@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.6.2:
+  - **Exact 3D Camera & Zoom Persistence (`SkyObservatorySupport` / `SkyObservatoryWebView` / `observatory.js` / `SkyObservatorySettings`)**:
+    - Dragging and zooming inside the Settings 3D preview (Ground Sky azimuth/altitude/FOV, Live Earth orbit zoom & longitude offset/tilt, and Celestial Sphere orbit zoom & angle) now persists automatically to `SkyObservatoryConfig` and syncs immediately to Live Desktop Wallpaper, Live Screen Saver, and 1-click Static Wallpaper captures.
+    - Added preview Zoom `-`/`+`, live saved-view readout, and 1-click **Reset View** controls right below the 3D canvas, and paused automatic camera drift while composing a view in Settings preview.
+  - **Curated NASA / James Webb / Hubble Random Space Photo Wallpaper & Screen Saver (`SkyObservatoryViewMode.nasaPhoto` / `SkyObservatoryNASAGallery` / `Resources/SkyObservatory/data/nasa-gallery.json`)**:
+    - Added **68 live-verified official astronomy photographs** from NASA, James Webb Space Telescope (`cdn.esawebb.org`), Hubble Space Telescope (`science.nasa.gov`), Cassini, Apollo, Juno, and New Horizons with Korean/English titles, object descriptions, distances, and telescope credits.
+    - Implemented a lightweight native AppKit/CoreAnimation slideshow engine (`SkyNASAPhotoCanvasView`, ~20–30 MB RAM) with smooth crossfade, optional Ken Burns slow zoom, configurable rotation intervals (`1 min`–`1 hr`), bounded 150 MB LRU local disk cache with HTTPS host-allowlist redirect guard, offline fallback, 1-click static wallpaper apply, and `⌥Space` Command Bar **Next Random NASA Space Photo** action.
+  - **Reliability & Security Polish**:
+    - Added strict `Content-Security-Policy` to `observatory.html`, preserved user pause state across WebGL context restore, cancelled pending auto-cycle fade timers on manual mode switches, added WebContent process crash auto-reload in `SkyObservatoryWebView`, bounded single-display static snapshots to the latest 12 files while protecting active screen wallpapers, and added `ESA/Gaia/DPAC` and NASA/ESA/CSA/STScI credits to `ATTRIBUTION.txt`.
+
 - MacSuite v1.6.1:
   - **Sky Observatory Real-Time 3D Live Wallpaper & Screen Saver (`AppFeature.skyObservatory` / `SkyObservatoryService` / `SkyObservatorySettings` / `Resources/SkyObservatory`)**:
     - Built an offline 3D WebGL astronomical engine derived from the Observatory sky engine, bundled with open-license scientific datasets (9,096 Yale Bright Star Catalog stars, 88 IAU constellations, ESA Gaia Milky Way, NASA Blue Marble + NASA Black Marble real-time Earth night lights, NASA LRO Moon with live solar phases, and live planets) served strictly offline through a custom `WKURLSchemeHandler` (`macsuite-sky://observatory/...`) with zero external network requests.

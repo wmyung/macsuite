@@ -72,18 +72,47 @@ final class SkyObservatorySchemeHandler: NSObject, WKURLSchemeHandler {
 /// Weak proxy to prevent `WKUserContentController` from retaining the web view owner.
 final class SkyObservatoryScriptProxy: NSObject, WKScriptMessageHandler {
     var onReady: ((Bool) -> Void)?
+    var onCameraChange: ((SkyObservatoryCameraUpdate) -> Void)?
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "skyReady" else { return }
-        let dict = message.body as? [String: Any]
-        let ok = (dict?["ready"] as? Bool) ?? true
-        onReady?(ok)
+        if message.name == "skyReady" {
+            let dict = message.body as? [String: Any]
+            let ok = (dict?["ready"] as? Bool) ?? true
+            onReady?(ok)
+            return
+        }
+        if message.name == "skyCamera", let dict = message.body as? [String: Any] {
+            guard let modeRaw = dict["mode"] as? String,
+                  let mode = SkyObservatoryViewMode(rawValue: modeRaw),
+                  mode.isThreeDMode else {
+                return
+            }
+            let number: (String) -> Double? = { key in
+                if let n = dict[key] as? NSNumber {
+                    let v = n.doubleValue
+                    return v.isFinite ? v : nil
+                }
+                return nil
+            }
+            let update = SkyObservatoryCameraUpdate(
+                mode: mode,
+                azimuth: number("azimuth"),
+                altitude: number("altitude"),
+                fov: number("fov"),
+                distance: number("distance"),
+                theta: number("theta"),
+                phi: number("phi")
+            )
+            onCameraChange?(update)
+        }
     }
 }
 
-/// Strictly blocks any navigation outside `macsuite-sky://observatory/...`.
+/// Strictly blocks any navigation outside `macsuite-sky://observatory/...`
+/// and auto-reloads if WebKit terminates the WebContent process under memory pressure.
 final class SkyObservatoryNavigationDelegate: NSObject, WKNavigationDelegate {
     var onFinishNavigation: (() -> Void)?
+    var onContentProcessTerminated: (() -> Void)?
 
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
@@ -97,6 +126,10 @@ final class SkyObservatoryNavigationDelegate: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onFinishNavigation?()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onContentProcessTerminated?()
     }
 }
 
@@ -119,6 +152,7 @@ final class SkyObservatoryWebHost {
     private let schemeHandler: SkyObservatorySchemeHandler
     private let scriptProxy: SkyObservatoryScriptProxy
     private let navDelegate: SkyObservatoryNavigationDelegate
+    private let initialEntryURL: URL
     private var pendingConfigureJS: String?
     private var pendingPaused: Bool?
     private var hasFinishedNavigation = false
@@ -128,7 +162,8 @@ final class SkyObservatoryWebHost {
           config: SkyObservatoryConfig,
           language: AppLanguage,
           allowsInteraction: Bool,
-          onReady: ((Bool) -> Void)? = nil) {
+          onReady: ((Bool) -> Void)? = nil,
+          onCameraChange: ((SkyObservatoryCameraUpdate) -> Void)? = nil) {
         guard let rootDir = SkyObservatoryWebHost.bundledObservatoryDirectory() else {
             return nil
         }
@@ -139,6 +174,7 @@ final class SkyObservatoryWebHost {
 
         let userContent = WKUserContentController()
         userContent.add(scriptProxy, name: "skyReady")
+        userContent.add(scriptProxy, name: "skyCamera")
 
         let webConfig = WKWebViewConfiguration()
         webConfig.websiteDataStore = .nonPersistent()
@@ -154,39 +190,56 @@ final class SkyObservatoryWebHost {
         webView.layer?.backgroundColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0).cgColor
         webView.autoresizingMask = [.width, .height]
 
-        self.webView = webView
-        self.schemeHandler = schemeHandler
-        self.scriptProxy = scriptProxy
-        self.navDelegate = navDelegate
-
         let initialMode: SkyObservatoryViewMode
         let showHUD: Bool
         let isSnapshot: Bool
         switch surface {
         case .wallpaper:
-            initialMode = config.wallpaperMode
+            initialMode = config.wallpaperMode.isThreeDMode ? config.wallpaperMode : .earth
             showHUD = config.wallpaperShowHUD
             isSnapshot = false
         case .screenSaver:
-            initialMode = config.screenSaverMode
+            initialMode = config.screenSaverMode.isThreeDMode ? config.screenSaverMode : .earth
             showHUD = config.screenSaverShowHUD
             isSnapshot = false
         case .preview(let m):
-            initialMode = m
+            initialMode = m.isThreeDMode ? m : .earth
             showHUD = false
             isSnapshot = false
         case .snapshot(let m):
-            initialMode = m.snapshotMode
+            let concrete = m.snapshotMode
+            initialMode = concrete.isThreeDMode ? concrete : .earth
             showHUD = false
             isSnapshot = true
         }
 
+        let entryURL = SkyObservatoryAssetResolver.entryURL(
+            mode: initialMode,
+            language: language,
+            showHUD: showHUD,
+            interactive: allowsInteraction,
+            snapshot: isSnapshot
+        )
+
+        self.webView = webView
+        self.schemeHandler = schemeHandler
+        self.scriptProxy = scriptProxy
+        self.navDelegate = navDelegate
+        self.initialEntryURL = entryURL
         self.pendingConfigureJS = config.javascriptConfigureCall(for: surface, language: language)
+
         navDelegate.onFinishNavigation = { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.hasFinishedNavigation = true
                 self.flushPendingStateToPage()
+            }
+        }
+        navDelegate.onContentProcessTerminated = { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.hasFinishedNavigation = false
+                self.webView.load(URLRequest(url: self.initialEntryURL))
             }
         }
         scriptProxy.onReady = { [weak self] ok in
@@ -199,14 +252,12 @@ final class SkyObservatoryWebHost {
                 onReady?(ok)
             }
         }
+        scriptProxy.onCameraChange = { update in
+            DispatchQueue.main.async {
+                onCameraChange?(update)
+            }
+        }
 
-        let entryURL = SkyObservatoryAssetResolver.entryURL(
-            mode: initialMode,
-            language: language,
-            showHUD: showHUD,
-            interactive: allowsInteraction,
-            snapshot: isSnapshot
-        )
         webView.load(URLRequest(url: entryURL))
     }
 
@@ -253,28 +304,63 @@ final class SkyObservatoryWebHost {
         webView.evaluateJavaScript("window.MACSUITE_SKY && window.MACSUITE_SKY.setPaused(\(flag));", completionHandler: nil)
     }
 
+    func zoomBy(_ factor: Double) {
+        guard hasFinishedNavigation, factor.isFinite else { return }
+        let formatted = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), factor)
+        webView.evaluateJavaScript("window.MACSUITE_SKY && window.MACSUITE_SKY.zoomBy(\(formatted));", completionHandler: nil)
+    }
+
+    func resetCamera(for mode: SkyObservatoryViewMode) {
+        guard hasFinishedNavigation, mode.isThreeDMode else { return }
+        webView.evaluateJavaScript("window.MACSUITE_SKY && window.MACSUITE_SKY.resetCamera('\(mode.rawValue)');", completionHandler: nil)
+    }
+
     func teardown() {
         scriptProxy.onReady = nil
+        scriptProxy.onCameraChange = nil
         navDelegate.onFinishNavigation = nil
+        navDelegate.onContentProcessTerminated = nil
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "skyReady")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "skyCamera")
         webView.removeFromSuperview()
     }
 }
 
+/// Bridge controller allowing SwiftUI zoom/reset buttons to drive the embedded 3D Preview cleanly.
+final class SkyObservatoryPreviewBridge: ObservableObject {
+    weak var host: SkyObservatoryWebHost?
+
+    func zoomIn() {
+        host?.zoomBy(0.84)
+    }
+
+    func zoomOut() {
+        host?.zoomBy(1.18)
+    }
+
+    func resetCamera(for mode: SkyObservatoryViewMode) {
+        host?.resetCamera(for: mode)
+    }
+}
+
 /// Interactive embedded live 3D Sky Observatory preview used inside Settings.
-/// Tears down its WKWebView automatically when Settings closes (0 MB RAM at rest).
+/// Persists user drag/zoom edits directly to `SkyObservatoryService` and tears down
+/// its WKWebView automatically when Settings closes (0 MB RAM at rest).
 struct SkyObservatoryPreviewView: NSViewRepresentable {
     let config: SkyObservatoryConfig
     let mode: SkyObservatoryViewMode
     let language: AppLanguage
+    let bridge: SkyObservatoryPreviewBridge
+    let onCameraChange: (SkyObservatoryCameraUpdate) -> Void
 
     final class Coordinator {
         var host: SkyObservatoryWebHost?
         var lastMode: SkyObservatoryViewMode?
         var lastConfig: SkyObservatoryConfig?
         var lastLanguage: AppLanguage?
+        var lastEmittedCameraConfig: SkyObservatoryConfig?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -282,31 +368,54 @@ struct SkyObservatoryPreviewView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 260))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 270))
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0).cgColor
 
+        let coordinator = context.coordinator
         if let host = SkyObservatoryWebHost(
             frame: container.bounds,
             surface: .preview(mode),
             config: config,
             language: language,
-            allowsInteraction: true
+            allowsInteraction: true,
+            onCameraChange: { update in
+                let baseline = coordinator.lastConfig ?? config
+                let expected = baseline.applyingCameraUpdate(update)
+                if expected != baseline {
+                    coordinator.lastEmittedCameraConfig = expected
+                }
+                onCameraChange(update)
+            }
         ) {
             container.addSubview(host.webView)
-            context.coordinator.host = host
-            context.coordinator.lastMode = mode
-            context.coordinator.lastConfig = config
-            context.coordinator.lastLanguage = language
+            coordinator.host = host
+            coordinator.lastMode = mode
+            coordinator.lastConfig = config
+            coordinator.lastLanguage = language
+            bridge.host = host
         }
         return container
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard let host = context.coordinator.host else { return }
+        bridge.host = host
+
+        // Skip echoing back a camera-only config update that just came from the user's own drag/zoom.
+        if context.coordinator.lastMode == mode,
+           context.coordinator.lastLanguage == language,
+           let echoed = context.coordinator.lastEmittedCameraConfig,
+           echoed == config {
+            context.coordinator.lastConfig = config
+            context.coordinator.lastEmittedCameraConfig = nil
+            return
+        }
+
         if context.coordinator.lastMode != mode
             || context.coordinator.lastConfig != config
             || context.coordinator.lastLanguage != language {
+            context.coordinator.lastEmittedCameraConfig = nil
             host.apply(config: config, surface: .preview(mode), language: language)
             context.coordinator.lastMode = mode
             context.coordinator.lastConfig = config

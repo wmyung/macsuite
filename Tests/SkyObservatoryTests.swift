@@ -20,7 +20,7 @@ enum SkyObservatoryTests {
                      "custom observatory coordinates clamp to valid latitude/longitude ranges")
         suite.expect(abs(clean.azimuth - 315.0) < 0.001,
                      "azimuth normalizes into [0, 360)")
-        suite.expect(clean.altitude == 85.0 && clean.fov == 25.0,
+        suite.expect(clean.altitude == 85.0 && clean.fov == 22.0,
                      "altitude and FOV clamp to safe optical ranges")
         suite.expect(clean.cycleIntervalSeconds == 30,
                      "auto-cycle interval enforces minimum floor")
@@ -61,6 +61,137 @@ enum SkyObservatoryTests {
         suite.expect(zeroJS.contains("\"lat\":0") && zeroJS.contains("\"lon\":0")
                      && zeroJS.contains("\"azimuth\":0") && zeroJS.contains("\"altitude\":0"),
                      "zero latitude, longitude, azimuth, and altitude serialize cleanly without fallback overwrite")
+
+        // MARK: 3D Camera & Zoom Persistence (Ground, Earth, Celestial Sphere)
+
+        let earthCamUpdate = SkyObservatoryCameraUpdate(
+            mode: .earth, azimuth: nil, altitude: nil, fov: nil,
+            distance: 2.15, theta: 0.42, phi: 1.1
+        )
+        let withEarthCam = SkyObservatoryConfig().applyingCameraUpdate(earthCamUpdate)
+        suite.expect(abs(withEarthCam.earthDistance - 2.15) < 0.001
+                     && abs((withEarthCam.earthTheta ?? 0) - 0.42) < 0.001
+                     && abs((withEarthCam.earthPhi ?? 0) - 1.1) < 0.001,
+                     "earth preview zoom and orbit angle persist accurately into config")
+        let earthDict = withEarthCam.javascriptDictionary(for: .wallpaper, language: .ko)
+        let earthJS = withEarthCam.javascriptConfigureCall(for: .wallpaper, language: .ko) ?? ""
+        suite.expect(abs(((earthDict["earthDistance"] as? Double) ?? 0) - 2.15) < 0.001
+                     && abs(((earthDict["earthTheta"] as? Double) ?? 0) - 0.42) < 0.001
+                     && abs(((earthDict["earthPhi"] as? Double) ?? 0) - 1.1) < 0.001
+                     && earthJS.contains("\"earthDistance\"") && earthJS.contains("\"earthTheta\""),
+                     "saved earth zoom and orbit angle propagate to live wallpaper JS bridge")
+
+        let spaceCamUpdate = SkyObservatoryCameraUpdate(
+            mode: .space, azimuth: nil, altitude: nil, fov: nil,
+            distance: 92.0, theta: -1.25, phi: 0.85
+        )
+        let withSpaceCam = withEarthCam.applyingCameraUpdate(spaceCamUpdate)
+        suite.expect(abs(withSpaceCam.spaceDistance - 92.0) < 0.001
+                     && abs((withSpaceCam.spaceTheta ?? 0) - (-1.25)) < 0.001
+                     && abs((withSpaceCam.spacePhi ?? 0) - 0.85) < 0.001,
+                     "celestial sphere zoom and angle persist independently from earth camera")
+
+        let clampedCam = SkyObservatoryConfig().applyingCameraUpdate(
+            SkyObservatoryCameraUpdate(
+                mode: .earth, azimuth: nil, altitude: nil, fov: nil,
+                distance: 0.2, theta: 10.0, phi: 99.0
+            )
+        )
+        suite.expect(clampedCam.earthDistance == SkyObservatoryConfig.minEarthDistance
+                     && (clampedCam.earthPhi ?? 0) <= SkyObservatoryConfig.maxOrbitPhi
+                     && abs(clampedCam.earthTheta ?? 99) <= Double.pi,
+                     "extreme camera updates clamp safely to valid orbit bounds")
+
+        let resetEarth = withEarthCam.resettingCamera(for: .earth)
+        suite.expect(resetEarth.earthDistance == SkyObservatoryConfig.defaultEarthDistance
+                     && resetEarth.earthTheta == nil && resetEarth.earthPhi == nil,
+                     "resetCamera restores default earth zoom and observer auto-aim")
+
+        // Backward-compatible decoding of v1.6.1 configs lacking new camera/NASA fields
+        let legacyV161JSON = Data("{\"wallpaperEnabled\":true,\"wallpaperMode\":\"ground\",\"azimuth\":90,\"altitude\":30,\"fov\":60}".utf8)
+        let decodedLegacy = SkyObservatoryConfig.decode(legacyV161JSON)
+        suite.expect(decodedLegacy.wallpaperEnabled
+                     && decodedLegacy.wallpaperMode == .ground
+                     && decodedLegacy.azimuth == 90
+                     && decodedLegacy.earthDistance == SkyObservatoryConfig.defaultEarthDistance
+                     && decodedLegacy.spaceDistance == SkyObservatoryConfig.defaultSpaceDistance
+                     && decodedLegacy.nasaPhotoIntervalSeconds == SkyObservatoryPhotoInterval.fiveMinutes.rawValue,
+                     "v1.6.1 saved configs decode cleanly with default v1.6.2 camera and NASA fields")
+
+        // MARK: Curated NASA Astronomy Photo Gallery, Allowlist & Cache Eviction
+
+        suite.expect(SkyObservatoryNASACatalog.isAllowedImageURL(URL(string: "https://cdn.esawebb.org/archives/images/screen/weic2216b.jpg")),
+                     "official ESA/Webb HTTPS image URL is allowlisted")
+        suite.expect(SkyObservatoryNASACatalog.isAllowedImageURL(URL(string: "https://science.nasa.gov/wp-content/uploads/2023/04/m51.webp")),
+                     "official NASA Science HTTPS image URL is allowlisted")
+        suite.expect(!SkyObservatoryNASACatalog.isAllowedImageURL(URL(string: "http://cdn.esawebb.org/archives/images/screen/weic2216b.jpg")),
+                     "insecure HTTP NASA image URLs are rejected")
+        suite.expect(!SkyObservatoryNASACatalog.isAllowedImageURL(URL(string: "https://evil.example.com/photo.jpg")),
+                     "non-NASA/ESA external hosts are rejected")
+        suite.expect(!SkyObservatoryNASACatalog.isAllowedImageURL(URL(string: "file:///etc/passwd")),
+                     "file:// URLs are rejected by NASA image allowlist")
+
+        let galleryURL = URL(fileURLWithPath: "Resources/SkyObservatory/data/nasa-gallery.json")
+        let gallery = SkyObservatoryNASACatalog.loadCatalog(from: galleryURL)
+        suite.expect(gallery.count >= 60,
+                     "bundled NASA gallery catalog loads at least 60 curated official astronomy photos (got \(gallery.count))")
+        suite.expect(Set(gallery.map(\.id)).count == gallery.count,
+                     "every curated NASA photo has a unique id")
+        for item in gallery {
+            suite.expect(item.validatedImageURL != nil,
+                         "NASA gallery item \(item.id) has an allowlisted HTTPS image URL")
+            suite.expect(!item.titleKo.isEmpty && !item.titleEn.isEmpty,
+                         "NASA gallery item \(item.id) has Korean and English titles")
+            suite.expect(!item.titleKo.contains("\u{2014}") && !item.titleEn.contains("\u{2014}")
+                         && !item.subtitleKo.contains("\u{2014}") && !item.subtitleEn.contains("\u{2014}"),
+                         "NASA gallery item \(item.id) contains no em-dashes")
+            suite.expect(!item.titleKo.contains("'") && !item.titleEn.contains("'")
+                         && !item.subtitleKo.contains("'") && !item.subtitleEn.contains("'"),
+                         "NASA gallery item \(item.id) uses curly apostrophes only")
+        }
+
+        if let first = gallery.first {
+            for _ in 0..<15 {
+                let picked = SkyObservatoryNASACatalog.pickRandomPhoto(from: gallery, excludingID: first.id)
+                suite.expect(picked != nil && picked?.id != first.id,
+                             "random NASA photo picker never immediately repeats the current photo")
+            }
+        }
+
+        let koDist = SkyObservatoryNASACatalog.formattedDistance(7000, language: .ko) ?? ""
+        let enDistM = SkyObservatoryNASACatalog.formattedDistance(2_500_000, language: .enUS) ?? ""
+        suite.expect(koDist.contains("7,000") && koDist.contains("광년") && enDistM.contains("2.5M"),
+                     "light-year distance formatter produces clean localized labels")
+
+        let now = Date()
+        let cacheFiles = [
+            SkyObservatoryNASACatalog.CachedFileInfo(url: URL(fileURLWithPath: "/tmp/a"), bytes: 60, modified: now.addingTimeInterval(-300)),
+            SkyObservatoryNASACatalog.CachedFileInfo(url: URL(fileURLWithPath: "/tmp/b"), bytes: 60, modified: now.addingTimeInterval(-200)),
+            SkyObservatoryNASACatalog.CachedFileInfo(url: URL(fileURLWithPath: "/tmp/c"), bytes: 60, modified: now.addingTimeInterval(-100)),
+        ]
+        let evicted = SkyObservatoryNASACatalog.evictionURLs(
+            files: cacheFiles,
+            maxBytes: 120,
+            keepingProtectedURLs: [URL(fileURLWithPath: "/tmp/c")]
+        )
+        suite.expect(evicted == [URL(fileURLWithPath: "/tmp/a")],
+                     "LRU cache eviction removes oldest non-protected files first to stay within byte cap")
+
+        let excessSnaps = SkyObservatoryIdlePolicy.excessSingleDisplaySnapshotURLs(
+            files: (0..<7).map { i in
+                SkyObservatoryNASACatalog.CachedFileInfo(
+                    url: URL(fileURLWithPath: "/tmp/s\(i).png"),
+                    bytes: 10,
+                    modified: now.addingTimeInterval(TimeInterval(-i * 60))
+                )
+            },
+            keepingMostRecent: 5,
+            protectedURLs: [URL(fileURLWithPath: "/tmp/s0.png"), URL(fileURLWithPath: "/tmp/s6.png")]
+        )
+        suite.expect(excessSnaps.count == 1
+                     && excessSnaps.contains(URL(fileURLWithPath: "/tmp/s5.png"))
+                     && !excessSnaps.contains(URL(fileURLWithPath: "/tmp/s6.png")),
+                     "single-display snapshot pruning protects actively assigned display files even when older")
 
         // MARK: Offline URL Scheme Asset Resolver (strict traversal & host security)
 
@@ -243,6 +374,7 @@ enum SkyObservatoryTests {
             "Resources/SkyObservatory/data/stars.json",
             "Resources/SkyObservatory/data/const.json",
             "Resources/SkyObservatory/data/cities.json",
+            "Resources/SkyObservatory/data/nasa-gallery.json",
             "Resources/SkyObservatory/tex/earth.jpg",
             "Resources/SkyObservatory/tex/night.jpg",
             "Resources/SkyObservatory/tex/milkyway.jpg",
@@ -264,16 +396,23 @@ enum SkyObservatoryTests {
 
         let htmlSrc = (try? String(contentsOfFile: "Resources/SkyObservatory/observatory.html", encoding: .utf8)) ?? ""
         suite.expect(htmlSrc.contains("<script type=\"module\" src=\"observatory.js\"></script>")
+                     && htmlSrc.contains("Content-Security-Policy")
                      && !htmlSrc.contains("<script src=\"three.js\"></script>"),
-                     "observatory.html loads ES module observatory.js instead of classic script three.js")
+                     "observatory.html enforces strict CSP and loads ES module observatory.js instead of classic script three.js")
         let jsSrc = (try? String(contentsOfFile: "Resources/SkyObservatory/observatory.js", encoding: .utf8)) ?? ""
         suite.expect(jsSrc.contains("import * as THREE from './three.js';")
                      && jsSrc.contains("finiteOr(CFG.lat")
                      && jsSrc.contains("finiteOr(CFG.azimuth")
                      && jsSrc.contains("contextLost = true;")
                      && jsSrc.contains("!contextLost")
+                     && jsSrc.contains("skyCamera")
+                     && jsSrc.contains("userPaused")
                      && !jsSrc.contains("Number(CFG.lat) ||"),
-                     "observatory.js imports three.js as ES module, tracks WebGL context loss, and preserves zero lat/lon/azimuth values")
+                     "observatory.js imports three.js as ES module, syncs skyCamera, tracks WebGL context loss & userPaused, and preserves zero coordinates")
+        let webSrc = (try? String(contentsOfFile: "Sources/Vorssaint/Services/SkyObservatory/SkyObservatoryWebView.swift", encoding: .utf8)) ?? ""
+        suite.expect(webSrc.contains("webViewWebContentProcessDidTerminate")
+                     && webSrc.contains("removeScriptMessageHandler(forName: \"skyCamera\")"),
+                     "SkyObservatoryWebView reloads on WebContent termination and unregisters skyCamera on teardown")
         let svcSrc = (try? String(contentsOfFile: "Sources/Vorssaint/Services/SkyObservatory/SkyObservatoryService.swift", encoding: .utf8)) ?? ""
         suite.expect(svcSrc.contains("self?.currentSnapshotGeneration() == token")
                      && svcSrc.contains("window.MACSUITE_SKY.isReady()")
@@ -281,8 +420,9 @@ enum SkyObservatoryTests {
                      "SkyObservatoryService guards WallpaperStore cancellation, re-verifies WebGL readiness before snapshot, and gates old-snapshot sweep")
         let attrSrc = (try? String(contentsOfFile: "Resources/SkyObservatory/ATTRIBUTION.txt", encoding: .utf8)) ?? ""
         suite.expect(attrSrc.contains("Permission is hereby granted, free of charge")
-                     && attrSrc.contains("Copyright (c) 2010-2023 three.js authors"),
-                     "ATTRIBUTION.txt bundles the complete Three.js MIT license notice")
+                     && attrSrc.contains("Copyright (c) 2010-2023 three.js authors")
+                     && attrSrc.contains("ESA/Gaia/DPAC"),
+                     "ATTRIBUTION.txt bundles Three.js MIT notice and ESA/Gaia/DPAC credit")
 
         // MARK: Localization & Typography Invariants
 

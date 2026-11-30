@@ -9,6 +9,7 @@ enum SkyObservatoryViewMode: String, CaseIterable, Codable, Identifiable {
     case space
     case earth
     case cycle
+    case nasaPhoto
 
     var id: String { rawValue }
 
@@ -18,7 +19,16 @@ enum SkyObservatoryViewMode: String, CaseIterable, Codable, Identifiable {
         case .space: return "sparkles"
         case .earth: return "globe.asia.australia.fill"
         case .cycle: return "arrow.triangle.2.circlepath"
+        case .nasaPhoto: return "photo.stack.fill"
         }
+    }
+
+    var isNASAPhotoMode: Bool {
+        self == .nasaPhoto
+    }
+
+    var isThreeDMode: Bool {
+        self != .nasaPhoto
     }
 
     /// Concrete render mode used for single-frame static snapshots.
@@ -63,6 +73,27 @@ enum SkyObservatoryIdleTimeout: Int, CaseIterable, Codable, Identifiable {
     case thirtyMinutes = 1800
 
     var id: Int { rawValue }
+}
+
+enum SkyObservatoryPhotoInterval: Int, CaseIterable, Codable, Identifiable {
+    case oneMinute = 60
+    case threeMinutes = 180
+    case fiveMinutes = 300
+    case tenMinutes = 600
+    case thirtyMinutes = 1800
+    case oneHour = 3600
+
+    var id: Int { rawValue }
+}
+
+struct SkyObservatoryCameraUpdate: Equatable {
+    let mode: SkyObservatoryViewMode
+    let azimuth: Double?
+    let altitude: Double?
+    let fov: Double?
+    let distance: Double?
+    let theta: Double?
+    let phi: Double?
 }
 
 struct SkyObservatoryLocation: Codable, Equatable, Identifiable {
@@ -133,6 +164,15 @@ enum SkyObservatorySurface {
 }
 
 struct SkyObservatoryConfig: Codable, Equatable {
+    static let defaultEarthDistance: Double = 3.25
+    static let defaultSpaceDistance: Double = 14.5
+    static let minEarthDistance: Double = 1.65
+    static let maxEarthDistance: Double = 14.0
+    static let minSpaceDistance: Double = 3.0
+    static let maxSpaceDistance: Double = 160.0
+    static let minOrbitPhi: Double = 0.15
+    static let maxOrbitPhi: Double = Double.pi - 0.15
+
     var wallpaperEnabled: Bool = false
     var wallpaperMode: SkyObservatoryViewMode = .earth
     var wallpaperAllDisplays: Bool = true
@@ -159,10 +199,92 @@ struct SkyObservatoryConfig: Codable, Equatable {
     var showObserverMarker: Bool = true
     var autoDrift: Bool = true
 
+    // Ground camera (saved from Settings 3D Preview & sliders)
     var azimuth: Double = 180.0
     var altitude: Double = 24.0
     var fov: Double = 72.0
+
+    // Earth & Celestial Sphere orbit cameras (saved from Settings 3D Preview)
+    var earthDistance: Double = SkyObservatoryConfig.defaultEarthDistance
+    var earthTheta: Double? = nil
+    var earthPhi: Double? = nil
+    var spaceDistance: Double = SkyObservatoryConfig.defaultSpaceDistance
+    var spaceTheta: Double? = nil
+    var spacePhi: Double? = nil
+
     var cycleIntervalSeconds: Int = 180
+
+    // Curated NASA Space Photo Gallery settings
+    var nasaPhotoIntervalSeconds: Int = SkyObservatoryPhotoInterval.fiveMinutes.rawValue
+    var nasaPhotoShowCaption: Bool = true
+    var nasaPhotoKenBurns: Bool = true
+    var nasaPhotoCurrentID: String? = nil
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wallpaperEnabled = try c.decodeIfPresent(Bool.self, forKey: .wallpaperEnabled) ?? false
+        wallpaperMode = try c.decodeIfPresent(SkyObservatoryViewMode.self, forKey: .wallpaperMode) ?? .earth
+        wallpaperAllDisplays = try c.decodeIfPresent(Bool.self, forKey: .wallpaperAllDisplays) ?? true
+        wallpaperFPS = try c.decodeIfPresent(SkyObservatoryFPS.self, forKey: .wallpaperFPS) ?? .balanced
+        wallpaperPauseOnFullscreen = try c.decodeIfPresent(Bool.self, forKey: .wallpaperPauseOnFullscreen) ?? true
+        wallpaperShowHUD = try c.decodeIfPresent(Bool.self, forKey: .wallpaperShowHUD) ?? false
+
+        screenSaverEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenSaverEnabled) ?? false
+        screenSaverMode = try c.decodeIfPresent(SkyObservatoryViewMode.self, forKey: .screenSaverMode) ?? .cycle
+        screenSaverIdleSeconds = try c.decodeIfPresent(Int.self, forKey: .screenSaverIdleSeconds)
+            ?? SkyObservatoryIdleTimeout.fiveMinutes.rawValue
+        screenSaverFPS = try c.decodeIfPresent(SkyObservatoryFPS.self, forKey: .screenSaverFPS) ?? .smooth
+        screenSaverShowHUD = try c.decodeIfPresent(Bool.self, forKey: .screenSaverShowHUD) ?? true
+
+        location = try c.decodeIfPresent(SkyObservatoryLocation.self, forKey: .location) ?? .seoul
+        landscape = try c.decodeIfPresent(SkyObservatoryLandscape.self, forKey: .landscape) ?? .hills
+        lightPollution = try c.decodeIfPresent(SkyObservatoryLightPollution.self, forKey: .lightPollution) ?? .suburb
+
+        showConstellations = try c.decodeIfPresent(Bool.self, forKey: .showConstellations) ?? true
+        showLabels = try c.decodeIfPresent(Bool.self, forKey: .showLabels) ?? true
+        showMilkyWay = try c.decodeIfPresent(Bool.self, forKey: .showMilkyWay) ?? true
+        showAtmosphere = try c.decodeIfPresent(Bool.self, forKey: .showAtmosphere) ?? true
+        showPlanets = try c.decodeIfPresent(Bool.self, forKey: .showPlanets) ?? true
+        showHorizon = try c.decodeIfPresent(Bool.self, forKey: .showHorizon) ?? true
+        showObserverMarker = try c.decodeIfPresent(Bool.self, forKey: .showObserverMarker) ?? true
+        autoDrift = try c.decodeIfPresent(Bool.self, forKey: .autoDrift) ?? true
+
+        azimuth = try c.decodeIfPresent(Double.self, forKey: .azimuth) ?? 180.0
+        altitude = try c.decodeIfPresent(Double.self, forKey: .altitude) ?? 24.0
+        fov = try c.decodeIfPresent(Double.self, forKey: .fov) ?? 72.0
+
+        earthDistance = try c.decodeIfPresent(Double.self, forKey: .earthDistance)
+            ?? SkyObservatoryConfig.defaultEarthDistance
+        earthTheta = try c.decodeIfPresent(Double.self, forKey: .earthTheta)
+        earthPhi = try c.decodeIfPresent(Double.self, forKey: .earthPhi)
+        spaceDistance = try c.decodeIfPresent(Double.self, forKey: .spaceDistance)
+            ?? SkyObservatoryConfig.defaultSpaceDistance
+        spaceTheta = try c.decodeIfPresent(Double.self, forKey: .spaceTheta)
+        spacePhi = try c.decodeIfPresent(Double.self, forKey: .spacePhi)
+
+        cycleIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .cycleIntervalSeconds) ?? 180
+
+        nasaPhotoIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .nasaPhotoIntervalSeconds)
+            ?? SkyObservatoryPhotoInterval.fiveMinutes.rawValue
+        nasaPhotoShowCaption = try c.decodeIfPresent(Bool.self, forKey: .nasaPhotoShowCaption) ?? true
+        nasaPhotoKenBurns = try c.decodeIfPresent(Bool.self, forKey: .nasaPhotoKenBurns) ?? true
+        nasaPhotoCurrentID = try c.decodeIfPresent(String.self, forKey: .nasaPhotoCurrentID)
+    }
+
+    private static func normalizedSignedPi(_ value: Double?) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        let twoPi = Double.pi * 2.0
+        var wrapped = (value + Double.pi).truncatingRemainder(dividingBy: twoPi)
+        if wrapped < 0 { wrapped += twoPi }
+        return wrapped - Double.pi
+    }
+
+    private static func clampedPhi(_ value: Double?) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        return min(max(value, minOrbitPhi), maxOrbitPhi)
+    }
 
     func sanitized() -> SkyObservatoryConfig {
         var copy = self
@@ -172,12 +294,70 @@ struct SkyObservatoryConfig: Codable, Equatable {
             ? ((copy.azimuth.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
             : 180.0
         copy.altitude = copy.altitude.isFinite ? min(max(copy.altitude, -20.0), 85.0) : 24.0
-        copy.fov = copy.fov.isFinite ? min(max(copy.fov, 25.0), 115.0) : 72.0
+        copy.fov = copy.fov.isFinite ? min(max(copy.fov, 22.0), 115.0) : 72.0
+
+        copy.earthDistance = copy.earthDistance.isFinite
+            ? min(max(copy.earthDistance, Self.minEarthDistance), Self.maxEarthDistance)
+            : Self.defaultEarthDistance
+        copy.earthTheta = Self.normalizedSignedPi(copy.earthTheta)
+        copy.earthPhi = Self.clampedPhi(copy.earthPhi)
+
+        copy.spaceDistance = copy.spaceDistance.isFinite
+            ? min(max(copy.spaceDistance, Self.minSpaceDistance), Self.maxSpaceDistance)
+            : Self.defaultSpaceDistance
+        copy.spaceTheta = Self.normalizedSignedPi(copy.spaceTheta)
+        copy.spacePhi = Self.clampedPhi(copy.spacePhi)
+
         copy.cycleIntervalSeconds = min(max(copy.cycleIntervalSeconds, 30), 3600)
         if SkyObservatoryIdleTimeout(rawValue: copy.screenSaverIdleSeconds) == nil {
             copy.screenSaverIdleSeconds = SkyObservatoryIdleTimeout.fiveMinutes.rawValue
         }
+        if SkyObservatoryPhotoInterval(rawValue: copy.nasaPhotoIntervalSeconds) == nil {
+            copy.nasaPhotoIntervalSeconds = SkyObservatoryPhotoInterval.fiveMinutes.rawValue
+        }
         return copy
+    }
+
+    func applyingCameraUpdate(_ update: SkyObservatoryCameraUpdate) -> SkyObservatoryConfig {
+        var next = self
+        switch update.mode {
+        case .ground:
+            if let az = update.azimuth, az.isFinite { next.azimuth = az }
+            if let alt = update.altitude, alt.isFinite { next.altitude = alt }
+            if let f = update.fov, f.isFinite { next.fov = f }
+        case .earth:
+            if let d = update.distance, d.isFinite { next.earthDistance = d }
+            if let th = update.theta, th.isFinite { next.earthTheta = th }
+            if let ph = update.phi, ph.isFinite { next.earthPhi = ph }
+        case .space:
+            if let d = update.distance, d.isFinite { next.spaceDistance = d }
+            if let th = update.theta, th.isFinite { next.spaceTheta = th }
+            if let ph = update.phi, ph.isFinite { next.spacePhi = ph }
+        case .cycle, .nasaPhoto:
+            break
+        }
+        return next.sanitized()
+    }
+
+    func resettingCamera(for mode: SkyObservatoryViewMode) -> SkyObservatoryConfig {
+        var next = self
+        switch mode {
+        case .ground:
+            next.azimuth = 180.0
+            next.altitude = 24.0
+            next.fov = 72.0
+        case .earth:
+            next.earthDistance = Self.defaultEarthDistance
+            next.earthTheta = nil
+            next.earthPhi = nil
+        case .space:
+            next.spaceDistance = Self.defaultSpaceDistance
+            next.spaceTheta = nil
+            next.spacePhi = nil
+        case .cycle, .nasaPhoto:
+            break
+        }
+        return next.sanitized()
     }
 
     func javascriptDictionary(for surface: SkyObservatorySurface, language: AppLanguage) -> [String: Any] {
@@ -190,25 +370,26 @@ struct SkyObservatoryConfig: Codable, Equatable {
 
         switch surface {
         case .wallpaper:
-            mode = safe.wallpaperMode
+            mode = safe.wallpaperMode.isThreeDMode ? safe.wallpaperMode : .earth
             fps = safe.wallpaperFPS.rawValue
             showHUD = safe.wallpaperShowHUD
             interactive = false
             snapshotMode = false
         case .screenSaver:
-            mode = safe.screenSaverMode
+            mode = safe.screenSaverMode.isThreeDMode ? safe.screenSaverMode : .earth
             fps = safe.screenSaverFPS.rawValue
             showHUD = safe.screenSaverShowHUD
             interactive = false
             snapshotMode = false
         case .preview(let previewMode):
-            mode = previewMode
+            mode = previewMode.isThreeDMode ? previewMode : .earth
             fps = 30
             showHUD = false
             interactive = true
             snapshotMode = false
         case .snapshot(let snapMode):
-            mode = snapMode.snapshotMode
+            let concrete = snapMode.snapshotMode
+            mode = concrete.isThreeDMode ? concrete : .earth
             fps = 30
             showHUD = false
             interactive = false
@@ -237,6 +418,12 @@ struct SkyObservatoryConfig: Codable, Equatable {
             "azimuth": safe.azimuth,
             "altitude": safe.altitude,
             "fov": safe.fov,
+            "earthDistance": safe.earthDistance,
+            "earthTheta": safe.earthTheta ?? NSNull(),
+            "earthPhi": safe.earthPhi ?? NSNull(),
+            "spaceDistance": safe.spaceDistance,
+            "spaceTheta": safe.spaceTheta ?? NSNull(),
+            "spacePhi": safe.spacePhi ?? NSNull(),
             "cycleIntervalSec": safe.cycleIntervalSeconds,
             "snapshotMode": snapshotMode,
         ]
@@ -262,6 +449,159 @@ struct SkyObservatoryConfig: Codable, Equatable {
 
     func encode() -> Data? {
         try? JSONEncoder().encode(sanitized())
+    }
+}
+
+/// Curated public-domain / CC BY 4.0 NASA, ESA/Webb, ESA/Hubble, and JPL astronomy photograph entry.
+struct SkyObservatoryNASAPhoto: Codable, Equatable, Identifiable {
+    let id: String
+    let catalogId: String
+    let titleKo: String
+    let titleEn: String
+    let subtitleKo: String
+    let subtitleEn: String
+    let credit: String
+    let distanceLy: Double?
+    let imageURL: String
+    let sourceURL: String
+
+    func displayTitle(language: AppLanguage) -> String {
+        let primary = language == .ko ? titleKo : titleEn
+        let trimmed = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return language == .ko ? titleEn : titleKo
+    }
+
+    func displaySubtitle(language: AppLanguage) -> String {
+        let primary = language == .ko ? subtitleKo : subtitleEn
+        let trimmed = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return language == .ko ? subtitleEn : subtitleKo
+    }
+
+    var validatedImageURL: URL? {
+        guard let url = URL(string: imageURL),
+              SkyObservatoryNASACatalog.isAllowedImageURL(url) else {
+            return nil
+        }
+        return url
+    }
+
+    var validatedSourceURL: URL? {
+        guard let url = URL(string: sourceURL),
+              SkyObservatoryNASACatalog.isAllowedSourceURL(url) else {
+            return nil
+        }
+        return url
+    }
+}
+
+/// Pure, testable catalog loader, HTTPS host allowlist, random picker, and LRU cache policy
+/// for curated NASA / JWST / Hubble astronomy photographs.
+enum SkyObservatoryNASACatalog {
+    static let maxDownloadBytes: Int64 = 25 * 1024 * 1024
+    static let maxDiskCacheBytes: Int64 = 150 * 1024 * 1024
+
+    static let allowedImageHosts: Set<String> = [
+        "cdn.esawebb.org",
+        "science.nasa.gov",
+        "assets.science.nasa.gov",
+        "images-assets.nasa.gov",
+        "www.esa.int",
+        "chandra.harvard.edu",
+    ]
+
+    static let allowedSourceHosts: Set<String> = allowedImageHosts.union([
+        "esawebb.org",
+        "esahubble.org",
+        "images.nasa.gov",
+        "photojournal.jpl.nasa.gov",
+        "apod.nasa.gov",
+        "www.nasa.gov",
+    ])
+
+    private struct CatalogFile: Codable {
+        let version: Int
+        let items: [SkyObservatoryNASAPhoto]
+    }
+
+    static func isAllowedImageURL(_ url: URL?) -> Bool {
+        guard let url,
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              allowedImageHosts.contains(host) else {
+            return false
+        }
+        return true
+    }
+
+    static func isAllowedSourceURL(_ url: URL?) -> Bool {
+        guard let url,
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              allowedSourceHosts.contains(host) else {
+            return false
+        }
+        return true
+    }
+
+    static func loadCatalog(from fileURL: URL) -> [SkyObservatoryNASAPhoto] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode(CatalogFile.self, from: data) else {
+            return []
+        }
+        return decoded.items.filter { $0.validatedImageURL != nil && !$0.id.isEmpty }
+    }
+
+    static func pickRandomPhoto(
+        from items: [SkyObservatoryNASAPhoto],
+        excludingID: String?
+    ) -> SkyObservatoryNASAPhoto? {
+        guard !items.isEmpty else { return nil }
+        if items.count == 1 { return items[0] }
+        let pool = excludingID.map { id in items.filter { $0.id != id } } ?? items
+        return (pool.isEmpty ? items : pool).randomElement()
+    }
+
+    static func formattedDistance(_ distanceLy: Double?, language: AppLanguage) -> String? {
+        guard let ly = distanceLy, ly.isFinite, ly > 0 else { return nil }
+        let posix = Locale(identifier: "en_US_POSIX")
+        if ly >= 1_000_000 {
+            let millions = ly / 1_000_000.0
+            let num = String(format: "%.1f", locale: posix, millions)
+            return language == .ko ? "약 \(num)백만 광년" : "~\(num)M light-years"
+        }
+        let rounded = Int(ly.rounded())
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = language == .ko ? Locale(identifier: "ko_KR") : Locale(identifier: "en_US")
+        let num = formatter.string(from: NSNumber(value: rounded)) ?? "\(rounded)"
+        return language == .ko ? "약 \(num)광년" : "~\(num) light-years"
+    }
+
+    struct CachedFileInfo: Equatable {
+        let url: URL
+        let bytes: Int64
+        let modified: Date
+    }
+
+    static func evictionURLs(
+        files: [CachedFileInfo],
+        maxBytes: Int64 = maxDiskCacheBytes,
+        keepingProtectedURLs: Set<URL> = []
+    ) -> [URL] {
+        let total = files.reduce(Int64(0)) { $0 + max(0, $1.bytes) }
+        guard total > maxBytes else { return [] }
+        let sortedOldestFirst = files.sorted { $0.modified < $1.modified }
+        var remaining = total
+        var toDelete: [URL] = []
+        for entry in sortedOldestFirst {
+            guard remaining > maxBytes else { break }
+            if keepingProtectedURLs.contains(entry.url) { continue }
+            toDelete.append(entry.url)
+            remaining -= max(0, entry.bytes)
+        }
+        return toDelete
     }
 }
 
@@ -302,12 +642,13 @@ enum SkyObservatoryAssetResolver {
                          showHUD: Bool = false,
                          interactive: Bool = false,
                          snapshot: Bool = false) -> URL {
+        let effectiveMode = mode.isThreeDMode ? mode : .earth
         var components = URLComponents()
         components.scheme = urlScheme
         components.host = urlHost
         components.path = "/observatory.html"
         var items = [
-            URLQueryItem(name: "mode", value: mode.rawValue),
+            URLQueryItem(name: "mode", value: effectiveMode.rawValue),
             URLQueryItem(name: "lang", value: language == .ko ? "ko" : "en"),
         ]
         if showHUD { items.append(URLQueryItem(name: "hud", value: "1")) }
@@ -410,5 +751,30 @@ enum SkyObservatoryIdlePolicy {
         allSpacesStoreSucceeded: Bool
     ) -> Bool {
         applyAllDisplays && allCurrentScreensSucceeded && allSpacesStoreSucceeded
+    }
+
+    /// When single-display static wallpapers are applied repeatedly, retain the most recent
+    /// snapshots AND any file actively referenced by any display so nothing in use is deleted.
+    static func excessSingleDisplaySnapshotURLs(
+        files: [SkyObservatoryNASACatalog.CachedFileInfo],
+        keepingMostRecent limit: Int = 5,
+        protectedURLs: Set<URL> = []
+    ) -> [URL] {
+        guard limit > 0, files.count > limit else { return [] }
+        let newestFirst = files.sorted { $0.modified > $1.modified }
+        var kept = 0
+        var excess: [URL] = []
+        for entry in newestFirst {
+            if protectedURLs.contains(entry.url.standardizedFileURL) || protectedURLs.contains(entry.url) {
+                kept += 1
+                continue
+            }
+            if kept < limit {
+                kept += 1
+            } else {
+                excess.append(entry.url)
+            }
+        }
+        return excess
     }
 }

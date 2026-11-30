@@ -2,7 +2,7 @@ Sky Observatory Engine & Scientific Assets Attribution
 ======================================================
 
 MacSuite’s Sky Observatory Live Wallpaper & Screen Saver bundles only
-open-license code and public-domain scientific datasets:
+open-license code and public-domain / open scientific datasets:
 
 1. Three.js (three.js, r160)
    - Source: https://threejs.org/
@@ -35,7 +35,8 @@ open-license code and public-domain scientific datasets:
    - Yale Bright Star Catalog (9,096 stars) and IAU Star Names Working Group.
 
 4. Constellation Figures (data/const.json)
-   - 88 IAU constellations and asterisms based on Stellarium sky culture data.
+   - 88 IAU constellations and asterisms based on Stellarium sky culture data
+     (GPL / CC BY-SA western sky culture).
 
 5. World City Coordinates (data/cities.json)
    - GeoNames geographical database (CC BY 4.0, https://www.geonames.org/).
@@ -44,4 +45,10 @@ open-license code and public-domain scientific datasets:
    - tex/earth.jpg: NASA Visible Earth Blue Marble Next Generation (Public Domain).
    - tex/night.jpg: NASA Earth Observatory Black Marble Earth at Night (Public Domain).
    - tex/moon.jpg: NASA Lunar Reconnaissance Orbiter (LRO) CGI Moon Kit (Public Domain).
-   - tex/milkyway.jpg: NASA SVS / ESA Gaia DR2 Deep Star Maps (Public Domain / CC BY-SA 3.0 IGO).
+   - tex/milkyway.jpg: ESA/Gaia/DPAC and NASA SVS Deep Star Maps
+     (CC BY-SA 3.0 IGO / Public Domain).
+
+7. NASA Space Photo Gallery Catalog (data/nasa-gallery.json)
+   - Curated official astronomy imagery from NASA, ESA/Webb (NASA, ESA, CSA, STScI),
+     ESA/Hubble, NASA JPL-Caltech, and Chandra X-ray Observatory
+     (NASA Public Domain Media Usage Guidelines / ESA CC BY 4.0).

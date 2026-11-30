@@ -484,12 +484,21 @@ enum CommandBarCatalog {
                 id: "action.skyObservatoryWallpaper",
                 title: sky.commandToggleWallpaper,
                 subtitle: area(.skyObservatory, under: sky.pageTitle),
-                keywords: [sky.pageTitle, sky.wallpaperSection, sky.modeGround, sky.modeSpace, sky.modeEarth,
-                           "sky", "observatory", "wallpaper", "stars", "earth", "celestial",
-                           "별그대", "관측소", "천구", "지구", "하늘", "바탕화면"].joined(separator: " "),
+                keywords: [sky.pageTitle, sky.wallpaperSection, sky.modeGround, sky.modeSpace, sky.modeEarth, sky.modeNASAPhoto,
+                           "sky", "observatory", "wallpaper", "stars", "earth", "celestial", "nasa", "webb", "hubble",
+                           "별그대", "관측소", "천구", "지구", "하늘", "바탕화면", "나사", "천문 사진"].joined(separator: " "),
                 icon: .symbol("moon.stars.fill"),
                 isActive: SkyObservatoryService.shared.isWallpaperRunning,
                 run: { _ in SkyObservatoryService.shared.toggleLiveWallpaper() }))
+            entries.append(CommandBarEntry(
+                id: "action.skyObservatoryNextNASAPhoto",
+                title: sky.commandNextNASAPhoto,
+                subtitle: area(.skyObservatory, under: sky.pageTitle),
+                keywords: [sky.pageTitle, sky.nasaGallerySection, sky.modeNASAPhoto,
+                           "nasa", "jwst", "webb", "hubble", "nebula", "galaxy", "random", "space photo",
+                           "나사", "천문 사진", "제임스 웹", "허블", "성운", "은하", "랜덤"].joined(separator: " "),
+                icon: .symbol("photo.stack.fill"),
+                run: { _ in SkyObservatoryService.shared.nextRandomNASAPhoto() }))
         }
         if AppFeature.cameraPreview.isAvailable {
             entries.append(CommandBarEntry(
