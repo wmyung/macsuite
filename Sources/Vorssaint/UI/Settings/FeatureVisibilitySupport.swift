@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, skyObservatory, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -426,6 +426,7 @@ extension AppFeature {
         case .aiTokenBar: return FeatureSettingsDestination(.aiTokenBar)
         case .worldRadio: return FeatureSettingsDestination(.worldRadio)
         case .aiPlaylistDJ: return FeatureSettingsDestination(.aiPlaylistDJ)
+        case .skyObservatory: return FeatureSettingsDestination(.skyObservatory)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
         case .screenshot:
@@ -506,6 +507,7 @@ enum FeatureVisibilitySupport {
         case .aiTokenBar: return [.aiTokenBar]
         case .worldRadio: return [.worldRadio]
         case .aiPlaylistDJ: return [.aiPlaylistDJ]
+        case .skyObservatory: return [.skyObservatory]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .tailIME: return [.tailIME]

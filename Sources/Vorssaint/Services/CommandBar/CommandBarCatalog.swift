@@ -468,6 +468,29 @@ enum CommandBarCatalog {
                 shortcut: roleShortcut(.scratchpad),
                 run: { _ in afterBeat { ScratchpadService.shared.show() } }))
         }
+        if AppFeature.skyObservatory.isAvailable {
+            let sky = FeatureStrings.skyObservatory(language)
+            entries.append(CommandBarEntry(
+                id: "action.skyObservatoryScreenSaver",
+                title: sky.commandStartScreenSaver,
+                subtitle: area(.skyObservatory, under: sky.pageTitle),
+                keywords: [sky.pageTitle, sky.screenSaverSection, sky.modeGround, sky.modeSpace, sky.modeEarth,
+                           "sky", "observatory", "screensaver", "stars", "earth", "celestial",
+                           "별그대", "관측소", "천구", "지구", "하늘", "화면보호기"].joined(separator: " "),
+                icon: .symbol("sparkles.tv"),
+                isActive: SkyObservatoryService.shared.isScreenSaverActive,
+                run: { _ in afterBeat(0.15) { SkyObservatoryService.shared.startScreenSaver(preview: true) } }))
+            entries.append(CommandBarEntry(
+                id: "action.skyObservatoryWallpaper",
+                title: sky.commandToggleWallpaper,
+                subtitle: area(.skyObservatory, under: sky.pageTitle),
+                keywords: [sky.pageTitle, sky.wallpaperSection, sky.modeGround, sky.modeSpace, sky.modeEarth,
+                           "sky", "observatory", "wallpaper", "stars", "earth", "celestial",
+                           "별그대", "관측소", "천구", "지구", "하늘", "바탕화면"].joined(separator: " "),
+                icon: .symbol("moon.stars.fill"),
+                isActive: SkyObservatoryService.shared.isWallpaperRunning,
+                run: { _ in SkyObservatoryService.shared.toggleLiveWallpaper() }))
+        }
         if AppFeature.cameraPreview.isAvailable {
             entries.append(CommandBarEntry(
                 id: "action.cameraPreview",

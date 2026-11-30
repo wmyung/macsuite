@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MacSuite Sky Observatory</title>
+<style>
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "SF Pro Display", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #02040a;
+  color: #e8eefc;
+  font: 13px/1.4 var(--font);
+  user-select: none;
+  -webkit-user-select: none;
+}
+#stage {
+  position: fixed;
+  inset: 0;
+  opacity: 1;
+  transition: opacity 0.65s ease;
+}
+#stage.fading { opacity: 0.08; }
+#view {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+body.interactive #view { cursor: grab; }
+body.interactive #view.drag { cursor: grabbing; }
+#labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.lb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  will-change: transform;
+  font-size: 11.5px;
+  color: #cfdcff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.85);
+  transform-origin: 0 0;
+}
+.lb.star { color: #e2ebff; font-weight: 500; }
+.lb.con { color: rgba(155, 195, 255, 0.72); font-size: 12px; letter-spacing: 0.06em; font-weight: 500; }
+.lb.pl { color: #ffe6a6; font-weight: 600; }
+.lb.moon { color: #fff7d6; font-weight: 600; }
+.lb.sun { color: #ffd27a; font-weight: 700; }
+.lb.card { color: rgba(255, 214, 130, 0.88); font-weight: 700; font-size: 13px; letter-spacing: 0.08em; }
+.lb.card.sub { color: rgba(255, 214, 130, 0.52); font-size: 10.5px; font-weight: 600; }
+.lb.grid { color: rgba(145, 205, 255, 0.58); font-size: 10.5px; }
+.lb.ecl { color: rgba(255, 200, 120, 0.72); font-size: 10.5px; }
+#hud {
+  position: fixed;
+  left: 36px;
+  bottom: 32px;
+  pointer-events: none;
+  z-index: 6;
+  display: none;
+  padding: 14px 20px;
+  border-radius: 16px;
+  background: rgba(6, 10, 24, 0.44);
+  border: 1px solid rgba(160, 195, 255, 0.16);
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+#hud.show { display: block; }
+#hud .clock {
+  font: 300 44px/1.05 var(--font);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(246, 250, 255, 0.96);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+#hud .date {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(205, 222, 255, 0.84);
+}
+#hud .meta {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: rgba(176, 198, 240, 0.78);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#hud .badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(140, 180, 255, 0.18);
+  border: 1px solid rgba(165, 205, 255, 0.28);
+  color: #dce9ff;
+  font-weight: 600;
+  font-size: 11px;
+}
+#fallback {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, #132245 0%, #050a18 65%, #02040a 100%);
+  color: #cfe0ff;
+  text-align: center;
+  padding: 24px;
+}
+#fallback.show { display: flex; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view"></canvas>
+  <div id="labels"></div>
+</div>
+<div id="hud">
+  <div class="clock" id="hudClock">00:00</div>
+  <div class="date" id="hudDate"></div>
+  <div class="meta">
+    <span class="badge" id="hudMode"></span>
+    <span id="hudPlace"></span>
+  </div>
+</div>
+<div id="fallback">
+  <div>
+    <div style="font-size:15px;font-weight:600;margin-bottom:6px">WebGL unavailable</div>
+    <div style="font-size:12px;opacity:.75">Real-time 3D Sky Observatory requires GPU WebGL support.</div>
+  </div>
+</div>
+<script src="astro.js"></script>
+<script type="module" src="observatory.js"></script>
+</body>
+</html>

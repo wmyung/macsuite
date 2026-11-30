@@ -250,6 +250,7 @@ enum SettingsDirectory {
         let aiTokenBar = FeatureStrings.aiTokenBar(language)
         let worldRadio = FeatureStrings.worldRadio(language)
         let aiPlaylistDJ = FeatureStrings.aiPlaylistDJ(language)
+        let skyObservatory = FeatureStrings.skyObservatory(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
         let bluetooth = FeatureStrings.bluetoothSleep(language)
@@ -814,6 +815,22 @@ enum SettingsDirectory {
                                                  "Codex", "Claude", "Ollama", "Apple Intelligence",
                                                  "유튜브", "플레이리스트", "재생목록", "음악", "선곡", "보이스", "사연", "디제이",
                                                  "보이스 스타일", "스타일 JSON", "목소리", "라디오 DJ"]),
+                SettingsDirectoryItem(page: .skyObservatory,
+                                      title: skyObservatory.pageTitle,
+                                      icon: "moon.stars.fill",
+                                      keywords: [skyObservatory.previewSection,
+                                                 skyObservatory.wallpaperSection,
+                                                 skyObservatory.screenSaverSection,
+                                                 skyObservatory.locationSection,
+                                                 skyObservatory.appearanceSection,
+                                                 skyObservatory.modeGround,
+                                                 skyObservatory.modeSpace,
+                                                 skyObservatory.modeEarth,
+                                                 skyObservatory.modeCycle,
+                                                 skyObservatory.applyStaticWallpaperButton,
+                                                 skyObservatory.startScreenSaverButton,
+                                                 "Sky Observatory", "Live Wallpaper", "Screen Saver", "Celestial Sphere", "Earth", "Stars", "Milky Way",
+                                                 "별그대", "별그대 관측소", "천구", "지구", "실시간 하늘", "바탕화면", "화면보호기", "별자리", "은하수"]),
                 SettingsDirectoryItem(page: .keyboardMapper,
                                       title: keyboardMapper.pageTitle,
                                       icon: "keyboard.badge.ellipsis",

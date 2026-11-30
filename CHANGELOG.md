@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.6.1:
+  - **Sky Observatory Real-Time 3D Live Wallpaper & Screen Saver (`AppFeature.skyObservatory` / `SkyObservatoryService` / `SkyObservatorySettings` / `Resources/SkyObservatory`)**:
+    - Built an offline 3D WebGL astronomical engine derived from the Observatory sky engine, bundled with open-license scientific datasets (9,096 Yale Bright Star Catalog stars, 88 IAU constellations, ESA Gaia Milky Way, NASA Blue Marble + NASA Black Marble real-time Earth night lights, NASA LRO Moon with live solar phases, and live planets) served strictly offline through a custom `WKURLSchemeHandler` (`macsuite-sky://observatory/...`) with zero external network requests.
+    - Supports **Ground Sky (`땅에서 보는 하늘`)**, **Celestial Sphere (`천구`)**, **Live Earth (`지구`)**, and **Auto Cycle (`자동 순환`)** views, with interactive 3D drag/zoom preview inside Settings.
+    - **Live Desktop Wallpaper**: Renders behind Finder desktop icons across one or all displays with configurable FPS (`15`/`24`/`30`/`60`), automatic pause on screen lock, sleep, screen saver, or behind fullscreen apps, zero RAM when off, plus 1-click **Capture & Apply Static Wallpaper** for zero-GPU static desktop use.
+    - **Built-In Live Screen Saver**: Monitors HID idle time (`1`–`30 min` configurable) with optional clock/location HUD, instant dismissal on any keypress, click, or mouse movement (`≥ 12 pt`), automatic suppression during Cleaning Mode and active Screen Recording, and instant preview from Settings, Menu Panel, or `⌥Space` Command Bar.
+
 - MacSuite v1.6.0:
   - **Safe RustDesk & Remote Privacy Helper (`TailscaleQuickService` / `TailscaleQuickSettings` / `main.swift`)**:
     - Auto-detects locally installed `/Applications/RustDesk.app` and version (`1.4+` built-in macOS Privacy Mode support), adding 1-click **`RustDesk`** Tailscale-IP quick-connect buttons per peer (`rustdesk://connection/new/<tailscale-ip>` with validated `--connect` fallback).

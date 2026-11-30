@@ -386,7 +386,7 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub catalog
 
-        suite.expect(AppFeature.allCases.count == 94, "feature catalog has 94 features")
+        suite.expect(AppFeature.allCases.count == 95, "feature catalog has 95 features")
         suite.expect(Set(AppFeature.allCases.map(\.rawValue)).count == AppFeature.allCases.count,
                "feature ids are unique")
         suite.expect(AppFeature.allCases.map(\.rawValue) == [
@@ -399,7 +399,7 @@ enum FeatureCatalogTests {
             "keepAwake", "batteryLimit", "brightness", "extraBrightness", "displayMode", "bluetoothSleep",
             "quickLauncher", "quickToggles", "quitApps", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
             "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview",
-            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "killProcess", "portManager", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
+            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "skyObservatory", "killProcess", "portManager", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",
             "connectedDevices", "fanControl",
         ], "feature ids are stable (they persist inside availability keys)")
@@ -574,7 +574,7 @@ enum FeatureCatalogTests {
             "keepAwake", "batteryLimit", "brightness", "extraBrightness", "displayMode", "bluetoothSleep",
             "quickLauncher", "quickToggles", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
             "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview", "radialMenu",
-            "scratchpad", "commandBar", "screenRecorder", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ",
+            "scratchpad", "commandBar", "screenRecorder", "skyObservatory", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ",
             "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories",
             "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",
@@ -3339,10 +3339,10 @@ enum FeatureCatalogTests {
         let expectedMemoryProfiled: Set<AppFeature> = [
             .aiPlaylistDJ, .screenRecorder, .mediaTools, .cameraPreview, .youtubeDownloader,
             .switcher, .dockPreview, .tailscaleFileShare, .clipboardHistory, .notchWatch,
-            .wallpaper, .mixer, .notchLiveEqualizer,
+            .wallpaper, .skyObservatory, .mixer, .notchLiveEqualizer,
         ]
         suite.expect(memoryProfiledFeatures == expectedMemoryProfiled,
-               "active RAM descriptions cover all 13 features with notable runtime memory/media activity")
+               "active RAM descriptions cover all 14 features with notable runtime memory/media activity")
         for feature in memoryProfiledFeatures {
             guard let profile = feature.activeMemoryProfile else { continue }
             let ko = profile.summary(language: .ko)
@@ -3358,8 +3358,8 @@ enum FeatureCatalogTests {
                    "\(feature.rawValue) active RAM notes include explicit memory size estimates")
         }
         let autoReclaimFeatures = Set(AppFeature.allCases.filter { $0.activeMemoryProfile?.autoReclaimsWhenIdle == true })
-        suite.expect(autoReclaimFeatures == [.aiPlaylistDJ, .switcher, .dockPreview, .clipboardHistory, .wallpaper],
-               "auto-reclaim metadata marks exactly the 5 worker/cache-backed features")
+        suite.expect(autoReclaimFeatures == [.aiPlaylistDJ, .switcher, .dockPreview, .clipboardHistory, .wallpaper, .skyObservatory],
+               "auto-reclaim metadata marks exactly the 6 worker/cache/surface-backed features")
         let koFooter = FeatureResourceStrings.idleReclaimFooter(language: .ko)
         let enFooter = FeatureResourceStrings.idleReclaimFooter(language: .enUS)
         suite.expect(!koFooter.isEmpty && !enFooter.isEmpty

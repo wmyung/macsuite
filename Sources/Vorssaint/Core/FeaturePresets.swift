@@ -34,7 +34,7 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
             return [.mixer, .keepAwake,
                     .tailIME, .keyboardMapper, .mouseButtonShortcuts, .batteryLimit, .musicBlock, .menuBarOrganizer,
                     .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator,
-                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
+                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .skyObservatory,
                     .monitorCPU, .monitorGPU, .monitorMemory,
                     .monitorNetwork, .monitorDisk, .monitorPower]
         case .windows:
@@ -156,7 +156,7 @@ extension AppFeature {
              .bluetoothAudio, .bluetoothSleep, .keepAwake, .batteryLimit, .displayMode, .quickLauncher,
              .quickToggles, .quitApps, .colorPicker,
              .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
-             .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .fanControl,
+             .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .fanControl,
              .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ:
             return .idle
         case .appUpdates:

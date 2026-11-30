@@ -1,15 +1,15 @@
 # MacSuite
 
-**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 카라비너 없이도 동작하는 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 전역 단축키·인기 토글 & Karabiner-Elements 공식 동반자 규칙 연동, 단순화된 표준 마우스 버튼·가로 휠 동작(Logi Options+와 충돌 없는 공존), Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전(0°/90°/180°/270°)·단축키 & HiDPI/주사율, Tailscale 없이도 보내는 Cloudflare Quick Tunnel·Wi-Fi 임시 파일 공유, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 94개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
+**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 카라비너 없이도 동작하는 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 오프라인 3D 별그대 실시간 하늘 바탕화면·화면보호기(천구·지구·땅에서 보는 하늘), 전역 단축키·인기 토글 & Karabiner-Elements 공식 동반자 규칙 연동, 단순화된 표준 마우스 버튼·가로 휠 동작(Logi Options+와 충돌 없는 공존), Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전(0°/90°/180°/270°)·단축키 & HiDPI/주사율, Tailscale 없이도 보내는 Cloudflare Quick Tunnel·Wi-Fi 임시 파일 공유, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 95개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
 
 [English](README.md) | **한국어**
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#소스에서-직접-빌드)
-[![Modules](https://img.shields.io/badge/modular%20hub-94%20tools-blue)](#주요-기능-상세-안내)
+[![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.0)
+[![Download](https://img.shields.io/badge/Release-v1.6.1-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.1)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.6.0`)
+## 설치파일 바로 다운로드 (`v1.6.1`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.6.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0.dmg)** | `27.7 MB` | `0bad4a1c0315e24a17943640ef54a30c7832c5a03f04e47b30dde9d4edb36793` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.6.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0-arm64.zip)** | `27.6 MB` | `b92e848e700acf2b40e0ea0fd8a87dc7929504f409a9f5ba6a2f57ca397bfb6f` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.0/SHA256SUMS.txt)** | `176 B` | [v1.6.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.6.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.1/MacSuite-1.6.1.dmg)** | `29.9 MB` | `aa184b91aa160d7bb6d8db20b4b86da1752a60a85d4e4750f21099e9c8a0151d` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.6.1-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.1/MacSuite-1.6.1-arm64.zip)** | `29.8 MB` | `0469f58089e460536a91fdecd6a6596e8420a7dbae11e5da6e946f14f2859cd0` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.1/SHA256SUMS.txt)** | `176 B` | [v1.6.1 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.1) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.6.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.0/MacSuite-1.6.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.6.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.1/MacSuite-1.6.1.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -53,6 +53,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | **단순화된 마우스 버튼 · 가로 휠 동작** | 표준 마우스 버튼 유틸리티 *(`Logi Options+`와 충돌 없이 공존)* | 2단계 통합 UI(버튼 누르기 → 동작 고르기)로 가운데 클릭·사이드 버튼·가로 휠에 **18종 창 배치**, **드래그 창 이동/크기 조절**, **Spaces 드래그**, **엄지 휠 연속 확대/축소**, 특정 앱 선택기까지 깔끔하게 구성 (`Logi Options+`의 로지텍 전용 펌웨어는 건드리지 않음) |
 | **18종 창 배치 · 스냅 제어** | `Rectangle`, `Magnet`, `Moom` | `높이 최대화`, `작게`, `크게`, `거의 최대화`, `복원`, 절반/4분할/3분할/6분할/모니터 이동 등 18종+ 전체 내장, 원클릭 Rectangle 프리셋, 읽기 전용 `com.knollsoft.Rectangle.plist` 가져오기, 가장자리 드래그 스냅 |
 | **미리보기 PDF 편집 · 파일 변환 (HWP/HWPX 포함)** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute`, 한글 뷰어 | **페이지 썸네일 그리드에서 드래그 순서 변경·회전·복제·삭제·다중 PDF 삽입·40단계 실행 취소/다시 실행**, 합치기/분할/PDF↔이미지, **순수 Swift HWP v5 / HWPX → PDF·DOCX·RTF·HTML·TXT·MD 변환**(구형 HWP97은 LibreOffice 자동 폴백), 이미지·문서·데이터·`ffmpeg` 로컬 일괄 변환 |
+| **별그대 실시간 하늘 바탕화면 · 화면보호기** | 라이브 월페이퍼 · 천체 화면보호기 앱 | 별그대 관측소 3D 천문 엔진 기반 **100% 오프라인** 렌더링: **땅에서 보는 하늘 · 실시간 천구 · 실시간 지구**(NASA Blue/Black Marble 밤낮·도시 야경) · **자동 순환**, 9,096개 별·88개 별자리·은하수·실시간 달 위상·행성, 절전 FPS·전체화면 자동 일시정지, 원클릭 정지 바탕화면 적용 및 키/마우스 즉시 해제 화면보호기 |
 | **3D 지구본 전세계 라디오** | `Radio Garden`, 웹 라디오 앱 | Natural Earth 정사영 3D 지구본(지평선 클램핑 대륙·대기 글로우·`0.75x~40x` 부드러운 확대/축소·관성 회전), **지구본을 돌려도 재생 중인 방송이 바뀌지 않는 비파괴 탐색**, 한국어/영어 검색, 즐겨찾기, 수면 타이머 |
 | **임시 파일 공유 (Cloudflare/Wi-Fi/Tailscale) & 오프라인 QR** | `browser-file-delivery`, 임시 파일 공유 웹, QR 웹 사이트 | **설정 › 파일 › 임시 파일 공유**: Tailscale 없이 누구나 브라우저로 받는 **Cloudflare Quick Tunnel(기본)** · 같은 네트워크 **Wi-Fi/LAN 직접 공유** · Tailscale Funnel/Serve(최대 **무제한**) + **100% 오프라인 QR 코드 생성기**(복사·PNG 저장) |
 | **유튜브 다운로더 (재생목록 전체 + 진행바)** | `Downie`, `yt-dlp` CLI 래퍼 | MP4 영상(최고/4K/1080p/720p/480p)·오디오(M4A/MP3/WAV) 및 **유튜브 재생목록 전체(번호순 폴더)** 다운로드, 실시간 `%`·속도·ETA·전체 재생목록 진행바 표시 |
@@ -69,7 +70,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.6.0`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.6.1`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

@@ -1,0 +1,47 @@
+Sky Observatory Engine & Scientific Assets Attribution
+======================================================
+
+MacSuite’s Sky Observatory Live Wallpaper & Screen Saver bundles only
+open-license code and public-domain scientific datasets:
+
+1. Three.js (three.js, r160)
+   - Source: https://threejs.org/
+   - License: The MIT License
+   - Copyright (c) 2010-2023 three.js authors
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+   THE SOFTWARE.
+
+2. Astronomical Algorithms & Ephemerides (astro.js)
+   - Inspired by Jean Meeus, "Astronomical Algorithms" (2nd ed.),
+     JPL approximate planetary elements (E. M. Standish), and astroterm (MIT).
+
+3. Bright Star Catalog & Star Names (data/stars.json)
+   - Yale Bright Star Catalog (9,096 stars) and IAU Star Names Working Group.
+
+4. Constellation Figures (data/const.json)
+   - 88 IAU constellations and asterisms based on Stellarium sky culture data.
+
+5. World City Coordinates (data/cities.json)
+   - GeoNames geographical database (CC BY 4.0, https://www.geonames.org/).
+
+6. Planetary & Deep-Sky Textures (tex/)
+   - tex/earth.jpg: NASA Visible Earth Blue Marble Next Generation (Public Domain).
+   - tex/night.jpg: NASA Earth Observatory Black Marble Earth at Night (Public Domain).
+   - tex/moon.jpg: NASA Lunar Reconnaissance Orbiter (LRO) CGI Moon Kit (Public Domain).
+   - tex/milkyway.jpg: NASA SVS / ESA Gaia DR2 Deep Star Maps (Public Domain / CC BY-SA 3.0 IGO).

@@ -493,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             PDFFileToolsService.shared.cancel()
             WorldRadioService.shared.stop()
             AIPlaylistService.shared.stop()
+            SkyObservatoryService.shared.stopAll()
             MicMuteService.shared.unmuteForTeardown()
             NSApp.terminate(nil)
         }
@@ -599,6 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
         AIPlaylistService.stopAndClearCacheIfLoaded()
+        SkyObservatoryService.shared.stopAll()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.
         AudioInputDeviceManager.shared.stop()

@@ -617,6 +617,7 @@ struct SettingsView: View {
         case .aiTokenBar: AITokenBarSettings()
         case .worldRadio: WorldRadioSettings()
         case .aiPlaylistDJ: AIPlaylistSettings()
+        case .skyObservatory: SkyObservatorySettings()
         case .urlCleaner: URLCleanerSettings()
         case .cleaner: CleanerSettings()
         case .homebrew: HomebrewSettings()

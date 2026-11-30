@@ -1261,6 +1261,7 @@ extension AppFeature {
         case .aiTokenBar: return FeatureStrings.aiTokenBar(language).pageTitle
         case .worldRadio: return FeatureStrings.worldRadio(language).pageTitle
         case .aiPlaylistDJ: return FeatureStrings.aiPlaylistDJ(language).pageTitle
+        case .skyObservatory: return FeatureStrings.skyObservatory(language).pageTitle
         case .keyboardMapper: return FeatureStrings.keyboardMapper(language).pageTitle
         case .homebrew: return s.homebrewName
         case .appUpdates: return FeatureStrings.appUpdates(language).pageTitle
@@ -1368,6 +1369,7 @@ extension AppFeature {
         case .aiTokenBar: return FeatureStrings.aiTokenBar(L10n.shared.language).hubDescription
         case .worldRadio: return FeatureStrings.worldRadio(L10n.shared.language).hubDescription
         case .aiPlaylistDJ: return FeatureStrings.aiPlaylistDJ(L10n.shared.language).hubDescription
+        case .skyObservatory: return FeatureStrings.skyObservatory(L10n.shared.language).hubDescription
         case .keyboardMapper: return FeatureStrings.keyboardMapper(L10n.shared.language).hubDescription
         case .homebrew: return hub.descHomebrew
         case .appUpdates: return FeatureStrings.appUpdates(L10n.shared.language).hubDescription

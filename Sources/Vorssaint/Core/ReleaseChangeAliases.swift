@@ -143,6 +143,7 @@ enum ReleaseChangeAliases {
         case .screenRecorder: return ["screen recording", "screen recordings", "recording", "recordings",
             "recorder", "recording editor", "gif export", "gif exports"]
         case .wallpaper: return [.exact("Wallpaper"), "wallpaper gallery", "wallpapers"]
+        case .skyObservatory: return ["sky observatory", "live wallpaper", "live screen saver", "celestial sphere", "realtime sky", "earth wallpaper"]
         case .killProcess: return ["kill process", "force kill", "process tree"]
         case .portManager: return ["port manager"]
         case .menuBarOrganizer: return ["menu bar organizer", "enhanced mode", "hidden menu bar icons", "floating menu bar"]

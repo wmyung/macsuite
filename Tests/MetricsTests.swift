@@ -278,6 +278,7 @@ struct MetricsTests {
             ("finder-context-menu", { FinderContextMenuTests.run(suite) }),
             ("qr-display-rotation", { QRCodeAndDisplayRotationTests.run(suite) }),
             ("ai-playlist", { AIPlaylistTests.run(suite) }),
+            ("sky-observatory", { SkyObservatoryTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

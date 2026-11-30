@@ -103,6 +103,12 @@ extension AppFeature {
                 summaryEn: "Active RAM: ~24 MB gallery thumbnail cache target (auto-frees 90s after closing, on sleep, or memory pressure).",
                 autoReclaimsWhenIdle: true
             )
+        case .skyObservatory:
+            return FeatureMemoryProfile(
+                summaryKo: "실시간 바탕화면·화면보호기 실행 중 RAM 약 120~250MB (디스플레이당 · 끄거나 잠자기·전체화면 시 자동 일시정지·해제)",
+                summaryEn: "Active RAM: ~120-250 MB per display while Live Wallpaper or Screen Saver is running (released when off; auto-paused on sleep or fullscreen).",
+                autoReclaimsWhenIdle: true
+            )
         case .mixer:
             return FeatureMemoryProfile(
                 summaryKo: "앱별 볼륨 조절 시 RAM 약 10~25MB (오디오 탭 미사용 시 최소)",

@@ -700,6 +700,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Radio/AIDJVoiceStyleCatalog.swift
         Sources/Vorssaint/Services/Radio/AIDJVoiceSupport.swift
         Sources/Vorssaint/Core/AIPlaylistStrings.swift
+        Sources/Vorssaint/Services/SkyObservatory/SkyObservatorySupport.swift
+        Sources/Vorssaint/Core/SkyObservatoryStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift
@@ -966,6 +968,18 @@ if [[ -d Resources/Images ]] && [[ -n "$(ls -A Resources/Images 2>/dev/null)" ]]
     mkdir -p "$STAGE/Contents/Resources/Images"
     cp Resources/Images/* "$STAGE/Contents/Resources/Images/"
 fi
+if [[ -d Resources/SkyObservatory ]]; then
+    mkdir -p "$STAGE/Contents/Resources/SkyObservatory"
+    cp -R Resources/SkyObservatory/. "$STAGE/Contents/Resources/SkyObservatory/"
+fi
+for sky_req in observatory.html observatory.js three.js astro.js ATTRIBUTION.txt \
+    data/stars.json data/const.json data/cities.json \
+    tex/earth.jpg tex/night.jpg tex/milkyway.jpg tex/moon.jpg; do
+    if [[ ! -s "$STAGE/Contents/Resources/SkyObservatory/$sky_req" ]]; then
+        echo "Sky Observatory bundled asset is missing: $sky_req" >&2
+        exit 1
+    fi
+done
 xattr -c -r "$STAGE" 2>/dev/null || true
 
 # Signing, in order of preference:

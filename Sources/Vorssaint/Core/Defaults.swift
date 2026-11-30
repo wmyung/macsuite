@@ -1157,6 +1157,9 @@ enum DefaultsKey {
     static let aiPlaylistDJLocalAssets = "aiPlaylistDJLocalAssets"
     static let aiPlaylistDJHostPrompt = "aiPlaylistDJHostPrompt"
 
+    // Sky Observatory Live Wallpaper & Screen Saver
+    static let skyObservatoryConfig = "skyObservatoryConfig"
+
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
     static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"

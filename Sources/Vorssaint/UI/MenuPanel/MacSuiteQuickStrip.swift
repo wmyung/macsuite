@@ -19,6 +19,7 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var pdfTools = PDFFileToolsService.shared
     @ObservedObject private var worldRadio = WorldRadioService.shared
     @ObservedObject private var aiPlaylist = AIPlaylistService.shared
+    @ObservedObject private var skyObservatory = SkyObservatoryService.shared
 
     private var hasAnyItem: Bool {
         AppFeature.tailIME.isAvailable
@@ -33,6 +34,7 @@ struct MacSuiteQuickStrip: View {
             || AppFeature.aiTokenBar.isAvailable
             || AppFeature.worldRadio.isAvailable
             || AppFeature.aiPlaylistDJ.isAvailable
+            || AppFeature.skyObservatory.isAvailable
     }
 
     var body: some View {
@@ -166,8 +168,15 @@ struct MacSuiteQuickStrip: View {
                         }
                     }
                 }
-                if AppFeature.aiTokenBar.isAvailable {
-                    aiTokenBarChip
+                if AppFeature.aiTokenBar.isAvailable || AppFeature.skyObservatory.isAvailable {
+                    HStack(spacing: 6) {
+                        if AppFeature.aiTokenBar.isAvailable {
+                            aiTokenBarChip
+                        }
+                        if AppFeature.skyObservatory.isAvailable {
+                            skyObservatoryChip
+                        }
+                    }
                 }
             }
         }
@@ -664,5 +673,48 @@ struct MacSuiteQuickStrip: View {
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    private var skyObservatoryChip: some View {
+        let sky = FeatureStrings.skyObservatory(l10n.language)
+        let active = skyObservatory.isWallpaperRunning
+        return HStack(spacing: 5) {
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.skyObservatory))
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(active ? Color.accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(sky.pageTitle)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(active
+                             ? sky.modeLabel(skyObservatory.config.wallpaperMode)
+                             : sky.chipStatusReady)
+                            .font(.system(size: 9))
+                            .foregroundStyle(active ? Color.accentColor : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                skyObservatory.startScreenSaver(preview: true)
+            } label: {
+                Image(systemName: "sparkles.tv")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(sky.startScreenSaverButton)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }

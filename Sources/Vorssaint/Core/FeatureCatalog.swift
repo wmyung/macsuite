@@ -28,7 +28,7 @@ enum AppFeature: String, CaseIterable {
     // Tools
     case quickLauncher, quickToggles, quitApps, colorPicker, screenOCR, cleaningMode, mediaTools,
          cleaner, uninstaller, homebrew, appUpdates, screenshot, cameraPreview, radialMenu, scratchpad,
-         commandBar, screenRecorder, wallpaper, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ
+         commandBar, screenRecorder, wallpaper, skyObservatory, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ
     // Dynamic Island, then its extensions
     case notch, notchCalendar, notchNotifications, notchGestures, notchTimer, notchAccessories, notchLyrics,
          notchQueue, notchLiveEqualizer, notchDownloads, notchAgents, notchWatch, notchMascot
@@ -82,7 +82,7 @@ extension AppFeature {
                     ).isEmpty)
         // Watch asks when an area is chosen and checks on every reading. The
         // companion uses no permission at all.
-        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .notchWatch,
+        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .notchWatch,
              .notchMascot:
             return false
         default:
@@ -115,7 +115,7 @@ extension AppFeature {
             return .energyDisplay
         case .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager, .menuBarOrganizer,
+             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .killProcess, .portManager, .menuBarOrganizer,
              .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ:
             return .tools
         case .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
@@ -194,6 +194,7 @@ extension AppFeature {
         case .screenRecorder: return "record.circle"
         case .cameraPreview: return "web.camera"
         case .wallpaper: return "photo.on.rectangle"
+        case .skyObservatory: return "moon.stars.fill"
         case .notchGestures: return "hand.draw"
         case .notchTimer: return "timer"
         case .notchAccessories: return "battery.25percent"
@@ -313,7 +314,7 @@ extension AppFeature {
         case .windowLayout, .diskImageInstaller, .tailscaleFileShare, .qrCodeGenerator, .mixer, .micMute, .bluetoothAudio, .keepAwake, .displayMode,
              .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .scratchpad,
-             .commandBar, .screenRecorder, .wallpaper, .killProcess, .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ,
+             .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .killProcess, .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,
              .connectedDevices, .fanControl:
             return []
@@ -411,7 +412,7 @@ extension AppFeature {
         case .clipboardHistory, .shelf, .urlCleaner, .tailscaleFileShare, .qrCodeGenerator,
              .soundOutputSwitcher, .audioPriority, .bluetoothAudio,
              .batteryLimit, .extraBrightness, .displayMode, .bluetoothSleep, .quickLauncher, .colorPicker, .micMute, .mediaTools,
-             .scratchpad, .wallpaper, .monitorGPU, .monitorNetwork, .connectedDevices, .fanControl, .killProcess,
+             .scratchpad, .wallpaper, .skyObservatory, .monitorGPU, .monitorNetwork, .connectedDevices, .fanControl, .killProcess,
              .portManager, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
              // Each app gets the ordinary quit request it would from its own menu.
              .quitApps:
@@ -426,7 +427,7 @@ extension AppFeature {
         switch self {
         case .keepAwake, .brightness, .radialMenu, .quickToggles, .cleaner,
              .uninstaller, .homebrew, .appUpdates, .mixer, .cameraPreview,
-             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ:
+             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .skyObservatory:
             return []
         default:
             return permissions.filter { $0 == .accessibility || $0 == .screenRecording }
@@ -506,7 +507,7 @@ extension AppFeature {
              .keepAwake, .batteryLimit, .brightness, .extraBrightness, .displayMode, .bluetoothSleep,
              .quickLauncher, .quickToggles, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
+             .scratchpad, .commandBar, .screenRecorder, .skyObservatory, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ,
              .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,
