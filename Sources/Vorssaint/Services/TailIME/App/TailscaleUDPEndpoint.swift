@@ -352,7 +352,17 @@ final class TailscaleUDPEndpoint {
             // Unauthenticated `pairHello` packets are rate-limited and verified via snapshot/whois when CLI exists,
             // or accepted strictly over utun* Tailscale CIDR when Mac App Store Tailscale has no CLI (still gated by 6-digit SAS).
             if decoded.authenticated {
+                // Privileged remote UI actions strictly fail-closed unless the kernel confirmed
+                // arrival on an allowed Tailscale `utun*` interface (or `lo*` for loopback).
+                if decoded.message.cmd == .execAction {
+                    guard !ifName.isEmpty && TailscaleIPValidator.isAllowedInterfaceName(ifName, sourceIP: srcIP) else {
+                        continue
+                    }
+                }
                 let now = ProcessInfo.processInfo.systemUptime
+                // Keep `.execAction` out of language-state `isStateMutating` so a concurrent `.state` push
+                // cannot discard an in-flight action; bitmap dedup + cached ACK + ExecActionReplayStore
+                // still enforce strict at-most-once execution for `.execAction`!
                 let isMutating = [.set, .expectSet, .state].contains(decoded.message.cmd)
                 let verdict = replayGuard.checkAndRecord(
                     senderDeviceID: decoded.message.senderDeviceID,

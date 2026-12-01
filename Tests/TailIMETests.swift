@@ -1378,5 +1378,309 @@ enum TailIMETests {
                       && barSource.contains("item.isVisible = true"),
                       "TailIMEStatusBarController clears stale hidden flags and explicitly sets isVisible = true")
         }
+
+        test(suite, "v1.6.4 Remote Mac Action Bridge wire codec, allowlist validator, presets, rate limiter & backward compatibility") {
+            // 1. NormalizedModifiers <-> GlobalShortcutModifiers bit conversion (distinct raw bit positions!)
+            let normCtrlCmd: NormalizedModifiers = [.control, .command]
+            let gsCtrlCmd = normCtrlCmd.globalShortcutModifiers
+            try checkEqual(gsCtrlCmd, [.control, .command], "Control+Command bit mapping must match")
+            try checkEqual(NormalizedModifiers(globalShortcutModifiers: gsCtrlCmd), normCtrlCmd)
+
+            let normAll: NormalizedModifiers = [.control, .option, .shift, .command]
+            try checkEqual(NormalizedModifiers(globalShortcutModifiers: normAll.globalShortcutModifiers), normAll)
+
+            // 2. Trigger validation: accept safe shortcuts & extra mouse buttons, reject typing letters & left/right clicks
+            try check(RemoteActionTrigger.shortcut(keyCode: 123, modifiers: [.control, .command]).isValid, "⌃⌘← valid")
+            try check(RemoteActionTrigger.shortcut(keyCode: 124, modifiers: [.control, .command]).isValid, "⌃⌘→ valid")
+            try check(RemoteActionTrigger.shortcut(keyCode: 2, modifiers: [.shift, .command]).isValid, "⇧⌘D valid")
+            try check(RemoteActionTrigger.shortcut(keyCode: VirtualKeyCode.f18, modifiers: []).isValid, "F18 valid")
+            try check(!RemoteActionTrigger.shortcut(keyCode: 0, modifiers: []).isValid, "Plain 'a' must be rejected")
+            try check(!RemoteActionTrigger.shortcut(keyCode: 0, modifiers: [.shift]).isValid, "Shift+A capital typing must be rejected")
+            try check(!RemoteActionTrigger.shortcut(keyCode: VirtualKeyCode.leftCommand, modifiers: [.command]).isValid, "Bare modifier keyCode must be rejected")
+            try check(RemoteActionTrigger.mouseButton(2).isValid, "Middle button valid")
+            try check(RemoteActionTrigger.mouseButton(3).isValid, "Back button valid")
+            try check(RemoteActionTrigger.mouseButton(4).isValid, "Forward button valid")
+            try check(!RemoteActionTrigger.mouseButton(0).isValid, "Left click must be rejected")
+            try check(!RemoteActionTrigger.mouseButton(1).isValid, "Right click must be rejected")
+            try check(!RemoteActionTrigger.mouseButton(32).isValid, "Out-of-range mouse button must be rejected")
+
+            // 3. Canonical wire token round-trip & strict parser rejection of unsafe/malformed tokens
+            let validActions: [RemoteBridgeAction] = [
+                .windowLayout(actionRawValue: WindowLayoutAction.leftHalf.rawValue),
+                .windowLayout(actionRawValue: WindowLayoutAction.rightHalf.rawValue),
+                .windowLayout(actionRawValue: WindowLayoutAction.nextDisplay.rawValue),
+                .closeTabOrWindow,
+                .closeWindow,
+                .missionControl,
+                .mediaControl(kindRawValue: MacSuiteMediaControlKind.playPause.rawValue),
+                .zoomDocument(directionRawValue: DocumentZoomDirection.zoomIn.rawValue),
+                .sendShortcut(keyCode: 2, modifiers: [.shift, .command]),
+            ]
+            for action in validActions {
+                let token = action.wireToken
+                try check(token.utf8.count <= RemoteBridgeAction.maxWireTokenLength)
+                try checkEqual(RemoteBridgeAction(wireToken: token), action, "Round-trip for \(token)")
+            }
+            for badToken in [
+                "",
+                "shell:rm -rf /",
+                "app:com.apple.Terminal",
+                "window:nonexistentLayout",
+                "ui:logout",
+                "media:formatDisk",
+                "zoom:unknown",
+                "shortcut:0:0",      // unmodified 'a'
+                "shortcut:0:8",      // Shift-only 'A'
+                "shortcut:2:99",     // out-of-range modifiers
+                "window:leftHalf\n", // newline injection
+                String(repeating: "a", count: 80),
+            ] {
+                try check(RemoteBridgeAction(wireToken: badToken) == nil, "Malformed token '\(badToken)' must be rejected")
+            }
+
+            // 4. Receiver allowlist validator: default allows UI actions, blocks shortcuts unless opted in
+            let leftHalf = RemoteBridgeAction.windowLayout(actionRawValue: WindowLayoutAction.leftHalf.rawValue)
+            let shiftCmdD = RemoteBridgeAction.sendShortcut(keyCode: 2, modifiers: [.shift, .command])
+            try checkEqual(
+                RemoteBridgeActionValidator.validate(leftHalf, allowIncomingActions: false, allowIncomingShortcuts: true),
+                .failure(.remoteActionsDisabled)
+            )
+            try checkEqual(
+                RemoteBridgeActionValidator.validate(leftHalf, allowIncomingActions: true, allowIncomingShortcuts: false),
+                .success(.windowLayout(actionRawValue: WindowLayoutAction.leftHalf.rawValue))
+            )
+            try checkEqual(
+                RemoteBridgeActionValidator.validate(.closeTabOrWindow, allowIncomingActions: true, allowIncomingShortcuts: false),
+                .success(.closeWindowOrTab(mode: .closeTabOrWindow))
+            )
+            try checkEqual(
+                RemoteBridgeActionValidator.validate(.missionControl, allowIncomingActions: true, allowIncomingShortcuts: false),
+                .success(.missionControl)
+            )
+            try checkEqual(
+                RemoteBridgeActionValidator.validate(shiftCmdD, allowIncomingActions: true, allowIncomingShortcuts: false),
+                .failure(.shortcutsDisabled)
+            )
+            if case let .success(.sendShortcut(storage)) = RemoteBridgeActionValidator.validate(
+                shiftCmdD, allowIncomingActions: true, allowIncomingShortcuts: true
+            ) {
+                let decodedSC = try unwrap(GlobalShortcut(storageValue: storage, requiringModifier: false))
+                try checkEqual(decodedSC.keyCode, 2)
+                try checkEqual(decodedSC.modifiers, [.shift, .command])
+            } else {
+                try check(false, "Expected sendShortcut to succeed when allowIncomingShortcuts == true")
+            }
+
+            // 5. Presets, RemoteActionMatcher & mergingPreset
+            let halves = RemoteActionPresetKind.logiRustDeskWindowHalves.rules
+            try checkEqual(
+                RemoteActionMatcher.matchShortcut(keyCode: 123, modifiers: [.control, .command], in: halves)?.action,
+                .windowLayout(actionRawValue: WindowLayoutAction.leftHalf.rawValue)
+            )
+            try checkEqual(
+                RemoteActionMatcher.matchShortcut(keyCode: 124, modifiers: [.control, .command], in: halves)?.action,
+                .windowLayout(actionRawValue: WindowLayoutAction.rightHalf.rawValue)
+            )
+            let mouseMerged = RemoteActionMatcher.mergingPreset(.mouseSideButtonsRemoteWindow, into: halves)
+            try checkEqual(mouseMerged.count, 5, "Merging mouse preset preserves shortcut preset rules")
+            try checkEqual(
+                RemoteActionMatcher.matchMouseButton(4, in: mouseMerged)?.action,
+                .windowLayout(actionRawValue: WindowLayoutAction.leftHalf.rawValue)
+            )
+            try checkEqual(
+                RemoteActionMatcher.matchMouseButton(3, in: mouseMerged)?.action,
+                .windowLayout(actionRawValue: WindowLayoutAction.rightHalf.rawValue)
+            )
+            try checkEqual(
+                RemoteActionMatcher.matchMouseButton(2, in: mouseMerged)?.action,
+                .closeTabOrWindow
+            )
+            var disabledRules = halves
+            disabledRules[0].enabled = false
+            try check(RemoteActionMatcher.matchShortcut(keyCode: 123, modifiers: [.control, .command], in: disabledRules) == nil)
+
+            // 6. Rate limiter
+            var limiter = RemoteActionRateLimiter(maxActionsPerWindow: 3, windowSeconds: 1.0)
+            try check(limiter.allow(peerID: "peerA", now: 10.0))
+            try check(limiter.allow(peerID: "peerA", now: 10.1))
+            try check(limiter.allow(peerID: "peerA", now: 10.2))
+            try check(!limiter.allow(peerID: "peerA", now: 10.3), "4th action within 1s must be rate-limited")
+            try check(limiter.allow(peerID: "peerB", now: 10.3), "Independent peer has own quota")
+            try check(limiter.allow(peerID: "peerA", now: 11.2), "Recovers after sliding window passes")
+
+            // 7. WirePacketCodec authentication & SlidingWindowReplayGuard at-most-once execution for `.execAction`
+            let macAir = CryptoIdentity.generateEphemeral()
+            let macPro = CryptoIdentity.generateEphemeral()
+            let key = try unwrap(macAir.derivePeerHMACKey(peerPublicKeyBase64: macPro.publicKeyBase64))
+            let nowMs: UInt64 = 1_760_000_000_000
+            let actionMsg = WireMessage(
+                cmd: .execAction,
+                senderDeviceID: macAir.deviceID,
+                senderName: "macbook-air",
+                bootSessionID: "boot-air",
+                seq: 10,
+                version: "1.6.4",
+                actionPayload: leftHalf.wireToken
+            )
+            try checkThrows(WirePacketError.unauthenticatedCommandNotAllowed) {
+                _ = try WirePacketCodec.encode(message: actionMsg, key: nil, timestampMs: nowMs)
+            }
+            let encoded = try WirePacketCodec.encode(message: actionMsg, key: key, timestampMs: nowMs, nonce: 777)
+            let decoded = try WirePacketCodec.decode(data: encoded, nowMs: nowMs + 5) { sender in
+                sender == macAir.deviceID ? key : nil
+            }
+            try checkEqual(decoded.authenticated, true)
+            try checkEqual(decoded.message.cmd, .execAction)
+            try checkEqual(decoded.message.actionPayload, "window:leftHalf")
+
+            var tampered = encoded
+            tampered[tampered.count - 4] ^= 0x40
+            try checkThrows(WirePacketError.invalidHMAC) {
+                _ = try WirePacketCodec.decode(data: tampered, nowMs: nowMs + 5) { _ in key }
+            }
+
+            var guardState = SlidingWindowReplayGuard()
+            // Concurrent `.state` (seq 11) arriving ahead of `.execAction` (seq 10) must NOT drop `.execAction`!
+            try checkEqual(
+                guardState.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 11, now: 100.0, isStateMutating: true),
+                .accept
+            )
+            try checkEqual(
+                guardState.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 10, now: 100.01, isStateMutating: false),
+                .accept
+            )
+            let ack = WireMessage(
+                cmd: .ack,
+                senderDeviceID: macPro.deviceID,
+                bootSessionID: "boot-pro",
+                seq: 1,
+                replyToSeq: 10,
+                sourceID: "window:leftHalf",
+                ok: true,
+                via: "action"
+            )
+            guardState.cacheReply(ack, senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 10)
+            try checkEqual(
+                guardState.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 10, now: 100.035, isStateMutating: false),
+                .duplicate(cachedReply: ack)
+            )
+
+            // 8. Fail-closed lock-screen evaluator
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: nil), true)
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: [:]), true)
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": false, "kCGSessionLoginDoneKey": true]), true)
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": true]), true, "Missing kCGSessionLoginDoneKey must fail closed")
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": false]), true)
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "CGSSessionScreenIsLocked": true]), true)
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "CGSSessionScreenIsLocked": "unexpected"]), true, "Non-Bool lock value must fail closed")
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "CGSSessionScreenIsLocked": false]), false)
+            try checkEqual(RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true]), false)
+
+            // 9. Persisted cross-restart ExecActionReplayStore: ±15s window, out-of-order bitmap, fail-closed I/O & active-window eviction
+            let replayDir = FileManager.default.temporaryDirectory.appendingPathComponent("macsuite-action-replay-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: replayDir) }
+            let replayFile = replayDir.appendingPathComponent("exec-action-replay.json")
+            let store1 = ExecActionReplayStore(fileURL: replayFile, requirePersistence: true)
+            try checkEqual(
+                store1.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 11, packetTimestampMs: nowMs - 20_000, nowMs: nowMs),
+                .staleTimestamp,
+                "Packet older than 15s must be rejected"
+            )
+            // Out-of-order UDP actions: seq 11 arrives before seq 10 — BOTH must execute once, then duplicates blocked across restart!
+            try checkEqual(
+                store1.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 11, packetTimestampMs: nowMs - 500, nowMs: nowMs),
+                nil,
+                "Fresh seq 11 must be accepted"
+            )
+            try checkEqual(
+                store1.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 10, packetTimestampMs: nowMs - 400, nowMs: nowMs + 10),
+                nil,
+                "Reordered earlier seq 10 within 64-seq bitmap must be accepted"
+            )
+            // Simulate receiver app restart by loading a fresh store instance from disk!
+            let store2 = ExecActionReplayStore(fileURL: replayFile, requirePersistence: true)
+            try checkEqual(
+                store2.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 10, packetTimestampMs: nowMs + 1_000, nowMs: nowMs + 2_000),
+                .replayedAction,
+                "Previously executed seq 10 must be rejected even after receiver restart"
+            )
+            try checkEqual(
+                store2.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 11, packetTimestampMs: nowMs + 1_000, nowMs: nowMs + 2_000),
+                .replayedAction,
+                "Previously executed seq 11 must be rejected even after receiver restart"
+            )
+            try checkEqual(
+                store2.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air", seq: 12, packetTimestampMs: nowMs + 2_000, nowMs: nowMs + 2_500),
+                nil,
+                "Newer seq 12 after restart must be accepted"
+            )
+            try checkEqual(
+                store2.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-air-2", seq: 1, packetTimestampMs: nowMs + 2_000, nowMs: nowMs + 2_500),
+                nil,
+                "New sender bootSessionID starts cleanly at seq 1"
+            )
+            let attrs = try FileManager.default.attributesOfItem(atPath: replayFile.path)
+            let perms = (attrs[.posixPermissions] as? Int) ?? 0
+            try checkEqual(perms & 0o777, 0o600, "Replay store file must be owner-only 0600")
+
+            // 9b. Fail-closed on corrupt JSON, symlink, unwritable path, missing persistence URL, and active-window exhaustion
+            let corruptFile = replayDir.appendingPathComponent("corrupt.json")
+            try Data("{not-valid-json".utf8).write(to: corruptFile)
+            let corruptStore = ExecActionReplayStore(fileURL: corruptFile, requirePersistence: true)
+            try checkEqual(
+                corruptStore.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-c", seq: 1, packetTimestampMs: nowMs, nowMs: nowMs),
+                .replayStoreUnavailable,
+                "Corrupt replay store must fail closed rather than silently resetting"
+            )
+
+            let symlinkFile = replayDir.appendingPathComponent("symlink.json")
+            try FileManager.default.createSymbolicLink(atPath: symlinkFile.path, withDestinationPath: replayFile.path)
+            let symlinkStore = ExecActionReplayStore(fileURL: symlinkFile, requirePersistence: true)
+            try checkEqual(
+                symlinkStore.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-s", seq: 1, packetTimestampMs: nowMs, nowMs: nowMs),
+                .replayStoreUnavailable,
+                "Symlink replay store must fail closed"
+            )
+
+            let blockedParent = replayDir.appendingPathComponent("regular-file-as-dir")
+            try Data("x".utf8).write(to: blockedParent)
+            let unwritableStore = ExecActionReplayStore(fileURL: blockedParent.appendingPathComponent("replay.json"), requirePersistence: true)
+            try checkEqual(
+                unwritableStore.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-u", seq: 1, packetTimestampMs: nowMs, nowMs: nowMs),
+                .replayStoreUnavailable,
+                "Unwritable replay store must fail closed"
+            )
+
+            let missingURLStore = ExecActionReplayStore(fileURL: nil, requirePersistence: true)
+            try checkEqual(
+                missingURLStore.checkAndRecord(senderDeviceID: macAir.deviceID, bootSessionID: "boot-m", seq: 1, packetTimestampMs: nowMs, nowMs: nowMs),
+                .replayStoreUnavailable
+            )
+
+            let cappedFile = replayDir.appendingPathComponent("capped.json")
+            let cappedStore = ExecActionReplayStore(fileURL: cappedFile, maxEntries: 2, requirePersistence: true)
+            try checkEqual(cappedStore.checkAndRecord(senderDeviceID: "p1", bootSessionID: "b1", seq: 1, packetTimestampMs: nowMs, nowMs: nowMs), nil)
+            try checkEqual(cappedStore.checkAndRecord(senderDeviceID: "p2", bootSessionID: "b2", seq: 1, packetTimestampMs: nowMs, nowMs: nowMs + 100), nil)
+            try checkEqual(
+                cappedStore.checkAndRecord(senderDeviceID: "p3", bootSessionID: "b3", seq: 1, packetTimestampMs: nowMs + 200, nowMs: nowMs + 200),
+                .replayStoreUnavailable,
+                "Must NOT evict active-window replay entries when store is full"
+            )
+            // After retention window expires, oldest expired entry IS safely evicted!
+            let laterMs = nowMs + ExecActionReplayStore.entryRetentionMs + 5_000
+            try checkEqual(
+                cappedStore.checkAndRecord(senderDeviceID: "p3", bootSessionID: "b3", seq: 1, packetTimestampMs: laterMs, nowMs: laterMs),
+                nil,
+                "Expired entries outside retention window may be evicted"
+            )
+
+            // 10. Backward-compatible AppSettings decoding from legacy JSON (receiver opt-in OFF by default!)
+            let legacyJSON = Data(#"{"enabled":true,"remoteSyncEnabled":true}"#.utf8)
+            let decodedSettings = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+            try checkEqual(decodedSettings.remoteActionsEnabled, true)
+            try checkEqual(decodedSettings.allowIncomingRemoteActions, false)
+            try checkEqual(decodedSettings.allowIncomingRemoteShortcuts, false)
+            try checkEqual(decodedSettings.remoteActionRules, [])
+        }
     }
 }

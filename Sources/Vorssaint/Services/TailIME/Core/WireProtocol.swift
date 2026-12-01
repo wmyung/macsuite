@@ -13,6 +13,7 @@ public enum WireCommand: String, Codable, Equatable, Sendable {
     case probeResult    // Remote peer replies whether it observed the probe carrier + elapsed ms
     case pairHello      // Unauthenticated pairing handshake (carries publicKey for SAS verification)
     case pairAck        // Pairing acceptance response
+    case execAction     // Authenticated remote Mac UI action command (strictly allowlisted on receiver)
 }
 
 public struct WireMessage: Codable, Equatable, Sendable {
@@ -26,7 +27,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
     public var currentLanguage: InputLanguage?
     public var sourceID: String?
     public var ok: Bool?
-    public var via: String?               // "carrier", "udp", "udp-fallback", "cached-ack"
+    public var via: String?               // "carrier", "udp", "udp-fallback", "cached-ack", "action"
     public var carrierDeadlineMs: Int?
     public var probeToken: UInt64?
     public var probeObserved: Bool?
@@ -34,6 +35,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
     public var pairReply: Bool?           // true when responding to initiator's pairHello so both sides show SAS simultaneously
     public var senderOS: String?          // "macOS" or "windows" so CLI-less peers know remote OS safely
     public var version: String?
+    public var actionPayload: String?     // Canonical allowlisted RemoteBridgeAction wire token (e.g. "window:leftHalf")
 
     public init(
         cmd: WireCommand,
@@ -53,7 +55,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
         publicKeyBase64: String? = nil,
         pairReply: Bool? = nil,
         senderOS: String? = nil,
-        version: String? = nil
+        version: String? = nil,
+        actionPayload: String? = nil
     ) {
         self.cmd = cmd
         self.senderDeviceID = senderDeviceID
@@ -73,6 +76,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
         self.pairReply = pairReply
         self.senderOS = senderOS
         self.version = version
+        self.actionPayload = actionPayload
     }
 }
 

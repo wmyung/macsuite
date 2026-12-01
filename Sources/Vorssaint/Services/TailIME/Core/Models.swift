@@ -417,6 +417,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var learnedWindowTitles: [String: String] = [:] // windowTitle -> peerIP
     public var carrierPair: CarrierPair = CarrierPair()
 
+    // Remote Mac Action Bridge (Tailscale authenticated UI action forwarding)
+    public var remoteActionsEnabled: Bool = true
+    public var allowIncomingRemoteActions: Bool = false
+    public var allowIncomingRemoteShortcuts: Bool = false
+    public var remoteActionRules: [RemoteActionRule] = []
+
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -450,6 +456,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         peerAliases = try c.decodeIfPresent([String: String].self, forKey: .peerAliases) ?? d.peerAliases
         learnedWindowTitles = try c.decodeIfPresent([String: String].self, forKey: .learnedWindowTitles) ?? d.learnedWindowTitles
         carrierPair = try c.decodeIfPresent(CarrierPair.self, forKey: .carrierPair) ?? d.carrierPair
+        remoteActionsEnabled = try c.decodeIfPresent(Bool.self, forKey: .remoteActionsEnabled) ?? d.remoteActionsEnabled
+        allowIncomingRemoteActions = try c.decodeIfPresent(Bool.self, forKey: .allowIncomingRemoteActions) ?? d.allowIncomingRemoteActions
+        allowIncomingRemoteShortcuts = try c.decodeIfPresent(Bool.self, forKey: .allowIncomingRemoteShortcuts) ?? d.allowIncomingRemoteShortcuts
+        remoteActionRules = try c.decodeIfPresent([RemoteActionRule].self, forKey: .remoteActionRules) ?? d.remoteActionRules
     }
 
     public var allRemoteBundlePrefixes: [String] {

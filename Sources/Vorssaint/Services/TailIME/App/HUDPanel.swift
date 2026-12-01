@@ -48,6 +48,23 @@ final class HUDPanelController {
         present(badge: language.shortBadge, title: language.displayName, detail: "로컬", badgeColor: accent)
     }
 
+    func showRemoteAction(hostName: String, action: RemoteBridgeAction, rttMs: Double?, ok: Bool, failureDetail: String?) {
+        let isKo = L10n.shared.language == .ko
+        if ok {
+            let label = action.displayLabel(language: L10n.shared.language)
+            let detail: String
+            if let rttMs {
+                detail = String(format: "%@ · %.1fms", locale: MetricFormat.locale, label, rttMs)
+            } else {
+                detail = label
+            }
+            present(badge: action.shortBadge, title: hostName, detail: detail, badgeColor: .systemIndigo)
+        } else {
+            let detail = failureDetail ?? (isKo ? "원격 액션 실행 실패" : "Remote action failed")
+            present(badge: "⚠", title: hostName, detail: detail, badgeColor: .systemOrange)
+        }
+    }
+
     private func present(badge: String, title: String, detail: String, badgeColor: NSColor) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

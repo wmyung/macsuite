@@ -32,6 +32,23 @@ final class RemoteCoordinator {
     }
     private var pendingRequests: [UInt64: PendingRequest] = [:] // keyed by outbound seq
 
+    private struct PendingActionRequest {
+        let seq: UInt64
+        let nonce: UInt64
+        let targetDeviceID: String
+        let targetIP: String
+        let targetHost: String
+        let action: RemoteBridgeAction
+        let sentAt: TimeInterval
+        var retryWork: DispatchWorkItem?
+    }
+    private var pendingActionRequests: [UInt64: PendingActionRequest] = [:]
+    private var remoteActionRateLimiter = RemoteActionRateLimiter()
+    private let execActionReplayStore = ExecActionReplayStore(
+        fileURL: ExecActionReplayStore.defaultFileURL,
+        requirePersistence: true
+    )
+
     private struct PendingPing {
         let seq: UInt64
         let nonce: UInt64
@@ -84,6 +101,9 @@ final class RemoteCoordinator {
     var onStateUpdated: (() -> Void)?
     var onRemoteSwitchedHUD: ((String, InputLanguage?, Double?, Bool) -> Void)? // (host, lang, rttMs, isFallback)
     var onRemoteSwitchFailedHUD: ((String, String) -> Void)? // (host, detail)
+    var onRemoteActionHUD: ((String, RemoteBridgeAction, Double?, Bool, String?) -> Void)? // (host, action, rttMs, ok, failDetail)
+    var onExecuteIncomingRemoteAction: ((MacSuiteInputAction) -> RemoteActionRejectReason?)?
+    var onRemoteActionClaimStateChanged: ((Set<Int64>) -> Void)?
     var onPairingCompleted: ((TrustedPeerRecord) -> Void)?
 
     init(
@@ -125,7 +145,13 @@ final class RemoteCoordinator {
         pendingExpectWork?.cancel()
         pendingExpectWork = nil
         pendingCarrierSessionHoldGen = 0
+        for req in pendingActionRequests.values {
+            req.retryWork?.cancel()
+        }
+        pendingActionRequests.removeAll()
+        remoteActionRateLimiter.reset()
         activePairingPromptDeviceIDs.removeAll()
+        onRemoteActionClaimStateChanged?([])
     }
 
     func updateTailscaleSnapshot(_ snapshot: TailscaleStatusSnapshot) {
@@ -179,11 +205,18 @@ final class RemoteCoordinator {
         var holdDuration: TimeInterval = 0
         var nextInBandCarrierKeyCode: Int64 = 0
         var unpairedPassthrough = false
+        var hasPairedActionTarget = false
 
         if settings.remoteSyncEnabled && ctx.hasActiveRemoteSession {
             if let peer = ctx.resolvedPeer, let ip = peer.preferredIP,
                trustedRecord(forPeer: peer) != nil {
                 if identityPersistent {
+                    // Require an unambiguous resolved macOS (or CLI-less unknown-OS trusted) peer —
+                    // NEVER guess a target across ambiguous multi-sessions for remote actions!
+                    let isAllowedActionPeerOS = peer.isMacOS || peer.os.isEmpty || peer.os.lowercased() == "unknown"
+                    if !ctx.isAmbiguousMultiSession && isAllowedActionPeerOS {
+                        hasPairedActionTarget = true
+                    }
                     let sessionKey = "\(ctx.bundleID)|\(ip)"
                     let isRustDesk = ctx.bundleID.lowercased().contains("rustdesk")
                     let avoidInBand = isRustDesk || !peer.isMacOS
@@ -210,10 +243,23 @@ final class RemoteCoordinator {
             }
         }
 
+        let activeActionRules = settings.remoteActionRules.filter { $0.enabled && $0.trigger.isValid }
+        let effectiveHasActionTarget = hasPairedActionTarget && settings.remoteActionsEnabled && !activeActionRules.isEmpty
+
         tapController.updateSnapshot { snap in
             snap.remoteDirectHoldDuration = holdDuration
             snap.remoteNextInBandCarrierKeyCode = nextInBandCarrierKeyCode
             snap.remoteUnpairedPassthrough = unpairedPassthrough
+            snap.remoteActionsEnabled = settings.remoteActionsEnabled
+            snap.hasPairedRemoteActionTarget = effectiveHasActionTarget
+            snap.remoteActionRules = activeActionRules
+        }
+
+        if effectiveHasActionTarget {
+            let claimedMouseButtons = Set(activeActionRules.compactMap { $0.trigger.mouseButtonNumber })
+            onRemoteActionClaimStateChanged?(claimedMouseButtons)
+        } else {
+            onRemoteActionClaimStateChanged?([])
         }
     }
 
@@ -479,6 +525,89 @@ final class RemoteCoordinator {
         if settingsStore.settings.showRemoteHUD {
             let label = peer?.hostName ?? (context.windowTitle.isEmpty ? "원격" : context.windowTitle)
             onRemoteSwitchedHUD?(label, nil, nil, true)
+        }
+    }
+
+    // MARK: - Remote Mac Action Bridge (Sender)
+
+    func handleRemoteActionTrigger(rule: RemoteActionRule, context: ActiveRemoteContext) {
+        let settings = settingsStore.settings
+        guard settings.remoteSyncEnabled, settings.remoteActionsEnabled else { return }
+
+        // Strictly require an unambiguous resolved remote peer AND verify focus has NOT shifted
+        // between the EventTap callback and this main-queue dispatch!
+        let liveContext = currentRemoteContext
+        guard liveContext.hasActiveRemoteSession,
+              context.hasActiveRemoteSession,
+              !liveContext.isAmbiguousMultiSession,
+              !context.isAmbiguousMultiSession,
+              liveContext.bundleID == context.bundleID,
+              let peer = liveContext.resolvedPeer,
+              let eventPeer = context.resolvedPeer,
+              let ip = peer.preferredIP,
+              ip == eventPeer.preferredIP,
+              (peer.isMacOS || peer.os.isEmpty || peer.os.lowercased() == "unknown"),
+              let trusted = trustedRecord(forPeer: peer),
+              identityPersistent,
+              let hmacKey = identity.derivePeerHMACKey(peerPublicKeyBase64: trusted.publicKeyBase64) else {
+            return
+        }
+
+        sendRemoteActionUDP(
+            action: rule.action,
+            targetDeviceID: trusted.deviceID,
+            toIP: ip,
+            hostName: peer.hostName,
+            key: hmacKey
+        )
+    }
+
+    private func sendRemoteActionUDP(
+        action: RemoteBridgeAction,
+        targetDeviceID: String,
+        toIP ip: String,
+        hostName: String,
+        key: SymmetricKey
+    ) {
+        let seq = nextSeq()
+        let nonce = UInt64.random(in: 1...UInt64.max)
+        let now = ProcessInfo.processInfo.systemUptime
+
+        let msg = WireMessage(
+            cmd: .execAction,
+            senderDeviceID: identity.deviceID,
+            senderName: hostDisplayName,
+            bootSessionID: bootSessionID,
+            seq: seq,
+            version: "1.6.4",
+            actionPayload: action.wireToken
+        )
+        udpEndpoint.send(message: msg, toIP: ip, key: key, nonce: nonce)
+
+        // Single idempotent retry at +35ms (receiver caches ACK by seq so it executes strictly at-most-once).
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingActionRequests[seq] != nil else { return }
+            self.udpEndpoint.send(message: msg, toIP: ip, key: key, nonce: nonce)
+        }
+        pendingActionRequests[seq] = PendingActionRequest(
+            seq: seq,
+            nonce: nonce,
+            targetDeviceID: targetDeviceID,
+            targetIP: ip,
+            targetHost: hostName,
+            action: action,
+            sentAt: now,
+            retryWork: retry
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: retry)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, let req = self.pendingActionRequests.removeValue(forKey: seq) else { return }
+            req.retryWork?.cancel()
+            if self.settingsStore.settings.showRemoteHUD {
+                let detail = RemoteActionRejectReason.timeout.localizedFailureMessage(korean: L10n.shared.language == .ko)
+                self.onRemoteActionHUD?(req.targetHost, req.action, nil, false, detail)
+            }
         }
     }
 
@@ -1173,8 +1302,47 @@ final class RemoteCoordinator {
         case .ack:
             // Strict binding: ACK must match our pending request's `(replyToSeq, targetDeviceID, targetIP, nonce)`!
             guard incoming.packet.authenticated,
-                  let replyTo = msg.replyToSeq,
-                  let req = pendingRequests[replyTo],
+                  let replyTo = msg.replyToSeq else {
+                return
+            }
+
+            if let actionReq = pendingActionRequests[replyTo],
+               actionReq.targetDeviceID == msg.senderDeviceID,
+               actionReq.targetIP == srcIP,
+               actionReq.nonce == incoming.packet.nonce {
+                pendingActionRequests.removeValue(forKey: replyTo)
+                actionReq.retryWork?.cancel()
+
+                let ackOK = msg.ok ?? true
+                let now = ProcessInfo.processInfo.systemUptime
+                let rttMs = max(0.1, (now - actionReq.sentAt) * 1000.0)
+                var state = peerStates[srcIP] ?? RemotePeerRuntimeState(
+                    peerID: msg.senderDeviceID,
+                    hostName: msg.senderName ?? actionReq.targetHost,
+                    ip: srcIP
+                )
+                state.daemonReachable = true
+                state.lastRTTMs = rttMs
+                state.lastSeenAt = Date()
+                peerStates[srcIP] = state
+                onStateUpdated?()
+
+                if settingsStore.settings.showRemoteHUD {
+                    let isKo = L10n.shared.language == .ko
+                    let failDetail: String?
+                    if ackOK {
+                        failDetail = nil
+                    } else if let code = msg.sourceID, let reason = RemoteActionRejectReason(rawValue: code) {
+                        failDetail = reason.localizedFailureMessage(korean: isKo)
+                    } else {
+                        failDetail = RemoteActionRejectReason.executionFailed.localizedFailureMessage(korean: isKo)
+                    }
+                    onRemoteActionHUD?(state.hostName, actionReq.action, rttMs, ackOK, failDetail)
+                }
+                return
+            }
+
+            guard let req = pendingRequests[replyTo],
                   req.targetDeviceID == msg.senderDeviceID,
                   req.targetIP == srcIP,
                   req.nonce == incoming.packet.nonce else {
@@ -1285,6 +1453,78 @@ final class RemoteCoordinator {
             }
             syncTapRemoteHintSnapshot()
             onStateUpdated?()
+
+        case .execAction:
+            guard incoming.packet.authenticated, let peerKey else { return }
+            markPairedControllerActive()
+
+            let sendActionAck: (_ ok: Bool, _ code: String) -> Void = { [weak self] ok, code in
+                guard let self else { return }
+                let ack = WireMessage(
+                    cmd: .ack,
+                    senderDeviceID: self.identity.deviceID,
+                    senderName: self.hostDisplayName,
+                    bootSessionID: self.bootSessionID,
+                    seq: self.nextSeq(),
+                    replyToSeq: msg.seq,
+                    sourceID: code,
+                    ok: ok,
+                    via: "action"
+                )
+                self.udpEndpoint.cacheIdempotentReply(
+                    ack,
+                    forSenderDeviceID: msg.senderDeviceID,
+                    bootSessionID: msg.bootSessionID,
+                    seq: msg.seq
+                )
+                self.udpEndpoint.send(message: ack, toIP: srcIP, port: srcPort, key: peerKey, nonce: incoming.packet.nonce)
+            }
+
+            let settings = settingsStore.settings
+            guard settings.allowIncomingRemoteActions else {
+                sendActionAck(false, RemoteActionRejectReason.remoteActionsDisabled.rawValue)
+                return
+            }
+            guard !Self.isScreenLocked() else {
+                sendActionAck(false, RemoteActionRejectReason.screenLocked.rawValue)
+                return
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard remoteActionRateLimiter.allow(peerID: msg.senderDeviceID, now: now) else {
+                sendActionAck(false, RemoteActionRejectReason.rateLimited.rawValue)
+                return
+            }
+            guard let payload = msg.actionPayload,
+                  let bridgeAction = RemoteBridgeAction(wireToken: payload) else {
+                sendActionAck(false, RemoteActionRejectReason.invalidAction.rawValue)
+                return
+            }
+            let validatedAction: MacSuiteInputAction
+            switch RemoteBridgeActionValidator.validate(
+                bridgeAction,
+                allowIncomingActions: settings.allowIncomingRemoteActions,
+                allowIncomingShortcuts: settings.allowIncomingRemoteShortcuts
+            ) {
+            case let .failure(reason):
+                sendActionAck(false, reason.rawValue)
+                return
+            case let .success(nativeAction):
+                validatedAction = nativeAction
+            }
+            if let replayReject = execActionReplayStore.checkAndRecord(
+                senderDeviceID: msg.senderDeviceID,
+                bootSessionID: msg.bootSessionID,
+                seq: msg.seq,
+                packetTimestampMs: incoming.packet.timestampMs
+            ) {
+                sendActionAck(false, replayReject.rawValue)
+                return
+            }
+            if let failureReason = onExecuteIncomingRemoteAction?(validatedAction) {
+                sendActionAck(false, failureReason.rawValue)
+            } else {
+                sendActionAck(true, bridgeAction.wireToken)
+            }
         }
     }
 
@@ -1386,6 +1626,12 @@ final class RemoteCoordinator {
     }
 
     // MARK: - Helpers
+
+    private static func isScreenLocked() -> Bool {
+        RemoteActionScreenLockEvaluator.isLockedOrUnavailable(
+            sessionDict: CGSessionCopyCurrentDictionary() as? [String: Any]
+        )
+    }
 
     private func flushPendingCarrierSessionHoldGate(matching expected: UInt64? = nil) {
         let genToFlush: UInt64

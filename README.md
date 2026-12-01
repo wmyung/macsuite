@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.3-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.3)
+[![Download](https://img.shields.io/badge/Release-v1.6.4-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.4)
 
 ---
 
@@ -19,18 +19,18 @@ Setting up a productive Mac usually means installing 10 to 15 separate menu bar 
 
 ---
 
-## Direct Download (`v1.6.3`)
+## Direct Download (`v1.6.4`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.6.3.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.3/MacSuite-1.6.3.dmg)** | `31.5 MB` | `0d2cc51fb5c48e55b8d4e5043f2d30263482f15e207a7dff5a41dc489276d576` |
-| **Portable Archive** | **[MacSuite-1.6.3-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.3/MacSuite-1.6.3-arm64.zip)** | `31.4 MB` | `bec4c250f8baad69894ce6ce882a079460729c0ae8a7a88f7593e67c8e32e28d` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.3/SHA256SUMS.txt)** | `176 B` | [Release v1.6.3 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.6.3) |
+| **Disk Image (Recommended)** | **[MacSuite-1.6.4.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.4/MacSuite-1.6.4.dmg)** | `31.6 MB` | `5078a30bc9b0eb739858a0d95c3144e3275ee3937ffe84b869e8264629f741cc` |
+| **Portable Archive** | **[MacSuite-1.6.4-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.4/MacSuite-1.6.4-arm64.zip)** | `31.6 MB` | `c8bc4295e3a71785ed90e258463947e8e2040645a332d5c8330882a16266399d` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.4/SHA256SUMS.txt)** | `176 B` | [Release v1.6.4 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.6.4) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.6.3.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.3/MacSuite-1.6.3.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.6.4.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.4/MacSuite-1.6.4.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -57,7 +57,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | **Worldwide 3D Radio Globe** | `Radio Garden`, web radio apps | Horizon-clamped Natural Earth 3D globe with atmospheric glow, smooth `0.75x–40x` scroll/pinch/double-click zoom, momentum drag, **non-destructive spin** (browse without interrupting music), Korean/English search, favorites, sleep timer |
 | **Temporary File Share (Cloudflare / LAN / Tailscale) & Offline QR** | `browser-file-delivery`, file-drop sites, QR web tools | Dedicated **Settings › Files › Temporary File Share** (public **Cloudflare Quick Tunnel** with ZERO Tailscale required, local **Wi-Fi/LAN HTTP**, Tailscale Funnel/Serve up to **Unlimited**) + dedicated 100% offline **QR Code Generator** (Copy / Save PNG) |
 | **YouTube Downloader (Full Playlists + Progress)** | `Downie`, `yt-dlp` GUI wrappers | Save MP4 video (Best/4K/1080p/720p/480p), audio (M4A/MP3/WAV), and **full YouTube playlists** into numbered subfolders with real-time `%`, speed, ETA, and overall playlist progress bars |
-| **Built-in TailIME** | `TailIME.app`, `gksdud`, `Input Source Pro` | Runs natively inside MacSuite by default — zero-lag `keyDown` switch, per-app auto-switch & memory, `가`/`A` caret indicator, and encrypted Tailscale Mac ↔ Mac/Windows remote IME sync |
+| **Built-in TailIME & Remote Mac Action Bridge** | `TailIME.app`, `gksdud`, `Input Source Pro` | Runs natively inside MacSuite by default — zero-lag direct TSM `keyDown` switch, per-app auto-switch & memory, `가`/`A` caret indicator, encrypted Tailscale Mac ↔ Mac/Windows remote IME sync, and **Tailscale Remote Mac Action Bridge** (forward Logi Options+ shortcuts like `⌃⌘←`/`⌃⌘→` or extra mouse buttons directly to snap/control windows on a remote Mac while focused in RustDesk / Screen Sharing / Jump Desktop) |
 | **SMC Battery Charge Limit** | `AlDente Pro`, `battery` CLI | Privileged `SMAppService` LaunchDaemon with 50–95% cap, MagSafe LED sync, SMC **Heat Protection**, daily scheduled 100% Top-Up, and 4-stage calibration |
 | **Menu Bar Organizer** | `Bartender`, `Ice`, `Hidden Bar` | Normal mode (zero permissions) + Enhanced floating popup bar + notch icon spacing presets + display-topology auto-rules |
 | **Display HiDPI, Hz & Per-Monitor Rotation** | `BetterDisplay` *(resolution/Hz/rotation)* | Instant HiDPI/native resolution, Hz, and **per-monitor 0°/90°/180°/270° rotation + per-monitor global shortcuts** with floating confirmation HUD on the rotated display, **15-second auto-revert**, and crash recovery |
@@ -70,7 +70,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.6.3`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.6.4`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |

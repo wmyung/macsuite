@@ -875,8 +875,12 @@ enum SettingsDirectory {
                                                  tailIME.remoteSection,
                                                  tailIME.importLegacyIdentityButton,
                                                  tailIME.directIPLabel,
+                                                 tailIME.remoteActionsSection,
+                                                 tailIME.remoteActionsEnableToggle,
+                                                 tailIME.remoteActionsAllowIncomingToggle,
+                                                 tailIME.remoteActionsAllowShortcutsToggle,
                                                  tailIME.diagnosticsSection,
-                                                 "TailIME", "Tailscale", "RustDesk"]),
+                                                 "TailIME", "Tailscale", "RustDesk", "Logi Options+", "원격 액션"]),
             ]),
             (categories.app, [
                 SettingsDirectoryItem(page: .shortcuts, title: s.shortcutsPageTitle, icon: "command"),

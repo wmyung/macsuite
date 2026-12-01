@@ -21,6 +21,9 @@ struct TapRuntimeSnapshot: Sendable {
     var escapeToEnglish: Bool = false
     var isRecordingTrigger: Bool = false
     var diagnosticsMonitorOpen: Bool = false
+    var remoteActionsEnabled: Bool = true
+    var hasPairedRemoteActionTarget: Bool = false
+    var remoteActionRules: [RemoteActionRule] = []
 }
 
 /// High-priority dedicated-thread dual CGEventTap controller:
@@ -44,6 +47,11 @@ final class EventTapController {
     private var pidNameCache: [Int64: String] = [:]
     private var recordingPendingMod: (keyCode: Int64, downAt: TimeInterval)?
     private var lastTriggerListSignature: [String] = []
+    private var swallowedRemoteActionKeys: Set<Int64> = []
+    private var swallowedRemoteMouseButtons: Set<Int64> = []
+    private var sessionSwallowedRemoteActionKeys: Set<Int64> = []
+    private var sessionSwallowedRemoteMouseButtons: Set<Int64> = []
+    private static let macSuiteSyntheticMarker: Int64 = 0x564F5253
 
     private struct LifecycleState: @unchecked Sendable {
         var active: Bool = false
@@ -66,6 +74,7 @@ final class EventTapController {
     // Callbacks delivered asynchronously off the tap thread (never blocking the callback!)
     var onLocalTriggerFired: ((TriggerSpec, Bool, UInt64, Bool) -> Void)?                       // (spec, isOwned, holdGen, fromSessionTap)
     var onRemoteTriggerFired: ((TriggerSpec, Bool, ActiveRemoteContext, UInt64, Int64) -> Void)? // (spec, isOwned, ctx, holdGen, injectedCarrierKeyCode)
+    var onRemoteActionTriggered: ((RemoteActionRule, ActiveRemoteContext) -> Void)?             // (rule, ctx)
     var onInBandCarrierReceived: ((InputLanguage, String, UInt64) -> Void)?                // (targetLang, injector, sessionHoldGen)
     var onInBandProbeReceived: ((String, TimeInterval) -> Void)?                           // (injector, uptime)
     var onEscapeToEnglish: (() -> Void)?
@@ -166,7 +175,9 @@ final class EventTapController {
             (CGEventMask(1) << CGEventType.flagsChanged.rawValue) |
             (CGEventMask(1) << CGEventType.leftMouseDown.rawValue) |
             (CGEventMask(1) << CGEventType.rightMouseDown.rawValue) |
-            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
+            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue) |
+            (CGEventMask(1) << CGEventType.otherMouseUp.rawValue) |
+            (CGEventMask(1) << CGEventType.otherMouseDragged.rawValue)
         let info = Unmanaged.passUnretained(self).toOpaque()
         return CGEvent.tapCreate(
             tap: .cghidEventTap,
@@ -380,7 +391,9 @@ final class EventTapController {
             (CGEventMask(1) << CGEventType.flagsChanged.rawValue) |
             (CGEventMask(1) << CGEventType.leftMouseDown.rawValue) |
             (CGEventMask(1) << CGEventType.rightMouseDown.rawValue) |
-            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
+            (CGEventMask(1) << CGEventType.otherMouseDown.rawValue) |
+            (CGEventMask(1) << CGEventType.otherMouseUp.rawValue) |
+            (CGEventMask(1) << CGEventType.otherMouseDragged.rawValue)
 
         sessionTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -440,6 +453,10 @@ final class EventTapController {
         repostEvents(holdGate.flush(reason: .terminating, discard: false), tap: .cghidEventTap)
         repostEvents(sessionHoldGate.flush(reason: .terminating, discard: false), tap: .cgSessionEventTap)
         matcher.resetGates()
+        swallowedRemoteActionKeys.removeAll()
+        swallowedRemoteMouseButtons.removeAll()
+        sessionSwallowedRemoteActionKeys.removeAll()
+        sessionSwallowedRemoteMouseButtons.removeAll()
 
         if let rl = runLoop {
             if let src = hidSource { CFRunLoopRemoveSource(rl, src, .commonModes) }
@@ -459,6 +476,8 @@ final class EventTapController {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let hidTap { CGEvent.tapEnable(tap: hidTap, enable: true) }
             matcher.resetGates()
+            swallowedRemoteActionKeys.removeAll()
+            swallowedRemoteMouseButtons.removeAll()
             let drained = holdGate.flush(reason: .tapDisabled, discard: false)
             cancelHoldTimer()
             repostEvents(drained, tap: .cghidEventTap)
@@ -467,6 +486,29 @@ final class EventTapController {
 
         if event.getIntegerValueField(.eventSourceUserData) == syntheticMarker {
             return Unmanaged.passUnretained(event)
+        }
+
+        // Always drain matching Drag/Up, autorepeat KeyDown, or KeyUp for any already-swallowed remote
+        // action gesture BEFORE `isRecordingTrigger` or `!snap.enabled || snap.paused` early returns so
+        // held keys/buttons never leak or stick.
+        if type == .otherMouseDragged || type == .otherMouseUp {
+            let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            if swallowedRemoteMouseButtons.contains(btn) {
+                if type == .otherMouseUp {
+                    swallowedRemoteMouseButtons.remove(btn)
+                }
+                return nil
+            }
+        } else if type == .keyUp {
+            let kc = event.getIntegerValueField(.keyboardEventKeycode)
+            if swallowedRemoteActionKeys.remove(kc) != nil {
+                return nil
+            }
+        } else if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+            let kc = event.getIntegerValueField(.keyboardEventKeycode)
+            if swallowedRemoteActionKeys.contains(kc) {
+                return nil
+            }
         }
 
         let snap = currentSnapshot()
@@ -506,6 +548,11 @@ final class EventTapController {
             lastTriggerListSignature = sig
         }
 
+        // Non-swallowed extra mouse drags/releases pass through untouched.
+        if type == .otherMouseDragged || type == .otherMouseUp {
+            return Unmanaged.passUnretained(event)
+        }
+
         // Mouse click cancels pending modifier taps and discards buffered keyDowns
         // while STILL emitting any safe release events (orphan keyUps / flagsChanged) so nothing sticks!
         if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
@@ -514,6 +561,20 @@ final class EventTapController {
                 let safeReleases = holdGate.flush(reason: .focusChanged, discard: true)
                 cancelHoldTimer()
                 repostEvents(safeReleases, tap: .cghidEventTap)
+            }
+            if type == .otherMouseDown,
+               event.getIntegerValueField(.eventSourceUserData) != Self.macSuiteSyntheticMarker,
+               snap.remoteActionsEnabled,
+               snap.hasPairedRemoteActionTarget,
+               snap.remoteContext.hasActiveRemoteSession {
+                let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+                if let rule = RemoteActionMatcher.matchMouseButton(btn, in: snap.remoteActionRules) {
+                    swallowedRemoteMouseButtons.insert(btn)
+                    actionQueue.async { [weak self] in
+                        self?.onRemoteActionTriggered?(rule, snap.remoteContext)
+                    }
+                    return nil
+                }
             }
             return Unmanaged.passUnretained(event)
         }
@@ -622,6 +683,28 @@ final class EventTapController {
             break
         }
 
+        // Remote Mac Action Bridge (keyboard shortcuts intercepted ONLY while controlling a paired remote Mac)
+        if type == .keyUp, swallowedRemoteActionKeys.remove(keyCode) != nil {
+            return nil
+        }
+        if type == .keyDown,
+           event.getIntegerValueField(.eventSourceUserData) != Self.macSuiteSyntheticMarker {
+            if repeated && swallowedRemoteActionKeys.contains(keyCode) {
+                return nil
+            }
+            if !repeated,
+               snap.remoteActionsEnabled,
+               snap.hasPairedRemoteActionTarget,
+               snap.remoteContext.hasActiveRemoteSession,
+               let rule = RemoteActionMatcher.matchShortcut(keyCode: keyCode, modifiers: mods, in: snap.remoteActionRules) {
+                swallowedRemoteActionKeys.insert(keyCode)
+                actionQueue.async { [weak self] in
+                    self?.onRemoteActionTriggered?(rule, snap.remoteContext)
+                }
+                return nil
+            }
+        }
+
         // Optional local conveniences (only when NOT controlling a remote desktop session)
         if !snap.remoteContext.hasActiveRemoteSession {
             if snap.escapeToEnglish,
@@ -664,6 +747,8 @@ final class EventTapController {
     private func handleSessionEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let sessionTap { CGEvent.tapEnable(tap: sessionTap, enable: true) }
+            sessionSwallowedRemoteActionKeys.removeAll()
+            sessionSwallowedRemoteMouseButtons.removeAll()
             let drained = sessionHoldGate.flush(reason: .tapDisabled, discard: false)
             cancelSessionHoldTimer()
             repostEvents(drained, tap: .cgSessionEventTap)
@@ -672,6 +757,40 @@ final class EventTapController {
 
         if event.getIntegerValueField(.eventSourceUserData) == syntheticMarker {
             return Unmanaged.passUnretained(event)
+        }
+
+        // Always drain matching Drag/Up, autorepeat KeyDown, or KeyUp for any already-swallowed session
+        // remote action gesture BEFORE `!snap.enabled || snap.paused` or `isRecordingTrigger` early returns.
+        if type == .otherMouseDragged || type == .otherMouseUp {
+            let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            if sessionSwallowedRemoteMouseButtons.contains(btn) {
+                if type == .otherMouseUp {
+                    sessionSwallowedRemoteMouseButtons.remove(btn)
+                }
+                return nil
+            }
+            if hidTap == nil && swallowedRemoteMouseButtons.contains(btn) {
+                if type == .otherMouseUp {
+                    swallowedRemoteMouseButtons.remove(btn)
+                }
+                return nil
+            }
+        } else if type == .keyUp {
+            let kc = event.getIntegerValueField(.keyboardEventKeycode)
+            if sessionSwallowedRemoteActionKeys.remove(kc) != nil {
+                return nil
+            }
+            if hidTap == nil && swallowedRemoteActionKeys.remove(kc) != nil {
+                return nil
+            }
+        } else if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+            let kc = event.getIntegerValueField(.keyboardEventKeycode)
+            if sessionSwallowedRemoteActionKeys.contains(kc) {
+                return nil
+            }
+            if hidTap == nil && swallowedRemoteActionKeys.contains(kc) {
+                return nil
+            }
         }
 
         let snap = currentSnapshot()
@@ -695,9 +814,18 @@ final class EventTapController {
             if hidTap == nil {
                 return handleHIDEvent(type: type, event: event)
             }
+            // Also catch synthetic shortcuts/buttons injected directly at `.cgSessionEventTap`
+            // (e.g. Logi Options+ app-specific profiles posting `⌃⌘←`/`⌃⌘→` directly to session tap).
+            if !snap.isRecordingTrigger,
+               event.getIntegerValueField(.eventSourceUserData) != Self.macSuiteSyntheticMarker {
+                if handleSessionRemoteActionEvent(type: type, event: event, snap: snap) {
+                    return nil
+                }
+            }
             return Unmanaged.passUnretained(event)
         }
-        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
+            || type == .otherMouseUp || type == .otherMouseDragged {
             return Unmanaged.passUnretained(event)
         }
 
@@ -892,6 +1020,65 @@ final class EventTapController {
         for ev in events {
             ev.setIntegerValueField(.eventSourceUserData, value: syntheticMarker)
             ev.post(tap: effectiveTap)
+        }
+    }
+
+    private func handleSessionRemoteActionEvent(type: CGEventType, event: CGEvent, snap: TapRuntimeSnapshot) -> Bool {
+        switch type {
+        case .otherMouseDragged, .otherMouseUp:
+            let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            if sessionSwallowedRemoteMouseButtons.contains(btn) {
+                if type == .otherMouseUp {
+                    sessionSwallowedRemoteMouseButtons.remove(btn)
+                }
+                return true
+            }
+            return false
+
+        case .otherMouseDown:
+            guard snap.remoteActionsEnabled,
+                  snap.hasPairedRemoteActionTarget,
+                  snap.remoteContext.hasActiveRemoteSession else {
+                return false
+            }
+            let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            if let rule = RemoteActionMatcher.matchMouseButton(btn, in: snap.remoteActionRules) {
+                sessionSwallowedRemoteMouseButtons.insert(btn)
+                actionQueue.async { [weak self] in
+                    self?.onRemoteActionTriggered?(rule, snap.remoteContext)
+                }
+                return true
+            }
+            return false
+
+        case .keyUp:
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            return sessionSwallowedRemoteActionKeys.remove(keyCode) != nil
+
+        case .keyDown:
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            if repeated && sessionSwallowedRemoteActionKeys.contains(keyCode) {
+                return true
+            }
+            guard !repeated,
+                  snap.remoteActionsEnabled,
+                  snap.hasPairedRemoteActionTarget,
+                  snap.remoteContext.hasActiveRemoteSession else {
+                return false
+            }
+            let mods = NormalizedModifiers(cgFlags: event.flags)
+            if let rule = RemoteActionMatcher.matchShortcut(keyCode: keyCode, modifiers: mods, in: snap.remoteActionRules) {
+                sessionSwallowedRemoteActionKeys.insert(keyCode)
+                actionQueue.async { [weak self] in
+                    self?.onRemoteActionTriggered?(rule, snap.remoteContext)
+                }
+                return true
+            }
+            return false
+
+        default:
+            return false
         }
     }
 

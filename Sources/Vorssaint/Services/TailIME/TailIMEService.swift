@@ -22,6 +22,12 @@ struct TailIMEPendingPairRequest: Identifiable, Equatable {
 final class TailIMEService: ObservableObject {
     static let shared = TailIMEService()
 
+    private func updateClaimedRemoteMouseButtons(_ buttons: Set<Int64>) {
+        let tapReady = isRunning && engineActive && !isPaused && (hidTapActive || sessionTapActive)
+        let effective: Set<Int64> = tapReady ? buttons : []
+        RemoteActionMouseClaimState.updateClaimedButtons(effective)
+    }
+
     @Published private(set) var isRunning = false
     @Published private(set) var engineReady = false
     @Published private(set) var isPaused = false
@@ -227,6 +233,7 @@ final class TailIMEService: ObservableObject {
         settingsStore.startWatchingKarabinerDirectory()
         localEngine.startObservingInputSourceNotifications()
         reloadTriggersAndKarabiner()
+        remoteCoordinator.syncTapRemoteHintSnapshot()
 
         udpEndpoint.start()
         sessionWatcher.start()
@@ -286,6 +293,7 @@ final class TailIMEService: ObservableObject {
         standaloneTailIMEConflict = false
         lastReconciledSuperKeyConflict = nil
         lastReconciledKarabinerRunning = nil
+        updateClaimedRemoteMouseButtons([])
     }
 
     // MARK: - User Actions (Settings / Menu Panel)
@@ -301,8 +309,51 @@ final class TailIMEService: ObservableObject {
     func togglePause() {
         isPaused.toggle()
         tapController.updateSnapshot { $0.paused = self.isPaused }
+        remoteCoordinator.syncTapRemoteHintSnapshot()
         reconcileHIDRemapper()
         refreshPublishedState()
+    }
+
+    // MARK: - Remote Mac Action Bridge Rules
+
+    func applyRemoteActionPreset(_ preset: RemoteActionPresetKind) {
+        settingsStore.updateSettings { s in
+            s.remoteActionsEnabled = true
+            s.remoteActionRules = RemoteActionMatcher.mergingPreset(preset, into: s.remoteActionRules)
+        }
+    }
+
+    func addOrUpdateRemoteActionRule(trigger: RemoteActionTrigger, action: RemoteBridgeAction) {
+        guard trigger.isValid else { return }
+        settingsStore.updateSettings { s in
+            s.remoteActionsEnabled = true
+            if let idx = s.remoteActionRules.firstIndex(where: { $0.trigger == trigger }) {
+                s.remoteActionRules[idx].action = action
+                s.remoteActionRules[idx].enabled = true
+            } else {
+                s.remoteActionRules.append(RemoteActionRule(trigger: trigger, action: action, enabled: true))
+            }
+        }
+    }
+
+    func toggleRemoteActionRule(id: UUID, enabled: Bool) {
+        settingsStore.updateSettings { s in
+            if let idx = s.remoteActionRules.firstIndex(where: { $0.id == id }) {
+                s.remoteActionRules[idx].enabled = enabled
+            }
+        }
+    }
+
+    func removeRemoteActionRule(id: UUID) {
+        settingsStore.updateSettings { s in
+            s.remoteActionRules.removeAll { $0.id == id }
+        }
+    }
+
+    func clearRemoteActionRules() {
+        settingsStore.updateSettings { s in
+            s.remoteActionRules.removeAll()
+        }
     }
 
     func setRecordingTrigger(_ recording: Bool) {
@@ -616,6 +667,7 @@ final class TailIMEService: ObservableObject {
                 guard let self, self.isRunning else { return }
                 self.udpEndpoint.updatePort(self.settingsStore.settings.udpPort)
                 self.reloadTriggersAndKarabiner()
+                self.remoteCoordinator.syncTapRemoteHintSnapshot()
                 self.reconcileHIDRemapper()
                 self.sessionWatcher.refreshNow(reattachAX: false)
                 self.refreshPublishedState()
@@ -675,6 +727,7 @@ final class TailIMEService: ObservableObject {
                 guard let self else { return }
                 self.hidTapActive = hidOK
                 self.sessionTapActive = sessOK
+                self.remoteCoordinator.syncTapRemoteHintSnapshot()
                 self.refreshPublishedState()
             }
         }
@@ -694,6 +747,12 @@ final class TailIMEService: ObservableObject {
                     holdGen: holdGen,
                     alreadyInjectedCarrierKeyCode: injectedCarrier
                 )
+            }
+        }
+
+        tapController.onRemoteActionTriggered = { [weak self] rule, context in
+            DispatchQueue.main.async {
+                self?.remoteCoordinator.handleRemoteActionTrigger(rule: rule, context: context)
             }
         }
 
@@ -769,6 +828,27 @@ final class TailIMEService: ObservableObject {
 
         remoteCoordinator.onRemoteSwitchFailedHUD = { [weak self] host, detail in
             self?.hudController.showRemoteFailure(hostName: host, detail: detail)
+        }
+
+        remoteCoordinator.onRemoteActionHUD = { [weak self] host, action, rtt, ok, detail in
+            self?.hudController.showRemoteAction(
+                hostName: host,
+                action: action,
+                rttMs: rtt,
+                ok: ok,
+                failureDetail: detail
+            )
+        }
+
+        remoteCoordinator.onRemoteActionClaimStateChanged = { [weak self] claimedButtons in
+            self?.updateClaimedRemoteMouseButtons(claimedButtons)
+        }
+
+        remoteCoordinator.onExecuteIncomingRemoteAction = { [weak self] action in
+            guard let self, self.isRunning, self.engineActive else {
+                return .executionFailed
+            }
+            return Self.executeIncomingRemoteAction(action)
         }
 
         // Optional status bar badge callbacks
@@ -1244,6 +1324,10 @@ final class TailIMEService: ObservableObject {
                     "remoteIsLobby": ctx.isLobbyWindow,
                     "remoteCandidateIPs": ctx.candidatePeerIPs,
                     "hasActivePairedController": tapSnap.hasActivePairedController,
+                    "remoteActionsEnabled": self.settingsStore.settings.remoteActionsEnabled,
+                    "allowIncomingRemoteActions": self.settingsStore.settings.allowIncomingRemoteActions,
+                    "allowIncomingRemoteShortcuts": self.settingsStore.settings.allowIncomingRemoteShortcuts,
+                    "remoteActionRuleCount": self.settingsStore.settings.remoteActionRules.filter(\.enabled).count,
                     "conflictingApps": conflicts,
                     "trustedPeerCount": self.settingsStore.trustedPeers.count,
                 ]
@@ -1260,12 +1344,14 @@ final class TailIMEService: ObservableObject {
             case "pause":
                 self.isPaused = true
                 self.tapController.updateSnapshot { $0.paused = true }
+                self.remoteCoordinator.syncTapRemoteHintSnapshot()
                 self.reconcileHIDRemapper()
                 self.refreshPublishedState()
                 return ["ok": true, "paused": true]
             case "resume":
                 self.isPaused = false
                 self.tapController.updateSnapshot { $0.paused = false }
+                self.remoteCoordinator.syncTapRemoteHintSnapshot()
                 self.reconcileHIDRemapper()
                 self.refreshPublishedState()
                 return ["ok": true, "paused": false]
@@ -1430,5 +1516,40 @@ final class TailIMEService: ObservableObject {
             activeTriggersSummary: activeSummary
         )
         statusBarController.update(presentation)
+    }
+
+    private static func executeIncomingRemoteAction(_ action: MacSuiteInputAction) -> RemoteActionRejectReason? {
+        switch action {
+        case let .windowLayout(raw):
+            guard let layoutAction = WindowLayoutAction(rawValue: raw) else {
+                return .invalidAction
+            }
+            switch WindowLayoutService.shared.apply(layoutAction) {
+            case .success:
+                return nil
+            case .failure(.missingAccessibility):
+                return .missingAccessibility
+            case .failure(.noWindow):
+                return .noWindow
+            case .failure(.noRestore):
+                return .noRestore
+            case .failure(.failed):
+                return .executionFailed
+            }
+
+        case .closeWindowOrTab, .zoomDocument, .sendShortcut:
+            guard AXIsProcessTrusted() else {
+                return .missingAccessibility
+            }
+            MacSuiteInputActionExecutor.execute(action)
+            return nil
+
+        case .missionControl, .mediaControl:
+            MacSuiteInputActionExecutor.execute(action)
+            return nil
+
+        default:
+            return .invalidAction
+        }
     }
 }

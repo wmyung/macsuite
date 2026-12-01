@@ -447,6 +447,9 @@ final class MouseButtonShortcutService: ObservableObject {
             guard !MouseAppExceptions.shared.excludesActionTarget(.buttonShortcuts, at: event.location) else {
                 return Unmanaged.passUnretained(event)
             }
+            if RemoteActionMouseClaimState.claimsMouseButton(button) {
+                return Unmanaged.passUnretained(event)
+            }
             if button == spacesButton {
                 return armSpacesGesture(event, button: button)
             }

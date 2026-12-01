@@ -1,7 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 MacSuite Contributors
 
+import Carbon.HIToolbox
 import SwiftUI
+
+private enum RemoteActionTriggerKindUI: String, CaseIterable, Identifiable {
+    case shortcut
+    case mouseButton
+    var id: String { rawValue }
+}
+
+private enum RemoteActionCategoryUI: String, CaseIterable, Identifiable {
+    case windowLayout
+    case closeTab
+    case closeWindow
+    case missionControl
+    case zoomDocument
+    case mediaControl
+    case sendShortcut
+    var id: String { rawValue }
+}
 
 /// Native SwiftUI Settings page for integrated TailIME (Korean/English switching & Tailscale sync).
 struct TailIMESettings: View {
@@ -18,6 +36,23 @@ struct TailIMESettings: View {
     @State private var customRuleBundleID = ""
     @State private var customRuleAppName = ""
     @State private var customRuleLang: InputLanguage = .english
+
+    // Remote Mac Action Bridge editor state
+    @State private var newRemoteTriggerKind: RemoteActionTriggerKindUI = .shortcut
+    @State private var newRemoteTriggerShortcut = GlobalShortcut(
+        keyCode: Int64(kVK_LeftArrow),
+        modifiers: [.control, .command]
+    )
+    @State private var newRemoteTriggerMouseButton: Int64 = 4 // Forward side button
+    @State private var newRemoteActionCategory: RemoteActionCategoryUI = .windowLayout
+    @State private var newRemoteWindowAction: WindowLayoutAction = .leftHalf
+    @State private var newRemoteZoomDirection: DocumentZoomDirection = .zoomIn
+    @State private var newRemoteMediaKind: MacSuiteMediaControlKind = .playPause
+    @State private var newRemoteOutputShortcut = GlobalShortcut(
+        keyCode: Int64(kVK_ANSI_D),
+        modifiers: [.shift, .command]
+    )
+    @State private var remoteShortcutInvalidMessage: String?
 
     private var strings: TailIMEStrings { FeatureStrings.tailIME(l10n.language) }
 
@@ -100,6 +135,7 @@ struct TailIMESettings: View {
                     appAutoSwitchCard
                     triggersCard
                     remoteTailscaleCard
+                    remoteActionBridgeCard
                     diagnosticsCard
                 }
             }
@@ -672,6 +708,309 @@ struct TailIMESettings: View {
                 }
             }
         }
+    }
+
+    private var remoteActionBridgeCard: some View {
+        let isKo = l10n.language == .ko
+        let wlStrings = FeatureStrings.windowLayout(l10n.language)
+        return SettingsCard(title: strings.remoteActionsSection) {
+            SettingsRow(
+                symbol: "rectangle.split.2x1",
+                title: strings.remoteActionsEnableToggle,
+                caption: strings.remoteActionsEnableCaption
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { service.settings.remoteActionsEnabled },
+                    set: { val in service.updateSettings { $0.remoteActionsEnabled = val } }
+                ))
+                .labelsHidden()
+            }
+
+            Divider()
+            SettingsRow(
+                symbol: "arrow.down.left.circle",
+                title: strings.remoteActionsAllowIncomingToggle,
+                caption: strings.remoteActionsAllowIncomingCaption
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { service.settings.allowIncomingRemoteActions },
+                    set: { val in service.updateSettings { $0.allowIncomingRemoteActions = val } }
+                ))
+                .labelsHidden()
+            }
+
+            SettingsRow(
+                symbol: "command.square",
+                title: strings.remoteActionsAllowShortcutsToggle,
+                caption: strings.remoteActionsAllowShortcutsCaption
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { service.settings.allowIncomingRemoteShortcuts },
+                    set: { val in service.updateSettings { $0.allowIncomingRemoteShortcuts = val } }
+                ))
+                .labelsHidden()
+                .disabled(!service.settings.allowIncomingRemoteActions)
+            }
+
+            if service.settings.remoteActionsEnabled {
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(isKo ? "1클릭 빠른 프리셋 (발신 Mac에서 선택)" : "1-Click Presets (Configure on Client Mac)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Button(isKo ? "Logi Options+ 좌/우 절반 (⌃⌘← / ⌃⌘→)" : "Logi Options+ Left/Right (⌃⌘← / ⌃⌘→)") {
+                                service.applyRemoteActionPreset(.logiRustDeskWindowHalves)
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+
+                            Button(isKo ? "창 배치 4종 (⌃⌘←/→/↑/↓)" : "Window Suite (⌃⌘←/→/↑/↓)") {
+                                service.applyRemoteActionPreset(.logiRustDeskWindowSuite)
+                            }
+                            .controlSize(.small)
+
+                            Button(isKo ? "마우스 버튼 직접 전달" : "Direct Mouse Side Buttons") {
+                                service.applyRemoteActionPreset(.mouseSideButtonsRemoteWindow)
+                            }
+                            .controlSize(.small)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button(isKo ? "Logi Options+ 좌/우 절반 (⌃⌘← / ⌃⌘→)" : "Logi Options+ Left/Right (⌃⌘← / ⌃⌘→)") {
+                                service.applyRemoteActionPreset(.logiRustDeskWindowHalves)
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+
+                            HStack(spacing: 8) {
+                                Button(isKo ? "창 배치 4종 (⌃⌘←/→/↑/↓)" : "Window Suite (⌃⌘←/→/↑/↓)") {
+                                    service.applyRemoteActionPreset(.logiRustDeskWindowSuite)
+                                }
+                                .controlSize(.small)
+
+                                Button(isKo ? "마우스 버튼 직접 전달" : "Direct Mouse Side Buttons") {
+                                    service.applyRemoteActionPreset(.mouseSideButtonsRemoteWindow)
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+
+                    if !service.settings.remoteActionRules.isEmpty {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(service.settings.remoteActionRules) { rule in
+                                HStack(spacing: 8) {
+                                    Toggle("", isOn: Binding(
+                                        get: { rule.enabled },
+                                        set: { service.toggleRemoteActionRule(id: rule.id, enabled: $0) }
+                                    ))
+                                    .labelsHidden()
+                                    .controlSize(.mini)
+
+                                    Text(rule.trigger.displayLabel(korean: isKo))
+                                        .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+                                    Image(systemName: "arrow.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+
+                                    Text(rule.action.displayLabel(language: l10n.language))
+                                        .font(.callout)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    Button {
+                                        service.removeRemoteActionRule(id: rule.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(isKo ? "새 원격 액션 규칙 추가" : "Add Custom Remote Action Rule")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 8) {
+                            Picker("", selection: $newRemoteTriggerKind) {
+                                Text(isKo ? "단축키" : "Shortcut").tag(RemoteActionTriggerKindUI.shortcut)
+                                Text(isKo ? "마우스 버튼" : "Mouse Button").tag(RemoteActionTriggerKindUI.mouseButton)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 170)
+
+                            if newRemoteTriggerKind == .shortcut {
+                                ShortcutRecorderButton(
+                                    shortcut: newRemoteTriggerShortcut,
+                                    isEnabled: true,
+                                    waitingTitle: isKo ? "키 입력…" : "Press keys…",
+                                    requiresModifier: true,
+                                    invalidAction: {
+                                        remoteShortcutInvalidMessage = isKo
+                                            ? "⌃/⌥/⌘ 조합 또는 펑션 키를 입력하세요."
+                                            : "Use a ⌃/⌥/⌘ modifier combo or function key."
+                                    },
+                                    captureAction: { captured in
+                                        newRemoteTriggerShortcut = captured
+                                        remoteShortcutInvalidMessage = nil
+                                    }
+                                )
+                                .frame(width: 130, height: 24)
+                            } else {
+                                Picker("", selection: $newRemoteTriggerMouseButton) {
+                                    Text(isKo ? "앞으로 버튼 (버튼 5)" : "Forward (Btn 5)").tag(Int64(4))
+                                    Text(isKo ? "뒤로 버튼 (버튼 4)" : "Back (Btn 4)").tag(Int64(3))
+                                    Text(isKo ? "휠 클릭 (버튼 3)" : "Middle Click (Btn 3)").tag(Int64(2))
+                                    Text(isKo ? "추가 버튼 6" : "Extra Button 6").tag(Int64(5))
+                                    Text(isKo ? "추가 버튼 7" : "Extra Button 7").tag(Int64(6))
+                                }
+                                .labelsHidden()
+                                .frame(width: 165)
+                            }
+
+                            Spacer(minLength: 0)
+                        }
+
+                        HStack(spacing: 8) {
+                            Picker("", selection: $newRemoteActionCategory) {
+                                Text(isKo ? "원격 창 배치" : "Remote Window").tag(RemoteActionCategoryUI.windowLayout)
+                                Text(isKo ? "원격 탭 닫기 (⌘W)" : "Remote Close Tab").tag(RemoteActionCategoryUI.closeTab)
+                                Text(isKo ? "원격 창 닫기 (⇧⌘W)" : "Remote Close Window").tag(RemoteActionCategoryUI.closeWindow)
+                                Text("Mission Control").tag(RemoteActionCategoryUI.missionControl)
+                                Text(isKo ? "문서 확대/축소" : "Document Zoom").tag(RemoteActionCategoryUI.zoomDocument)
+                                Text(isKo ? "미디어 제어" : "Media Control").tag(RemoteActionCategoryUI.mediaControl)
+                                Text(isKo ? "원격 단축키 전송" : "Send Shortcut").tag(RemoteActionCategoryUI.sendShortcut)
+                            }
+                            .labelsHidden()
+                            .frame(width: 170)
+
+                            if newRemoteActionCategory == .windowLayout {
+                                Picker("", selection: $newRemoteWindowAction) {
+                                    ForEach(WindowLayoutAction.shortcutActions) { act in
+                                        Text(act.title(wlStrings)).tag(act)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 170)
+                            } else if newRemoteActionCategory == .zoomDocument {
+                                Picker("", selection: $newRemoteZoomDirection) {
+                                    Text(isKo ? "확대 (⌘+)" : "Zoom In (⌘+)").tag(DocumentZoomDirection.zoomIn)
+                                    Text(isKo ? "축소 (⌘-)" : "Zoom Out (⌘-)").tag(DocumentZoomDirection.zoomOut)
+                                    Text(isKo ? "초기화 (⌘0)" : "Reset (⌘0)").tag(DocumentZoomDirection.resetZoom)
+                                }
+                                .labelsHidden()
+                                .frame(width: 150)
+                            } else if newRemoteActionCategory == .mediaControl {
+                                Picker("", selection: $newRemoteMediaKind) {
+                                    Text(isKo ? "재생/일시정지" : "Play/Pause").tag(MacSuiteMediaControlKind.playPause)
+                                    Text(isKo ? "다음 트랙" : "Next Track").tag(MacSuiteMediaControlKind.nextTrack)
+                                    Text(isKo ? "이전 트랙" : "Previous Track").tag(MacSuiteMediaControlKind.previousTrack)
+                                    Text(isKo ? "음량 올리기" : "Volume Up").tag(MacSuiteMediaControlKind.volumeUp)
+                                    Text(isKo ? "음량 내리기" : "Volume Down").tag(MacSuiteMediaControlKind.volumeDown)
+                                    Text(isKo ? "음소거" : "Mute").tag(MacSuiteMediaControlKind.mute)
+                                }
+                                .labelsHidden()
+                                .frame(width: 150)
+                            } else if newRemoteActionCategory == .sendShortcut {
+                                ShortcutRecorderButton(
+                                    shortcut: newRemoteOutputShortcut,
+                                    isEnabled: true,
+                                    waitingTitle: isKo ? "전송 키…" : "Output keys…",
+                                    requiresModifier: true,
+                                    invalidAction: {
+                                        remoteShortcutInvalidMessage = isKo
+                                            ? "전송할 단축키는 ⌃/⌥/⌘ 조합 또는 펑션 키여야 합니다."
+                                            : "Output shortcut must include ⌃/⌥/⌘ or a function key."
+                                    },
+                                    captureAction: { captured in
+                                        newRemoteOutputShortcut = captured
+                                        remoteShortcutInvalidMessage = nil
+                                    }
+                                )
+                                .frame(width: 130, height: 24)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            Button(isKo ? "규칙 추가" : "Add Rule") {
+                                addSelectedRemoteActionRule()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+
+                        if let errMsg = remoteShortcutInvalidMessage {
+                            Text(errMsg)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if newRemoteActionCategory == .sendShortcut {
+                            Text(isKo
+                                 ? "참고: 원격 단축키 전송은 수신 측 Mac(예: Mac Pro)에서 '원격 단축키 직접 주입 허용'을 켜야 실행됩니다."
+                                 : "Note: Sending shortcuts requires 'Allow Incoming Remote Shortcut Injection' enabled on the receiving Mac.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.leading, settingsRowTextInset)
+            }
+        }
+    }
+
+    private func addSelectedRemoteActionRule() {
+        let trigger: RemoteActionTrigger
+        switch newRemoteTriggerKind {
+        case .shortcut:
+            trigger = .shortcut(
+                keyCode: newRemoteTriggerShortcut.keyCode,
+                modifiers: NormalizedModifiers(globalShortcutModifiers: newRemoteTriggerShortcut.modifiers)
+            )
+        case .mouseButton:
+            trigger = .mouseButton(newRemoteTriggerMouseButton)
+        }
+        guard trigger.isValid else {
+            remoteShortcutInvalidMessage = l10n.language == .ko
+                ? "유효한 단축키 또는 마우스 버튼을 선택해 주세요."
+                : "Please select a valid shortcut or mouse button."
+            return
+        }
+
+        let action: RemoteBridgeAction
+        switch newRemoteActionCategory {
+        case .windowLayout:
+            action = .windowLayout(actionRawValue: newRemoteWindowAction.rawValue)
+        case .closeTab:
+            action = .closeTabOrWindow
+        case .closeWindow:
+            action = .closeWindow
+        case .missionControl:
+            action = .missionControl
+        case .zoomDocument:
+            action = .zoomDocument(directionRawValue: newRemoteZoomDirection.rawValue)
+        case .mediaControl:
+            action = .mediaControl(kindRawValue: newRemoteMediaKind.rawValue)
+        case .sendShortcut:
+            action = .sendShortcut(
+                keyCode: newRemoteOutputShortcut.keyCode,
+                modifiers: NormalizedModifiers(globalShortcutModifiers: newRemoteOutputShortcut.modifiers)
+            )
+        }
+
+        service.addOrUpdateRemoteActionRule(trigger: trigger, action: action)
+        remoteShortcutInvalidMessage = nil
     }
 
     private var diagnosticsCard: some View {

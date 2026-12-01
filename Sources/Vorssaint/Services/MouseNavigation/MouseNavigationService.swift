@@ -217,7 +217,8 @@ final class MouseNavigationService: ObservableObject {
         // side button, so both have to stay cheap.
         if RadialMenuSupport.claimsMouseButton(buttonNumber)
             || MouseButtonShortcutSupport.claimsButton(buttonNumber)
-            || MouseButtonShortcutService.isCaptureActive {
+            || MouseButtonShortcutService.isCaptureActive
+            || RemoteActionMouseClaimState.claimsMouseButton(buttonNumber) {
             return Unmanaged.passUnretained(event)
         }
 

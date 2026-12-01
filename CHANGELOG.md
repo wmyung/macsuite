@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.6.4:
+  - **Tailscale Remote Mac Action Bridge (`RemoteActionSupport` / `WireProtocol` / `EventTapController` / `RemoteCoordinator` / `TailIMESettings`)**:
+    - Extended TailIME's encrypted Tailscale UDP channel (`WireCommand.execAction`, Curve25519 + HKDF-SHA256 HMAC, `utun*`-verified, at-most-once cached-ACK replay protection) to forward allowlisted remote Mac UI actions while controlling a paired Mac via RustDesk, Apple Screen Sharing, VNC, or Parsec.
+    - Supports both **keyboard shortcut triggers** (works seamlessly with existing Logi Options+ app-specific profiles like `⌃⌘←` / `⌃⌘→` / `⇧⌘D` at both `.cghidEventTap` and `.cgSessionEventTap` levels without local hijack or RustDesk key drops) and **direct mouse button triggers** (Forward, Back, Wheel Click, extra buttons — coordinating cleanly with `MouseNavigationService` and `MouseButtonShortcutService` only while a paired remote Mac session is focused).
+    - Receiver enforces explicit opt-in defaults (`allowIncomingRemoteActions` and `allowIncomingRemoteShortcuts` both OFF by default), a strict UI action allowlist (44 native `WindowLayoutAction` placements, remote Close Tab/Window `⌘W`/`⇧⌘W` without closing local RustDesk, remote Mission Control, Document Zoom, Media Control), fail-closed lock-screen / off-console rejection, per-peer rate limiting, ±15s freshness + persisted `0600` cross-restart replay protection (`ExecActionReplayStore`), and non-key HUD confirmation with RTT / failure diagnostics.
+    - Added 1-click presets in `Settings → TailIME → 원격 Mac 액션 브리지` including **Logi Options+ Left/Right Half (`⌃⌘←` / `⌃⌘→`)**, **Window Suite (`⌃⌘←/→/↑/↓`)**, and **Direct Mouse Side Buttons**.
+
 ### Fixed
 - MacSuite v1.6.3:
   - **TailIME Direct Per-Process TSM Switching (`InputSourceBridge` / `SwitchGenerationTracker` / `RemoteCoordinator`)**:

@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.3-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.3)
+[![Download](https://img.shields.io/badge/Release-v1.6.4-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.4)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.6.3`)
+## 설치파일 바로 다운로드 (`v1.6.4`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.6.3.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.3/MacSuite-1.6.3.dmg)** | `31.5 MB` | `0d2cc51fb5c48e55b8d4e5043f2d30263482f15e207a7dff5a41dc489276d576` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.6.3-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.3/MacSuite-1.6.3-arm64.zip)** | `31.4 MB` | `bec4c250f8baad69894ce6ce882a079460729c0ae8a7a88f7593e67c8e32e28d` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.3/SHA256SUMS.txt)** | `176 B` | [v1.6.3 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.3) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.6.4.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.4/MacSuite-1.6.4.dmg)** | `31.6 MB` | `5078a30bc9b0eb739858a0d95c3144e3275ee3937ffe84b869e8264629f741cc` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.6.4-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.4/MacSuite-1.6.4-arm64.zip)** | `31.6 MB` | `c8bc4295e3a71785ed90e258463947e8e2040645a332d5c8330882a16266399d` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.4/SHA256SUMS.txt)** | `176 B` | [v1.6.4 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.4) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.6.3.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.3/MacSuite-1.6.3.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.6.4.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.4/MacSuite-1.6.4.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -57,7 +57,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | **3D 지구본 전세계 라디오** | `Radio Garden`, 웹 라디오 앱 | Natural Earth 정사영 3D 지구본(지평선 클램핑 대륙·대기 글로우·`0.75x~40x` 부드러운 확대/축소·관성 회전), **지구본을 돌려도 재생 중인 방송이 바뀌지 않는 비파괴 탐색**, 한국어/영어 검색, 즐겨찾기, 수면 타이머 |
 | **임시 파일 공유 (Cloudflare/Wi-Fi/Tailscale) & 오프라인 QR** | `browser-file-delivery`, 임시 파일 공유 웹, QR 웹 사이트 | **설정 › 파일 › 임시 파일 공유**: Tailscale 없이 누구나 브라우저로 받는 **Cloudflare Quick Tunnel(기본)** · 같은 네트워크 **Wi-Fi/LAN 직접 공유** · Tailscale Funnel/Serve(최대 **무제한**) + **100% 오프라인 QR 코드 생성기**(복사·PNG 저장) |
 | **유튜브 다운로더 (재생목록 전체 + 진행바)** | `Downie`, `yt-dlp` CLI 래퍼 | MP4 영상(최고/4K/1080p/720p/480p)·오디오(M4A/MP3/WAV) 및 **유튜브 재생목록 전체(번호순 폴더)** 다운로드, 실시간 `%`·속도·ETA·전체 재생목록 진행바 표시 |
-| **초저지연 한영 전환 & 원격 동기화** | `TailIME.app`, `gksdud`, `Input Source Pro` | 별도 앱 없이 기본 내장, `keyDown` 즉시 전환, 앱별 자동 한영 전환·기억, 커서 옆 `가`/`A` 표시기, Tailscale Mac ↔ Mac/Windows 암호화 원격 동기화 |
+| **초저지연 한영 전환 & 원격 Mac 액션 브리지** | `TailIME.app`, `gksdud`, `Input Source Pro` | 별도 앱 없이 기본 내장, 직접 TSM IPC `keyDown` 즉시 전환, 앱별 자동 한영 전환·기억, 커서 옆 `가`/`A` 표시기, Tailscale Mac ↔ Mac/Windows 암호화 원격 동기화 + **원격 Mac 액션 브리지**(RustDesk·화면 공유 창에서 Logi Options+ `⌃⌘←`/`⌃⌘→` 단축키나 마우스 앞/뒤 버튼으로 원격 Mac 창 좌·우 절반 배치·탭 닫기·Mission Control 직접 실행) |
 | **배터리 충전 제한 (SMC)** | `AlDente Pro`, `battery` CLI | `SMAppService` 특권 데몬 내장: 50~95% 상한, MagSafe LED 연동, 배터리 온도 **열 보호**, **매일 예약 100% 충전**, **4단계 캘리브레이션** |
 | **메뉴바 오거나이저 (노치 대응)** | `Bartender`, `Ice`, `Hidden Bar` | 권한 없는 기본 모드 + Enhanced 플로팅 팝업 바 + 노치 아이콘 간격 프리셋 + 내장/외장 모니터별 자동 접기/펼치기 |
 | **디스플레이 HiDPI · 주사율 · 모니터별 회전** | `BetterDisplay` *(해상도/Hz/회전)* | 내장·외장 모니터별 HiDPI·해상도·주사율(Hz) 및 **0°/90°/180°/270° 화면 회전 + 모니터별 전역 회전 단축키**, 회전된 화면 위 플로팅 확인 창 + **15초 자동 복구·크래시 복원** |
@@ -70,7 +70,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.6.3`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.6.4`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

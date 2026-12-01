@@ -53,6 +53,13 @@ struct TailIMEStrings {
     var rememberPerAppTitle: String = "Remember last language per app"
     var rememberPerAppCaption: String = "Restores the last used Korean/English state when returning to any other app."
     var restoreKeyboardMappingsButton: String = "Restore keyboard HID mappings"
+    var remoteActionsSection: String = "Remote Mac Action Bridge (Windows · Mouse · Shortcuts)"
+    var remoteActionsEnableToggle: String = "Forward shortcut and mouse actions in remote sessions"
+    var remoteActionsEnableCaption: String = "While controlling a paired Mac in RustDesk or Screen Sharing, intercepts mapped shortcuts (e.g. Logi Options+ ⌃⌘←/→) or mouse buttons and executes them natively on the remote Mac over Tailscale UDP."
+    var remoteActionsAllowIncomingToggle: String = "Allow incoming remote UI actions on this Mac"
+    var remoteActionsAllowIncomingCaption: String = "Off by default. Turn on to let paired Macs run safe UI actions (window layout, close tab, Mission Control, zoom, media) on this Mac. Automatically blocked while locked."
+    var remoteActionsAllowShortcutsToggle: String = "Allow incoming remote shortcut injection (Advanced)"
+    var remoteActionsAllowShortcutsCaption: String = "Off by default. Enable on the receiving Mac only if you want custom shortcuts (such as ⇧⌘D) injected directly from paired peers."
 }
 
 extension FeatureStrings {
@@ -169,7 +176,14 @@ extension TailIMEStrings {
         appAutoSwitchCaption: "터미널·IDE 진입 시 영문, 메신저 진입 시 한글 등으로 자동 전환합니다.",
         rememberPerAppTitle: "규칙 없는 앱의 마지막 한영 상태 기억",
         rememberPerAppCaption: "명시적 규칙이 없는 앱도 직전에 사용하던 한영 상태를 기억해 복원합니다.",
-        restoreKeyboardMappingsButton: "한영키 / HID 매핑 즉시 복구"
+        restoreKeyboardMappingsButton: "한영키 / HID 매핑 즉시 복구",
+        remoteActionsSection: "원격 Mac 액션 브리지 (창 배치 · 마우스 · 단축키)",
+        remoteActionsEnableToggle: "원격 세션 시 단축키·마우스 액션 전달",
+        remoteActionsEnableCaption: "RustDesk·화면공유 등에서 페어링된 원격 Mac에 포커스된 동안 등록된 단축키(예: Logi Options+ ⌃⌘←/→)나 마우스 버튼을 암호화 Tailscale UDP로 전달해 원격 Mac 창을 직접 제어합니다.",
+        remoteActionsAllowIncomingToggle: "이 Mac에서 원격 UI 액션 수신 허용",
+        remoteActionsAllowIncomingCaption: "기본 꺼짐. 페어링된 다른 Mac에서 창 배치, 탭 닫기, Mission Control, 확대/축소, 미디어 제어를 실행할 수 있게 허용합니다. (화면 잠금 시 자동 차단)",
+        remoteActionsAllowShortcutsToggle: "원격 단축키 직접 주입 허용 (고급)",
+        remoteActionsAllowShortcutsCaption: "기본 꺼짐. 엄지 버튼(⇧⌘D 등)처럼 임의 단축키를 원격 Mac에 직접 전달할 때만 수신 측 Mac에서 켜세요."
     )
 
     static let ptBR = TailIMEStrings(
