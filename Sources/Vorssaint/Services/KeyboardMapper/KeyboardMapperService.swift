@@ -514,8 +514,8 @@ final class KeyboardMapperService: ObservableObject {
             }
             lastStatusNote = karabinerRunning
                 ? (isKo
-                    ? "Karabiner 실행 중: TailIME을 F18 수신으로 설정했습니다. 아래 'Karabiner에 오른쪽 ⌘ → F18 불러오기'를 누르면 바로 연동됩니다."
-                    : "Karabiner is running: TailIME listens for F18. Import the Right ⌘ -> F18 rule into Karabiner below.")
+                    ? "Karabiner 실행 중: 오른쪽 ⌘ 단독 탭 + F18 모두 자동 인식됩니다. (아래에서 Karabiner 규칙을 불러오면 하드웨어 레벨로 연동됩니다.)"
+                    : "Karabiner is running: Right ⌘ tap fallback and F18 are both active automatically (or import the Karabiner rule below).")
                 : (isKo
                     ? "Karabiner 없이 오른쪽 Command → 한영 전환을 적용했습니다 (잠자기·외장 키보드 재연결 시 자동 유지)."
                     : "Applied Right Command -> Korean/English without Karabiner (auto-restores across sleep & keyboard reconnects).")
@@ -549,7 +549,7 @@ final class KeyboardMapperService: ObservableObject {
                 s.optionalHIDTargetKeyCode = VirtualKeyCode.f18
             }
             lastStatusNote = karabinerRunning
-                ? (isKo ? "Karabiner 실행 중: TailIME을 F18 수신으로 설정했습니다 (Karabiner에서 오른쪽 Option → F18 설정 필요)." : "Karabiner running: TailIME set to F18.")
+                ? (isKo ? "Karabiner 실행 중: 오른쪽 Option 단독 탭 + F18/F19 모두 자동 인식됩니다." : "Karabiner running: Right Option tap fallback and F18/F19 are active automatically.")
                 : (isKo ? "Karabiner 없이 오른쪽 Option → 한영 전환을 적용했습니다." : "Applied Right Option -> Korean/English without Karabiner.")
 
         case .shiftSpace:

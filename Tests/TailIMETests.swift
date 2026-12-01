@@ -1682,5 +1682,333 @@ enum TailIMETests {
             try checkEqual(decodedSettings.allowIncomingRemoteShortcuts, false)
             try checkEqual(decodedSettings.remoteActionRules, [])
         }
+
+        test(suite, "v1.6.5 KoreanLayoutHealthPolicy, RemoteStateSyncPolicy, disabled Karabiner rules, and HID-bypassed modifier-tap fallback") {
+            // 1. Zombie Korean layout detection
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.ABC"
+                ),
+                true,
+                "2SetKorean with ABC layout is Zombie Korean"
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.US"
+                ),
+                true
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul"
+                ),
+                false,
+                "2SetKorean with 2SetHangul layout is healthy"
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.inputmethod.Korean.3SetKorean",
+                    layoutID: "com.apple.keylayout.3SetHangul"
+                ),
+                false
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.inputmethod.Korean.390Sebulshik",
+                    layoutID: "com.apple.keylayout.ABC"
+                ),
+                true
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.inputmethod.Korean.GongjinCheongRomaja",
+                    layoutID: "com.apple.keylayout.ABC"
+                ),
+                false,
+                "Romaja input modes legitimately use ABC layout"
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(
+                    inputSourceID: "com.apple.keylayout.ABC",
+                    layoutID: "com.apple.keylayout.ABC"
+                ),
+                false
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(inputSourceID: nil, layoutID: "com.apple.keylayout.ABC"),
+                false
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.isZombieKorean(inputSourceID: "com.apple.inputmethod.Korean.2SetKorean", layoutID: nil),
+                false
+            )
+
+            // 2. RemoteStateSyncPolicy prevents stale `.state` from overwriting in-flight `.set`
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(command: .state, hasPendingSwitchForPeer: true),
+                false
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(command: .state, hasPendingSwitchForPeer: false),
+                true
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(command: .ack, hasPendingSwitchForPeer: true),
+                true
+            )
+
+            // 3. KarabinerConfigParser skips disabled complex rules and detects Right Option -> F19
+            let karabinerJSON = """
+            {
+              "profiles": [
+                {
+                  "name": "Custom",
+                  "selected": true,
+                  "complex_modifications": {
+                    "rules": [
+                      {
+                        "description": "Disabled old F13 rule",
+                        "enabled": false,
+                        "manipulators": [
+                          {
+                            "type": "basic",
+                            "from": { "key_code": "right_command" },
+                            "to": [{ "key_code": "f13" }]
+                          }
+                        ]
+                      },
+                      {
+                        "description": "Right Option -> F19",
+                        "enabled": true,
+                        "manipulators": [
+                          {
+                            "type": "basic",
+                            "from": { "key_code": "right_option" },
+                            "to_if_alone": [{ "key_code": "f19" }]
+                          },
+                          {
+                            "type": "basic",
+                            "enabled": false,
+                            "from": { "key_code": "right_control" },
+                            "to": [{ "key_code": "f14" }]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+            """
+            let parsed = KarabinerConfigParser.parse(data: Data(karabinerJSON.utf8))
+            let parsedCodes = Set(parsed.detectedTriggers.map(\.keyCode))
+            try check(parsedCodes.contains(VirtualKeyCode.f19), "Enabled Right Option -> F19 rule must be detected")
+            try check(!parsedCodes.contains(VirtualKeyCode.f13), "Disabled complex rule must be ignored")
+            try check(!parsedCodes.contains(VirtualKeyCode.f14), "Disabled manipulator must be ignored")
+
+            // 4. TriggerResolver adds standalone modifier-tap fallback when HID remap is bypassed & Karabiner has no switch rule
+            var optSettings = AppSettings()
+            optSettings.optionalHIDRemapEnabled = true
+            optSettings.optionalHIDSourceUsage = HIDKeyUsage.rightOption
+            optSettings.userTriggers = [TriggerSpec(keyCode: VirtualKeyCode.f18, modifiers: [], kind: .ownedKey, origin: .userPreset)]
+            let emptyHotkeys = InputSourceHotkeysSnapshot(
+                previousSource: nil,
+                nextSource: nil,
+                capsLockSwitchesToABC: false,
+                fnKeyChangesInputSource: false
+            )
+            let emptyKarabiner = KarabinerDiscoveryResult(profileName: nil, detectedTriggers: [])
+            let bypassed = TriggerResolver.resolveActiveTriggers(
+                settings: optSettings,
+                systemHotkeys: emptyHotkeys,
+                karabiner: emptyKarabiner,
+                hidRemapActive: false
+            )
+            try check(
+                bypassed.contains { $0.keyCode == VirtualKeyCode.rightOption && $0.kind == .modifierTap },
+                "Right Option modifierTap fallback must activate when HID remap is bypassed and Karabiner has no switch trigger"
+            )
+            let activeHID = TriggerResolver.resolveActiveTriggers(
+                settings: optSettings,
+                systemHotkeys: emptyHotkeys,
+                karabiner: emptyKarabiner,
+                hidRemapActive: true
+            )
+            try check(
+                !activeHID.contains { $0.keyCode == VirtualKeyCode.rightOption && $0.kind == .modifierTap },
+                "No duplicate modifierTap fallback needed while physical HID remap is active"
+            )
+            let withKarabinerF19 = TriggerResolver.resolveActiveTriggers(
+                settings: optSettings,
+                systemHotkeys: emptyHotkeys,
+                karabiner: parsed,
+                hidRemapActive: false
+            )
+            try check(
+                withKarabinerF19.contains { $0.keyCode == VirtualKeyCode.f19 },
+                "Karabiner F19 trigger must be resolved"
+            )
+            try check(
+                !withKarabinerF19.contains { $0.keyCode == VirtualKeyCode.rightOption && $0.kind == .modifierTap },
+                "Do not add modifierTap fallback when Karabiner already provides a switch trigger"
+            )
+
+            // 5. Detached KIM_Extension detection (decomposed Jamo like ㅇㅣ ㅊㅐㅌㅣㅇ when layout=2SetHangul is stale from another app)
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.ABC",
+                    wasPreviouslyKorean: false,
+                    overrideChanged: false,
+                    frontmostPID: 5383,
+                    verifiedKoreanPID: 5383
+                ),
+                true
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul",
+                    wasPreviouslyKorean: false,
+                    overrideChanged: false,
+                    frontmostPID: 5383,
+                    verifiedKoreanPID: 476
+                ),
+                true
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul",
+                    wasPreviouslyKorean: false,
+                    overrideChanged: true,
+                    frontmostPID: 5383,
+                    verifiedKoreanPID: 476
+                ),
+                false
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul",
+                    wasPreviouslyKorean: false,
+                    overrideChanged: false,
+                    frontmostPID: 476,
+                    verifiedKoreanPID: 476
+                ),
+                false
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul",
+                    wasPreviouslyKorean: true,
+                    overrideChanged: false,
+                    frontmostPID: 5383,
+                    verifiedKoreanPID: 476
+                ),
+                false
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul",
+                    wasPreviouslyKorean: true,
+                    overrideChanged: false,
+                    frontmostPID: 5383,
+                    verifiedKoreanPID: 476,
+                    forceVerifyActivation: true
+                ),
+                true
+            )
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.GongjinCheongRomaja",
+                    layoutID: "com.apple.keylayout.ABC",
+                    wasPreviouslyKorean: false,
+                    overrideChanged: false,
+                    frontmostPID: 5383,
+                    verifiedKoreanPID: 476
+                ),
+                false
+            )
+
+            // 6. RemoteStateSyncPolicy protects in-flight .set from delayed .pong and older out-of-order .ack
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .pong,
+                    hasPendingSwitchForPeer: true
+                ),
+                false
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .pong,
+                    hasPendingSwitchForPeer: false
+                ),
+                true
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .pong,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: 9,
+                    latestSwitchSeqForPeer: 11
+                ),
+                false
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .pong,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: 12,
+                    latestSwitchSeqForPeer: 11
+                ),
+                true
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .ack,
+                    hasPendingSwitchForPeer: true,
+                    replyToSeq: 10,
+                    latestSwitchSeqForPeer: 11
+                ),
+                false
+            )
+            // Even after newer seq 11 has already been ACKed and removed from pendingRequests,
+            // an older out-of-order ACK for seq 10 must STILL be rejected!
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .ack,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: 10,
+                    latestSwitchSeqForPeer: 11
+                ),
+                false
+            )
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .ack,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: 11,
+                    latestSwitchSeqForPeer: 11
+                ),
+                true
+            )
+
+            // 7. HoldGate discardOnAutoFlush drops buffered typing on timeout (even if re-armed) while preserving safe releases
+            var healGate = HoldGate<String>(maxBufferedEvents: 64)
+            _ = healGate.arm(now: 100.0, maxDuration: 0.220, discardOnAutoFlush: true)
+            // Re-arming with shorter non-discard gate while already armed must preserve stricter heal protection!
+            _ = healGate.arm(now: 100.005, maxDuration: 0.028, discardOnAutoFlush: false)
+            _ = healGate.enqueueIfArmed("priorUp", kind: .keyUp, keyCode: 11, now: 100.010)
+            _ = healGate.enqueueIfArmed("aDown", kind: .keyDown, keyCode: 0, now: 100.050)
+            try checkEqual(healGate.isArmed, true) // 100.050 < preserved 100.220 deadline
+            let timeoutRes = healGate.enqueueIfArmed("bDown", kind: .keyDown, keyCode: 1, now: 100.250)
+            try checkEqual(timeoutRes.overflowFlush, ["priorUp"])
+        }
     }
 }

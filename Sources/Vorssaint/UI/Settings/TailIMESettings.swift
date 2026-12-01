@@ -36,6 +36,8 @@ struct TailIMESettings: View {
     @State private var customRuleBundleID = ""
     @State private var customRuleAppName = ""
     @State private var customRuleLang: InputLanguage = .english
+    @State private var cachedRunningApps: [(bundleID: String, name: String)] = []
+    @State private var liveDiagnosticsEnabled = false
 
     // Remote Mac Action Bridge editor state
     @State private var newRemoteTriggerKind: RemoteActionTriggerKindUI = .shortcut
@@ -146,9 +148,11 @@ struct TailIMESettings: View {
         .toggleStyle(.switch)
         .onAppear {
             service.syncWithPreferences()
-            service.setDiagnosticsLive(true)
+            cachedRunningApps = service.runningSelectableApps()
+            service.setDiagnosticsLive(liveDiagnosticsEnabled)
         }
         .onDisappear {
+            liveDiagnosticsEnabled = false
             service.setDiagnosticsLive(false)
             service.setRecordingTrigger(false)
         }
@@ -509,7 +513,7 @@ struct TailIMESettings: View {
                     Divider()
                     HStack(spacing: 8) {
                         Menu(isKo ? "실행 중인 앱 추가…" : "Add running app…") {
-                            ForEach(service.runningSelectableApps(), id: \.bundleID) { item in
+                            ForEach(cachedRunningApps, id: \.bundleID) { item in
                                 Menu(item.name) {
                                     Button("\(item.name) → EN (ABC)") {
                                         service.addOrUpdateAppRule(bundleID: item.bundleID, appName: item.name, targetLanguage: .english)
@@ -518,6 +522,10 @@ struct TailIMESettings: View {
                                         service.addOrUpdateAppRule(bundleID: item.bundleID, appName: item.name, targetLanguage: .korean)
                                     }
                                 }
+                            }
+                            Divider()
+                            Button(isKo ? "앱 목록 새로고침" : "Refresh app list") {
+                                cachedRunningApps = service.runningSelectableApps()
                             }
                         }
                         Spacer()
@@ -1014,12 +1022,21 @@ struct TailIMESettings: View {
     }
 
     private var diagnosticsCard: some View {
-        SettingsCard(title: strings.diagnosticsSection) {
+        let isKo = l10n.language == .ko
+        return SettingsCard(title: strings.diagnosticsSection) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("HID Tap: \(service.hidTapActive ? "ON" : "OFF") · Session Tap: \(service.sessionTapActive ? "ON" : "OFF") · Secure Input: \(service.secureInputAppName ?? "OFF")")
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Toggle(isKo ? "실시간 키 이벤트 진단 로그 기록" : "Live key event diagnostics log", isOn: Binding(
+                    get: { liveDiagnosticsEnabled },
+                    set: { val in
+                        liveDiagnosticsEnabled = val
+                        service.setDiagnosticsLive(val)
+                    }
+                ))
+                .font(.caption)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         Button(strings.restoreKeyboardMappingsButton) { service.forceRestoreAllHIDMappings() }

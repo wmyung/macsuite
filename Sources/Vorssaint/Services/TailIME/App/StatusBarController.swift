@@ -1,6 +1,6 @@
 import AppKit
 
-struct StatusBarPresentation {
+struct StatusBarPresentation: Equatable {
     let localLanguage: InputLanguage
     let localSourceName: String
     let enabled: Bool
@@ -75,14 +75,14 @@ final class TailIMEStatusBarController: NSObject, NSMenuDelegate {
                 statusItem = item
                 updateButtonTitle("한", remoteActive: false, warning: false, paused: false)
                 if let latestPresentation {
-                    update(latestPresentation)
+                    update(latestPresentation, force: true)
                 }
             } else if let existing = statusItem {
                 if !existing.isVisible {
                     existing.isVisible = true
                 }
                 if let latestPresentation {
-                    update(latestPresentation)
+                    update(latestPresentation, force: true)
                 }
             }
         } else if let item = statusItem {
@@ -107,7 +107,10 @@ final class TailIMEStatusBarController: NSObject, NSMenuDelegate {
         setVisible(true)
     }
 
-    func update(_ presentation: StatusBarPresentation) {
+    func update(_ presentation: StatusBarPresentation, force: Bool = false) {
+        if !force, latestPresentation == presentation {
+            return
+        }
         latestPresentation = presentation
         guard statusItem != nil else { return }
 

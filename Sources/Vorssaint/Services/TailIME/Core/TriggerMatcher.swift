@@ -50,7 +50,8 @@ public enum TriggerResolver {
     public static func resolveActiveTriggers(
         settings: AppSettings,
         systemHotkeys: InputSourceHotkeysSnapshot,
-        karabiner: KarabinerDiscoveryResult
+        karabiner: KarabinerDiscoveryResult,
+        hidRemapActive: Bool = true
     ) -> [TriggerSpec] {
         var result: [TriggerSpec] = []
         var seen: Set<String> = []
@@ -64,6 +65,28 @@ public enum TriggerResolver {
         // 1. Explicit user-recorded or preset triggers have highest priority
         for spec in settings.userTriggers {
             append(spec)
+        }
+
+        // 1b. If the user selected a modifier key (Right ⌘ / Right ⌥ / Right ⌃) via TailIME HID remap,
+        //     but HID remapping is currently bypassed (e.g. Karabiner-Elements or SuperKey is running)
+        //     and Karabiner has no discovered switch trigger yet, automatically add a standalone modifier-tap
+        //     fallback so that key STILL switches Korean/English instead of going silent!
+        if settings.optionalHIDRemapEnabled && !hidRemapActive && karabiner.detectedTriggers.isEmpty {
+            let fallbackKeyCode: Int64?
+            switch settings.optionalHIDSourceUsage {
+            case HIDKeyUsage.rightCommand: fallbackKeyCode = VirtualKeyCode.rightCommand
+            case HIDKeyUsage.rightOption:  fallbackKeyCode = VirtualKeyCode.rightOption
+            case HIDKeyUsage.rightControl: fallbackKeyCode = VirtualKeyCode.rightControl
+            default: fallbackKeyCode = nil
+            }
+            if let fallbackKeyCode {
+                append(TriggerSpec(
+                    keyCode: fallbackKeyCode,
+                    modifiers: [],
+                    kind: .modifierTap,
+                    origin: .userPreset
+                ))
+            }
         }
 
         // 2. System symbolic hotkey 60 (previous input source).

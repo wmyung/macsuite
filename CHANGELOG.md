@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.6.5:
+  - **TailIME macOS 26 "Zombie Korean" & Detached-KIM Decomposed-Jamo Self-Healing (`KoreanLayoutHealthPolicy` / `InputSourceBridge` / `TailIMEService`)**:
+    - Diagnosed and fixed BOTH faces of the macOS 26 + Electron/Chromium/ViewBridge bug where `KIM_Extension` never ran `Activate Server` for the focused app:
+      1. **Zombie Korean (`wlrma gksrmffh...`)**: `TISCopyCurrentKeyboardInputSource()` flipped to `com.apple.inputmethod.Korean.2SetKorean` while `TISCopyCurrentKeyboardLayoutInputSource()` stayed stuck on `com.apple.keylayout.ABC`, emitting raw English.
+      2. **Detached `KIM_Extension` / Decomposed Jamo (`ㅇㅣ ㅊㅐㅌㅣㅇ...`)**: Another app left `AppleKeyboardLayoutOverridePasteboard` on `com.apple.keylayout.2SetHangul` while the newly focused Electron app never activated `KIM_Extension` (`changeCount` did not advance), causing `HIToolbox` to emit raw Compatibility Jamo without syllable composition.
+    - Added microsecond health verification (`KoreanLayoutHealthPolicy.isZombieKorean` + `needsKoreanActivationHeal`, preserving Latin layouts for Romaja modes and avoiding redundant heals within the same verified PID) and automatic offscreen 1×1 invisible Cocoa `NSTextView` transient focus handoff (`~44ms`, suppressing `AppAutoSwitch` and `HoldGate` flushes while active, never firing during remote viewer sessions or Secure Input / lock screen), forcing `KIM_Extension` to execute `Activate Server` + `Overriding keyboard` (`com.apple.keylayout.2SetHangul`) and restoring fast 4–9ms direct TSM switching.
+    - Exposed `localLayout` and `zombieKorean` fields in `tailime-ctl status` and propagated `zombie-korean-layout` failure codes cleanly in remote `.set` / `.expectSet` `.ack` responses.
+  - **TailIME Settings Main-Thread Latency & CPU Fix (`TailIMESettings` / `TailIMEService` / `StatusBarController`)**:
+    - Fixed a severe main-thread stall (60%+ CPU / 650–1,500ms language-switch lag while the TailIME Settings page was open) caused by auto-enabling per-keystroke `@Published diagnosticLog` updates on `onAppear`, unconditionally mutating 14 `@Published` properties in `refreshPublishedState()`, and calling `NSWorkspace.shared.runningApplications` inside `TailIMESettings.body` on every SwiftUI pass.
+    - Made live key event diagnostics explicitly opt-in (default OFF, auto-OFF on disappear), cached the running-app menu list, diff-guarded all `@Published` & `StatusBarPresentation` updates, and moved Karabiner process detection off the main thread.
+  - **Cross-Configuration Trigger & Remote State Resilience (`KarabinerConfigParser` / `TriggerResolver` / `RemoteCoordinator` / `SettingsStore`)**:
+    - Prevented unsolicited remote `.state` packets from overwriting an optimistic language target while a newer `.set`/`.expectSet` is still in flight (`RemoteStateSyncPolicy`), and armed Direct UDP `HoldGate` across both Direct and DERP/CLI-less Tailscale paths.
+    - Ignored disabled Karabiner complex rules/manipulators (`"enabled": false`), added automatic `.modifierTap` fallback for `Right ⌥` / `Right ⌘` / `Right ⌃` when physical HID remapping is bypassed by Karabiner/SuperKey without an imported rule, and live-refreshed macOS symbolic hotkeys & late-installed `~/.config/karabiner` directories in the background without requiring restart.
+
 ### Added
 - MacSuite v1.6.4:
   - **Tailscale Remote Mac Action Bridge (`RemoteActionSupport` / `WireProtocol` / `EventTapController` / `RemoteCoordinator` / `TailIMESettings`)**:

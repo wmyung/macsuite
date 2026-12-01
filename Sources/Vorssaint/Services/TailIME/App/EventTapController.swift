@@ -236,6 +236,60 @@ final class EventTapController {
         }
     }
 
+    /// Synchronously arms/extends BOTH HID and Session HoldGates on the high-priority tap thread
+    /// before a brief offscreen Zombie-Korean focus heal so buffered typing NEVER expires and leaks
+    /// into the invisible offscreen `NSTextView`. Returns `nil` if the tap run loop is unavailable
+    /// or did not confirm arming within 25ms (cancelling any late arm so no orphan gate is left).
+    /// Heal gates also discard buffered typing on timeout so a stalled main queue can never replay
+    /// keystrokes into the hidden window.
+    func armHoldGatesForTransientHeal(maxDuration: TimeInterval) -> (hidGen: UInt64, sessionGen: UInt64)? {
+        guard let rl = lifecycleLock.withLock({ $0.runLoop }) else { return nil }
+        struct ArmState {
+            var cancelled = false
+            var gens: (UInt64, UInt64)?
+        }
+        let stateBox = OSAllocatedUnfairLock<ArmState>(initialState: ArmState())
+        let done = DispatchSemaphore(value: 0)
+        CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+            defer { done.signal() }
+            guard let self else { return }
+            if stateBox.withLock({ $0.cancelled }) { return }
+            guard self.hidTap != nil || self.sessionTap != nil else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let hGen = self.armHoldGateOnTapThread(maxDuration: maxDuration, now: now, discardOnTimeout: true)
+            let sGen = self.armSessionHoldGateOnTapThread(maxDuration: maxDuration, now: now, discardOnTimeout: true)
+            let lateCancelled = stateBox.withLock { st -> Bool in
+                if st.cancelled { return true }
+                st.gens = (hGen, sGen)
+                return false
+            }
+            if lateCancelled {
+                if let drained = self.holdGate.flushIfGeneration(hGen, reason: .completed, discard: false) {
+                    self.cancelHoldTimer()
+                    self.repostEvents(drained, tap: .cghidEventTap)
+                }
+                if let drained = self.sessionHoldGate.flushIfGeneration(sGen, reason: .completed, discard: false) {
+                    self.cancelSessionHoldTimer()
+                    self.repostEvents(drained, tap: .cgSessionEventTap)
+                }
+            }
+        }
+        CFRunLoopWakeUp(rl)
+        let waitResult = done.wait(timeout: .now() + 0.025)
+        let outcome: (confirmed: (UInt64, UInt64)?, rollback: (UInt64, UInt64)?) = stateBox.withLock { st in
+            if waitResult != .success {
+                st.cancelled = true
+                return (nil, st.gens)
+            }
+            return (st.gens, nil)
+        }
+        if let rollback = outcome.rollback {
+            flushHoldGateAsync(reason: .completed, expectedGeneration: rollback.0, discard: false)
+            flushSessionHoldGateAsync(reason: .completed, expectedGeneration: rollback.1, discard: false)
+        }
+        return outcome.confirmed
+    }
+
     func flushHoldGateAsync(
         reason: HoldGate<CGEvent>.FlushReason,
         expectedGeneration: UInt64? = nil,
@@ -960,24 +1014,32 @@ final class EventTapController {
 
     // MARK: - HoldGate Helpers (Always called on tap thread)
 
-    private func armHoldGateOnTapThread(maxDuration: TimeInterval, now: TimeInterval) -> UInt64 {
-        let gen = holdGate.arm(now: now, maxDuration: maxDuration)
-        scheduleHoldTimeout(generation: gen, delay: maxDuration)
+    private func armHoldGateOnTapThread(
+        maxDuration: TimeInterval,
+        now: TimeInterval,
+        discardOnTimeout: Bool = false
+    ) -> UInt64 {
+        let gen = holdGate.arm(now: now, maxDuration: maxDuration, discardOnAutoFlush: discardOnTimeout)
+        scheduleHoldTimeout(generation: gen, delay: maxDuration, discardOnTimeout: discardOnTimeout)
         return gen
     }
 
-    private func armSessionHoldGateOnTapThread(maxDuration: TimeInterval, now: TimeInterval) -> UInt64 {
-        let gen = sessionHoldGate.arm(now: now, maxDuration: maxDuration)
-        scheduleSessionHoldTimeout(generation: gen, delay: maxDuration)
+    private func armSessionHoldGateOnTapThread(
+        maxDuration: TimeInterval,
+        now: TimeInterval,
+        discardOnTimeout: Bool = false
+    ) -> UInt64 {
+        let gen = sessionHoldGate.arm(now: now, maxDuration: maxDuration, discardOnAutoFlush: discardOnTimeout)
+        scheduleSessionHoldTimeout(generation: gen, delay: maxDuration, discardOnTimeout: discardOnTimeout)
         return gen
     }
 
-    private func scheduleHoldTimeout(generation: UInt64, delay: TimeInterval) {
+    private func scheduleHoldTimeout(generation: UInt64, delay: TimeInterval, discardOnTimeout: Bool = false) {
         cancelHoldTimer()
         let timer = DispatchSource.makeTimerSource(queue: holdTimerQueue)
         timer.schedule(deadline: .now() + delay)
         timer.setEventHandler { [weak self] in
-            self?.flushHoldGateAsync(reason: .timeout, expectedGeneration: generation, discard: false)
+            self?.flushHoldGateAsync(reason: .timeout, expectedGeneration: generation, discard: discardOnTimeout)
         }
         timer.resume()
         holdGateTimer = timer
@@ -988,12 +1050,12 @@ final class EventTapController {
         holdGateTimer = nil
     }
 
-    private func scheduleSessionHoldTimeout(generation: UInt64, delay: TimeInterval) {
+    private func scheduleSessionHoldTimeout(generation: UInt64, delay: TimeInterval, discardOnTimeout: Bool = false) {
         cancelSessionHoldTimer()
         let timer = DispatchSource.makeTimerSource(queue: holdTimerQueue)
         timer.schedule(deadline: .now() + delay)
         timer.setEventHandler { [weak self] in
-            self?.flushSessionHoldGateAsync(reason: .timeout, expectedGeneration: generation, discard: false)
+            self?.flushSessionHoldGateAsync(reason: .timeout, expectedGeneration: generation, discard: discardOnTimeout)
         }
         timer.resume()
         sessionHoldTimer = timer

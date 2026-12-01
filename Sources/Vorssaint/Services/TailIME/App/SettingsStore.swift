@@ -233,6 +233,21 @@ final class SettingsStore {
         onTrustedPeersChanged?(list)
     }
 
+    var isWatchingKarabinerDirectory: Bool {
+        karabinerWatcher != nil
+    }
+
+    /// Ensures the `~/.config/karabiner` directory watcher is attached once the directory exists
+    /// (e.g. if Karabiner-Elements was installed after MacSuite launched). Returns true when newly attached.
+    @discardableResult
+    func ensureKarabinerDirectoryWatcherStarted() -> Bool {
+        guard karabinerWatcher == nil else { return false }
+        let dirPath = KarabinerConfigParser.defaultConfigDirectory
+        guard FileManager.default.fileExists(atPath: dirPath) else { return false }
+        startWatchingKarabinerDirectory()
+        return karabinerWatcher != nil
+    }
+
     /// Watches `~/.config/karabiner` directory for atomic rewrites of `karabiner.json`.
     func startWatchingKarabinerDirectory() {
         stopWatchingKarabinerDirectory()

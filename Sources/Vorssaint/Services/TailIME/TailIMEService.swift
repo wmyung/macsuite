@@ -73,6 +73,10 @@ final class TailIMEService: ObservableObject {
     private var lastActiveBundleID: String = ""
     private var lastAutoSwitchBundleID: String = ""
     private var lastShownIndicatorLanguage: InputLanguage?
+    private var suppressAutoSwitchUntil: TimeInterval = 0
+    private var suppressAutoSwitchBundleID: String = ""
+    private var healthTickCount: Int = 0
+    private var triggerPollInFlight = false
 
     private var identity: CryptoIdentity = CryptoIdentity.generateEphemeral()
     private let keychainQueue = DispatchQueue(label: "com.wmyung.macsuite.tailime.keychain", qos: .userInitiated)
@@ -95,6 +99,8 @@ final class TailIMEService: ObservableObject {
     private var karabinerDiscovery = KarabinerDiscoveryResult(profileName: nil, detectedTriggers: [])
     private var currentLocalHoldGen: UInt64 = 0
     private var currentSessionHoldGen: UInt64 = 0
+    private var transientHealHIDHoldGen: UInt64 = 0
+    private var transientHealSessionHoldGen: UInt64 = 0
 
     private var isWired = false
     private var engineActive = false
@@ -690,6 +696,41 @@ final class TailIMEService: ObservableObject {
             }
         }
 
+        localEngine.onWillPerformTransientHeal = { [weak self] targetBundleID in
+            guard let self else { return false }
+            // Synchronously extend BOTH HID & Session HoldGates past the ~94ms heal/settle window
+            // (with discard-on-timeout) BEFORE activating the invisible offscreen NSTextView.
+            // If arming fails or times out, abort the heal instead of opening an unguarded window!
+            guard let gens = self.tapController.armHoldGatesForTransientHeal(maxDuration: 0.220) else {
+                return false
+            }
+            self.suppressAutoSwitchBundleID = targetBundleID.lowercased()
+            self.suppressAutoSwitchUntil = ProcessInfo.processInfo.systemUptime + 0.85
+            self.transientHealHIDHoldGen = gens.hidGen
+            self.transientHealSessionHoldGen = gens.sessionGen
+            return true
+        }
+
+        localEngine.onDidFinishTransientHeal = { [weak self] discardBuffered in
+            guard let self else { return }
+            let reason: HoldGate<CGEvent>.FlushReason = discardBuffered ? .focusChanged : .completed
+            if self.transientHealHIDHoldGen != 0 {
+                let gen = self.transientHealHIDHoldGen
+                self.transientHealHIDHoldGen = 0
+                self.tapController.flushHoldGateAsync(reason: reason, expectedGeneration: gen, discard: discardBuffered)
+            }
+            if self.transientHealSessionHoldGen != 0 {
+                let sgen = self.transientHealSessionHoldGen
+                self.transientHealSessionHoldGen = 0
+                self.tapController.flushSessionHoldGateAsync(reason: reason, expectedGeneration: sgen, discard: discardBuffered)
+            }
+        }
+
+        localEngine.shouldAllowTransientHeal = { [weak self] in
+            guard let self else { return false }
+            return !self.sessionWatcher.currentContext.hasActiveRemoteSession
+        }
+
         localEngine.onInputSourceChanged = { [weak self] info in
             guard let self, self.isRunning else { return }
             self.tapController.updateSnapshot { $0.localIsKorean = (info.language == .korean) }
@@ -926,7 +967,8 @@ final class TailIMEService: ObservableObject {
         activeTriggers = TriggerResolver.resolveActiveTriggers(
             settings: s,
             systemHotkeys: hotkeys,
-            karabiner: karabinerDiscovery
+            karabiner: karabinerDiscovery,
+            hidRemapActive: hidRemapAppliedCount > 0
         )
         let safeCarrier = TriggerResolver.safeCarrierPair(
             preferred: s.carrierPair,
@@ -973,6 +1015,7 @@ final class TailIMEService: ObservableObject {
             && !isPaused
             && s.optionalHIDRemapEnabled
             && !conflict
+        let prevHIDActive = (hidRemapAppliedCount > 0)
         let status = hidRemapper.reconcile(
             enabled: wantsRemap,
             sourceUsage: s.optionalHIDSourceUsage,
@@ -980,6 +1023,9 @@ final class TailIMEService: ObservableObject {
         )
         hidRemapAppliedCount = status.appliedCount
         hidRemapStatusMessage = status.message
+        if (hidRemapAppliedCount > 0) != prevHIDActive {
+            reloadTriggersAndKarabiner()
+        }
     }
 
     private func scheduleHIDReconcileRetries() {
@@ -1137,6 +1183,19 @@ final class TailIMEService: ObservableObject {
 
     private func handleFrontmostAppActivated(bundleID: String) {
         let lower = bundleID.lowercased()
+        let now = ProcessInfo.processInfo.systemUptime
+        let ownBundle = Bundle.main.bundleIdentifier?.lowercased() ?? ""
+        // Ignore the brief offscreen focus bounce from TransientIMEHealer so AppAutoSwitch
+        // and per-app language memory never revert a freshly healed Korean layout!
+        if now < suppressAutoSwitchUntil {
+            if lower == ownBundle || lower == suppressAutoSwitchBundleID {
+                return
+            }
+            // User switched to a 3rd app: clear suppression immediately so a subsequent
+            // return to the original app is processed normally by AppAutoSwitch.
+            suppressAutoSwitchUntil = 0
+            suppressAutoSwitchBundleID = ""
+        }
         let prevBundle = lastActiveBundleID
         lastActiveBundleID = lower
         // Save previous app's language before switching if remember-per-app is enabled.
@@ -1212,14 +1271,45 @@ final class TailIMEService: ObservableObject {
             menuBarBadgeOnScreen = true
         }
 
-        // Keep Super Key & Karabiner conflict guards live even if toggled after TailIME started
-        // (so quitting or launching Karabiner automatically resumes or pauses standalone HID remapping).
+        // Keep Super Key conflict guard live on main thread (fast UserDefaults check), and check
+        // Karabiner process + system input-source shortcuts off-main so `tailime_find_pids_matching_path`
+        // never stalls the main thread during fast typing.
         let nowSuperKeyConflict = AppFeature.superKey.isAvailable
             && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
-        let nowKarabinerRunning = HIDRemapper.isKarabinerRunning()
-        if lastReconciledSuperKeyConflict != nowSuperKeyConflict
-            || lastReconciledKarabinerRunning != nowKarabinerRunning {
+        if lastReconciledSuperKeyConflict != nowSuperKeyConflict {
             reconcileHIDRemapper()
+            reloadTriggersAndKarabiner()
+            refreshPublishedState()
+        }
+
+        // Periodically (~6s for shortcuts/Karabiner config, ~2s for Karabiner process state) refresh off-main.
+        healthTickCount &+= 1
+        let shouldPollConfig = (healthTickCount % 3 == 0)
+        if !triggerPollInFlight {
+            triggerPollInFlight = true
+            let prevHotkeys = localEngine.currentHotkeys
+            let prevKarabiner = karabinerDiscovery
+            let prevKarabinerRunning = lastReconciledKarabinerRunning
+            let newlyWatched = shouldPollConfig ? settingsStore.ensureKarabinerDirectoryWatcherStarted() : false
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let nowKarabinerRunning = HIDRemapper.isKarabinerRunning()
+                let latestHotkeys = shouldPollConfig ? SymbolicHotkeysParser.readSystem() : prevHotkeys
+                let latestKarabiner = shouldPollConfig ? KarabinerConfigParser.loadDefault() : prevKarabiner
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.triggerPollInFlight = false
+                    guard self.isRunning, self.engineActive else { return }
+                    let karabinerStateChanged = (prevKarabinerRunning != nowKarabinerRunning)
+                    let configChanged = shouldPollConfig && (newlyWatched || latestHotkeys != prevHotkeys || latestKarabiner != prevKarabiner)
+                    if karabinerStateChanged {
+                        self.reconcileHIDRemapper()
+                    }
+                    if karabinerStateChanged || configChanged {
+                        self.reloadTriggersAndKarabiner()
+                        self.refreshPublishedState()
+                    }
+                }
+            }
         }
 
         let onConsole = Self.readConsoleSessionActive()
@@ -1314,6 +1404,8 @@ final class TailIMEService: ObservableObject {
                     "keychainLoading": self.keychainLoading,
                     "keychainError": self.keychainErrorStatus.map(Int.init) ?? 0,
                     "localSource": cur?.id ?? "",
+                    "localLayout": self.localEngine.currentKeyboardLayoutID() ?? "",
+                    "zombieKorean": self.localEngine.isCurrentSourceZombieKorean,
                     "localLang": cur?.language.rawValue ?? "unknown",
                     "triggers": self.activeTriggers.map(\.label),
                     "boundUDP": self.boundUDPAddresses,
@@ -1470,26 +1562,39 @@ final class TailIMEService: ObservableObject {
         let s = settingsStore.settings
         let conflicts = detectConflictingIMEApps()
 
-        currentLanguage = cur?.language ?? .other
-        currentSourceName = cur?.localizedName ?? cur?.id ?? "Unknown"
-        accessibilityGranted = AXIsProcessTrusted()
-        settings = s
-        deviceID = identity.deviceID
-        tailscaleSnapshot = remoteCoordinator.currentTailscaleSnapshot
-        peerStates = remoteCoordinator.peerStates
-        trustedPeers = settingsStore.trustedPeers
-        legacyIdentityMismatch = settingsStore.hasLegacyIdentityMismatch
-        remoteContext = ctx
-        conflictingApps = conflicts
-        superKeyConflict = AppFeature.superKey.isAvailable
+        let nextLanguage = cur?.language ?? .other
+        let nextSourceName = cur?.localizedName ?? cur?.id ?? "Unknown"
+        let nextAccessibility = AXIsProcessTrusted()
+        let nextDeviceID = identity.deviceID
+        let nextSnapshot = remoteCoordinator.currentTailscaleSnapshot
+        let nextPeerStates = remoteCoordinator.peerStates
+        let nextTrustedPeers = settingsStore.trustedPeers
+        let nextLegacyMismatch = settingsStore.hasLegacyIdentityMismatch
+        let nextSuperKeyConflict = AppFeature.superKey.isAvailable
             && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
-
+        let nextKarabinerSummary: String
         if let profile = karabinerDiscovery.profileName {
             let count = karabinerDiscovery.detectedTriggers.count
-            karabinerSummary = "\(profile) (\(count))"
+            nextKarabinerSummary = "\(profile) (\(count))"
         } else {
-            karabinerSummary = "Not detected"
+            nextKarabinerSummary = "Not detected"
         }
+
+        // Diff-guard every @Published assignment so unchanged refreshes never trigger redundant
+        // SwiftUI layout passes on the main thread while the user is typing.
+        if currentLanguage != nextLanguage { currentLanguage = nextLanguage }
+        if currentSourceName != nextSourceName { currentSourceName = nextSourceName }
+        if accessibilityGranted != nextAccessibility { accessibilityGranted = nextAccessibility }
+        if settings != s { settings = s }
+        if deviceID != nextDeviceID { deviceID = nextDeviceID }
+        if tailscaleSnapshot != nextSnapshot { tailscaleSnapshot = nextSnapshot }
+        if peerStates != nextPeerStates { peerStates = nextPeerStates }
+        if trustedPeers != nextTrustedPeers { trustedPeers = nextTrustedPeers }
+        if legacyIdentityMismatch != nextLegacyMismatch { legacyIdentityMismatch = nextLegacyMismatch }
+        if remoteContext != ctx { remoteContext = ctx }
+        if conflictingApps != conflicts { conflictingApps = conflicts }
+        if superKeyConflict != nextSuperKeyConflict { superKeyConflict = nextSuperKeyConflict }
+        if karabinerSummary != nextKarabinerSummary { karabinerSummary = nextKarabinerSummary }
 
         let activeSummary = activeTriggers.isEmpty
             ? "None"
@@ -1501,17 +1606,17 @@ final class TailIMEService: ObservableObject {
             return nil
         }()
         let presentation = StatusBarPresentation(
-            localLanguage: currentLanguage,
-            localSourceName: currentSourceName,
+            localLanguage: nextLanguage,
+            localSourceName: nextSourceName,
             enabled: s.enabled,
             paused: isPaused,
-            accessibilityGranted: accessibilityGranted,
+            accessibilityGranted: nextAccessibility,
             keychainErrorStatus: keychainErrorStatus,
             secureInputAppName: secureInputAppName,
             conflictingApps: conflicts,
             remoteContext: ctx,
             remotePeerState: peerState,
-            tailscalePeers: tailscaleSnapshot.desktopPeers,
+            tailscalePeers: nextSnapshot.desktopPeers,
             pinnedPeerID: s.pinnedPeerID,
             activeTriggersSummary: activeSummary
         )
