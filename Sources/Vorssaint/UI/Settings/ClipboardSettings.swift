@@ -152,6 +152,7 @@ struct ClipboardSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             limit = Defaults.sanitizedClipboardHistoryLimit(limit)
             retentionDays = Defaults.sanitizedClipboardHistoryRetentionDays(retentionDays)

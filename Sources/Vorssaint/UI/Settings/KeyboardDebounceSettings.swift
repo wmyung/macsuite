@@ -114,6 +114,7 @@ struct KeyboardDebounceSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             globalWindow = Defaults.sanitizedKeyboardDebounceWindow(globalWindow)
             selectedWindow = Defaults.sanitizedKeyboardDebounceWindow(selectedWindow)

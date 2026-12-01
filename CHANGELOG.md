@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed & Improved
+- MacSuite v1.6.6:
+  - **macOS 26 Solid-Blue Toggle Knob Fix (`MacSuiteSwitchControl` / `MacSuiteSwitchToggleStyle`)**:
+    - Fixed an intermittent macOS 26 Tahoe Liquid Glass `NSSwitch` compositing issue where switch toggles inside `NSHostingView` rendered as a solid blue capsule without the white thumb knob right after installation or launch.
+    - Introduced a Core Graphics-drawn `MacSuiteSwitchControl` (`NSControl`) + `MacSuiteSwitchToggleStyle` matching native macOS 26 pill-switch geometry, native `AXSwitch` VoiceOver semantics, keyboard Spacebar/focus-ring support, tinting, control sizes, light/dark & Increase Contrast appearances, and `.labelsHidden()` / grouped-`Form` layouts across all Settings pages, Menu Panel, Dynamic Island, Quick Launcher, and Recorder surfaces.
+  - **Music-Only Playback Without DJ (`AIPlaylistService` / `AIPlaylistSettings` / `AIPlaylistSupport` / `AIPlaylistStrings`)**:
+    - Added a first-class **AI DJ hosting (`AI DJ 진행 사용`)** master toggle (default OFF for clean music-only playback; preserves ON for existing users who already configured Supertonic-3 or OmniVoice).
+    - When OFF, hides Voice DJ configuration, DJ hosting prompt, listener postcard, and DJ subtitles/badges; skips all DJ speech synthesis and opening/transition scripts; and switches the LLM curation prompt to a compact pure-music schema focused purely on official song selection. Turning DJ OFF mid-speech seamlessly skips straight into the song.
+  - **Official-Track Curation & YouTube Matching Parity with `games dj` (`AIPlaylistLLMClient` / `AIPlaylistSupport` / `AIPlaylistService`)**:
+    - Fixed `Codex CLI` curation latency and `AGENTS.md` prompt contamination by passing `-c model_reasoning_effort="low"` and `-c project_doc_max_bytes=0` (plus explicit `--` separator), cutting 15-track curation from 39–60s+ timeouts down to ~8s, and hardened `Claude Code CLI` with clean `AgentClaudeServer.environment` + `--` separator.
+    - Upgraded YouTube InnerTube matching to full `dj_mood.py` parity: recognizes Korean official Topic channels (`"- 주제"`) alongside `"- Topic"` and VEVO (`+4.0` bonus), enforces strict `75..600s` studio duration bounds, expands disqualified hard-rejects (`remix`/`리믹스`, `acoustic/piano ver`, `dance practice`/`안무`, `교차 편집`, `연속 듣기`, `ai cover`/`\bai\b`, `해석`/`번역`/`한국어 자막`, `lo-fi/jazz/house mix`, `lesson`), applies full Korean/English broadcast & live penalties across both video title and channel (`스케치북`, `뮤직뱅크`, `인기가요`, `엠카`, `KBS/MBC/SBS/Mnet`, `킬링보이스`, `딩고`, `YYMMDD`, etc.), normalizes `&` to `and`, tightens `outsideParenthesesOK`, removes the loose artist-less title-only fallback, oversamples seeds so strict rejection still fills the queue, adds keyless YouTube mood playlist grounding (`EgIQAw%3D%3D` + `/youtubei/v1/next`), bumps resolve cache to `resolve-cache-v3.json`, and strictly filters + cleans `"Artist - Title"` display metadata in `YouTube Direct` mode.
+
 ### Fixed
 - MacSuite v1.6.5:
   - **TailIME macOS 26 "Zombie Korean" & Detached-KIM Decomposed-Jamo Self-Healing (`KoreanLayoutHealthPolicy` / `InputSourceBridge` / `TailIMEService`)**:

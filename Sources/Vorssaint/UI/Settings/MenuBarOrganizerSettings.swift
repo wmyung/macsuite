@@ -212,6 +212,6 @@ struct MenuBarOrganizerSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
     }
 }

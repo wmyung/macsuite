@@ -581,5 +581,181 @@ enum AIPlaylistTests {
         suite.expect(hostedLetter.contains("<dj_hosting_style>유쾌하고 재치 있게 진행해줘</dj_hosting_style>")
                      && !defaultLetter.contains("<dj_hosting_style>"),
                      "listener postcard prompt embeds delimited custom DJ hosting style cleanly")
+
+        // 10. v1.6.6 Music-only mode (DJ off by default) & dj_mood.py official-track matching parity
+        suite.expect(!AIPlaylistSupport.initialDJModeEnabled(storedFlag: nil, storedVoiceEngineRaw: nil)
+                     && !AIPlaylistSupport.initialDJModeEnabled(storedFlag: nil, storedVoiceEngineRaw: "off")
+                     && AIPlaylistSupport.initialDJModeEnabled(storedFlag: nil, storedVoiceEngineRaw: "supertonic3")
+                     && AIPlaylistSupport.initialDJModeEnabled(storedFlag: nil, storedVoiceEngineRaw: "omnivoice")
+                     && !AIPlaylistSupport.initialDJModeEnabled(storedFlag: false, storedVoiceEngineRaw: "supertonic3")
+                     && AIPlaylistSupport.initialDJModeEnabled(storedFlag: true, storedVoiceEngineRaw: "off"),
+                     "initialDJModeEnabled defaults to music-only (false), migrates active voice DJ users, and respects explicit preference")
+
+        let musicOnlyPrompt = AIPlaylistSupport.buildCurationPrompt(
+            keyword: "비 오는 밤 감성",
+            count: 10,
+            korean: true,
+            djToneHint: toneHint,
+            djHostingPrompt: "심야 라디오처럼",
+            includeDJ: false,
+            referenceTracks: ["아이유 - 밤편지", "헤이즈 - <비도 오고 그래서>"]
+        )
+        suite.expect(!musicOnlyPrompt.contains("artist_spoken")
+                     && !musicOnlyPrompt.contains("<dj_hosting_style>")
+                     && !musicOnlyPrompt.contains("late-night FM")
+                     && musicOnlyPrompt.contains("<reference_songs>")
+                     && musicOnlyPrompt.contains("아이유 - 밤편지")
+                     && !musicOnlyPrompt.contains("<비도 오고 그래서>")
+                     && musicOnlyPrompt.contains("STRICT ACCURACY"),
+                     "music-only prompt omits DJ fields/prompts, includes sanitized reference songs, and enforces strict official-track accuracy")
+
+        // Korean "- 주제" official Topic channel beats fan lyrics & KBS broadcast stage
+        let iuSeed = AIPlaylistCuratedSeed(
+            artist: "아이유",
+            title: "밤편지",
+            query: "아이유 밤편지",
+            reason: nil,
+            artistEn: "IU",
+            titleEn: "Through the Night"
+        )
+        let iuLyricsFan = YouTubeSearchCandidate(
+            videoID: "EjMTw4xLcBI",
+            title: "아이유(IU) - 밤편지 [가사/Lyrics]",
+            uploader: "웅키",
+            durationSeconds: 254,
+            thumbnailURL: nil
+        )
+        let iuBroadcastLive = YouTubeSearchCandidate(
+            videoID: "2ltiSmgb-Sc",
+            title: "아이유 - 밤편지 [유희열의 스케치북/You Heeyeol's Sketchbook] | KBS 200918 방송",
+            uploader: "KBS Kpop",
+            durationSeconds: 274,
+            thumbnailURL: nil
+        )
+        let iuKoreanTopic = YouTubeSearchCandidate(
+            videoID: "6744glqD6lk",
+            title: "Through the Night (밤편지)",
+            uploader: "아이유 - 주제",
+            durationSeconds: 254,
+            thumbnailURL: nil
+        )
+        let iuOfficialMV = YouTubeSearchCandidate(
+            videoID: "BzYnNdJhZQw",
+            title: "[MV] IU(아이유) _ Through the Night(밤편지)",
+            uploader: "1theK (원더케이)",
+            durationSeconds: 283,
+            thumbnailURL: nil
+        )
+        let iuPicked = AIPlaylistSupport.pickYouTubeCandidates(
+            for: iuSeed,
+            from: [iuLyricsFan, iuBroadcastLive, iuOfficialMV, iuKoreanTopic],
+            excludingVideoIDs: [],
+            limit: 4
+        )
+        suite.expect(iuPicked.first?.candidate.videoID == "6744glqD6lk"
+                     && (iuPicked.first?.score ?? 0) >= AIPlaylistSupport.strongMatchScoreThreshold
+                     && iuPicked.contains(where: { $0.candidate.videoID == "BzYnNdJhZQw" })
+                     && (iuPicked.first(where: { $0.candidate.videoID == "2ltiSmgb-Sc" })?.score ?? 99)
+                        < (iuPicked.first(where: { $0.candidate.videoID == "BzYnNdJhZQw" })?.score ?? -99),
+                     "ranks Korean '- 주제' official Topic audio first, recognizes 1theK official MV, and penalizes KBS broadcast stages")
+
+        // Expanded BAD & LIVE patterns, & -> and normalization, strict 75..600s bounds, and strict outsideParenthesesOK
+        suite.expect(AIPlaylistSupport.isDisqualifiedCandidateTitle("Ed Sheeran - Perfect [가사/해석/lyrics]")
+                     && AIPlaylistSupport.isDisqualifiedCandidateTitle("NewJeans - Hype Boy (Remix)")
+                     && AIPlaylistSupport.isDisqualifiedCandidateTitle("아이유 밤편지 피아노 버전")
+                     && AIPlaylistSupport.isDisqualifiedCandidateTitle("NewJeans Hype Boy Dance Practice 안무")
+                     && AIPlaylistSupport.isDisqualifiedCandidateTitle("[AI] 아이유 - 밤편지")
+                     && AIPlaylistSupport.isDisqualifiedCandidateTitle("밤편지 교차편집")
+                     && AIPlaylistSupport.isDisqualifiedCandidateTitle("Lo-Fi Mix Version - 밤편지")
+                     && !AIPlaylistSupport.isDisqualifiedCandidateTitle("TAEYEON - Rain (Official MV)")
+                     && !AIPlaylistSupport.isDisqualifiedCandidateTitle("The Killers - Mr. Brightside")
+                     && !AIPlaylistSupport.isDisqualifiedCandidateTitle("Song Name (Official Remix)", expectedTitle: "Song Name (Remix)"),
+                     "disqualified title filter blocks remixes/interpretations/AI covers/dance practice/mixes without false-blocking Rain or Mr. Brightside")
+
+        suite.expect(AIPlaylistSupport.isLiveOrBroadcastCandidate(title: "Hype Boy - 뉴진스 [뮤직뱅크] 220819", uploader: "KBS Kpop")
+                     && AIPlaylistSupport.isLiveOrBroadcastCandidate(title: "밤편지", uploader: "dingo music")
+                     && !AIPlaylistSupport.isLiveOrBroadcastCandidate(title: "Through the Night", uploader: "아이유 - 주제"),
+                     "live/broadcast detector inspects both video title and channel name accurately")
+
+        suite.expect(AIPlaylistSupport.normalizeForMatch("Simon & Garfunkel") == AIPlaylistSupport.normalizeForMatch("Simon and Garfunkel"),
+                     "normalizes ampersands to 'and' during artist/title matching")
+
+        suite.expect(!AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "Piano Nocturn (벌써일년)", expectedTitle: "벌써일년", artistAliases: ["브라운아이즈"])
+                     && !AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "밤", expectedTitle: "밤편지", artistAliases: ["아이유"])
+                     && !AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "Adele - Hello Again", expectedTitle: "Hello", artistAliases: ["Adele"])
+                     && !AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "Adele - Hello 2", expectedTitle: "Hello", artistAliases: ["Adele"])
+                     && AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "Anne-Marie - 2002 (Official Video)", expectedTitle: "2002", artistAliases: ["Anne-Marie"])
+                     && AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "Adele - Hello (Official Music Video)", expectedTitle: "Hello", artistAliases: ["Adele"])
+                     && AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "헤이즈 X 신용재 - 비도 오고 그래서 (MV)", expectedTitle: "비도 오고 그래서", artistAliases: ["헤이즈", "Heize"])
+                     && AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "TAEYEON 태연 'Rain' MV", expectedTitle: "Rain", artistAliases: ["태연", "TAEYEON"])
+                     && AIPlaylistSupport.outsideParenthesesOK(candidateTitle: "[MV] 아이유 (밤편지)", expectedTitle: "밤편지", artistAliases: ["아이유"]),
+                     "strict outsideParenthesesOK rejects unrelated tracks, short collisions, and suffix/number collisions like Hello vs Hello Again/Hello 2 while preserving numeric titles like 2002")
+
+        let tooShort = YouTubeSearchCandidate(videoID: "short123456", title: "아이유 - 밤편지", uploader: "아이유 - 주제", durationSeconds: 65, thumbnailURL: nil)
+        let tooLong = YouTubeSearchCandidate(videoID: "long1234567", title: "아이유 - 밤편지", uploader: "아이유 - 주제", durationSeconds: 720, thumbnailURL: nil)
+        let missingDur = YouTubeSearchCandidate(videoID: "nodur123456", title: "아이유 - 밤편지", uploader: "아이유 - 주제", durationSeconds: nil, thumbnailURL: nil)
+        suite.expect(AIPlaylistSupport.scoreSeedCandidate(tooShort, for: iuSeed) == nil
+                     && AIPlaylistSupport.scoreSeedCandidate(tooLong, for: iuSeed) == nil
+                     && AIPlaylistSupport.scoreSeedCandidate(missingDur, for: iuSeed) == nil,
+                     "enforces strict 75..600s studio track duration bounds including rejecting missing durations")
+
+        // Empty-artist seeds must be rejected by both JSON parser and candidate scorer
+        let emptyArtistJSON = #"{"title":"Test","tracks":[{"artist":"","title":"밤편지"},{"artist":"아이유","title":"밤편지"}]}"#
+        let parsedWithEmptyArtist = AIPlaylistSupport.parseCurationJSON(emptyArtistJSON, fallbackTitle: "T")
+        let emptyArtistSeed = AIPlaylistCuratedSeed(artist: "", title: "밤편지", query: "밤편지", reason: nil)
+        suite.expect(parsedWithEmptyArtist?.seeds.count == 1
+                     && parsedWithEmptyArtist?.seeds.first?.artist == "아이유"
+                     && AIPlaylistSupport.scoreSeedCandidate(iuKoreanTopic, for: emptyArtistSeed) == nil,
+                     "rejects artist-less seeds in both JSON parsing and strict YouTube candidate scoring")
+
+        // Begin Again live show & portable backup validation for aiPlaylistDJEnabled
+        suite.expect(AIPlaylistSupport.isLiveOrBroadcastCandidate(title: "태연 - Rain #비긴어게인3", uploader: "DJ티비씨")
+                     && SettingsBackupSupport.exportKeys().contains(DefaultsKey.aiPlaylistDJEnabled)
+                     && SettingsBackupSupport.valueLooksRight(DefaultsKey.aiPlaylistDJEnabled, true)
+                     && !SettingsBackupSupport.valueLooksRight(DefaultsKey.aiPlaylistDJEnabled, "yes"),
+                     "flags Begin Again TV busking as live and validates aiPlaylistDJEnabled as a portable boolean backup key")
+
+        // Direct fallback queries avoid compilations & cleanTrackDisplayMetadata strips Topic/MV clutter
+        let directKo = AIPlaylistSupport.directYouTubeQueries(for: "비 오는 날", count: 15, korean: true)
+        suite.expect(!directKo.isEmpty && directKo.allSatisfy { !$0.lowercased().contains("playlist") },
+                     "direct YouTube queries target individual official songs instead of playlist compilations")
+
+        let topicMeta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: "Through the Night (밤편지)", uploader: "아이유 - 주제")
+        let mvMeta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: "[MV] 아이유 - 밤편지 (Official Audio)", uploader: "1theK")
+        suite.expect(topicMeta.artist == "아이유" && topicMeta.title == "Through the Night (밤편지)"
+                     && mvMeta.artist == "아이유" && mvMeta.title == "밤편지",
+                     "cleanTrackDisplayMetadata strips '- 주제'/'- Topic' and parses clean Artist/Title from official MV titles")
+
+        // InnerTube playlist discovery & RD* mix exclusion
+        let plSearchJSON = """
+        {"contents":{"items":[
+          {"playlistRenderer":{"playlistId":"RDCLAK5uy_mix12345"}},
+          {"playlistRenderer":{"playlistId":"PL46lv8oCcVbi6hCyo6"}},
+          {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST","contentId":"PL6I7byEh1DBmZaeFyA"}}
+        ]}}
+        """
+        let plIDs = AIPlaylistSupport.parseInnerTubePlaylistIDs(Data(plSearchJSON.utf8))
+        suite.expect(plIDs == ["PL46lv8oCcVbi6hCyo6", "PL6I7byEh1DBmZaeFyA"],
+                     "parses InnerTube playlist IDs cleanly while excluding RD* auto-mixes")
+
+        let plNextJSON = """
+        {"contents":{"playlist":[
+          {"playlistPanelVideoRenderer":{"videoId":"6744glqD6lk","title":{"simpleText":"Through the Night"},"shortBylineText":{"runs":[{"text":"아이유 - 주제"}]},"lengthText":{"simpleText":"4:14"}}},
+          {"playlistPanelVideoRenderer":{"videoId":"badmix12345","title":{"simpleText":"1시간 연속듣기 모음"},"shortBylineText":{"runs":[{"text":"Mix"}]},"lengthText":{"simpleText":"58:00"}}}
+        ]}}
+        """
+        let plSongs = AIPlaylistSupport.parseInnerTubePlaylistSongs(Data(plNextJSON.utf8))
+        suite.expect(plSongs.count == 1 && plSongs[0].artist == "아이유" && plSongs[0].title == "Through the Night",
+                     "parses InnerTube playlist songs and filters out mixes/invalid durations")
+
+        for lang in [AppLanguage.ko, .enUS] {
+            let s = FeatureStrings.aiPlaylistDJ(lang)
+            let combined = [s.djModeToggleLabel, s.djModeOffCaption, s.djModeOnCaption].joined(separator: " ")
+            suite.expect(!s.djModeToggleLabel.isEmpty
+                         && !s.djModeOffCaption.isEmpty
+                         && !s.djModeOnCaption.isEmpty
+                         && !combined.contains("\u{2014}"),
+                         "djMode toggle strings localized cleanly without em-dashes for \(lang.rawValue)")
+        }
     }
 }

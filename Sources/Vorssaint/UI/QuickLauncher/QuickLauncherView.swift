@@ -485,7 +485,7 @@ struct QuickLauncherView: View {
             }
         }
         .font(.system(size: 11))
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .controlSize(.small)
         .padding(10)
         .background(

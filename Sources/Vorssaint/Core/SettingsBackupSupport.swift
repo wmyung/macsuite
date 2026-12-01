@@ -122,6 +122,7 @@ enum SettingsBackupSupport {
         DefaultsKey.featureHubKeptFeatures,
         DefaultsKey.brightnessUpdatePromptState,
         DefaultsKey.panelCollapsedResetVersion,
+        DefaultsKey.aiPlaylistDJEnabled,
     ]
 
     /// Never exported: live state, per-machine placement, private content and
@@ -622,6 +623,8 @@ enum SettingsBackupSupport {
         switch key {
         case DefaultsKey.notchQuickAccessSide, DefaultsKey.notchQuickAccessSecond, DefaultsKey.notchQuickAccessThird:
             return value is String
+        case DefaultsKey.aiPlaylistDJEnabled:
+            return isBoolean(value)
         default: break
         }
         guard let expected = Defaults.registeredDefaults[key] else {

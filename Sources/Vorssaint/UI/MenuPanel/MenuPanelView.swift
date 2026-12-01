@@ -2090,7 +2090,7 @@ struct QuickControlsSection: View {
             Spacer(minLength: 8)
             Toggle(title, isOn: $switcherIconRowMode)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.macSuiteSwitch)
                 .controlSize(.mini)
                 .disabled(switcherSimpleMode)
                 .accessibilityHint(l10n.s.switcherIconRowModeCaption)
@@ -2408,7 +2408,7 @@ struct PanelToggleRow: View {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .controlSize(.small)
-                .toggleStyle(.switch)
+                .toggleStyle(.macSuiteSwitch)
                 .accessibilityHint(showsCaption ? "" : caption)
         }
     }
@@ -2873,7 +2873,7 @@ struct KeepAwakeCard: View {
                         Spacer(minLength: 4)
                     }
                     Toggle(l10n.s.keepAwakeTitle, isOn: activeBinding)
-                        .toggleStyle(.switch)
+                        .toggleStyle(.macSuiteSwitch)
                         .labelsHidden()
                 }
 
@@ -3079,7 +3079,7 @@ struct KeepAwakeCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Toggle(title, isOn: isOn)
-                    .toggleStyle(.switch)
+                    .toggleStyle(.macSuiteSwitch)
                     .controlSize(.mini)
                     .labelsHidden()
             }
@@ -3288,7 +3288,7 @@ struct KeepAwakeCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 8)
             Toggle(title, isOn: isOn)
-                .toggleStyle(.switch)
+                .toggleStyle(.macSuiteSwitch)
                 .controlSize(.mini)
                 .labelsHidden()
                 .disabled(disabled)

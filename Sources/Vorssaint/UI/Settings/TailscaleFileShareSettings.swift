@@ -63,7 +63,7 @@ struct TailscaleFileShareSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear { tailscale.refresh() }
     }
 

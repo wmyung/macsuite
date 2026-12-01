@@ -154,7 +154,7 @@ struct NotchSettings: View {
                     Text(text.description).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 12)
-                Toggle(text.enable, isOn: $enabled).labelsHidden().toggleStyle(.switch)
+                Toggle(text.enable, isOn: $enabled).labelsHidden().toggleStyle(.macSuiteSwitch)
                     .disabled(!AppFeature.notch.isAvailable).accessibilityLabel(text.enable)
             }
             if enabled, AppFeature.notch.isAvailable, !(hover && hideUntilHover && !hiddenShowsActivity), !notch.geometry.isNotched, !permissions.accessibility {
@@ -1001,7 +1001,7 @@ struct NotchSettings: View {
     /// An option with its icon, one line and a switch, like every other page.
     private func switchRow(_ symbol: String, _ title: String, caption: String? = nil, isOn: Binding<Bool>) -> some View {
         SettingsRow(symbol: symbol, title: title, caption: caption) {
-            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.macSuiteSwitch)
         }
     }
 

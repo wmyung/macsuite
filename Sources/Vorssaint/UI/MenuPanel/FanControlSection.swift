@@ -144,7 +144,7 @@ struct FanControlCardContent: View {
             if canConfigure, mode != .system {
                 Toggle(strings.resumeAfterRestart, isOn: $resume)
                     .font(.system(size: 10.5, weight: .medium))
-                    .toggleStyle(.switch)
+                    .toggleStyle(.macSuiteSwitch)
                     .controlSize(.mini)
             }
 

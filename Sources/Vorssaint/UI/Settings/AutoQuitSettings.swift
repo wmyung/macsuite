@@ -126,6 +126,7 @@ struct AutoQuitSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .sheet(isPresented: $showingAppPicker) {
             appPickerSheet
         }

@@ -55,6 +55,7 @@ struct WhatsAppDownloadsSettings: View {
             privacySection
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             manager.setReviewVisible(true)
             retentionDays = WhatsAppDownloadSupport.sanitizedRetentionDays(retentionDays)

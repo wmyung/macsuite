@@ -245,7 +245,7 @@ private struct MusicBlockingSettings: View {
                         caption: l10n.s.musicBlockCaption) {
                 Toggle(l10n.s.musicBlockTitle, isOn: $enabled)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.macSuiteSwitch)
                     .onChange(of: enabled) { _, _ in
                         musicBlocker.syncWithPreferences()
                     }
@@ -272,7 +272,7 @@ private struct MusicBlockingSettings: View {
                             caption: musicStrings.pauseCaption) {
                     Toggle(musicStrings.pauseToggle, isOn: $paused)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.macSuiteSwitch)
                         .onChange(of: paused) { _, _ in
                             musicBlocker.syncWithPreferences()
                         }

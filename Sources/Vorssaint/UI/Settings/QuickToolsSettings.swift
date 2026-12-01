@@ -352,6 +352,7 @@ struct QuickToolsSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
     }
 
     @ViewBuilder private var microphoneStatus: some View {

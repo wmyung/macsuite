@@ -94,6 +94,7 @@ struct SuperKeySettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
     }
 
     /// The whole feature in one line: the key you hold, and the keys it stands

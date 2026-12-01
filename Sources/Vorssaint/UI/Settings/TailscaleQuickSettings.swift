@@ -45,7 +45,7 @@ struct TailscaleQuickSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear { service.refresh() }
     }
 

@@ -52,7 +52,7 @@ struct SkyObservatorySettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             previewMode = service.config.wallpaperMode == .cycle ? .earth : service.config.wallpaperMode
             syncCoordinateFields()

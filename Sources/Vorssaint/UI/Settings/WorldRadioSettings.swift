@@ -218,7 +218,7 @@ struct WorldRadioSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             service.ensureDirectoryLoaded()
             if let p = service.selectedPlace {

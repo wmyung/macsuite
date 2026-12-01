@@ -48,6 +48,9 @@ struct AIPlaylistStrings {
     var djHostingPromptPlaceholder: String = "e.g. Host like a calm late-night FM show and include a quick story behind each song…"
     var djHostingPromptExamplesLabel: String = "Examples"
     var djHostingPromptClearButton: String = "Reset"
+    var djModeToggleLabel: String = "AI DJ hosting"
+    var djModeOffCaption: String = "Plays curated music directly without DJ commentary, voice, or postcards."
+    var djModeOnCaption: String = "Enables DJ intros, track commentary, local Voice DJ, and listener postcards."
 }
 
 extension FeatureStrings {
@@ -142,6 +145,9 @@ private extension AIPlaylistStrings {
         djHostingPromptCaption: "오프닝, 곡 소개, 사연 반응의 말투·길이·해설 포인트를 간단한 프롬프트로 지시합니다. 다음 선곡·추가 곡·사연부터 바로 반영됩니다.",
         djHostingPromptPlaceholder: "예: 심야 라디오처럼 차분하고 시적으로 진행하고, 곡의 탄생 배경을 한 문장씩 곁들여줘…",
         djHostingPromptExamplesLabel: "진행 방식 예시",
-        djHostingPromptClearButton: "초기화"
+        djHostingPromptClearButton: "초기화",
+        djModeToggleLabel: "AI DJ 진행 사용",
+        djModeOffCaption: "DJ 멘트·음성·사연 없이 선곡된 음악만 바로 재생합니다.",
+        djModeOnCaption: "오프닝 멘트·곡 사이 소개·로컬 보이스 DJ·청취자 사연 기능을 함께 사용합니다."
     )
 }

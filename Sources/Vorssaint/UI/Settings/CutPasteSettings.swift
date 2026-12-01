@@ -236,6 +236,7 @@ struct CutPasteSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear { contextMenu.refreshExtensionStatus() }
         .onChange(of: l10n.language) { _, _ in renameError = nil }
     }

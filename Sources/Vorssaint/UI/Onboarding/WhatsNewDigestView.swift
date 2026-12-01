@@ -268,6 +268,7 @@ private struct WhatsNewFeaturePage: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
     }
 
     private func changeRow(_ change: ReleaseChange) -> some View {

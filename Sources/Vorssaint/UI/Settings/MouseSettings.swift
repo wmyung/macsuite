@@ -125,7 +125,7 @@ struct MouseSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             MiddleClickService.shared.refreshDragGestureConflict()
             systemNaturalScrolling = ScrollWheelSupport.systemNaturalScrollingEnabled()

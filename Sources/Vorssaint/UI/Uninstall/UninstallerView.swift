@@ -90,6 +90,7 @@ struct UninstallerView: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: 360)
     }

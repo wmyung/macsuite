@@ -259,6 +259,7 @@ struct WindowLayoutSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             refreshSystemTilingState()
             rectangleRunning = RectangleImportSupport.isRectangleRunning()

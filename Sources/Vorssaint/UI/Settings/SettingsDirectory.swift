@@ -798,6 +798,7 @@ enum SettingsDirectory {
                                                  aiPlaylistDJ.ollamaModelLabel,
                                                  aiPlaylistDJ.trackCountLabel,
                                                  aiPlaylistDJ.nowPlayingSection,
+                                                 aiPlaylistDJ.djModeToggleLabel,
                                                  aiPlaylistDJ.voiceDJSection,
                                                  aiPlaylistDJ.djHostingPromptTitle,
                                                  aiPlaylistDJ.voiceEngineLabel,

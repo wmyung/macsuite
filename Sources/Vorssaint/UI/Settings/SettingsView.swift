@@ -757,6 +757,7 @@ struct AboutSettings: View {
             UpdatesView()
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
     }
 
     private var aboutContent: some View {

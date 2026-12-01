@@ -70,6 +70,7 @@ struct KillProcessView: View {
                 }
             }
             .formStyle(.grouped)
+            .toggleStyle(.macSuiteSwitch)
             .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 16) {

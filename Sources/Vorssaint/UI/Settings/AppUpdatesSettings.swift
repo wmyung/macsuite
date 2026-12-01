@@ -77,6 +77,7 @@ struct AppUpdatesSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear { updates.checkIfNeeded() }
     }
 

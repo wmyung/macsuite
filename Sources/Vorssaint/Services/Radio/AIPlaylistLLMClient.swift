@@ -79,6 +79,8 @@ enum AIPlaylistLLMClient {
         continuationNote: String? = nil,
         djToneHint: String? = nil,
         djHostingPrompt: String? = nil,
+        includeDJ: Bool = true,
+        referenceTracks: [String] = [],
         isCancelled: () -> Bool
     ) throws -> AIPlaylistCurationResult? {
         let prompt = AIPlaylistSupport.buildCurationPrompt(
@@ -88,7 +90,9 @@ enum AIPlaylistLLMClient {
             avoid: avoid,
             continuationNote: continuationNote,
             djToneHint: djToneHint,
-            djHostingPrompt: djHostingPrompt
+            djHostingPrompt: djHostingPrompt,
+            includeDJ: includeDJ,
+            referenceTracks: referenceTracks
         )
 
         guard let response = try runPrompt(
@@ -235,11 +239,14 @@ enum AIPlaylistLLMClient {
         let env = AgentCodexServer.environment(for: binary, searchPath: nil)
         let args = [
             "exec",
+            "-c", "model_reasoning_effort=\"low\"",
+            "-c", "project_doc_max_bytes=0",
             "-s", "read-only",
             "--ephemeral",
             "--skip-git-repo-check",
             "-C", tempDir.path,
             "-o", outFile.path,
+            "--",
             prompt,
         ]
         let result = BoundedProcessRunner.runInNewSession(
@@ -270,9 +277,11 @@ enum AIPlaylistLLMClient {
         guard let binary = AgentClaudeServer.executable(home: home) else {
             throw ClientError.engineUnavailable("Claude Code CLI가 설치되어 있지 않습니다.")
         }
+        let baseEnv = AgentClaudeServer.environment(ProcessInfo.processInfo.environment, home: home)
         let env = AgentCodexServer.environment(
             for: binary,
-            searchPath: AgentClaudeServer.searchPath(after: "/opt/homebrew/bin:/usr/local/bin", home: home)
+            searchPath: AgentClaudeServer.searchPath(after: "/opt/homebrew/bin:/usr/local/bin", home: home),
+            base: baseEnv
         )
         let args = [
             "-p",
@@ -282,6 +291,7 @@ enum AIPlaylistLLMClient {
             "--mcp-config", "{\"mcpServers\":{}}",
             "--setting-sources", "",
             "--settings", "{\"disableAllHooks\":true}",
+            "--",
             prompt,
         ]
         let result = BoundedProcessRunner.runInNewSession(

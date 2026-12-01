@@ -619,7 +619,7 @@ struct RecorderInspector: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle(strings.pointerSectionLabel)
             Toggle(strings.pointerShowToggle, isOn: boolBinding(\.showsPointer))
-                .toggleStyle(.switch)
+                .toggleStyle(.macSuiteSwitch)
                 .controlSize(.mini)
             if model.document.showsPointer {
                 Picker(strings.pointerSmoothingLabel, selection: smoothingBinding) {
@@ -640,7 +640,7 @@ struct RecorderInspector: View {
                             onChange: { doubleBinding(\.pointerSize).wrappedValue = $0 },
                             onReset: { doubleBinding(\.pointerSize).wrappedValue = 1 })
                 Toggle(strings.clickRingToggle, isOn: boolBinding(\.showsClickRing))
-                    .toggleStyle(.switch)
+                    .toggleStyle(.macSuiteSwitch)
                     .controlSize(.mini)
             }
         }
@@ -655,7 +655,7 @@ struct RecorderInspector: View {
                 Toggle(strings.zoomToggle, isOn: Binding(
                     get: { model.document.zoomEnabled },
                     set: model.setAutomaticZoomEnabled))
-                    .toggleStyle(.switch)
+                    .toggleStyle(.macSuiteSwitch)
                     .controlSize(.mini)
             }
             if model.document.zoomEnabled {
@@ -663,7 +663,7 @@ struct RecorderInspector: View {
                     Toggle(strings.typingZoomToggle, isOn: Binding(
                         get: { model.document.zoomsOnTyping },
                         set: model.setTypingZoomEnabled))
-                        .toggleStyle(.switch)
+                        .toggleStyle(.macSuiteSwitch)
                         .controlSize(.mini)
                     Text(strings.typingZoomCaption)
                         .font(.system(size: 10.5))

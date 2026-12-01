@@ -1156,6 +1156,7 @@ enum DefaultsKey {
     static let aiPlaylistDJCastConfig = "aiPlaylistDJCastConfig"
     static let aiPlaylistDJLocalAssets = "aiPlaylistDJLocalAssets"
     static let aiPlaylistDJHostPrompt = "aiPlaylistDJHostPrompt"
+    static let aiPlaylistDJEnabled = "aiPlaylistDJEnabled"
 
     // Sky Observatory Live Wallpaper & Screen Saver
     static let skyObservatoryConfig = "skyObservatoryConfig"

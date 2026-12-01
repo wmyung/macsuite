@@ -63,7 +63,7 @@ enum NotchSettingsChoiceTests {
             FeatureRuntime.shared.installed = installed
             let row = AnyView(SettingsFeatureSwitchRow(symbol: "text.quote", title: "Lyrics", isOn: .constant(true),
                                                        feature: .notchLyrics, enabled: enabled))
-            let toggle = switches(in: host(row, width: 500)).first
+            let toggle = switchStates(in: host(row, width: 500)).first
             let usable = installed && enabled
             suite.expect(toggle?.state == (usable ? NSControl.StateValue.on : .off) && toggle?.isEnabled == usable,
                          "a saved option switched on reads \(usable ? "on" : "off and disabled") while its feature is "
@@ -72,11 +72,12 @@ enum NotchSettingsChoiceTests {
         FeatureRuntime.shared.installed = true
     }
 
-    /// The switches a row draws: SwiftUI draws its switch style as an AppKit switch.
-    private static func switches(in view: NSView) -> [NSSwitch] {
-        view.subviews.flatMap { subview -> [NSSwitch] in
-            if let control = subview as? NSSwitch { return [control] }
-            return switches(in: subview)
+    /// The switches a row draws: `MacSuiteSwitchControl` on macOS 15+ and AppKit `NSSwitch` on macOS 14.
+    private static func switchStates(in view: NSView) -> [(state: NSControl.StateValue, isEnabled: Bool)] {
+        view.subviews.flatMap { subview -> [(state: NSControl.StateValue, isEnabled: Bool)] in
+            if let control = subview as? MacSuiteSwitchControl { return [(control.state, control.isEnabled)] }
+            if let control = subview as? NSSwitch { return [(control.state, control.isEnabled)] }
+            return switchStates(in: subview)
         }
     }
 

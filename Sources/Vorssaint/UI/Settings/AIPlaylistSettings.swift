@@ -44,12 +44,15 @@ struct AIPlaylistSettings: View {
 
                 generatorCard(isKo: isKo)
 
-                if service.currentTrack != nil || !service.tracks.isEmpty || service.isDJSpeaking || !service.activeDJSubtitle.isEmpty {
+                if service.currentTrack != nil || !service.tracks.isEmpty
+                    || (service.djModeEnabled && (service.isDJSpeaking || !service.activeDJSubtitle.isEmpty)) {
                     nowPlayingCard(isKo: isKo)
                 }
 
-                voiceDJCard(isKo: isKo)
-                postcardCard(isKo: isKo)
+                if service.djModeEnabled {
+                    voiceDJCard(isKo: isKo)
+                    postcardCard(isKo: isKo)
+                }
                 queueCard(isKo: isKo)
                 savedPlaylistsCard(isKo: isKo)
 
@@ -62,7 +65,7 @@ struct AIPlaylistSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             service.refreshEngineAvailability()
             if keyword.isEmpty && !service.lastKeyword.isEmpty {
@@ -226,6 +229,17 @@ struct AIPlaylistSettings: View {
                 .frame(width: 240)
             }
 
+            Divider()
+
+            SettingsRow(
+                symbol: service.djModeEnabled ? "waveform.and.mic" : "music.note",
+                title: strings.djModeToggleLabel,
+                caption: service.djModeEnabled ? strings.djModeOnCaption : strings.djModeOffCaption
+            ) {
+                Toggle(strings.djModeToggleLabel, isOn: $service.djModeEnabled)
+                    .labelsHidden()
+            }
+
             generationStatusBanner(isKo: isKo)
         }
     }
@@ -329,8 +343,8 @@ struct AIPlaylistSettings: View {
         let displayedTime = isScrubbing ? scrubValue : service.currentTimeSeconds
 
         return SettingsCard(title: strings.nowPlayingSection) {
-            // Live DJ Speech Subtitle Banner
-            if service.isDJSpeaking || !service.activeDJSubtitle.isEmpty {
+            // Live DJ Speech Subtitle Banner (shown only when DJ mode is enabled)
+            if service.djModeEnabled && (service.isDJSpeaking || !service.activeDJSubtitle.isEmpty) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: service.isDJSpeaking ? "waveform.circle.fill" : "quote.bubble.fill")
                         .font(.title3)
@@ -398,7 +412,7 @@ struct AIPlaylistSettings: View {
                                     .padding(.vertical, 2)
                                     .background(Color.accentColor.opacity(0.14), in: Capsule())
                             }
-                            if voice.engineKind != .off {
+                            if service.djModeEnabled && voice.engineKind != .off {
                                 Text(voice.engineKind.shortBadge(korean: isKo))
                                     .font(.caption2.weight(.medium))
                                     .padding(.horizontal, 6)
@@ -418,7 +432,7 @@ struct AIPlaylistSettings: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                        if let reason = track.reason, !reason.isEmpty {
+                        if service.djModeEnabled, let reason = track.reason, !reason.isEmpty {
                             Text(reason)
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)

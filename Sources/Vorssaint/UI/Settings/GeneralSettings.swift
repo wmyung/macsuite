@@ -56,7 +56,7 @@ struct GeneralSettings: View {
                         set: { setLaunchAtLogin($0) }
                     ))
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.macSuiteSwitch)
                         .disabled(loginPending)
                 }
             }
@@ -85,7 +85,7 @@ struct GeneralSettings: View {
                     isOn: $keepAliveOnUnexpectedExit
                 )
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.macSuiteSwitch)
                 .onChange(of: keepAliveOnUnexpectedExit) { _, _ in
                     AppKeepAliveGuardian.shared.syncWithPreferences()
                 }
@@ -142,7 +142,7 @@ struct GeneralSettings: View {
             SettingsRow(symbol: "keyboard", title: l10n.s.hotkeyToggle, caption: l10n.s.hotkeyCaption) {
                 Toggle(l10n.s.hotkeyToggle, isOn: $hotkeyEnabled)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.macSuiteSwitch)
                     .onChange(of: hotkeyEnabled) { _, enabled in
                         HotkeyManager.shared.setEnabled(enabled)
                     }

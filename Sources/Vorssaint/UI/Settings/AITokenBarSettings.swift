@@ -120,7 +120,7 @@ struct AITokenBarSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onChange(of: [claude, codex, cursor, opencode, copilot]) { _, _ in
             AgentUsageService.shared.syncWithPreferences()
         }

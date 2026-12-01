@@ -106,7 +106,7 @@ private struct NotchRecordingAudioOptions: View {
             Toggle(FeatureStrings.recorder(l10n.language).microphoneTrackLabel, isOn: $options.microphone)
                 .focused(focusedControl, equals: .microphone)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch(tint: .systemGreen))
         .tint(.green)
         .controlSize(.small)
         .fixedSize()

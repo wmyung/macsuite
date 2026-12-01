@@ -264,7 +264,7 @@ struct PowerSection: View {
                 get: { batteryLimitEnabled },
                 set: { batteryLimiter.setEnabled($0) }
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(.macSuiteSwitch)
             .controlSize(.mini)
             .labelsHidden()
         }

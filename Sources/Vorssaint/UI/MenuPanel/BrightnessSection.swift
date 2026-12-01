@@ -42,7 +42,7 @@ struct BrightnessSection: View {
                     Divider()
                     Toggle(strings.osdToggle, isOn: $brightnessOSDEnabled)
                         .font(.system(size: 10.5, weight: .medium))
-                        .toggleStyle(.switch)
+                        .toggleStyle(.macSuiteSwitch)
                         .controlSize(.mini)
                         .help(strings.osdCaption)
                         .onChange(of: brightnessOSDEnabled) { _, isOn in
@@ -241,7 +241,7 @@ private struct ExtraBrightnessPanelToggle: View {
     var body: some View {
         Toggle(l10n.s.extraBrightnessName, isOn: $enabled)
             .font(.system(size: 10.5, weight: .medium))
-            .toggleStyle(.switch)
+            .toggleStyle(.macSuiteSwitch)
             .controlSize(.mini)
             .disabled(!service.supported && !enabled)
             .help(service.supported ? l10n.s.extraBrightnessCaption : l10n.s.extraBrightnessUnsupported)

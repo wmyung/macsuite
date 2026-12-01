@@ -44,7 +44,7 @@ struct YouTubeDownloaderSettings: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .toggleStyle(.switch)
+        .toggleStyle(.macSuiteSwitch)
         .onAppear {
             service.refreshBinaries()
             if let prefill = service.pendingPrefillURL, !prefill.isEmpty {

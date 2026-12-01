@@ -131,6 +131,7 @@ struct TextSnippetsSettings: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.macSuiteSwitch)
         .observesSecureInput(isActive: enabled || libraryEnabled)
         .sheet(isPresented: $creating) {
             SnippetEditor(text: text,
@@ -220,7 +221,7 @@ private struct SnippetRow: View {
                 .foregroundStyle(.tertiary)
             Toggle("", isOn: Binding(get: { snippet.enabled }, set: toggle))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.macSuiteSwitch)
                 .controlSize(.small)
         }
         .padding(.vertical, 1)
