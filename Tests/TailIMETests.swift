@@ -2004,11 +2004,192 @@ enum TailIMETests {
             _ = healGate.arm(now: 100.0, maxDuration: 0.220, discardOnAutoFlush: true)
             // Re-arming with shorter non-discard gate while already armed must preserve stricter heal protection!
             _ = healGate.arm(now: 100.005, maxDuration: 0.028, discardOnAutoFlush: false)
+            try checkEqual(healGate.discardOnAutoFlush, true)
+            try check(healGate.deadlineAt >= 100.219, "re-arm must keep longer heal deadline")
             _ = healGate.enqueueIfArmed("priorUp", kind: .keyUp, keyCode: 11, now: 100.010)
             _ = healGate.enqueueIfArmed("aDown", kind: .keyDown, keyCode: 0, now: 100.050)
             try checkEqual(healGate.isArmed, true) // 100.050 < preserved 100.220 deadline
             let timeoutRes = healGate.enqueueIfArmed("bDown", kind: .keyDown, keyCode: 1, now: 100.250)
             try checkEqual(timeoutRes.overflowFlush, ["priorUp"])
+
+            // 8. RemoteSwitchTimingPolicy adapts HoldGate, retries, and settle grace across Direct vs DERP RTTs
+            let directHold = RemoteSwitchTimingPolicy.holdDuration(lastRTTMs: 16.0, isDirectPath: true)
+            let derpHold = RemoteSwitchTimingPolicy.holdDuration(lastRTTMs: 75.0, isDirectPath: false)
+            try check(directHold >= 0.040 && directHold <= 0.060, "direct 16ms hold should stay snappy (~47ms)")
+            try check(derpHold >= 0.120 && derpHold <= 0.140, "DERP 75ms hold should cover relay RTT up to 140ms cap")
+
+            let directRetries = RemoteSwitchTimingPolicy.retryDelays(lastRTTMs: 16.0, isDirectPath: true)
+            let derpRetries = RemoteSwitchTimingPolicy.retryDelays(lastRTTMs: 75.0, isDirectPath: false)
+            try check(directRetries.first >= 0.035 && directRetries.first <= 0.050, "direct first retry ~37ms")
+            try check(derpRetries.first >= 0.100 && derpRetries.first <= 0.160, "DERP first retry waits past 1x RTT")
+            try check(derpRetries.second > derpRetries.first + 0.090, "DERP second retry fires cleanly after first")
+
+            // 9. RemoteStateSyncPolicy enforces BOTH request-seq AND remote-generated (bootSessionID, remoteSeq) watermarks
+            // Case A: `.state` replying to an earlier `.status` sent BEFORE latest `.set` is rejected
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .state,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: 9,
+                    latestSwitchSeqForPeer: 11
+                ),
+                false
+            )
+            // Case B: Reordered `.set(11)` followed by `.status(12)` where `.status(12)` reached the peer FIRST
+            // (peer replied `.state(remoteSeq=50, replyToSeq=12)` BEFORE executing `.set(11)` -> `.ack(remoteSeq=51, replyToSeq=11)`).
+            // Once `.ack(remoteSeq=51)` is applied, the delayed `.state(remoteSeq=50, replyToSeq=12)` MUST STILL be rejected
+            // even though `replyToSeq (12) > latestSwitchSeq (11)`!
+            let wmAfterAck = RemoteLanguageWatermark(bootSessionID: "BOOT-A", remoteSeq: 51)
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .state,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: 12,
+                    latestSwitchSeqForPeer: 11,
+                    incomingBootSessionID: "BOOT-A",
+                    incomingRemoteSeq: 50,
+                    lastAppliedWatermark: wmAfterAck
+                ),
+                false
+            )
+            // Case C: Delayed unsolicited prior `.state(remoteSeq=49)` arriving after `.ack(remoteSeq=51)` is deterministically rejected
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .state,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: nil,
+                    latestSwitchSeqForPeer: 11,
+                    incomingBootSessionID: "BOOT-A",
+                    incomingRemoteSeq: 49,
+                    lastAppliedWatermark: wmAfterAck
+                ),
+                false
+            )
+            // Case D: Genuine local switch on remote Mac right after `.ack(remoteSeq=51)` carries `remoteSeq=52 > 51` -> ACCEPTED immediately!
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .state,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: nil,
+                    latestSwitchSeqForPeer: 11,
+                    incomingBootSessionID: "BOOT-A",
+                    incomingRemoteSeq: 52,
+                    lastAppliedWatermark: wmAfterAck
+                ),
+                true
+            )
+            // Case E: Peer reboot (`bootSessionID` changed to "BOOT-B" with `remoteSeq=1`) resets sequence space -> ACCEPTED!
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .state,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: nil,
+                    latestSwitchSeqForPeer: 11,
+                    incomingBootSessionID: "BOOT-B",
+                    incomingRemoteSeq: 1,
+                    lastAppliedWatermark: wmAfterAck
+                ),
+                true
+            )
+            // Case F: Deferred `.state(remoteSeq=52)` that overtook `.ack(remoteSeq=51)` while switch was pending
+            // MUST be applied once `.ack(remoteSeq=51)` lands!
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyDeferredStateAfterAck(
+                    deferredBootSessionID: "BOOT-A",
+                    deferredRemoteSeq: 52,
+                    deferredReplyToSeq: nil,
+                    latestSwitchSeqForPeer: 11,
+                    appliedWatermark: wmAfterAck
+                ),
+                true
+            )
+            // Case G: Deferred `.state(remoteSeq=50)` emitted BEFORE `.ack(remoteSeq=51)` MUST be discarded once `.ack` lands!
+            try checkEqual(
+                RemoteStateSyncPolicy.shouldApplyDeferredStateAfterAck(
+                    deferredBootSessionID: "BOOT-A",
+                    deferredRemoteSeq: 50,
+                    deferredReplyToSeq: 12,
+                    latestSwitchSeqForPeer: 11,
+                    appliedWatermark: wmAfterAck
+                ),
+                false
+            )
+        }
+
+        test(suite, "TailscaleDiscovery posix_spawn bounded CLI runner handles normal, timeout, SIGTERM-ignore, truncation, and repeated calls") {
+            let okRes = TailscaleDiscovery.runCLISync(
+                executable: "/bin/echo",
+                arguments: ["hello-tailime"],
+                timeout: 2.0,
+                captureOutput: true
+            )
+            try check(okRes != nil, "echo should succeed")
+            try checkEqual(okRes?.timedOut, false)
+            try checkEqual(okRes?.truncated, false)
+            try checkEqual(okRes?.exitCode, 0)
+            let outStr = String(data: okRes?.output ?? Data(), encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            try checkEqual(outStr, "hello-tailime")
+
+            // Output exceeding maxOutputBytes must explicitly flag `truncated == true`
+            let truncRes = TailscaleDiscovery.runCLISync(
+                executable: "/bin/echo",
+                arguments: ["0123456789abcdef"],
+                timeout: 2.0,
+                captureOutput: true,
+                maxOutputBytes: 8
+            )
+            try checkEqual(truncRes?.timedOut, false)
+            try checkEqual(truncRes?.truncated, true)
+            try checkEqual(truncRes?.output.count, 8)
+
+            // Timed-out child exits cleanly
+            let start = ProcessInfo.processInfo.systemUptime
+            let timeoutRes = TailscaleDiscovery.runCLISync(
+                executable: "/bin/sleep",
+                arguments: ["5"],
+                timeout: 0.15,
+                captureOutput: true
+            )
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            try check(timeoutRes != nil, "timed-out sleep returns result tuple")
+            try checkEqual(timeoutRes?.timedOut, true)
+            try check(elapsed < 1.2, "timed-out subprocess must terminate promptly without blocking utility pool")
+
+            // Child ignoring SIGTERM must be cleanly escalated to SIGKILL and reaped
+            let startKill = ProcessInfo.processInfo.systemUptime
+            let killRes = TailscaleDiscovery.runCLISync(
+                executable: "/bin/sh",
+                arguments: ["-c", "trap '' TERM; sleep 10"],
+                timeout: 0.12,
+                captureOutput: true
+            )
+            let elapsedKill = ProcessInfo.processInfo.systemUptime - startKill
+            try checkEqual(killRes?.timedOut, true)
+            try check(elapsedKill < 1.5, "SIGTERM-ignoring subprocess must escalate to SIGKILL and return promptly")
+
+            // Direct child exits immediately while grandchild keeps stdout open past EOF deadline -> must flag `truncated == true`
+            let eofRes = TailscaleDiscovery.runCLISync(
+                executable: "/bin/sh",
+                arguments: ["-c", "echo partial; (sleep 1.2) &"],
+                timeout: 2.0,
+                captureOutput: true
+            )
+            try checkEqual(eofRes?.timedOut, false)
+            try checkEqual(eofRes?.truncated, true)
+
+            // Repeated invocations must not leak descriptors or stall
+            for i in 0..<20 {
+                let r = TailscaleDiscovery.runCLISync(
+                    executable: "/bin/echo",
+                    arguments: ["iter-\(i)"],
+                    timeout: 2.0,
+                    captureOutput: true
+                )
+                try checkEqual(r?.exitCode, 0)
+                try checkEqual(r?.timedOut, false)
+                try checkEqual(r?.truncated, false)
+            }
         }
     }
 }

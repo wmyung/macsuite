@@ -60,8 +60,10 @@ final class TailscaleQuickService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isRefreshing = false
-                self.rustDesk = detectedRustDesk
-                if self.isStarted || AppFeature.tailscaleQuick.isAvailable {
+                if self.rustDesk != detectedRustDesk {
+                    self.rustDesk = detectedRustDesk
+                }
+                if (self.isStarted || AppFeature.tailscaleQuick.isAvailable), self.snapshot != snap {
                     self.snapshot = snap
                 }
             }
@@ -226,7 +228,7 @@ final class TailscaleQuickService: ObservableObject {
         guard local.ipv4 != nil || local.ipv6 != nil else {
             return .empty
         }
-        let host = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        let host = TailscaleDiscovery.localComputerName()
         let selfPeer = TailscaleQuickPeer(
             id: "self",
             hostName: host,
@@ -249,29 +251,15 @@ final class TailscaleQuickService: ObservableObject {
     }
 
     private static func runProcessData(executable: String, arguments: [String], timeout: TimeInterval) -> Data? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = arguments
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-        } catch {
+        guard let result = TailscaleDiscovery.runCLISync(
+            executable: executable,
+            arguments: arguments,
+            timeout: timeout,
+            captureOutput: true
+        ), !result.timedOut, !result.truncated, result.exitCode == 0 else {
             return nil
         }
-        let done = DispatchSemaphore(value: 0)
-        var captured = Data()
-        DispatchQueue.global(qos: .utility).async {
-            captured = outPipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            done.signal()
-        }
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            proc.terminate()
-            return nil
-        }
-        return proc.terminationStatus == 0 ? captured : nil
+        return result.output
     }
 
     private static func runProcess(executable: String, arguments: [String], timeout: TimeInterval) -> String? {
@@ -280,25 +268,14 @@ final class TailscaleQuickService: ObservableObject {
     }
 
     private static func runProcessStatus(executable: String, arguments: [String], timeout: TimeInterval) -> Bool {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = arguments
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-        } catch {
+        guard let result = TailscaleDiscovery.runCLISync(
+            executable: executable,
+            arguments: arguments,
+            timeout: timeout,
+            captureOutput: false
+        ), !result.timedOut else {
             return false
         }
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            proc.waitUntilExit()
-            done.signal()
-        }
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            proc.terminate()
-            return false
-        }
-        return proc.terminationStatus == 0
+        return result.exitCode == 0
     }
 }

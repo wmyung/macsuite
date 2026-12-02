@@ -1020,7 +1020,8 @@ final class EventTapController {
         discardOnTimeout: Bool = false
     ) -> UInt64 {
         let gen = holdGate.arm(now: now, maxDuration: maxDuration, discardOnAutoFlush: discardOnTimeout)
-        scheduleHoldTimeout(generation: gen, delay: maxDuration, discardOnTimeout: discardOnTimeout)
+        let effectiveDelay = max(0.005, holdGate.deadlineAt - now)
+        scheduleHoldTimeout(generation: gen, delay: effectiveDelay, discardOnTimeout: holdGate.discardOnAutoFlush)
         return gen
     }
 
@@ -1030,7 +1031,8 @@ final class EventTapController {
         discardOnTimeout: Bool = false
     ) -> UInt64 {
         let gen = sessionHoldGate.arm(now: now, maxDuration: maxDuration, discardOnAutoFlush: discardOnTimeout)
-        scheduleSessionHoldTimeout(generation: gen, delay: maxDuration, discardOnTimeout: discardOnTimeout)
+        let effectiveDelay = max(0.005, sessionHoldGate.deadlineAt - now)
+        scheduleSessionHoldTimeout(generation: gen, delay: effectiveDelay, discardOnTimeout: sessionHoldGate.discardOnAutoFlush)
         return gen
     }
 

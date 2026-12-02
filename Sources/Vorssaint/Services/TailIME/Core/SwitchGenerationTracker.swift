@@ -163,6 +163,56 @@ public enum KoreanLayoutHealthPolicy {
     }
 }
 
+/// Pure adaptive timing policy for remote Tailscale UDP switches across both low-latency
+/// direct WireGuard paths (e.g. ~8-20ms RTT) and higher-latency DERP relays (e.g. ~60-120ms RTT).
+public enum RemoteSwitchTimingPolicy {
+    /// Default RTT assumption (ms) before the first measured ping/ACK completes.
+    public static func effectiveRTTSeconds(lastRTTMs: Double?, isDirectPath: Bool) -> TimeInterval {
+        let ms = lastRTTMs ?? (isDirectPath ? 12.0 : 65.0)
+        return max(0.002, min(0.500, ms / 1000.0))
+    }
+
+    /// Adaptive HoldGate buffer cap while waiting for remote `.ack`.
+    /// Flushes immediately on `.ack` arrival; cap protects initial keystrokes even over DERP.
+    public static func holdDuration(lastRTTMs: Double?, isDirectPath: Bool) -> TimeInterval {
+        let rttSec = effectiveRTTSeconds(lastRTTMs: lastRTTMs, isDirectPath: isDirectPath)
+        if isDirectPath {
+            return min(0.080, max(0.025, rttSec * 2.0 + 0.015))
+        }
+        return min(0.140, max(0.060, rttSec * 1.5 + 0.030))
+    }
+
+    /// Adaptive two-stage idempotent retry schedule for `.set` packets:
+    /// - `first`: waits past 1× RTT so healthy DERP paths do not fire premature duplicates.
+    /// - `second`: provides a real post-RTT recovery retry if a DERP packet drops or jitters.
+    public static func retryDelays(lastRTTMs: Double?, isDirectPath: Bool) -> (first: TimeInterval, second: TimeInterval) {
+        let rttSec = effectiveRTTSeconds(lastRTTMs: lastRTTMs, isDirectPath: isDirectPath)
+        let first = min(0.160, max(0.035, rttSec * 1.35 + 0.015))
+        let secondGap = min(0.220, max(0.090, rttSec * 1.5))
+        return (first: first, second: first + secondGap)
+    }
+}
+
+/// Monotonic remote-generated sequence watermark per peer boot session.
+/// Every `.ack`, `.pong`, and `.state` emitted by the remote Mac carries its own strictly
+/// increasing `seq` within `bootSessionID`, allowing deterministic stale-packet rejection even
+/// when `.status` and `.set` reorder on the network in either direction.
+public struct RemoteLanguageWatermark: Equatable, Sendable {
+    public let bootSessionID: String
+    public let remoteSeq: UInt64
+
+    public init(bootSessionID: String, remoteSeq: UInt64) {
+        self.bootSessionID = bootSessionID
+        self.remoteSeq = remoteSeq
+    }
+
+    public func isOlder(bootSessionID incomingBoot: String, remoteSeq incomingSeq: UInt64) -> Bool {
+        guard !incomingBoot.isEmpty, incomingSeq > 0 else { return false }
+        guard incomingBoot == bootSessionID else { return false } // Peer rebooted -> new sequence space
+        return incomingSeq < remoteSeq
+    }
+}
+
 /// Pure sender-side synchronization guard preventing unsolicited `.state`, delayed `.pong`,
 /// or older out-of-order `.ack` packets from overwriting an optimistic or newer language target
 /// (both while a newer `.set`/`.expectSet` is in flight and after a newer `.ack` has already completed).
@@ -171,11 +221,32 @@ public enum RemoteStateSyncPolicy {
         command: WireCommand,
         hasPendingSwitchForPeer: Bool,
         replyToSeq: UInt64? = nil,
-        latestSwitchSeqForPeer: UInt64? = nil
+        latestSwitchSeqForPeer: UInt64? = nil,
+        incomingBootSessionID: String? = nil,
+        incomingRemoteSeq: UInt64? = nil,
+        lastAppliedWatermark: RemoteLanguageWatermark? = nil
     ) -> Bool {
+        // Reject any packet generated on the remote peer BEFORE a strictly newer state
+        // from the same remote boot session that we have already applied (handles both
+        // delayed prior `.state` broadcasts and reordered `.set` / `.status` replies!).
+        if let wm = lastAppliedWatermark,
+           let boot = incomingBootSessionID,
+           let rSeq = incomingRemoteSeq,
+           wm.isOlder(bootSessionID: boot, remoteSeq: rSeq) {
+            return false
+        }
+
         switch command {
         case .state:
-            return !hasPendingSwitchForPeer
+            if hasPendingSwitchForPeer {
+                return false
+            }
+            // A `.state` replying to an earlier `.status` query sent BEFORE our latest `.set`
+            // must never overwrite the newer switch result even if it arrives after the `.ack`!
+            if let latest = latestSwitchSeqForPeer, let reply = replyToSeq, reply < latest {
+                return false
+            }
+            return true
         case .pong:
             if hasPendingSwitchForPeer {
                 return false
@@ -196,5 +267,31 @@ public enum RemoteStateSyncPolicy {
         default:
             return !hasPendingSwitchForPeer
         }
+    }
+
+    /// Evaluates a `.state` packet that arrived while a `.set`/`.expectSet` was still pending,
+    /// once the pending switch's `.ack` has been applied and its remote watermark recorded.
+    /// Returns `true` ONLY when the deferred `.state` is strictly newer than the applied `.ack`
+    /// (e.g. a genuine remote local switch `.state(seq=52)` that overtook `.ack(seq=51)` on the wire).
+    public static func shouldApplyDeferredStateAfterAck(
+        deferredBootSessionID: String,
+        deferredRemoteSeq: UInt64,
+        deferredReplyToSeq: UInt64?,
+        latestSwitchSeqForPeer: UInt64?,
+        appliedWatermark: RemoteLanguageWatermark?
+    ) -> Bool {
+        if let latest = latestSwitchSeqForPeer, let reply = deferredReplyToSeq, reply < latest {
+            return false
+        }
+        guard let wm = appliedWatermark else {
+            return true
+        }
+        guard !deferredBootSessionID.isEmpty, deferredRemoteSeq > 0 else {
+            return false
+        }
+        if deferredBootSessionID != wm.bootSessionID {
+            return true
+        }
+        return deferredRemoteSeq > wm.remoteSeq
     }
 }

@@ -2247,6 +2247,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         openSettingsWindow()
     }
 
+    private func makeSettingsHostingController() -> NSHostingController<SettingsView> {
+        let host = NSHostingController(rootView: SettingsView())
+        // Empty on purpose: any automatic option here (.intrinsicContentSize,
+        // .maxSize, .preferredContentSize) lets SwiftUI's content - which
+        // varies wildly page to page, from a short toggle list to Kill
+        // Process's few-hundred-row List - drive the window's size, either
+        // growing it to fit content or freezing it at a stale snapshot.
+        // The window's size is fully owned by SettingsWindowSupport's
+        // explicit sizing below plus ordinary user drag-resize.
+        host.sizingOptions = []
+        host.view.widthAnchor.constraint(greaterThanOrEqualToConstant: SettingsWindowSupport.minContentWidth).isActive = true
+        host.view.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsWindowSupport.minContentHeight).isActive = true
+        return host
+    }
+
     func openSettingsWindow() {
         // Intentionally does NOT close the panel: the panel uses applicationDefined
         // dismissal, so it stays open beside Settings for a live preview.
@@ -2256,21 +2271,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             : nil) ?? NSScreen.withMouse
         let createdWindow = settingsWindow == nil
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView())
-            // Empty on purpose: any automatic option here (.intrinsicContentSize,
-            // .maxSize, .preferredContentSize) lets SwiftUI's content - which
-            // varies wildly page to page, from a short toggle list to Kill
-            // Process's few-hundred-row List - drive the window's size, either
-            // growing it to fit content or freezing it at a stale snapshot.
-            // The window's size is fully owned by SettingsWindowSupport's
-            // explicit sizing below plus ordinary user drag-resize.
-            host.sizingOptions = []
+            let host = makeSettingsHostingController()
             let window = SettingsWindow(contentViewController: host)
             window.isMouseButtonCaptureActive = { MouseButtonShortcutService.isCaptureActive }
             // .miniaturizable so the Window menu's Minimize (Cmd+M) actually works.
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            host.view.widthAnchor.constraint(greaterThanOrEqualToConstant: SettingsWindowSupport.minContentWidth).isActive = true
-            host.view.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsWindowSupport.minContentHeight).isActive = true
             let minFrame = window.frameRect(forContentRect: NSRect(
                 x: 0, y: 0,
                 width: SettingsWindowSupport.minContentWidth,
@@ -2292,6 +2297,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.delegate = self
             settingsWindow = window
+        } else if let window = settingsWindow, window.contentViewController == nil {
+            // Re-attach a fresh SwiftUI SettingsView after windowWillClose detached the
+            // previous hosting controller while Settings was closed, preserving exact frame.
+            let savedFrame = window.frame
+            let host = makeSettingsHostingController()
+            window.contentViewController = host
+            let minFrame = window.frameRect(forContentRect: NSRect(
+                x: 0, y: 0,
+                width: SettingsWindowSupport.minContentWidth,
+                height: SettingsWindowSupport.minContentHeight
+            )).size
+            window.minSize = minFrame
+            window.contentMinSize = NSSize(width: SettingsWindowSupport.minContentWidth,
+                                           height: SettingsWindowSupport.minContentHeight)
+            window.setFrame(savedFrame, display: false)
         }
         settingsWindow?.title = L10n.shared.s.settingsTitle
         if let window = settingsWindow {
@@ -3285,6 +3305,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             // moment the window reopens, on this page or any other.
             SecureInputMonitor.shared.setSettingsWindowOpen(false)
             SettingsWindowVisibility.shared.set(false)
+            // Detach the SwiftUI hosting controller once AppKit finishes closing the window
+            // so hidden Settings pages (and macOS 26 SystemSegmentedControl Observation graphs)
+            // cannot accumulate memory or burn main-thread layout CPU in the background.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, window === self.settingsWindow, !window.isVisible else { return }
+                window.contentViewController = nil
+            }
             return
         }
         if window === onboardingWindow {

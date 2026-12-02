@@ -28,7 +28,7 @@ final class RemoteCoordinator {
         let targetLang: InputLanguage
         let sentAt: TimeInterval
         let holdGateGen: UInt64
-        var retryWork: DispatchWorkItem?
+        var retryWorks: [DispatchWorkItem]
     }
     private var pendingRequests: [UInt64: PendingRequest] = [:] // keyed by outbound seq
 
@@ -96,8 +96,19 @@ final class RemoteCoordinator {
     // Pending incoming pairing prompts (prevent duplicate alerts from UDP retries)
     private var activePairingPromptDeviceIDs: Set<String> = []
     private var lastPairingResponseAtByIP: [String: Date] = [:]
+    private struct DeferredRemoteState {
+        let senderDeviceID: String
+        let senderName: String
+        let bootSessionID: String
+        let remoteSeq: UInt64
+        let replyToSeq: UInt64?
+        let language: InputLanguage
+        let sourceID: String?
+    }
     private var lastKnownRemoteLanguageByIP: [String: InputLanguage] = [:]
     private var latestOutboundSetSeqByIP: [String: UInt64] = [:]
+    private var lastAppliedRemoteWatermarkByIP: [String: RemoteLanguageWatermark] = [:]
+    private var deferredStateByIP: [String: DeferredRemoteState] = [:]
 
     var onStateUpdated: (() -> Void)?
     var onRemoteSwitchedHUD: ((String, InputLanguage?, Double?, Bool) -> Void)? // (host, lang, rttMs, isFallback)
@@ -146,6 +157,11 @@ final class RemoteCoordinator {
         pendingExpectWork?.cancel()
         pendingExpectWork = nil
         pendingCarrierSessionHoldGen = 0
+        for req in pendingRequests.values {
+            for work in req.retryWorks { work.cancel() }
+        }
+        pendingRequests.removeAll()
+        deferredStateByIP.removeAll()
         for req in pendingActionRequests.values {
             req.retryWork?.cancel()
         }
@@ -231,8 +247,10 @@ final class RemoteCoordinator {
                             ?? .english
                         nextInBandCarrierKeyCode = carrierPair.keyCode(for: currentRemoteLang.toggled)
                     } else {
-                        let rttSec = (peerStates[ip]?.lastRTTMs ?? (peer.isDirectPath ? 8.0 : 18.0)) / 1000.0
-                        holdDuration = min(0.060, max(0.022, rttSec * 2.0 + 0.012))
+                        holdDuration = RemoteSwitchTimingPolicy.holdDuration(
+                            lastRTTMs: peerStates[ip]?.lastRTTMs,
+                            isDirectPath: peer.isDirectPath
+                        )
                     }
                 }
             } else if !ctx.isAmbiguousMultiSession {
@@ -619,6 +637,16 @@ final class RemoteCoordinator {
         return seqCounter
     }
 
+    private func supersedePendingSwitches(forPeerIP ip: String) {
+        let oldSeqs = pendingRequests.values.filter { $0.targetIP == ip }.map(\.seq)
+        for seq in oldSeqs {
+            if let oldReq = pendingRequests.removeValue(forKey: seq) {
+                for work in oldReq.retryWorks { work.cancel() }
+            }
+        }
+        deferredStateByIP.removeValue(forKey: ip)
+    }
+
     private func sendDirectSetUDP(
         targetLang: InputLanguage,
         targetDeviceID: String,
@@ -627,6 +655,8 @@ final class RemoteCoordinator {
         key: SymmetricKey,
         holdGen: UInt64
     ) {
+        supersedePendingSwitches(forPeerIP: ip)
+
         let seq = nextSeq()
         let nonce = UInt64.random(in: 1...UInt64.max)
         let now = ProcessInfo.processInfo.systemUptime
@@ -643,7 +673,16 @@ final class RemoteCoordinator {
         )
         udpEndpoint.send(message: msg, toIP: ip, key: key, nonce: nonce)
 
-        let retry = DispatchWorkItem { [weak self] in
+        let isDirect = tailscaleSnapshot.peer(matchingIP: ip)?.isDirectPath ?? false
+        let delays = RemoteSwitchTimingPolicy.retryDelays(
+            lastRTTMs: peerStates[ip]?.lastRTTMs,
+            isDirectPath: isDirect
+        )
+        let retry1 = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingRequests[seq] != nil else { return }
+            self.udpEndpoint.send(message: msg, toIP: ip, key: key, nonce: nonce)
+        }
+        let retry2 = DispatchWorkItem { [weak self] in
             guard let self, self.pendingRequests[seq] != nil else { return }
             self.udpEndpoint.send(message: msg, toIP: ip, key: key, nonce: nonce)
         }
@@ -656,15 +695,22 @@ final class RemoteCoordinator {
             targetLang: targetLang,
             sentAt: now,
             holdGateGen: holdGen,
-            retryWork: retry
+            retryWorks: [retry1, retry2]
         )
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: retry)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delays.first, execute: retry1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delays.second, execute: retry2)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, let req = self.pendingRequests.removeValue(forKey: seq) else { return }
-            req.retryWork?.cancel()
+            for work in req.retryWorks { work.cancel() }
             if req.holdGateGen != 0 {
                 self.tapController.flushHoldGateAsync(reason: .timeout, expectedGeneration: req.holdGateGen)
+            }
+            // If this timed-out switch was not superseded by a newer switch, query the peer's
+            // live language so the optimistic cache re-syncs instead of inverting the next press.
+            self.deferredStateByIP.removeValue(forKey: req.targetIP)
+            if self.latestOutboundSetSeqByIP[req.targetIP] == req.seq {
+                self.requestStatus(fromPeerIP: req.targetIP, hostName: req.targetHost)
             }
         }
     }
@@ -677,6 +723,8 @@ final class RemoteCoordinator {
         key: SymmetricKey,
         deadlineMs: Int
     ) {
+        supersedePendingSwitches(forPeerIP: ip)
+
         let seq = nextSeq()
         let nonce = UInt64.random(in: 1...UInt64.max)
         let now = ProcessInfo.processInfo.systemUptime
@@ -703,10 +751,14 @@ final class RemoteCoordinator {
             targetLang: targetLang,
             sentAt: now,
             holdGateGen: 0,
-            retryWork: nil
+            retryWorks: []
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.pendingRequests.removeValue(forKey: seq)
+            guard let self, let req = self.pendingRequests.removeValue(forKey: seq) else { return }
+            self.deferredStateByIP.removeValue(forKey: req.targetIP)
+            if self.latestOutboundSetSeqByIP[req.targetIP] == req.seq {
+                self.requestStatus(fromPeerIP: req.targetIP, hostName: req.targetHost)
+            }
         }
     }
 
@@ -1147,10 +1199,14 @@ final class RemoteCoordinator {
                 command: .pong,
                 hasPendingSwitchForPeer: hasPendingSwitchForPeer,
                 replyToSeq: replyTo,
-                latestSwitchSeqForPeer: latestOutboundSetSeqByIP[srcIP]
+                latestSwitchSeqForPeer: latestOutboundSetSeqByIP[srcIP],
+                incomingBootSessionID: msg.bootSessionID,
+                incomingRemoteSeq: msg.seq,
+                lastAppliedWatermark: lastAppliedRemoteWatermarkByIP[srcIP]
             )
             if canApplyLang {
                 lastKnownRemoteLanguageByIP[srcIP] = lang
+                recordRemoteLanguageWatermark(ip: srcIP, bootSessionID: msg.bootSessionID, remoteSeq: msg.seq)
             }
 
             pending.completion?(.success((msg.senderName ?? srcIP, rttMs, lang)))
@@ -1189,21 +1245,59 @@ final class RemoteCoordinator {
 
         case .state:
             guard incoming.packet.authenticated else { return }
-            if let lang = msg.currentLanguage,
-               RemoteStateSyncPolicy.shouldApplyIncomingLanguage(command: .state, hasPendingSwitchForPeer: hasPendingSwitchForPeer) {
-                lastKnownRemoteLanguageByIP[srcIP] = lang
-                var state = peerStates[srcIP] ?? RemotePeerRuntimeState(
-                    peerID: msg.senderDeviceID,
-                    hostName: msg.senderName ?? srcIP,
-                    ip: srcIP
-                )
-                state.daemonReachable = true
-                state.currentLanguage = lang
-                state.currentSourceID = msg.sourceID
-                state.lastSeenAt = Date()
-                peerStates[srcIP] = state
-                syncTapRemoteHintSnapshot()
-                onStateUpdated?()
+            if let lang = msg.currentLanguage {
+                if hasPendingSwitchForPeer {
+                    // Buffer potentially newer `.state` arriving before `.ack` (e.g. a genuine
+                    // remote switch `.state(seq=52)` overtaking `.ack(seq=51)` on the wire) so it
+                    // can be reconciled deterministically against `.ack`'s remote watermark.
+                    let isStaleStatusReply: Bool = {
+                        guard let latest = latestOutboundSetSeqByIP[srcIP], let reply = msg.replyToSeq else {
+                            return false
+                        }
+                        return reply < latest
+                    }()
+                    if !isStaleStatusReply {
+                        let candidate = DeferredRemoteState(
+                            senderDeviceID: msg.senderDeviceID,
+                            senderName: msg.senderName ?? srcIP,
+                            bootSessionID: msg.bootSessionID,
+                            remoteSeq: msg.seq,
+                            replyToSeq: msg.replyToSeq,
+                            language: lang,
+                            sourceID: msg.sourceID
+                        )
+                        if let existing = deferredStateByIP[srcIP],
+                           existing.bootSessionID == candidate.bootSessionID,
+                           candidate.remoteSeq <= existing.remoteSeq {
+                            // Keep strictly newer deferred state within the same boot session
+                        } else {
+                            deferredStateByIP[srcIP] = candidate
+                        }
+                    }
+                } else if RemoteStateSyncPolicy.shouldApplyIncomingLanguage(
+                    command: .state,
+                    hasPendingSwitchForPeer: false,
+                    replyToSeq: msg.replyToSeq,
+                    latestSwitchSeqForPeer: latestOutboundSetSeqByIP[srcIP],
+                    incomingBootSessionID: msg.bootSessionID,
+                    incomingRemoteSeq: msg.seq,
+                    lastAppliedWatermark: lastAppliedRemoteWatermarkByIP[srcIP]
+                ) {
+                    lastKnownRemoteLanguageByIP[srcIP] = lang
+                    recordRemoteLanguageWatermark(ip: srcIP, bootSessionID: msg.bootSessionID, remoteSeq: msg.seq)
+                    var state = peerStates[srcIP] ?? RemotePeerRuntimeState(
+                        peerID: msg.senderDeviceID,
+                        hostName: msg.senderName ?? srcIP,
+                        ip: srcIP
+                    )
+                    state.daemonReachable = true
+                    state.currentLanguage = lang
+                    state.currentSourceID = msg.sourceID
+                    state.lastSeenAt = Date()
+                    peerStates[srcIP] = state
+                    syncTapRemoteHintSnapshot()
+                    onStateUpdated?()
+                }
             }
 
         case .set:
@@ -1382,7 +1476,7 @@ final class RemoteCoordinator {
                 return
             }
             pendingRequests.removeValue(forKey: replyTo)
-            req.retryWork?.cancel()
+            for work in req.retryWorks { work.cancel() }
             if req.holdGateGen != 0 {
                 tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: req.holdGateGen)
             }
@@ -1407,10 +1501,34 @@ final class RemoteCoordinator {
                 command: .ack,
                 hasPendingSwitchForPeer: remainingLatestSeq != nil,
                 replyToSeq: replyTo,
-                latestSwitchSeqForPeer: latestKnownSwitchSeq > 0 ? latestKnownSwitchSeq : nil
+                latestSwitchSeqForPeer: latestKnownSwitchSeq > 0 ? latestKnownSwitchSeq : nil,
+                incomingBootSessionID: msg.bootSessionID,
+                incomingRemoteSeq: msg.seq,
+                lastAppliedWatermark: lastAppliedRemoteWatermarkByIP[srcIP]
             )
+            var finalAppliedLang = resultLang
+            var finalAppliedSourceID = msg.sourceID
             if canApplyAckLang {
                 lastKnownRemoteLanguageByIP[srcIP] = resultLang
+                recordRemoteLanguageWatermark(ip: srcIP, bootSessionID: msg.bootSessionID, remoteSeq: msg.seq)
+                if remainingLatestSeq == nil, let deferred = deferredStateByIP.removeValue(forKey: srcIP) {
+                    if RemoteStateSyncPolicy.shouldApplyDeferredStateAfterAck(
+                        deferredBootSessionID: deferred.bootSessionID,
+                        deferredRemoteSeq: deferred.remoteSeq,
+                        deferredReplyToSeq: deferred.replyToSeq,
+                        latestSwitchSeqForPeer: latestKnownSwitchSeq > 0 ? latestKnownSwitchSeq : nil,
+                        appliedWatermark: lastAppliedRemoteWatermarkByIP[srcIP]
+                    ) {
+                        finalAppliedLang = deferred.language
+                        finalAppliedSourceID = deferred.sourceID
+                        lastKnownRemoteLanguageByIP[srcIP] = deferred.language
+                        recordRemoteLanguageWatermark(
+                            ip: srcIP,
+                            bootSessionID: deferred.bootSessionID,
+                            remoteSeq: deferred.remoteSeq
+                        )
+                    }
+                }
             }
 
             if ackOK && msg.via == "udp-fallback" {
@@ -1428,8 +1546,8 @@ final class RemoteCoordinator {
             )
             state.daemonReachable = true
             if canApplyAckLang {
-                state.currentLanguage = resultLang
-                state.currentSourceID = msg.sourceID
+                state.currentLanguage = finalAppliedLang
+                state.currentSourceID = finalAppliedSourceID
             }
             state.lastRTTMs = rttMs
             state.lastSeenAt = Date()
@@ -1676,6 +1794,23 @@ final class RemoteCoordinator {
     }
 
     // MARK: - Helpers
+
+    private func recordRemoteLanguageWatermark(ip: String, bootSessionID: String, remoteSeq: UInt64) {
+        guard !bootSessionID.isEmpty, remoteSeq > 0 else { return }
+        if let existing = lastAppliedRemoteWatermarkByIP[ip], existing.bootSessionID == bootSessionID {
+            if remoteSeq > existing.remoteSeq {
+                lastAppliedRemoteWatermarkByIP[ip] = RemoteLanguageWatermark(
+                    bootSessionID: bootSessionID,
+                    remoteSeq: remoteSeq
+                )
+            }
+        } else {
+            lastAppliedRemoteWatermarkByIP[ip] = RemoteLanguageWatermark(
+                bootSessionID: bootSessionID,
+                remoteSeq: remoteSeq
+            )
+        }
+    }
 
     private static func isScreenLocked() -> Bool {
         RemoteActionScreenLockEvaluator.isLockedOrUnavailable(

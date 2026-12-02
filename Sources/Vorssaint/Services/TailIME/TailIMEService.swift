@@ -77,6 +77,10 @@ final class TailIMEService: ObservableObject {
     private var suppressAutoSwitchBundleID: String = ""
     private var healthTickCount: Int = 0
     private var triggerPollInFlight = false
+    private var tailscaleRefreshInFlight = false
+    private var engineRunGeneration: UInt64 = 0
+    private var pendingTailscaleRefreshProbePaired = false
+    private var pendingTailscaleRefreshCompletions: [(String) -> Void] = []
 
     private var identity: CryptoIdentity = CryptoIdentity.generateEphemeral()
     private let keychainQueue = DispatchQueue(label: "com.wmyung.macsuite.tailime.keychain", qos: .userInitiated)
@@ -202,6 +206,10 @@ final class TailIMEService: ObservableObject {
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        engineRunGeneration &+= 1
+        tailscaleRefreshInFlight = false
+        pendingTailscaleRefreshProbePaired = false
+        pendingTailscaleRefreshCompletions.removeAll()
 
         if !isWired {
             wireEverything()
@@ -264,6 +272,10 @@ final class TailIMEService: ObservableObject {
         isRunning = false
         engineActive = false
         engineReady = false
+        engineRunGeneration &+= 1
+        tailscaleRefreshInFlight = false
+        pendingTailscaleRefreshProbePaired = false
+        pendingTailscaleRefreshCompletions.removeAll()
 
         tailscaleTimer?.invalidate()
         tailscaleTimer = nil
@@ -766,8 +778,8 @@ final class TailIMEService: ObservableObject {
         tapController.onTapStatusChanged = { [weak self] hidOK, sessOK in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.hidTapActive = hidOK
-                self.sessionTapActive = sessOK
+                if self.hidTapActive != hidOK { self.hidTapActive = hidOK }
+                if self.sessionTapActive != sessOK { self.sessionTapActive = sessOK }
                 self.remoteCoordinator.syncTapRemoteHintSnapshot()
                 self.refreshPublishedState()
             }
@@ -834,8 +846,9 @@ final class TailIMEService: ObservableObject {
 
         udpEndpoint.onBindStatusChanged = { [weak self] addrs in
             DispatchQueue.main.async {
-                self?.boundUDPAddresses = addrs
-                self?.refreshPublishedState()
+                guard let self else { return }
+                if self.boundUDPAddresses != addrs { self.boundUDPAddresses = addrs }
+                self.refreshPublishedState()
             }
         }
 
@@ -1003,8 +1016,8 @@ final class TailIMEService: ObservableObject {
         let conflict = AppFeature.superKey.isAvailable
             && UserDefaults.standard.bool(forKey: DefaultsKey.superKeyEnabled)
         let karabinerNow = HIDRemapper.isKarabinerRunning()
-        superKeyConflict = conflict
-        karabinerRunning = karabinerNow
+        if superKeyConflict != conflict { superKeyConflict = conflict }
+        if karabinerRunning != karabinerNow { karabinerRunning = karabinerNow }
         lastReconciledSuperKeyConflict = conflict
         lastReconciledKarabinerRunning = karabinerNow
         let wantsRemap = isRunning
@@ -1021,8 +1034,8 @@ final class TailIMEService: ObservableObject {
             sourceUsage: s.optionalHIDSourceUsage,
             targetKeyCode: s.optionalHIDTargetKeyCode
         )
-        hidRemapAppliedCount = status.appliedCount
-        hidRemapStatusMessage = status.message
+        if hidRemapAppliedCount != status.appliedCount { hidRemapAppliedCount = status.appliedCount }
+        if hidRemapStatusMessage != status.message { hidRemapStatusMessage = status.message }
         if (hidRemapAppliedCount > 0) != prevHIDActive {
             reloadTriggersAndKarabiner()
         }
@@ -1105,6 +1118,15 @@ final class TailIMEService: ObservableObject {
     }
 
     private func refreshTailscaleAsync(probePaired: Bool, onComplete: ((String) -> Void)? = nil) {
+        if let onComplete {
+            pendingTailscaleRefreshCompletions.append(onComplete)
+        }
+        if probePaired {
+            pendingTailscaleRefreshProbePaired = true
+        }
+        guard !tailscaleRefreshInFlight else { return }
+        tailscaleRefreshInFlight = true
+        let gen = engineRunGeneration
         let trusted = settingsStore.trustedPeers
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let cliSnap = TailscaleDiscovery.fetchStatusSync()
@@ -1115,22 +1137,33 @@ final class TailIMEService: ObservableObject {
                 trustedPeers: trusted
             )
             DispatchQueue.main.async {
-                guard let self, self.isRunning else { return }
+                guard let self, self.engineRunGeneration == gen else { return }
+                self.tailscaleRefreshInFlight = false
+                let shouldProbe = self.pendingTailscaleRefreshProbePaired
+                let completions = self.pendingTailscaleRefreshCompletions
+                self.pendingTailscaleRefreshProbePaired = false
+                self.pendingTailscaleRefreshCompletions.removeAll()
+                guard self.isRunning else { return }
+
                 self.remoteCoordinator.updateTailscaleSnapshot(enriched)
-                if probePaired {
+                if shouldProbe {
                     self.remoteCoordinator.probeAllPairedMacPeers()
                 }
                 self.sessionWatcher.refreshNow(reattachAX: false)
                 self.refreshPublishedState()
 
-                if let onComplete {
+                if !completions.isEmpty {
                     let desktopCount = enriched.desktopPeers.count
+                    let message: String
                     if cliSnap != nil {
-                        onComplete("Tailscale 기기 \(desktopCount)대 감지 완료")
+                        message = "Tailscale 기기 \(desktopCount)대 감지 완료"
                     } else if let selfV4 = enriched.selfNode?.ipv4 {
-                        onComplete("Tailscale utun IP(\(selfV4)) 자동 바인딩 완료 (직접 IP 또는 토큰으로 연결 가능)")
+                        message = "Tailscale utun IP(\(selfV4)) 자동 바인딩 완료 (직접 IP 또는 토큰으로 연결 가능)"
                     } else {
-                        onComplete("Tailscale 네트워크(utun)가 감지되지 않았습니다.")
+                        message = "Tailscale 네트워크(utun)가 감지되지 않았습니다."
+                    }
+                    for callback in completions {
+                        callback(message)
                     }
                 }
             }
@@ -1321,20 +1354,26 @@ final class TailIMEService: ObservableObject {
 
         let secureOn = IsSecureEventInputEnabled()
         let prevSecure = secureInputAppName
+        let nextSecure: String?
         if secureOn {
             tapController.flushHoldGateAsync(reason: .secureInput, discard: false)
             tapController.flushSessionHoldGateAsync(reason: .secureInput, discard: false)
             let pid = tailime_secure_input_pid()
             if pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
-                secureInputAppName = app.localizedName ?? "PID \(pid)"
+                nextSecure = app.localizedName ?? "PID \(pid)"
             } else {
-                secureInputAppName = "시스템 암호 입력"
+                nextSecure = "시스템 암호 입력"
             }
         } else {
-            secureInputAppName = nil
+            nextSecure = nil
         }
 
-        if prevSecure != secureInputAppName || accessibilityGranted != trusted {
+        // Guard @Published assignment against no-op `nil = nil` writes, which otherwise
+        // emit `objectWillChange` every 2 seconds and force SwiftUI re-layout passes.
+        if prevSecure != nextSecure {
+            secureInputAppName = nextSecure
+        }
+        if prevSecure != nextSecure || accessibilityGranted != trusted {
             refreshPublishedState()
         }
     }
@@ -1587,8 +1626,12 @@ final class TailIMEService: ObservableObject {
         if accessibilityGranted != nextAccessibility { accessibilityGranted = nextAccessibility }
         if settings != s { settings = s }
         if deviceID != nextDeviceID { deviceID = nextDeviceID }
-        if tailscaleSnapshot != nextSnapshot { tailscaleSnapshot = nextSnapshot }
-        if peerStates != nextPeerStates { peerStates = nextPeerStates }
+        if tailscaleSnapshot.selfNode != nextSnapshot.selfNode
+            || tailscaleSnapshot.peers != nextSnapshot.peers
+            || tailscaleSnapshot.fromCLI != nextSnapshot.fromCLI {
+            tailscaleSnapshot = nextSnapshot
+        }
+        if !Self.peerStatesVisuallyEqual(peerStates, nextPeerStates) { peerStates = nextPeerStates }
         if trustedPeers != nextTrustedPeers { trustedPeers = nextTrustedPeers }
         if legacyIdentityMismatch != nextLegacyMismatch { legacyIdentityMismatch = nextLegacyMismatch }
         if remoteContext != ctx { remoteContext = ctx }
@@ -1621,6 +1664,29 @@ final class TailIMEService: ObservableObject {
             activeTriggersSummary: activeSummary
         )
         statusBarController.update(presentation)
+    }
+
+    /// Compares peer runtime states by UI-visible fields only (ignoring `lastSeenAt`
+    /// timestamps and sub-millisecond RTT jitter) so 20-second keepalives never trigger
+    /// redundant SwiftUI body evaluations on `TailIMESettings`.
+    private static func peerStatesVisuallyEqual(
+        _ lhs: [String: RemotePeerRuntimeState],
+        _ rhs: [String: RemotePeerRuntimeState]
+    ) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (ip, a) in lhs {
+            guard let b = rhs[ip],
+                  a.peerID == b.peerID,
+                  a.hostName == b.hostName,
+                  a.ip == b.ip,
+                  a.daemonReachable == b.daemonReachable,
+                  a.currentLanguage == b.currentLanguage,
+                  a.currentSourceID == b.currentSourceID,
+                  a.supportsInBandCarrier == b.supportsInBandCarrier else {
+                return false
+            }
+        }
+        return true
     }
 
     private static func executeIncomingRemoteAction(_ action: MacSuiteInputAction) -> RemoteActionRejectReason? {

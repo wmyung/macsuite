@@ -329,32 +329,217 @@ public enum TailscaleDiscovery {
         return nil
     }
 
+    private static let cliReapQueue = DispatchQueue(label: "com.wmyung.macsuite.tailime.cli-reap")
+
+    /// Thread-free, PID-reuse-safe bounded subprocess runner built on `posix_spawn` +
+    /// `DispatchSource.makeProcessSource` + non-blocking pipe `readabilityHandler`.
+    /// - Never parks a `Process.waitUntilExit()` thread on `DispatchQueue.global(qos: .utility)`.
+    /// - Serializes `waitpid` and `kill` behind a single lock so the child PID remains unreaped
+    ///   (and unrecyclable by the kernel) whenever `SIGTERM`/`SIGKILL` is delivered.
+    /// - Explicitly surfaces `truncated == true` if stdout exceeds `maxOutputBytes` so callers
+    ///   never parse silently truncated JSON.
+    public static func runCLISync(
+        executable: String,
+        arguments: [String],
+        timeout: TimeInterval,
+        captureOutput: Bool = true,
+        maxOutputBytes: Int = 16 * 1024 * 1024
+    ) -> (exitCode: Int32, output: Data, timedOut: Bool, truncated: Bool)? {
+        final class CaptureState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var data = Data()
+            private var eofSignalled = false
+            private var didTruncate = false
+            let maxBytes: Int
+
+            init(maxBytes: Int) { self.maxBytes = max(0, maxBytes) }
+
+            func append(_ chunk: Data) {
+                lock.lock()
+                defer { lock.unlock() }
+                let room = max(0, maxBytes - data.count)
+                if chunk.count > room {
+                    didTruncate = true
+                }
+                if room > 0 {
+                    data.append(chunk.prefix(room))
+                }
+            }
+
+            func markEOFIfNeeded() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if eofSignalled { return false }
+                eofSignalled = true
+                return true
+            }
+
+            func snapshot() -> (data: Data, truncated: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (data, didTruncate)
+            }
+        }
+
+        final class ChildState: @unchecked Sendable {
+            private let lock = NSLock()
+            private let pid: pid_t
+            private var reaped = false
+            private var rawStatus: Int32 = 0
+
+            init(pid: pid_t) { self.pid = pid }
+
+            func reapIfNeeded() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !reaped else { return false }
+                var raw: Int32 = 0
+                while true {
+                    let rc = waitpid(pid, &raw, 0)
+                    if rc == -1 && errno == EINTR { continue }
+                    break
+                }
+                rawStatus = raw
+                reaped = true
+                return true
+            }
+
+            func sendSignalIfUnreaped(_ sig: Int32) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !reaped else { return false }
+                _ = kill(-pid, sig)
+                _ = kill(pid, sig)
+                return true
+            }
+
+            func exitCode() -> Int32 {
+                lock.lock()
+                defer { lock.unlock() }
+                guard reaped else { return -1 }
+                let sig = rawStatus & 0x7F
+                return sig == 0 ? ((rawStatus >> 8) & 0xFF) : -sig
+            }
+        }
+
+        let outPipe: Pipe? = captureOutput ? Pipe() : nil
+        let capture = CaptureState(maxBytes: maxOutputBytes)
+        let eofSem = DispatchSemaphore(value: 0)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)
+        )
+        posix_spawnattr_setpgroup(&attributes, 0)
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        var defaultSignals = sigset_t()
+        sigfillset(&defaultSignals)
+        sigdelset(&defaultSignals, SIGKILL)
+        sigdelset(&defaultSignals, SIGSTOP)
+        posix_spawnattr_setsigdefault(&attributes, &defaultSignals)
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        if let outPipe {
+            posix_spawn_file_actions_adddup2(&actions, outPipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+        }
+
+        let argv = ([executable] + arguments).map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        let envp = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { envp.forEach { free($0) } }
+
+        if let outPipe {
+            outPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    if capture.markEOFIfNeeded() {
+                        eofSem.signal()
+                    }
+                } else {
+                    capture.append(chunk)
+                }
+            }
+        }
+
+        var pid: pid_t = 0
+        let spawnErr = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
+        guard spawnErr == 0, pid > 0 else {
+            if let outPipe {
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                try? outPipe.fileHandleForReading.close()
+                try? outPipe.fileHandleForWriting.close()
+            }
+            return nil
+        }
+
+        // Close the parent's copy of the write end immediately so EOF reaches the reader
+        // as soon as the child exits.
+        if let outPipe {
+            try? outPipe.fileHandleForWriting.close()
+        }
+
+        let child = ChildState(pid: pid)
+        let exitSem = DispatchSemaphore(value: 0)
+        let procSource = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: cliReapQueue)
+        procSource.setEventHandler {
+            if child.reapIfNeeded() {
+                exitSem.signal()
+            }
+            procSource.cancel()
+        }
+        procSource.resume()
+
+        var timedOut = false
+        if exitSem.wait(timeout: .now() + max(0.05, timeout)) == .timedOut {
+            // Only treat as timed out and signal if the child has NOT already been reaped!
+            if child.sendSignalIfUnreaped(SIGTERM) {
+                timedOut = true
+                if exitSem.wait(timeout: .now() + 0.25) == .timedOut {
+                    if child.sendSignalIfUnreaped(SIGKILL) {
+                        _ = exitSem.wait(timeout: .now() + 0.5)
+                    }
+                }
+            } else {
+                // Child reaped naturally right at the deadline boundary.
+                _ = exitSem.wait(timeout: .now() + 0.05)
+            }
+        }
+
+        var incompleteEOF = false
+        if let outPipe {
+            if !timedOut {
+                incompleteEOF = (eofSem.wait(timeout: .now() + 0.5) == .timedOut)
+            }
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            try? outPipe.fileHandleForReading.close()
+        }
+
+        if timedOut {
+            return (-1, Data(), true, false)
+        }
+        let snap = capture.snapshot()
+        return (child.exitCode(), snap.data, false, snap.truncated || incompleteEOF)
+    }
+
     private static func runCLI(bin: String, args: [String], timeout: TimeInterval) -> Data? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: bin)
-        proc.arguments = args
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = FileHandle.nullDevice
-
-        do {
-            try proc.run()
-        } catch {
+        guard let result = runCLISync(executable: bin, arguments: args, timeout: timeout, captureOutput: true),
+              !result.timedOut,
+              !result.truncated,
+              result.exitCode == 0 else {
             return nil
         }
-
-        let sem = DispatchSemaphore(value: 0)
-        var captured = Data()
-        DispatchQueue.global(qos: .utility).async {
-            captured = outPipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            sem.signal()
-        }
-
-        if sem.wait(timeout: .now() + timeout) == .timedOut {
-            proc.terminate()
-            return nil
-        }
-        return proc.terminationStatus == 0 ? captured : nil
+        return result.output
     }
 }

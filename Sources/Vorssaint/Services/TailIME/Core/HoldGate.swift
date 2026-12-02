@@ -48,7 +48,7 @@ public struct HoldGate<Event> {
     public private(set) var armedAt: TimeInterval = 0
     public private(set) var deadlineAt: TimeInterval = 0
     public private(set) var generation: UInt64 = 0
-    private var discardOnAutoFlush: Bool = false
+    public private(set) var discardOnAutoFlush: Bool = false
     private var queue: [HoldGateEntry<Event>] = []
 
     public var count: Int { queue.count }

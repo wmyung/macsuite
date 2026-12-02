@@ -21,6 +21,68 @@ private enum RemoteActionCategoryUI: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Lightweight pure-SwiftUI segmented choice pill that avoids macOS 26 Tahoe's
+/// `SystemSegmentedControl` `ObservationRegistrar` leak (which grows linearly in memory
+/// and quadratically in main-thread layout CPU across repeated SwiftUI body updates).
+private struct TailIMESegmentedChoice<Value: Hashable>: View {
+    let options: [(title: String, value: Value)]
+    @Binding var selection: Value
+    var accessibilityGroupLabel: String = ""
+
+    private func stepSelection(by delta: Int) {
+        guard !options.isEmpty else { return }
+        let currentIndex = options.firstIndex(where: { $0.value == selection }) ?? 0
+        let nextIndex = max(0, min(options.count - 1, currentIndex + delta))
+        if selection != options[nextIndex].value {
+            selection = options[nextIndex].value
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let selected = (selection == option.value)
+                Button {
+                    if selection != option.value {
+                        selection = option.value
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .background(
+                            Group {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(Color(nsColor: .controlBackgroundColor))
+                                        .shadow(color: Color.black.opacity(0.10), radius: 1, y: 0.5)
+                                }
+                            }
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: stepSelection(by: -1)
+            case .right: stepSelection(by: 1)
+            default: break
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityGroupLabel)
+    }
+}
+
 /// Native SwiftUI Settings page for integrated TailIME (Korean/English switching & Tailscale sync).
 struct TailIMESettings: View {
     @ObservedObject private var l10n = L10n.shared
@@ -484,20 +546,23 @@ struct TailIMESettings: View {
                                 Text(rule.bundleIdentifier).font(.caption2.monospaced()).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Picker("", selection: Binding(
-                                get: { rule.targetLanguage },
-                                set: { lang in
-                                    service.addOrUpdateAppRule(
-                                        bundleID: rule.bundleIdentifier,
-                                        appName: rule.appName,
-                                        targetLanguage: lang
-                                    )
-                                }
-                            )) {
-                                Text("EN (ABC)").tag(InputLanguage.english)
-                                Text("한글").tag(InputLanguage.korean)
-                            }
-                            .pickerStyle(.segmented)
+                            TailIMESegmentedChoice(
+                                options: [
+                                    ("EN (ABC)", InputLanguage.english),
+                                    ("한글", InputLanguage.korean),
+                                ],
+                                selection: Binding(
+                                    get: { rule.targetLanguage },
+                                    set: { lang in
+                                        service.addOrUpdateAppRule(
+                                            bundleID: rule.bundleIdentifier,
+                                            appName: rule.appName,
+                                            targetLanguage: lang
+                                        )
+                                    }
+                                ),
+                                accessibilityGroupLabel: rule.appName
+                            )
                             .frame(width: 145)
 
                             Button {
@@ -542,11 +607,14 @@ struct TailIMESettings: View {
                         TextField(isKo ? "앱 이름" : "App name", text: $customRuleAppName)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 120)
-                        Picker("", selection: $customRuleLang) {
-                            Text("EN").tag(InputLanguage.english)
-                            Text("한").tag(InputLanguage.korean)
-                        }
-                        .pickerStyle(.segmented)
+                        TailIMESegmentedChoice(
+                            options: [
+                                ("EN", InputLanguage.english),
+                                ("한", InputLanguage.korean),
+                            ],
+                            selection: $customRuleLang,
+                            accessibilityGroupLabel: isKo ? "기본 언어" : "Target language"
+                        )
                         .frame(width: 82)
                         Button(isKo ? "추가" : "Add") {
                             service.addOrUpdateAppRule(
@@ -853,11 +921,14 @@ struct TailIMESettings: View {
                             .foregroundStyle(.secondary)
 
                         HStack(spacing: 8) {
-                            Picker("", selection: $newRemoteTriggerKind) {
-                                Text(isKo ? "단축키" : "Shortcut").tag(RemoteActionTriggerKindUI.shortcut)
-                                Text(isKo ? "마우스 버튼" : "Mouse Button").tag(RemoteActionTriggerKindUI.mouseButton)
-                            }
-                            .pickerStyle(.segmented)
+                            TailIMESegmentedChoice(
+                                options: [
+                                    (isKo ? "단축키" : "Shortcut", RemoteActionTriggerKindUI.shortcut),
+                                    (isKo ? "마우스 버튼" : "Mouse Button", RemoteActionTriggerKindUI.mouseButton),
+                                ],
+                                selection: $newRemoteTriggerKind,
+                                accessibilityGroupLabel: isKo ? "트리거 종류" : "Trigger type"
+                            )
                             .frame(width: 170)
 
                             if newRemoteTriggerKind == .shortcut {
