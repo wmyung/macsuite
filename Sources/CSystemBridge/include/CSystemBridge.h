@@ -51,6 +51,61 @@ bool tailime_enable_ipv6_pktinfo(int32_t fd);
 /// Returns RFC 3542 IPV6_PKTINFO cmsg_type constant on macOS.
 int32_t tailime_ipv6_pktinfo_cmsg_type(void);
 
+// MARK: - CoreGraphics Virtual Display Bridge (runtime-resolved private SPI)
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    double refresh_rate;
+} MacSuiteVirtualDisplayModeSpec;
+
+typedef struct {
+    const char *name;
+    uint32_t vendor_id;
+    uint32_t product_id;
+    uint32_t serial_number;
+    uint32_t max_pixels_wide;
+    uint32_t max_pixels_high;
+    double width_mm;
+    double height_mm;
+    bool hi_dpi;
+    uint32_t rotation;
+    const MacSuiteVirtualDisplayModeSpec *modes;
+    int32_t mode_count;
+} MacSuiteVirtualDisplayConfig;
+
+typedef void *MacSuiteVirtualDisplayRef;
+typedef void (*MacSuiteVirtualDisplayTerminationCallback)(uint64_t token, uint32_t display_id);
+
+/// Returns true if private CoreGraphics CGVirtualDisplay classes and required selectors exist at runtime.
+bool macsuite_virtual_display_is_supported(void);
+
+/// Creates and applies settings to a virtual display. Returns an opaque retained handle on success,
+/// writing the assigned CGDirectDisplayID to *out_display_id. Returns NULL on failure.
+/// Threading contract: all operations on a returned handle (`apply_settings`, `get_id`, `destroy`)
+/// must be serialized by the caller (e.g., main thread). `termination_cb` may be invoked on an
+/// internal dispatch queue and may still fire once if already in flight when `destroy` is called;
+/// callers must validate `termination_token` after hopping to their serialized queue.
+MacSuiteVirtualDisplayRef macsuite_virtual_display_create(
+    const MacSuiteVirtualDisplayConfig *config,
+    MacSuiteVirtualDisplayTerminationCallback termination_cb,
+    uint64_t termination_token,
+    uint32_t *out_display_id);
+
+/// Updates HiDPI, rotation, and mode list on an active virtual display handle.
+bool macsuite_virtual_display_apply_settings(
+    MacSuiteVirtualDisplayRef ref,
+    bool hi_dpi,
+    uint32_t rotation,
+    const MacSuiteVirtualDisplayModeSpec *modes,
+    int32_t mode_count);
+
+/// Returns the CGDirectDisplayID for an active handle, or 0 if invalid.
+uint32_t macsuite_virtual_display_get_id(MacSuiteVirtualDisplayRef ref);
+
+/// Safely invalidates and destroys a virtual display handle (safe on NULL).
+void macsuite_virtual_display_destroy(MacSuiteVirtualDisplayRef ref);
+
 #ifdef __cplusplus
 }
 #endif

@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.7-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.7)
+[![Download](https://img.shields.io/badge/Release-v1.6.8-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.8)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.6.7`)
+## 설치파일 바로 다운로드 (`v1.6.8`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.6.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.7/MacSuite-1.6.7.dmg)** | `31.7 MB` | `d118acf55640379488b96c869c371621e41a354edcbe5f7021eb58c1aaff116e` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.6.7-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.7/MacSuite-1.6.7-arm64.zip)** | `31.7 MB` | `0823f73a72fa6952a2759483f502c29cc2db6294345c081d646c1c1ebb13595f` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.7/SHA256SUMS.txt)** | `176 B` | [v1.6.7 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.7) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.6.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.8/MacSuite-1.6.8.dmg)** | `31.9 MB` | `c9ab50e8f542ac4545719193b5d98734c683d756c6730bb0c684916c69c9dc77` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.6.8-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.8/MacSuite-1.6.8-arm64.zip)** | `31.8 MB` | `f549180679e456d307db32782ab5aef65af0136afd2f584bb90f9d90d381384f` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.8/SHA256SUMS.txt)** | `176 B` | [v1.6.8 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.8) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.6.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.7/MacSuite-1.6.7.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.6.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.8/MacSuite-1.6.8.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -60,7 +60,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | **초저지연 한영 전환 & 원격 Mac 액션 브리지** | `TailIME.app`, `gksdud`, `Input Source Pro` | 별도 앱 없이 기본 내장, 직접 TSM IPC `keyDown` 즉시 전환, 앱별 자동 한영 전환·기억, 커서 옆 `가`/`A` 표시기, Tailscale Mac ↔ Mac/Windows 암호화 원격 동기화 + **원격 Mac 액션 브리지**(RustDesk·화면 공유 창에서 Logi Options+ `⌃⌘←`/`⌃⌘→` 단축키나 마우스 앞/뒤 버튼으로 원격 Mac 창 좌·우 절반 배치·탭 닫기·Mission Control 직접 실행) |
 | **배터리 충전 제한 (SMC)** | `AlDente Pro`, `battery` CLI | `SMAppService` 특권 데몬 내장: 50~95% 상한, MagSafe LED 연동, 배터리 온도 **열 보호**, **매일 예약 100% 충전**, **4단계 캘리브레이션** |
 | **메뉴바 오거나이저 (노치 대응)** | `Bartender`, `Ice`, `Hidden Bar` | 권한 없는 기본 모드 + Enhanced 플로팅 팝업 바 + 노치 아이콘 간격 프리셋 + 내장/외장 모니터별 자동 접기/펼치기 |
-| **디스플레이 HiDPI · 주사율 · 모니터별 회전** | `BetterDisplay` *(해상도/Hz/회전)* | 내장·외장 모니터별 HiDPI·해상도·주사율(Hz) 및 **0°/90°/180°/270° 화면 회전 + 모니터별 전역 회전 단축키**, 회전된 화면 위 플로팅 확인 창 + **15초 자동 복구·크래시 복원** |
+| **디스플레이 HiDPI · 회전 · 헤드리스 가상 디스플레이** | `BetterDisplay` *(해상도/Hz/회전/가상 화면)* | 내장·외장 모니터별 HiDPI·주사율·**0°/90°/180°/270° 회전 + 단축키**, 그리고 **더미 플러그·모니터 없이 동작하는 내장 가상 디스플레이**(RustDesk·화면 공유용 21:9/32:9 와이드·맥북 16:10·4K·HiDPI·사용자 지정 해상도, 플로팅 **15초 자동 복구** HUD) |
 | **블루투스 이어폰 & 마이크 고정** | `AirBuddy`, `ToothFairy` | AirPods 및 Sony·Bose·Galaxy Buds·Beats 등 표준 블루투스 오디오(`0x04`) 원클릭 연결/해제 + **마이크 고정(SCO 음질 저하 완화)** |
 | **Apple Music 실행 차단** | `noTunes` | Always-Block 활성화 중 Apple Music / iTunes 실행 즉시 종료(손쉬운 사용 권한 불필요) |
 | **창 전환 · Dock · 클립보드 · 셸프** | `AltTab`, `DockDoor`, `Maccy`, `Dropover` | 썸네일 창 전환기, Dock 창 미리보기, 클립보드 히스토리·서식 없는 붙여넣기, 텍스트 스니펫, 드래그 파일 셸프 |
@@ -70,7 +70,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.6.7`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.6.8`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

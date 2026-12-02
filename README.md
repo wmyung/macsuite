@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.7-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.7)
+[![Download](https://img.shields.io/badge/Release-v1.6.8-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.8)
 
 ---
 
@@ -19,18 +19,18 @@ Setting up a productive Mac usually means installing 10 to 15 separate menu bar 
 
 ---
 
-## Direct Download (`v1.6.7`)
+## Direct Download (`v1.6.8`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.6.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.7/MacSuite-1.6.7.dmg)** | `31.7 MB` | `d118acf55640379488b96c869c371621e41a354edcbe5f7021eb58c1aaff116e` |
-| **Portable Archive** | **[MacSuite-1.6.7-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.7/MacSuite-1.6.7-arm64.zip)** | `31.7 MB` | `0823f73a72fa6952a2759483f502c29cc2db6294345c081d646c1c1ebb13595f` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.7/SHA256SUMS.txt)** | `176 B` | [Release v1.6.7 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.6.7) |
+| **Disk Image (Recommended)** | **[MacSuite-1.6.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.8/MacSuite-1.6.8.dmg)** | `31.9 MB` | `c9ab50e8f542ac4545719193b5d98734c683d756c6730bb0c684916c69c9dc77` |
+| **Portable Archive** | **[MacSuite-1.6.8-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.8/MacSuite-1.6.8-arm64.zip)** | `31.8 MB` | `f549180679e456d307db32782ab5aef65af0136afd2f584bb90f9d90d381384f` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.8/SHA256SUMS.txt)** | `176 B` | [Release v1.6.8 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.6.8) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.6.7.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.7/MacSuite-1.6.7.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.6.8.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.8/MacSuite-1.6.8.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -60,7 +60,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | **Built-in TailIME & Remote Mac Action Bridge** | `TailIME.app`, `gksdud`, `Input Source Pro` | Runs natively inside MacSuite by default — zero-lag direct TSM `keyDown` switch, per-app auto-switch & memory, `가`/`A` caret indicator, encrypted Tailscale Mac ↔ Mac/Windows remote IME sync, and **Tailscale Remote Mac Action Bridge** (forward Logi Options+ shortcuts like `⌃⌘←`/`⌃⌘→` or extra mouse buttons directly to snap/control windows on a remote Mac while focused in RustDesk / Screen Sharing / Jump Desktop) |
 | **SMC Battery Charge Limit** | `AlDente Pro`, `battery` CLI | Privileged `SMAppService` LaunchDaemon with 50–95% cap, MagSafe LED sync, SMC **Heat Protection**, daily scheduled 100% Top-Up, and 4-stage calibration |
 | **Menu Bar Organizer** | `Bartender`, `Ice`, `Hidden Bar` | Normal mode (zero permissions) + Enhanced floating popup bar + notch icon spacing presets + display-topology auto-rules |
-| **Display HiDPI, Hz & Per-Monitor Rotation** | `BetterDisplay` *(resolution/Hz/rotation)* | Instant HiDPI/native resolution, Hz, and **per-monitor 0°/90°/180°/270° rotation + per-monitor global shortcuts** with floating confirmation HUD on the rotated display, **15-second auto-revert**, and crash recovery |
+| **Display HiDPI, Hz, Rotation & Headless Virtual Display** | `BetterDisplay` *(resolution/Hz/rotation/virtual screen)* | Instant HiDPI/native resolution, Hz, **per-monitor 0°/90°/180°/270° rotation + shortcuts**, and **built-in Headless Virtual Display (no HDMI dummy plug)** for RustDesk / Screen Sharing with 21:9/32:9 ultrawide, MacBook 16:10, 4K, HiDPI, and custom resolutions — all guarded by a floating **15-second auto-revert** HUD |
 | **Bluetooth Earphones & Mic Lock** | `AirBuddy`, `ToothFairy` | Supports AirPods and standard Bluetooth audio (`Major Class 0x04`) earphones/headphones (Sony, Bose, Galaxy Buds, Beats, etc.) + automatic Mic Lock |
 | **Apple Music Blocker** | `noTunes` | Always-Block mode terminates Apple Music / iTunes launches without Accessibility permission |
 | **Window Switcher, Dock, Clipboard & Shelf** | `AltTab`, `DockDoor`, `Maccy`, `Dropover` | Thumbnail window switcher, Dock window previews, clipboard history & paste plain, text snippets, drag-and-drop file shelf |
@@ -70,7 +70,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.6.7`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.6.8`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |

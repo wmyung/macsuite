@@ -271,7 +271,8 @@ GIF_CODEC_FLAGS=(-I Sources/RecorderGIFCodec)
 GIF_CODEC_OBJECTS=(build/objects/recorder-gif-codec/RecorderGIFCodec.o
                    build/objects/recorder-gif-codec/cgif_raw.o)
 CSYSTEM_BRIDGE_FLAGS=(-I Sources/CSystemBridge)
-CSYSTEM_BRIDGE_OBJECT="build/objects/c-system-bridge/CSystemBridge.o"
+CSYSTEM_BRIDGE_OBJECTS=(build/objects/c-system-bridge/CSystemBridge.o
+                        build/objects/c-system-bridge/VirtualDisplayBridge.o)
 if [[ "$SDK" == "$PINNED_SDK" ]]; then
     # Swift 6.4 can read the SDK 26 interfaces when given their compiler version.
     SDK_COMPAT_FLAGS=(-Xfrontend -interface-compiler-version -Xfrontend 6.3.2)
@@ -316,7 +317,9 @@ xcrun clang -O3 -std=c99 -target "$TARGET" -isysroot "$SDK" \
 xcrun clang -O3 -std=c99 -target "$TARGET" -isysroot "$SDK" \
     -c Sources/RecorderGIFCodec/vendor/cgif/cgif_raw.c -o "$GIF_CODEC_OBJECTS[2]"
 xcrun clang -O2 -std=c11 -D__APPLE_USE_RFC_3542=1 -target "$TARGET" -isysroot "$SDK" \
-    -I Sources/CSystemBridge/include -c Sources/CSystemBridge/CSystemBridge.c -o "$CSYSTEM_BRIDGE_OBJECT"
+    -I Sources/CSystemBridge/include -c Sources/CSystemBridge/CSystemBridge.c -o "$CSYSTEM_BRIDGE_OBJECTS[1]"
+xcrun clang -O2 -fobjc-arc -target "$TARGET" -isysroot "$SDK" \
+    -I Sources/CSystemBridge/include -c Sources/CSystemBridge/VirtualDisplayBridge.m -o "$CSYSTEM_BRIDGE_OBJECTS[2]"
 
 if (( TEST )); then
     python3 Tests/generate_sources.py
@@ -676,6 +679,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Display/ExtraBrightnessSupport.swift
         Sources/Vorssaint/Services/Display/DisplayModeSupport.swift
         Sources/Vorssaint/Services/Display/DisplayRotationSupport.swift
+        Sources/Vorssaint/Services/Display/VirtualDisplaySupport.swift
         Sources/Vorssaint/Core/DisplayModeStrings.swift
         Sources/Vorssaint/Services/Bluetooth/BluetoothAudioSupport.swift
         Sources/Vorssaint/Core/BluetoothAudioStrings.swift
@@ -735,7 +739,7 @@ if (( TEST )); then
         -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" \
         "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" \
         "${CSYSTEM_BRIDGE_FLAGS[@]}" \
-        "${TEST_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$CSYSTEM_BRIDGE_OBJECT" -o build/metrics-tests
+        "${TEST_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "${CSYSTEM_BRIDGE_OBJECTS[@]}" -o build/metrics-tests
     test_status=0
     ./build/metrics-tests "${TEST_ARGS[@]}" || test_status=$?
     if (( ${#TEST_ARGS} == 0 )); then
@@ -773,7 +777,7 @@ swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysc
     -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
     "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${CSYSTEM_BRIDGE_FLAGS[@]}" \
     "${WEAK_FRAMEWORK_FLAGS[@]}" "${BUILD_VARIANT_FLAGS[@]}" \
-    "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$CSYSTEM_BRIDGE_OBJECT" -o "build/$EXECUTABLE"
+    "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "${CSYSTEM_BRIDGE_OBJECTS[@]}" -o "build/$EXECUTABLE"
 xcrun dyld_info -imports "build/$EXECUTABLE" | awk -f Tests/AudioTapImports.awk
 if xcrun dyld_info -dependents "build/$EXECUTABLE" | grep -E "FoundationModels\.framework" | grep -qv "weak"; then
     echo "✗ FoundationModels.framework must be weak-linked for macOS 14-15 compatibility" >&2

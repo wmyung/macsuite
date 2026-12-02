@@ -9,6 +9,7 @@ import SwiftUI
 struct TailscaleQuickSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = TailscaleQuickService.shared
+    @ObservedObject private var virtualDisplay = VirtualDisplayService.shared
 
     @AppStorage(DefaultsKey.tailscaleDefaultSSHUser) private var defaultSSHUser = ""
 
@@ -240,6 +241,31 @@ struct TailscaleQuickSettings: View {
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .textSelection(.enabled)
+            }
+
+            if virtualDisplay.isSupported && AppFeature.displayMode.isAvailable {
+                let isKo = l10n.language == .ko
+                Divider()
+                HStack(spacing: 10) {
+                    Image(systemName: "rectangle.dashed.badge.record")
+                        .foregroundStyle(virtualDisplay.isActive ? Color.green : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isKo ? "더미 플러그 없는 가상 디스플레이" : "Headless Virtual Display (No Dummy Plug)")
+                            .font(.callout.weight(.medium))
+                        Text(isKo
+                             ? "모니터를 꺼둔 채 RustDesk에서 21:9/32:9 와이드·맥북 비율·사용자 지정 해상도로 접속할 수 있습니다. (현재: \(virtualDisplay.activationMode.label(korean: true)))"
+                             : "Use 21:9/32:9 ultrawide, MacBook 16:10, and custom resolutions over RustDesk with no monitor connected. (Current: \(virtualDisplay.activationMode.label(korean: false)))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button(isKo ? "해상도 설정" : "Configure") {
+                        (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.displayMode))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
         }
     }

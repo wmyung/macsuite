@@ -1081,8 +1081,14 @@ enum DefaultsKey {
     static let tailIMEEnabled = "tailIMEEnabled"
     static let tailIMEShowMenuBarBadge = "tailIMEShowMenuBarBadge"
 
-    // Display Resolution & HiDPI
+    // Display Resolution & HiDPI (+ Headless Virtual Display)
     static let displayModeShowStandard = "displayModeShowStandard"
+    static let virtualDisplayActivationMode = "virtualDisplayActivationMode"
+    static let virtualDisplayTargetWidth = "virtualDisplayTargetWidth"
+    static let virtualDisplayTargetHeight = "virtualDisplayTargetHeight"
+    static let virtualDisplayTargetHiDPI = "virtualDisplayTargetHiDPI"
+    static let virtualDisplayTargetHz = "virtualDisplayTargetHz"
+    static let virtualDisplayCustomResolutions = "virtualDisplayCustomResolutions"
 
     // Bluetooth Audio Quick Connect & Mic Lock
     static let bluetoothAudioMicLock = "bluetoothAudioMicLock"
@@ -2248,6 +2254,12 @@ enum Defaults {
         DefaultsKey.tailIMEEnabled: true,
         DefaultsKey.tailIMEShowMenuBarBadge: false,
         DefaultsKey.displayModeShowStandard: false,
+        DefaultsKey.virtualDisplayActivationMode: "off",
+        DefaultsKey.virtualDisplayTargetWidth: 2560,
+        DefaultsKey.virtualDisplayTargetHeight: 1440,
+        DefaultsKey.virtualDisplayTargetHiDPI: false,
+        DefaultsKey.virtualDisplayTargetHz: 60,
+        DefaultsKey.virtualDisplayCustomResolutions: "[]",
         DefaultsKey.bluetoothAudioMicLock: true,
         DefaultsKey.bluetoothAudioSwitchOutput: true,
         DefaultsKey.bluetoothAudioPreferredMicUID: "",

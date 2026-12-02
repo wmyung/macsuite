@@ -12,6 +12,7 @@ struct ManagedDisplayInfo: Identifiable, Equatable {
     let monitorKey: String
     let name: String
     let isBuiltIn: Bool
+    let isVirtualDisplay: Bool
     let currentMode: DisplayModeDescriptor?
     let allModes: [DisplayModeDescriptor]
     let currentRotation: DisplayRotationAngle
@@ -24,12 +25,20 @@ struct ManagedDisplayInfo: Identifiable, Equatable {
     }
 }
 
+enum PendingDisplayRevertKind: Equatable {
+    case mode
+    case rotation
+    case arrangement
+}
+
 struct PendingDisplayRevert: Equatable {
     let displayID: CGDirectDisplayID
     let displayName: String
     let previousSummary: String
     var secondsRemaining: Int
-    let isRotation: Bool
+    let kind: PendingDisplayRevertKind
+
+    var isRotation: Bool { kind == .rotation }
 }
 
 /// Native CoreGraphics display mode switcher (HiDPI, resolution, refresh rate) and
@@ -46,10 +55,11 @@ final class DisplayModeService: ObservableObject {
     private enum RollbackTarget {
         case mode(displayID: CGDirectDisplayID, mode: CGDisplayMode)
         case rotation(displayID: CGDirectDisplayID, monitorKey: String, previousAngle: DisplayRotationAngle)
+        case origins(primaryDisplayID: CGDirectDisplayID, savedOrigins: [(CGDirectDisplayID, CGPoint)])
 
         var displayID: CGDirectDisplayID {
             switch self {
-            case .mode(let id, _), .rotation(let id, _, _): return id
+            case .mode(let id, _), .rotation(let id, _, _), .origins(let id, _): return id
             }
         }
     }
@@ -92,6 +102,7 @@ final class DisplayModeService: ObservableObject {
             }
         }
         loadRotationShortcuts()
+        VirtualDisplayService.shared.start()
         refresh()
         reregisterRotationHotKeys()
     }
@@ -99,6 +110,7 @@ final class DisplayModeService: ObservableObject {
     func stop() {
         // Revert any unconfirmed trial mode or rotation cleanly before stopping/quitting.
         cancelRevertTimer(revert: true)
+        VirtualDisplayService.shared.stop()
         unregisterAllRotationHotKeys()
         if let obs = screenObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -166,7 +178,13 @@ final class DisplayModeService: ObservableObject {
         for idx in 0..<Int(count) {
             let id = displayIDs[idx]
             let isBuiltIn = CGDisplayIsBuiltin(id) != 0
-            let name = screenNames[id] ?? (isBuiltIn ? "Built-in Display" : "Display \(idx + 1)")
+            let isVirtual = VirtualDisplayService.shared.isVirtualDisplayID(id)
+            let rawName = screenNames[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name: String = {
+                if !rawName.isEmpty { return rawName }
+                if isVirtual { return VirtualDisplayIdentity.displayName }
+                return isBuiltIn ? "Built-in Display" : "Display \(idx + 1)"
+            }()
             let monitorKey = Self.monitorKey(for: id)
             let currentCG = CGDisplayCopyDisplayMode(id)
             let currentDesc = currentCG.map(Self.descriptor(from:))
@@ -192,6 +210,7 @@ final class DisplayModeService: ObservableObject {
                 monitorKey: monitorKey,
                 name: name,
                 isBuiltIn: isBuiltIn,
+                isVirtualDisplay: isVirtual,
                 currentMode: currentDesc,
                 allModes: cleaned,
                 currentRotation: currentRotation,
@@ -199,9 +218,10 @@ final class DisplayModeService: ObservableObject {
             ))
         }
 
-        // External displays first so external monitor scaling & rotation controls sit at the top.
+        // Virtual and external displays first so remote / external controls sit at the top.
         liveModeLookup = newLookup
         displays = result.sorted { lhs, rhs in
+            if lhs.isVirtualDisplay != rhs.isVirtualDisplay { return lhs.isVirtualDisplay && !rhs.isVirtualDisplay }
             if lhs.isBuiltIn != rhs.isBuiltIn { return !lhs.isBuiltIn && rhs.isBuiltIn }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
@@ -209,20 +229,24 @@ final class DisplayModeService: ObservableObject {
 
     // MARK: - Resolution / Refresh Rate Switching
 
-    func applyMode(_ descriptor: DisplayModeDescriptor, to displayID: CGDirectDisplayID) {
+    func applyMode(_ descriptor: DisplayModeDescriptor,
+                   to displayID: CGDirectDisplayID,
+                   showFloatingHUD: Bool = false) {
         lastError = nil
-        guard let targetMode = liveModeLookup[displayID]?[descriptor.id] else {
+        if liveModeLookup[displayID]?[descriptor.id] == nil {
             refresh()
+        }
+        guard let targetMode = liveModeLookup[displayID]?[descriptor.id] else {
             lastError = "Selected display mode is no longer available."
             return
         }
 
-        // Shared rollback slot: if another display or a rotation has an unconfirmed trial, revert it first.
+        // Shared rollback slot: if another display, a rotation, or an origin change has an unconfirmed trial, revert it first.
         if let existing = rollbackTarget {
             let needsRevert: Bool
             switch existing {
             case .mode(let id, _): needsRevert = (id != displayID)
-            case .rotation: needsRevert = true
+            case .rotation, .origins: needsRevert = true
             }
             if needsRevert {
                 guard cancelRevertTimer(revert: true) else {
@@ -244,8 +268,10 @@ final class DisplayModeService: ObservableObject {
         }
 
         let displayName = displays.first(where: { $0.displayID == displayID })?.name ?? "Display"
+        let isVirtual = VirtualDisplayService.shared.isVirtualDisplayID(displayID)
 
-        // Apply trial mode for this session only; persist permanently ONLY when user clicks Keep.
+        // Apply trial mode for this session only; persist permanently ONLY when user clicks Keep
+        // (virtual displays always stay .forSession so macOS prefs aren't polluted on quit).
         guard commitDisplayMode(targetMode, to: displayID, option: .forSession) else {
             lastError = "macOS rejected the display mode change."
             return
@@ -256,9 +282,132 @@ final class DisplayModeService: ObservableObject {
             target: .mode(displayID: displayID, mode: confirmedRollback),
             displayName: displayName,
             previousSummary: Self.descriptor(from: confirmedRollback).shortSummary,
-            showFloatingHUD: false
+            showFloatingHUD: showFloatingHUD || isVirtual
         )
         refresh()
+    }
+
+    /// Applies a pre-confirmed preferred resolution immediately on initial virtual display startup
+    /// without prompting a 15-second rollback banner. Always commits with `.forSession`.
+    @discardableResult
+    func applyVirtualModeSilently(_ descriptor: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool {
+        if liveModeLookup[displayID]?[descriptor.id] == nil {
+            refresh()
+        }
+        guard let targetMode = liveModeLookup[displayID]?[descriptor.id] else { return false }
+        let ok = commitDisplayMode(targetMode, to: displayID, option: .forSession)
+        if ok {
+            refresh()
+        }
+        return ok
+    }
+
+    /// Applies a newly added custom or unconfirmed initial resolution on a virtual display under
+    /// 15-second rollback protection targeting a specified prior/safe resolution.
+    /// Reverts any unrelated display's pending trial change first so no rollback slot is overwritten.
+    @discardableResult
+    func applyVirtualModeWithExplicitRollback(
+        _ descriptor: DisplayModeDescriptor,
+        rollbackTo rollbackDescriptor: DisplayModeDescriptor,
+        displayID: CGDirectDisplayID
+    ) -> Bool {
+        lastError = nil
+        if let existing = rollbackTarget {
+            let needsRevert: Bool
+            switch existing {
+            case .mode(let id, _): needsRevert = (id != displayID)
+            case .rotation, .origins: needsRevert = true
+            }
+            if needsRevert {
+                guard cancelRevertTimer(revert: true) else {
+                    lastError = "Could not revert the previous display change before applying a new one."
+                    return false
+                }
+            }
+        }
+        refresh()
+        guard let targetMode = liveModeLookup[displayID]?[descriptor.id],
+              let rollbackMode = liveModeLookup[displayID]?[rollbackDescriptor.id] else {
+            lastError = "Could not locate requested or rollback mode on the virtual display."
+            return false
+        }
+        guard commitDisplayMode(targetMode, to: displayID, option: .forSession) else {
+            lastError = "macOS rejected the virtual display mode change."
+            return false
+        }
+        pendingAppliedMode = (displayID, targetMode)
+        startRevertCountdown(
+            target: .mode(displayID: displayID, mode: rollbackMode),
+            displayName: VirtualDisplayIdentity.displayName,
+            previousSummary: rollbackDescriptor.shortSummary,
+            showFloatingHUD: true
+        )
+        refresh()
+        return true
+    }
+
+    /// Reverts any pending trial change targeting a display other than `excludingDisplayID`
+    /// (or any rotation/origin change) before a virtual display recreate proceeds.
+    @discardableResult
+    func revertPendingRevertIfOtherDisplay(_ excludingDisplayID: CGDirectDisplayID?) -> Bool {
+        guard let existing = rollbackTarget else { return true }
+        switch existing {
+        case .mode(let id, _) where id == excludingDisplayID:
+            return true
+        case .mode, .rotation, .origins:
+            return cancelRevertTimer(revert: true)
+        }
+    }
+
+    /// Promotes `displayID` to the CoreGraphics main display (origin 0,0) while preserving
+    /// relative positions of other active displays, guarded by 15-second automatic rollback.
+    func makeDisplayMainWithRollback(displayID: CGDirectDisplayID, displayName: String) {
+        lastError = nil
+        if rollbackTarget != nil {
+            guard cancelRevertTimer(revert: true) else {
+                lastError = "Could not revert the previous display change before changing main display."
+                return
+            }
+        }
+        var activeIDs = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(activeIDs.count), &activeIDs, &count) == .success, count > 1 else {
+            return
+        }
+        let ids = Array(activeIDs.prefix(Int(count)))
+        guard ids.contains(displayID) else { return }
+
+        let savedOrigins: [(CGDirectDisplayID, CGPoint)] = ids.map { ($0, CGDisplayBounds($0).origin) }
+        let targetOrigin = CGDisplayBounds(displayID).origin
+        guard targetOrigin != .zero else { return }
+
+        let shiftedOrigins: [(CGDirectDisplayID, CGPoint)] = savedOrigins.map { id, origin in
+            (id, CGPoint(x: origin.x - targetOrigin.x, y: origin.y - targetOrigin.y))
+        }
+        guard commitDisplayOrigins(shiftedOrigins, option: .forSession) else {
+            lastError = "macOS rejected the main display arrangement change."
+            return
+        }
+
+        let isKo = L10n.shared.language == .ko
+        startRevertCountdown(
+            target: .origins(primaryDisplayID: displayID, savedOrigins: savedOrigins),
+            displayName: displayName,
+            previousSummary: isKo ? "이전 주 디스플레이" : "previous main display",
+            showFloatingHUD: true
+        )
+        refresh()
+    }
+
+    /// Returns true if an unconfirmed trial revert is currently active on `displayID`.
+    func hasPendingRevert(for displayID: CGDirectDisplayID) -> Bool {
+        pendingRevert?.displayID == displayID
+    }
+
+    /// Clears a pending revert slot silently if the target display is intentionally torn down.
+    func clearPendingRevertIfTargeting(_ displayID: CGDirectDisplayID) {
+        guard let target = rollbackTarget, target.displayID == displayID else { return }
+        cancelRevertTimer(revert: false)
     }
 
     // MARK: - Per-Monitor Display Rotation
@@ -278,12 +427,12 @@ final class DisplayModeService: ObservableObject {
         let liveAngle = DisplayRotationAngle(clampingDegrees: CGDisplayRotation(displayID))
         if liveAngle == targetAngle { return }
 
-        // Shared rollback slot: revert any pending mode change or rotation on a different monitor first.
+        // Shared rollback slot: revert any pending mode change, origin change, or rotation on a different monitor first.
         if let existing = rollbackTarget {
             let needsRevert: Bool
             switch existing {
             case .rotation(let id, _, _): needsRevert = (id != displayID)
-            case .mode: needsRevert = true
+            case .mode, .origins: needsRevert = true
             }
             if needsRevert {
                 guard cancelRevertTimer(revert: true) else {
@@ -343,7 +492,17 @@ final class DisplayModeService: ObservableObject {
 
     func keepPendingMode() {
         if let applied = pendingAppliedMode {
-            if !commitDisplayMode(applied.mode, to: applied.displayID, option: .permanently) {
+            if VirtualDisplayService.shared.isVirtualDisplayID(applied.displayID) {
+                // Virtual displays disappear on quit, so never write permanent WindowServer display prefs;
+                // persist the confirmed mode cleanly in MacSuite preferences instead.
+                let desc = Self.descriptor(from: applied.mode)
+                VirtualDisplayService.shared.confirmAppliedMode(
+                    width: desc.logicalWidth,
+                    height: desc.logicalHeight,
+                    isHiDPI: desc.isHiDPI,
+                    hz: desc.roundedHz
+                )
+            } else if !commitDisplayMode(applied.mode, to: applied.displayID, option: .permanently) {
                 lastError = "Display mode stayed active for this session, but permanent save failed."
             }
         }
@@ -503,6 +662,20 @@ final class DisplayModeService: ObservableObject {
         return CGCompleteDisplayConfiguration(config, option) == .success
     }
 
+    private func commitDisplayOrigins(_ origins: [(CGDirectDisplayID, CGPoint)],
+                                      option: CGConfigureOption) -> Bool {
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return false }
+        for (id, point) in origins {
+            let err = CGConfigureDisplayOrigin(config, id, Int32(point.x.rounded()), Int32(point.y.rounded()))
+            guard err == .success else {
+                CGCancelDisplayConfiguration(config)
+                return false
+            }
+        }
+        return CGCompleteDisplayConfiguration(config, option) == .success
+    }
+
     private func startRevertCountdown(target: RollbackTarget,
                                       displayName: String,
                                       previousSummary: String,
@@ -510,14 +683,18 @@ final class DisplayModeService: ObservableObject {
         revertTimer?.invalidate()
         revertTimer = nil
         rollbackTarget = target
-        let isRotation: Bool
-        if case .rotation = target { isRotation = true } else { isRotation = false }
+        let kind: PendingDisplayRevertKind
+        switch target {
+        case .mode: kind = .mode
+        case .rotation: kind = .rotation
+        case .origins: kind = .arrangement
+        }
         pendingRevert = PendingDisplayRevert(
             displayID: target.displayID,
             displayName: displayName,
             previousSummary: previousSummary,
             secondsRemaining: DisplayModeCatalog.revertTimeoutSeconds,
-            isRotation: isRotation
+            kind: kind
         )
         if showFloatingHUD {
             presentFloatingRevertHUD(on: target.displayID)
@@ -552,11 +729,33 @@ final class DisplayModeService: ObservableObject {
             switch saved {
             case let .mode(displayID, mode):
                 ok = commitDisplayMode(mode, to: displayID, option: .forSession)
+                if ok && VirtualDisplayService.shared.isVirtualDisplayID(displayID) {
+                    VirtualDisplayService.shared.revertStagedTargetToConfirmedPreferences()
+                }
             case let .rotation(displayID, _, previousAngle):
                 ok = MonitorPanelBridge.setOrientation(previousAngle, for: displayID)
+            case let .origins(_, savedOrigins):
+                ok = commitDisplayOrigins(savedOrigins, option: .forSession)
             }
             if !ok {
                 lastError = "화면을 자동으로 되돌리지 못했습니다. '지금 되돌리기'를 다시 눌러 주세요."
+                // Keep automatic rollback protection alive by retrying on a short countdown
+                // instead of leaving the pending revert stranded with no timer.
+                if var pending = pendingRevert {
+                    pending.secondsRemaining = max(pending.secondsRemaining, 5)
+                    pendingRevert = pending
+                    let retryTimer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                        guard let self, var current = self.pendingRevert else { return }
+                        if current.secondsRemaining <= 1 {
+                            self.cancelRevertTimer(revert: true)
+                        } else {
+                            current.secondsRemaining -= 1
+                            self.pendingRevert = current
+                        }
+                    }
+                    RunLoop.main.add(retryTimer, forMode: .common)
+                    revertTimer = retryTimer
+                }
                 refresh()
                 return false
             }
@@ -748,17 +947,45 @@ private struct DisplayRotationRevertHUDView: View {
         let isKo = l10n.language == .ko
         VStack(alignment: .leading, spacing: 10) {
             if let pending = service.pendingRevert {
+                let iconName: String = {
+                    switch pending.kind {
+                    case .rotation: return "rotate.right.fill"
+                    case .mode: return "display"
+                    case .arrangement: return "rectangle.on.rectangle"
+                    }
+                }()
+                let messageText: String = {
+                    switch pending.kind {
+                    case .rotation:
+                        return isKo
+                            ? "\(pending.secondsRemaining)초 후 자동으로 원래 방향(\(pending.previousSummary))으로 되돌아갑니다."
+                            : "Reverting to \(pending.previousSummary) automatically in \(pending.secondsRemaining)s."
+                    case .mode:
+                        return isKo
+                            ? "\(pending.secondsRemaining)초 후 자동으로 이전 해상도(\(pending.previousSummary))로 되돌아갑니다."
+                            : "Reverting to \(pending.previousSummary) automatically in \(pending.secondsRemaining)s."
+                    case .arrangement:
+                        return isKo
+                            ? "\(pending.secondsRemaining)초 후 자동으로 \(pending.previousSummary) 배치로 되돌아갑니다."
+                            : "Reverting to \(pending.previousSummary) automatically in \(pending.secondsRemaining)s."
+                    }
+                }()
+                let keepLabel: String = {
+                    switch pending.kind {
+                    case .rotation: return isKo ? "이 방향 유지" : "Keep Rotation"
+                    case .mode: return isKo ? "이 해상도 유지" : "Keep Resolution"
+                    case .arrangement: return isKo ? "이 배치 유지" : "Keep Arrangement"
+                    }
+                }()
                 HStack(spacing: 10) {
-                    Image(systemName: "rotate.right.fill")
+                    Image(systemName: iconName)
                         .font(.title2)
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(pending.displayName)
                             .font(.headline)
                             .lineLimit(1)
-                        Text(isKo
-                             ? "\(pending.secondsRemaining)초 후 자동으로 원래 방향(\(pending.previousSummary))으로 되돌아갑니다."
-                             : "Reverting to \(pending.previousSummary) automatically in \(pending.secondsRemaining)s.")
+                        Text(messageText)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -770,7 +997,7 @@ private struct DisplayRotationRevertHUDView: View {
                         service.revertPendingModeNow()
                     }
                     .keyboardShortcut(.cancelAction)
-                    Button(isKo ? "이 방향 유지" : "Keep Rotation") {
+                    Button(keepLabel) {
                         service.keepPendingMode()
                     }
                     .buttonStyle(.borderedProminent)

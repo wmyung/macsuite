@@ -10,6 +10,7 @@ struct DisplayModeStrings {
     let noDisplays: String
     let builtInTag: String
     let externalTag: String
+    let virtualTag: String
     let hiDPILabel: String
     let standardLabel: String
     let refreshRateLabel: String
@@ -19,6 +20,9 @@ struct DisplayModeStrings {
     let keepButton: String
     let revertNowButton: String
     let rotationLabel: String
+    let virtualActivationModeLabel: String
+    let virtualHiDPILabel: String
+    let virtualRefreshRateLabel: String
 
     init(
         pageTitle: String,
@@ -27,6 +31,7 @@ struct DisplayModeStrings {
         noDisplays: String,
         builtInTag: String,
         externalTag: String,
+        virtualTag: String = "Virtual",
         hiDPILabel: String,
         standardLabel: String,
         refreshRateLabel: String,
@@ -35,7 +40,10 @@ struct DisplayModeStrings {
         revertBannerFormat: String,
         keepButton: String,
         revertNowButton: String,
-        rotationLabel: String = "Screen rotation"
+        rotationLabel: String = "Screen rotation",
+        virtualActivationModeLabel: String = "Virtual Display Mode",
+        virtualHiDPILabel: String = "HiDPI (Retina 2× Scaling)",
+        virtualRefreshRateLabel: String = "Virtual Refresh Rate"
     ) {
         self.pageTitle = pageTitle
         self.hubDescription = hubDescription
@@ -43,6 +51,7 @@ struct DisplayModeStrings {
         self.noDisplays = noDisplays
         self.builtInTag = builtInTag
         self.externalTag = externalTag
+        self.virtualTag = virtualTag
         self.hiDPILabel = hiDPILabel
         self.standardLabel = standardLabel
         self.refreshRateLabel = refreshRateLabel
@@ -52,6 +61,9 @@ struct DisplayModeStrings {
         self.keepButton = keepButton
         self.revertNowButton = revertNowButton
         self.rotationLabel = rotationLabel
+        self.virtualActivationModeLabel = virtualActivationModeLabel
+        self.virtualHiDPILabel = virtualHiDPILabel
+        self.virtualRefreshRateLabel = virtualRefreshRateLabel
     }
 }
 
@@ -66,6 +78,7 @@ extension FeatureStrings {
                 noDisplays: "활성 디스플레이를 찾지 못했습니다.",
                 builtInTag: "내장",
                 externalTag: "외장",
+                virtualTag: "가상",
                 hiDPILabel: "HiDPI",
                 standardLabel: "일반",
                 refreshRateLabel: "주사율",
@@ -74,7 +87,10 @@ extension FeatureStrings {
                 revertBannerFormat: "새 디스플레이 설정을 유지할까요? %d초 후 자동으로 이전 해상도로 복구됩니다.",
                 keepButton: "유지",
                 revertNowButton: "지금 복구",
-                rotationLabel: "화면 회전"
+                rotationLabel: "화면 회전",
+                virtualActivationModeLabel: "가상 디스플레이 동작 방식",
+                virtualHiDPILabel: "HiDPI (Retina 2× 선명하게)",
+                virtualRefreshRateLabel: "가상 디스플레이 주사율"
             )
         case .ja:
             return DisplayModeStrings(

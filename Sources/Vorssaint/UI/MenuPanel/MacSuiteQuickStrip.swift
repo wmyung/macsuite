@@ -12,6 +12,7 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var tailIME = TailIMEService.shared
     @ObservedObject private var btAudio = BluetoothAudioService.shared
     @ObservedObject private var displayMode = DisplayModeService.shared
+    @ObservedObject private var virtualDisplay = VirtualDisplayService.shared
     @ObservedObject private var tailscale = TailscaleQuickService.shared
     @ObservedObject private var tailscaleShare = TailscaleFileShareService.shared
     @ObservedObject private var menuBarOrganizer = MenuBarOrganizerService.shared
@@ -284,31 +285,82 @@ struct MacSuiteQuickStrip: View {
     }
 
     private var displayChip: some View {
+        let isKo = l10n.language == .ko
         let top = displayMode.displays.first
-        return Button {
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "sparkles.tv")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(top?.name ?? "Display")
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                    Text(top?.currentMode?.shortSummary ?? "HiDPI / Hz")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        let titleText: String = {
+            if virtualDisplay.isActive {
+                return isKo ? "가상 화면" : "Virtual Display"
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            return top?.name ?? "Display"
+        }()
+        return HStack(spacing: 6) {
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: virtualDisplay.isActive ? "rectangle.dashed.badge.record" : "sparkles.tv")
+                        .font(.system(size: 11))
+                        .foregroundStyle(virtualDisplay.isActive ? Color.green : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(titleText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(top?.currentMode?.shortSummary ?? "HiDPI / Hz")
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            if virtualDisplay.isSupported {
+                Menu {
+                    Section(isKo ? "가상 화면 빠른 해상도 전환" : "Quick Virtual Display Presets") {
+                        ForEach(VirtualDisplayPresetCatalog.quickMenuPresets) { preset in
+                            let suffix = preset.defaultHiDPI ? "HiDPI" : "1x"
+                            Button("\(preset.resolutionLabel) (\(suffix)) · \(preset.subtitle(korean: isKo))") {
+                                virtualDisplay.quickSelectPreset(preset)
+                            }
+                        }
+                    }
+                    Divider()
+                    Section(isKo ? "가상 디스플레이 모드" : "Virtual Display Mode") {
+                        ForEach(VirtualDisplayActivationMode.allCases) { mode in
+                            Button {
+                                virtualDisplay.setActivationMode(mode)
+                            } label: {
+                                if virtualDisplay.activationMode == mode {
+                                    Label(mode.label(korean: isKo), systemImage: "checkmark")
+                                } else {
+                                    Text(mode.label(korean: isKo))
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(isKo ? "디스플레이 설정 열기…" : "Open Display Settings…") {
+                        appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
+                    }
+                } label: {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 18)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(virtualDisplay.isTransitioning)
+                .help(isKo ? "가상 디스플레이 해상도 빠르게 전환" : "Quick-switch virtual display resolution")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private var tailscaleChip: some View {

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.6.8:
+  - **Built-in Headless Virtual Display — Ultrawide, MacBook 16:10, 4K, HiDPI & Custom Resolutions Without a Dummy Plug (`VirtualDisplayBridge` / `VirtualDisplaySupport` / `VirtualDisplayService` / `DisplayModeService` / `DisplayModeSettings` / `MacSuiteQuickStrip`)**:
+    - Added a runtime-resolved, ARC-safe CoreGraphics `CGVirtualDisplay` engine (`Sources/CSystemBridge/VirtualDisplayBridge.m`) with fixed virtual hardware identity (`0x4D53`/`0x5644`), `@try/@catch` SPI protection, lock-free teardown ordering, and 4-tier Apple Silicon pixel-pipe fallback (`7680×4320 → 6016×3384 → 5120×2880 → 3840×2160`), enabling headless Macs accessed via RustDesk or Screen Sharing to run rich resolutions with zero HDMI dummy plug and zero powered-on monitor.
+    - Supports 3 activation modes (`Off`, `Auto When Headless` with 3-second hysteresis + trailing suppression recheck + wake recovery, and `Always On` for HDMI monitors that keep EDID alive when powered off), 21:9 Ultrawide (`3440×1440`, `3840×1600`, `2560×1080`, `5120×2160`, `1920×800`/`1720×720` Retina), 32:9 Super-Ultrawide (`3840×1080`, `5120×1440`, `2560×720` Retina), 16:9 Standard (`1280×720`–`3840×2160`), 16:10 MacBook ratios (`1680×1050`, `1710×1107`, `1728×1117`, `1920×1200`, `2560×1600`, `2880×1800`), 3:2 / 4:3 / Portrait, HiDPI 2× & 60/120 Hz controls, and up to 16 validated custom even-pixel resolutions (`800×600`–`7680×4320`).
+    - Protects every live virtual display resolution switch, custom-resolution recreate, unconfirmed first activation, and "Make Main Display" origin change with a 15-second automatic rollback countdown + centered floating confirmation HUD (`Enter` to keep, `Esc` to revert), automatic prior-display recovery if a custom recreate fails, `.forSession`-only CoreGraphics commits (preventing stale WindowServer prefs), bounded exponential-backoff recovery on unexpected terminations, and 1-click quick-switch presets right inside the Menu Panel Quick Strip.
+    - Replaced the legacy `.pickerStyle(.segmented)` rotation control in `DisplayModeSettings` with a pure-SwiftUI `DisplaySegmentedChoice` pill selector to prevent macOS 26 `SystemSegmentedControl` `ObservationRegistrar` leaks.
+
 ### Fixed & Improved
 - MacSuite v1.6.7:
   - **Eliminated macOS 26 100% Main-Thread CPU Stall & 670 MB+ Memory Leak Blocking Remote IME Switches (`AppDelegate` / `TailIMESettings` / `TailIMEService`)**:

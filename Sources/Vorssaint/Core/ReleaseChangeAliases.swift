@@ -147,7 +147,7 @@ enum ReleaseChangeAliases {
         case .killProcess: return ["kill process", "force kill", "process tree"]
         case .portManager: return ["port manager"]
         case .menuBarOrganizer: return ["menu bar organizer", "enhanced mode", "hidden menu bar icons", "floating menu bar"]
-        case .displayMode: return ["display resolution", "hidpi", "refresh rate", "external display scaling", "display rotation", "screen rotation"]
+        case .displayMode: return ["display resolution", "hidpi", "refresh rate", "external display scaling", "display rotation", "screen rotation", "virtual display", "dummy plug", "headless", "ultrawide"]
         case .bluetoothAudio: return ["bluetooth earphones", "airpods", "mic lock", "microphone lock"]
         case .tailscaleQuick: return ["tailscale", "exit node", "tailnet", "quick ssh"]
         case .youtubeDownloader: return ["youtube", "video download", "audio download", "yt-dlp", "mp3", "mp4", "youtube playlist"]

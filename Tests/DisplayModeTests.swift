@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 MacSuite Contributors
 
+import CSystemBridge
 import Foundation
 
 enum DisplayModeTests {
@@ -33,5 +34,246 @@ enum DisplayModeTests {
 
         let rates = DisplayModeCatalog.refreshRates(for: "2560x1440:hidpi", in: all)
         suite.expect(rates.map(\.roundedHz) == [120, 60], "refreshRates returns descending Hz options for chosen resolution")
+
+        // MARK: - Virtual Display Detector (Headless vs Physical)
+
+        let placeholder = DisplayIdentitySnapshot(
+            displayID: 23,
+            vendorID: VirtualDisplayIdentity.headlessPlaceholderVendor,
+            modelID: VirtualDisplayIdentity.headlessPlaceholderModel,
+            serialNumber: 0,
+            isActive: true,
+            isAsleep: false,
+            isBuiltIn: false,
+            mirrorsDisplayID: 0
+        )
+        let ownVirtual = DisplayIdentitySnapshot(
+            displayID: 24,
+            vendorID: VirtualDisplayIdentity.vendorID,
+            modelID: VirtualDisplayIdentity.productID,
+            serialNumber: VirtualDisplayIdentity.serialNumber,
+            isActive: true,
+            isAsleep: false,
+            isBuiltIn: false,
+            mirrorsDisplayID: 0
+        )
+        let realMonitor = DisplayIdentitySnapshot(
+            displayID: 1,
+            vendorID: 0x10AC,
+            modelID: 0xA1B2,
+            serialNumber: 0x123456,
+            isActive: true,
+            isAsleep: false,
+            isBuiltIn: false,
+            mirrorsDisplayID: 0
+        )
+        let asleepMonitor = DisplayIdentitySnapshot(
+            displayID: 2,
+            vendorID: 0x10AC,
+            modelID: 0xA1B3,
+            serialNumber: 0x123457,
+            isActive: true,
+            isAsleep: true,
+            isBuiltIn: false,
+            mirrorsDisplayID: 0
+        )
+        let mirrorSlave = DisplayIdentitySnapshot(
+            displayID: 3,
+            vendorID: 0x1E6D,
+            modelID: 0x5B11,
+            serialNumber: 0x99,
+            isActive: true,
+            isAsleep: false,
+            isBuiltIn: false,
+            mirrorsDisplayID: 1
+        )
+
+        suite.expect(!VirtualDisplayDetector.hasPhysicalDisplay(in: [], activeVirtualDisplayID: nil),
+                     "empty online display list is detected as headless")
+        suite.expect(!VirtualDisplayDetector.hasPhysicalDisplay(in: [placeholder], activeVirtualDisplayID: nil),
+                     "macOS unkn/virt headless placeholder is not counted as physical monitor")
+        suite.expect(!VirtualDisplayDetector.hasPhysicalDisplay(in: [ownVirtual, placeholder], activeVirtualDisplayID: nil),
+                     "MacSuite virtual display identified by fixed tuple is excluded even when activeVirtualDisplayID is nil")
+        suite.expect(!VirtualDisplayDetector.hasPhysicalDisplay(in: [asleepMonitor], activeVirtualDisplayID: nil),
+                     "asleep monitor does not count as an active physical display")
+        suite.expect(VirtualDisplayDetector.physicalDisplayCount(in: [realMonitor, mirrorSlave, ownVirtual], activeVirtualDisplayID: 24) == 1,
+                     "mirror slave and MacSuite virtual display do not inflate physical display count")
+        suite.expect(!VirtualDisplayDetector.hasPhysicalDisplay(in: [realMonitor], activeVirtualDisplayID: 1),
+                     "explicit activeVirtualDisplayID is always excluded")
+
+        // MARK: - Virtual Display Preset Catalog & Max Pixel Tiers
+
+        for category in VirtualDisplayAspectCategory.allCases where category != .custom {
+            suite.expect(!VirtualDisplayPresetCatalog.presets(in: category).isEmpty,
+                         "aspect category \(category.rawValue) has presets")
+        }
+        if let uw3440 = VirtualDisplayPresetCatalog.preset(width: 3440, height: 1440) {
+            suite.expect(uw3440.defaultHiDPI == false, "3440x1440 ultrawide defaults to 1x for fast RustDesk streaming")
+            suite.expect(!uw3440.isHeavyForRemote(hiDPI: false), "3440x1440 1x is within 4096px encoder limit")
+            suite.expect(uw3440.isHeavyForRemote(hiDPI: true), "3440x1440 HiDPI (6880x2880) is flagged heavy")
+            suite.expect(uw3440.backingPixels(hiDPI: true) == (6880, 2880), "backingPixels doubles dimensions when HiDPI is true")
+        } else {
+            suite.expect(false, "3440x1440 ultrawide preset exists in catalog")
+        }
+        if let fhd = VirtualDisplayPresetCatalog.preset(width: 1920, height: 1080) {
+            suite.expect(fhd.defaultHiDPI == true && !fhd.isHeavyForRemote(hiDPI: true),
+                         "1920x1080 HiDPI (3840x2160) defaults to Retina and stays within 4096px width")
+        } else {
+            suite.expect(false, "1920x1080 preset exists in catalog")
+        }
+        suite.expect(VirtualDisplayPresetCatalog.quickMenuPresets.count >= 8,
+                     "quickMenuPresets exposes curated ultrawide, standard, and MacBook choices")
+
+        let tier8K = VirtualDisplayMaxPixelTier.fallbackTiers[0]
+        let tier4K = VirtualDisplayMaxPixelTier.fallbackTiers.last!
+        let specs8K = VirtualDisplayPresetCatalog.modeSpecs(
+            for: tier8K,
+            customResolutions: [
+                VirtualDisplayCustomResolution(width: 3440, height: 1440), // duplicate of preset
+                VirtualDisplayCustomResolution(width: 3000, height: 1200),
+            ]
+        )
+        suite.expect(specs8K.contains(where: { $0.width == 3000 && $0.height == 1200 && $0.refreshRate == 60 }),
+                     "custom resolution is included in generated mode specs")
+        suite.expect(specs8K.filter({ $0.width == 3440 && $0.height == 1440 && $0.refreshRate == 60 }).count == 1,
+                     "duplicate custom resolution matching a built-in preset is deduplicated")
+        suite.expect(specs8K.contains(where: { $0.width == 3440 && $0.height == 1440 && $0.refreshRate == 120 }),
+                     "popular ultrawide mode includes 120Hz option")
+
+        let specs4K = VirtualDisplayPresetCatalog.modeSpecs(
+            for: tier4K,
+            customResolutions: [VirtualDisplayCustomResolution(width: 5120, height: 1440)]
+        )
+        suite.expect(specs4K.allSatisfy { $0.width <= tier4K.maxPixelsWide && $0.height <= tier4K.maxPixelsHigh },
+                     "4K fallback tier clamps out modes exceeding 3840x2160")
+
+        let sixteenCustom = (0..<16).map { VirtualDisplayCustomResolution(width: 1600 + $0 * 20, height: 900) }
+        let specsWithRollback = VirtualDisplayPresetCatalog.modeSpecs(
+            for: tier8K,
+            customResolutions: sixteenCustom,
+            extraRequiredResolutions: [VirtualDisplayCustomResolution(width: 3120, height: 1320)]
+        )
+        suite.expect(specsWithRollback.contains(where: { $0.width == 3120 && $0.height == 1320 && $0.refreshRate == 60 }),
+                     "extraRequiredResolutions preserves rollback baseline even when 16 custom resolutions are saved")
+
+        // MARK: - Virtual Display Mode Matcher
+
+        let virtualModes: [DisplayModeDescriptor] = [
+            DisplayModeDescriptor(logicalWidth: 3440, logicalHeight: 1440, pixelWidth: 6880, pixelHeight: 2880, refreshRateHz: 60, isNative: false, ioModeID: 10),
+            DisplayModeDescriptor(logicalWidth: 3440, logicalHeight: 1440, pixelWidth: 3440, pixelHeight: 1440, refreshRateHz: 60, isNative: false, ioModeID: 11),
+            DisplayModeDescriptor(logicalWidth: 3440, logicalHeight: 1440, pixelWidth: 3440, pixelHeight: 1440, refreshRateHz: 120, isNative: false, ioModeID: 12),
+            DisplayModeDescriptor(logicalWidth: 5120, logicalHeight: 1440, pixelWidth: 5120, pixelHeight: 1440, refreshRateHz: 60, isNative: false, ioModeID: 13),
+        ]
+        suite.expect(VirtualDisplayModeMatcher.bestMatch(width: 3440, height: 1440, preferHiDPI: false, preferHz: 60, in: virtualModes)?.ioModeID == 11,
+                     "matcher selects exact 1x 60Hz mode")
+        suite.expect(VirtualDisplayModeMatcher.bestMatch(width: 3440, height: 1440, preferHiDPI: false, preferHz: 120, in: virtualModes)?.ioModeID == 12,
+                     "matcher selects exact 1x 120Hz mode")
+        suite.expect(VirtualDisplayModeMatcher.bestMatch(width: 3440, height: 1440, preferHiDPI: true, preferHz: 120, in: virtualModes)?.ioModeID == 10,
+                     "matcher preserves HiDPI preference and picks closest available Hz")
+        suite.expect(VirtualDisplayModeMatcher.bestMatch(width: 5120, height: 1440, preferHiDPI: true, preferHz: 60, in: virtualModes)?.ioModeID == 13,
+                     "matcher falls back to 1x when HiDPI variant does not exist for 5120x1440")
+        suite.expect(VirtualDisplayModeMatcher.bestMatch(width: 1234, height: 567, preferHiDPI: false, preferHz: 60, in: virtualModes) == nil,
+                     "matcher returns nil when resolution is unavailable")
+
+        if let exactMatch = VirtualDisplayModeMatcher.match(width: 3440, height: 1440, preferHiDPI: false, preferHz: 120, in: virtualModes) {
+            suite.expect(!exactMatch.hadFallback && exactMatch.fallbackNote(korean: true) == nil,
+                         "exact HiDPI/Hz match reports no fallback note")
+        } else {
+            suite.expect(false, "exact match returns result")
+        }
+        if let fallbackMatch = VirtualDisplayModeMatcher.match(width: 5120, height: 1440, preferHiDPI: true, preferHz: 120, in: virtualModes) {
+            suite.expect(fallbackMatch.hadFallback && !fallbackMatch.exactHiDPI && !fallbackMatch.exactHz
+                         && fallbackMatch.fallbackNote(korean: false) != nil,
+                         "HiDPI/Hz mismatch surfaces explicit fallback note")
+        } else {
+            suite.expect(false, "fallback match returns result")
+        }
+
+        // MARK: - Topology Reconcile Scheduler (Trailing Suppression Recheck)
+
+        let now = Date(timeIntervalSince1970: 1_700_001_000)
+        let suppressEnd = now.addingTimeInterval(1.2)
+        suite.expect(VirtualDisplayReconcileScheduler.delayForTopologyEvent(
+            activationMode: .off,
+            now: now,
+            suppressUntil: suppressEnd,
+            isHandleOnline: false
+        ) == nil, "off mode ignores topology events")
+        if let trailingDelay = VirtualDisplayReconcileScheduler.delayForTopologyEvent(
+            activationMode: .autoWhenHeadless,
+            now: now,
+            suppressUntil: suppressEnd,
+            isHandleOnline: true,
+            headlessHysteresis: 3.0
+        ) {
+            suite.expect(abs(trailingDelay - 4.2) < 0.01,
+                         "autoWhenHeadless event during suppression schedules trailing recheck (remaining + hysteresis)")
+        } else {
+            suite.expect(false, "autoWhenHeadless never drops topology events during suppression")
+        }
+        if let alwaysTrailing = VirtualDisplayReconcileScheduler.delayForTopologyEvent(
+            activationMode: .alwaysOn,
+            now: now,
+            suppressUntil: suppressEnd,
+            isHandleOnline: true
+        ) {
+            suite.expect(abs(alwaysTrailing - 2.2) < 0.01,
+                         "alwaysOn event during suppression schedules trailing recheck")
+        } else {
+            suite.expect(false, "alwaysOn does not drop topology events during suppression")
+        }
+        suite.expect(VirtualDisplayReconcileScheduler.delayForTopologyEvent(
+            activationMode: .alwaysOn,
+            now: suppressEnd.addingTimeInterval(1.0),
+            suppressUntil: suppressEnd,
+            isHandleOnline: true
+        ) == nil, "alwaysOn skips reconcile when handle is already online outside suppression")
+        suite.expect(VirtualDisplayReconcileScheduler.delayForTopologyEvent(
+            activationMode: .alwaysOn,
+            now: suppressEnd.addingTimeInterval(1.0),
+            suppressUntil: suppressEnd,
+            isHandleOnline: false
+        ) == 1.5, "alwaysOn schedules recovery when handle went offline")
+
+        // MARK: - Custom Resolution Validation & JSON Persistence
+
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "3440", heightText: "1440")
+                     == .success(VirtualDisplayCustomResolution(width: 3440, height: 1440)),
+                     "accepts valid even custom resolution")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "3441", heightText: "1440") == .failure(.oddDimension),
+                     "rejects odd pixel dimension")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "640", heightText: "480") == .failure(.outOfRange),
+                     "rejects below-minimum custom resolution")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "8000", heightText: "4320") == .failure(.outOfRange),
+                     "rejects above-maximum custom resolution")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "wide", heightText: "1440") == .failure(.invalidNumbers),
+                     "rejects non-numeric input")
+
+        let manyCustom = (0..<24).map { VirtualDisplayCustomResolution(width: 1600 + $0 * 20, height: 900) }
+        let encoded = VirtualDisplayCustomResolution.encodeList(manyCustom)
+        let decoded = VirtualDisplayCustomResolution.decodeList(encoded)
+        suite.expect(decoded.count == VirtualDisplayCustomResolution.maxSavedCount,
+                     "custom resolution persistence caps saved entries at \(VirtualDisplayCustomResolution.maxSavedCount)")
+        suite.expect(VirtualDisplayCustomResolution.decodeList("not-json").isEmpty,
+                     "corrupt custom resolution JSON decodes safely to empty list")
+
+        // MARK: - Unexpected Termination Backoff Policy
+
+        var recovery = VirtualDisplayRecoveryPolicy()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        suite.expect(recovery.recordTermination(at: t0) == 1.0, "first termination schedules 1s backoff")
+        suite.expect(recovery.recordTermination(at: t0.addingTimeInterval(5)) == 3.0, "second termination schedules 3s backoff")
+        suite.expect(recovery.recordTermination(at: t0.addingTimeInterval(15)) == 8.0, "third termination schedules 8s backoff")
+        suite.expect(recovery.recordTermination(at: t0.addingTimeInterval(25)) == nil, "fourth termination within 60s trips circuit breaker")
+        suite.expect(recovery.recordTermination(at: t0.addingTimeInterval(90)) == 1.0, "backoff window resets after 60s")
+        recovery.reset()
+        suite.expect(recovery.recentTerminations.isEmpty, "reset clears recorded termination history")
+
+        // MARK: - CSystemBridge Virtual Display Null-Safety & Runtime Probe
+
+        suite.expect(macsuite_virtual_display_get_id(nil) == 0, "null virtual display handle returns ID 0")
+        macsuite_virtual_display_destroy(nil)
+        suite.expect(macsuite_virtual_display_is_supported(),
+                     "CGVirtualDisplay private runtime bridge resolves cleanly on this macOS host")
     }
 }
