@@ -28,7 +28,7 @@ struct TailscaleQuickStrings {
     var fileShareOneTimeLabel: String = "One-time download"
     var fileShareOneTimeCaption: String = "Automatically expires the link right after the first completed download."
     var fileShareChooseButton: String = "Choose File or Folder…"
-    var fileShareDropHint: String = "Drop any file or folder here to create a temporary Tailscale HTTPS download link"
+    var fileShareDropHint: String = "Drop any file or folder here to create a temporary download link (Cloudflare, Tailscale, or LAN)"
     var fileShareCopyLinkButton: String = "Copy Link"
     var fileShareQRButton: String = "QR"
     var fileShareRevokeButton: String = "Stop"
@@ -68,7 +68,7 @@ extension FeatureStrings {
                 pingButton: "Ping",
                 onlineBadge: "온라인",
                 offlineBadge: "오프라인",
-                fileShareSection: "파일 임시 공유 (Tailscale 링크)",
+                fileShareSection: "파일 임시 공유 (Cloudflare · Tailscale)",
                 fileShareScopeLabel: "공유 범위",
                 fileShareScopeFunnel: "외부 사람 포함 공개 (Funnel)",
                 fileShareScopeTailnet: "내 Tailnet 전용 (Serve)",
@@ -76,7 +76,7 @@ extension FeatureStrings {
                 fileShareOneTimeLabel: "1회 다운로드 후 자동 만료",
                 fileShareOneTimeCaption: "상대방이 파일을 1번 다운로드하면 임시 주소가 즉시 닫힙니다.",
                 fileShareChooseButton: "파일·폴더 선택…",
-                fileShareDropHint: "파일이나 폴더를 여기로 끌어다 놓으면 임시 Tailscale HTTPS 다운로드 링크가 생성됩니다",
+                fileShareDropHint: "파일이나 폴더를 여기로 끌어다 놓으면 선택한 공유 범위(Cloudflare · Tailscale · LAN)의 임시 다운로드 링크가 생성됩니다",
                 fileShareCopyLinkButton: "링크 복사",
                 fileShareQRButton: "QR",
                 fileShareRevokeButton: "중지",

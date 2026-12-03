@@ -155,6 +155,8 @@ enum ReleaseChangeAliases {
         case .aiTokenBar: return ["ai token bar", "codexbar", "token menu bar", "quota bar"]
         case .worldRadio: return ["world radio", "radio browser", "3d globe radio", "internet radio"]
         case .aiPlaylistDJ: return ["ai youtube playlist", "ai playlist", "keyword playlist", "foundation models"]
+        case .winampPlayer: return ["winamp", "macamp", "mp3 player", "classic mp3", "10-band eq", "m3u playlist"]
+        case .cloudDriveMount: return ["cloud drive", "google drive mount", "raidrive", "rclone nfsmount", "local drive"]
         case .notch: return ["dynamic island", "island", "islands", "notch", "volume keys", "volume key",
             "mute key", "volume feedback", "volume indicator", "volume notice", "new track indicator",
             "displays without a notch", "displays without a camera cutout"]

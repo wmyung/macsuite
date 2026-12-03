@@ -688,7 +688,10 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Network/TailscaleQuickSupport.swift
         Sources/Vorssaint/Core/TailscaleQuickStrings.swift
         Sources/Vorssaint/Services/Network/TailscaleFileShareSupport.swift
+        Sources/Vorssaint/Services/Network/ResumableDownloadSupport.swift
         Sources/Vorssaint/Core/TailscaleFileShareStrings.swift
+        Sources/Vorssaint/Services/CloudDrive/CloudDriveMountSupport.swift
+        Sources/Vorssaint/Core/CloudDriveMountStrings.swift
         Sources/Vorssaint/Services/Media/InMemoryZIPReader.swift
         Sources/Vorssaint/Services/Media/QRCodeGeneratorSupport.swift
         Sources/Vorssaint/Core/QRCodeGeneratorStrings.swift
@@ -707,6 +710,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Radio/AIDJVoiceStyleCatalog.swift
         Sources/Vorssaint/Services/Radio/AIDJVoiceSupport.swift
         Sources/Vorssaint/Core/AIPlaylistStrings.swift
+        Sources/Vorssaint/Services/Radio/WinampPlayerSupport.swift
+        Sources/Vorssaint/Core/WinampPlayerStrings.swift
         Sources/Vorssaint/Services/SkyObservatory/SkyObservatorySupport.swift
         Sources/Vorssaint/Core/SkyObservatoryStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift

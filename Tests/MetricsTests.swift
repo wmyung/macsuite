@@ -281,6 +281,9 @@ struct MetricsTests {
             ("sky-observatory", { SkyObservatoryTests.run(suite) }),
             ("archive-manager", { ArchiveManagerTests.run(suite) }),
             ("tailscale-display", { TailscaleDisplayTests.run(suite) }),
+            ("resumable-download", { ResumableDownloadTests.run(suite) }),
+            ("winamp-player", { WinampPlayerTests.run(suite) }),
+            ("cloud-drive-mount", { CloudDriveMountTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

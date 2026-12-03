@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, skyObservatory, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, cloudDriveMount, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer, skyObservatory, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -376,6 +376,7 @@ extension AppFeature {
         case .urlCleaner: return FeatureSettingsDestination(.urlCleaner)
         case .diskImageInstaller: return FeatureSettingsDestination(.features)
         case .tailscaleFileShare: return FeatureSettingsDestination(.tailscaleFileShare)
+        case .cloudDriveMount: return FeatureSettingsDestination(.cloudDriveMount)
         case .qrCodeGenerator: return FeatureSettingsDestination(.qrCodeGenerator)
 
         case .mixer:
@@ -426,6 +427,7 @@ extension AppFeature {
         case .aiTokenBar: return FeatureSettingsDestination(.aiTokenBar)
         case .worldRadio: return FeatureSettingsDestination(.worldRadio)
         case .aiPlaylistDJ: return FeatureSettingsDestination(.aiPlaylistDJ)
+        case .winampPlayer: return FeatureSettingsDestination(.winampPlayer)
         case .skyObservatory: return FeatureSettingsDestination(.skyObservatory)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
@@ -501,12 +503,14 @@ enum FeatureVisibilitySupport {
         case .bluetoothAudio: return [.bluetoothAudio]
         case .tailscaleQuick: return [.tailscaleQuick]
         case .tailscaleFileShare: return [.tailscaleFileShare]
+        case .cloudDriveMount: return [.cloudDriveMount]
         case .qrCodeGenerator: return [.qrCodeGenerator]
         case .youtubeDownloader: return [.youtubeDownloader]
         case .pdfFileTools: return [.pdfFileTools]
         case .aiTokenBar: return [.aiTokenBar]
         case .worldRadio: return [.worldRadio]
         case .aiPlaylistDJ: return [.aiPlaylistDJ]
+        case .winampPlayer: return [.winampPlayer]
         case .skyObservatory: return [.skyObservatory]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]

@@ -198,10 +198,13 @@ enum SelfUninstall {
             TailscaleQuickService.shared.stop()
         }
         TailscaleFileShareService.shared.stopAllSync()
+        ResumableDownloadService.shared.pauseAllForAppExit()
         YouTubeDownloaderService.shared.cancel()
         PDFFileToolsService.shared.cancel()
         WorldRadioService.shared.stop()
         AIPlaylistService.shared.stopAndClearCache()
+        WinampPlayerService.shared.stop()
+        CloudDriveMountService.shared.stop()
         SkyObservatoryService.shared.stopAll()
         PreciseVolumeRollerService.shared.suspend()
         // Disarm the detached keep-alive guardian before quitting/trashing the bundle.

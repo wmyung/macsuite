@@ -1105,6 +1105,8 @@ enum DefaultsKey {
     static let tailscaleShareDefaultScope = "tailscaleShareDefaultScope"
     static let tailscaleShareDefaultTTLMinutes = "tailscaleShareDefaultTTLMinutes"
     static let tailscaleShareDefaultOneTime = "tailscaleShareDefaultOneTime"
+    static let resumableDownloadDirectory = "resumableDownloadDirectory"
+    static let resumableDownloadConcurrency = "resumableDownloadConcurrency"
     static let tailscaleShareActiveMount = "tailscaleShareActiveMount"
 
     // YouTube Downloader
@@ -1167,6 +1169,23 @@ enum DefaultsKey {
     static let aiPlaylistDJLocalAssets = "aiPlaylistDJLocalAssets"
     static let aiPlaylistDJHostPrompt = "aiPlaylistDJHostPrompt"
     static let aiPlaylistDJEnabled = "aiPlaylistDJEnabled"
+
+    // MacAmp Classic MP3 Player (Winamp Homage)
+    static let winampVolume = "winampVolume"
+    static let winampBalance = "winampBalance"
+    static let winampShuffle = "winampShuffle"
+    static let winampRepeatMode = "winampRepeatMode"
+    static let winampEQEnabled = "winampEQEnabled"
+    static let winampEQPreset = "winampEQPreset"
+    static let winampEQPreamp = "winampEQPreamp"
+    static let winampEQBands = "winampEQBands"
+    static let winampAlwaysOnTop = "winampAlwaysOnTop"
+    static let winampSavedPlaylist = "winampSavedPlaylist"   // machine-local Data
+    static let winampWindowX = "winampWindowX"               // machine-local frame origin
+    static let winampWindowY = "winampWindowY"
+
+    // Cloud Drive Mount (RaiDrive-style Multi-Account Google Drive via rclone NFS)
+    static let cloudDriveAccounts = "cloudDriveAccounts"     // machine-local Data (no tokens)
 
     // Sky Observatory Live Wallpaper & Screen Saver
     static let skyObservatoryConfig = "skyObservatoryConfig"
@@ -2276,6 +2295,8 @@ enum Defaults {
         DefaultsKey.tailscaleShareDefaultScope: "cloudflareQuick",
         DefaultsKey.tailscaleShareDefaultTTLMinutes: 60,
         DefaultsKey.tailscaleShareDefaultOneTime: false,
+        DefaultsKey.resumableDownloadDirectory: "",
+        DefaultsKey.resumableDownloadConcurrency: 4,
         DefaultsKey.youtubeDownloadDirectory: "",
         DefaultsKey.youtubeDownloadMode: "video",
         DefaultsKey.youtubeVideoQuality: "p1080",
@@ -2304,6 +2325,15 @@ enum Defaults {
         DefaultsKey.aiPlaylistVolume: 0.8,
         DefaultsKey.aiPlaylistDJVoiceEngine: "off",
         DefaultsKey.aiPlaylistDJHostPrompt: "",
+        DefaultsKey.winampVolume: 0.85,
+        DefaultsKey.winampBalance: 0.0,
+        DefaultsKey.winampShuffle: false,
+        DefaultsKey.winampRepeatMode: "all",
+        DefaultsKey.winampEQEnabled: true,
+        DefaultsKey.winampEQPreset: "flat",
+        DefaultsKey.winampEQPreamp: 0.0,
+        DefaultsKey.winampEQBands: "[0,0,0,0,0,0,0,0,0,0]",
+        DefaultsKey.winampAlwaysOnTop: true,
     ]
 
     static func register() {

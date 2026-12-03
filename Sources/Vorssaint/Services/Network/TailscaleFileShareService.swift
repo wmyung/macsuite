@@ -1522,6 +1522,43 @@ final class TailscaleFileShareService: ObservableObject {
 
         // Serve a friendly zero-dependency HTML download page when a human browser opens the link
         // (WITHOUT burning one-time downloads or incrementing counters until the actual download starts!).
+        // Serve sanitized JSON metadata (`?meta=1`) for chunked/resumable downloaders with the exact
+        // same token, scope, and expiry checks (never exposes local paths, never consumes 1-time tokens).
+        if req.method == "GET" && TailscaleFileShareSupport.isMetaQuery(path: req.path) {
+            let metaLookup: (item: TailscaleSharedFileItem?, expired: Bool) = {
+                stateLock.lock()
+                defer { stateLock.unlock() }
+                guard let matchedKey = shareTable.keys.first(where: { TailscaleFileShareSupport.constantTimeEquals($0, token) }),
+                      let item = shareTable[matchedKey] else {
+                    return (nil, false)
+                }
+                if isLANListener ? (item.scope != .lan) : (item.scope == .lan) {
+                    return (nil, false)
+                }
+                if item.isExpired || (item.oneTimeOnly && item.consumed) {
+                    return (nil, true)
+                }
+                return (item, false)
+            }()
+            if metaLookup.expired {
+                sendSimpleResponse(connection: connection, status: "410 Gone", body: "This temporary link has expired.\n")
+                return
+            }
+            guard let item = metaLookup.item else {
+                sendSimpleResponse(connection: connection, status: "404 Not Found", body: "Not Found\n")
+                return
+            }
+            let etag = Self.computeStrongETag(forPath: item.servedPath, fallbackSize: item.fileSize)
+            let json = TailscaleFileShareSupport.metaJSONData(
+                fileName: item.displayName,
+                fileSize: item.fileSize,
+                etag: etag,
+                oneTimeOnly: item.oneTimeOnly
+            )
+            sendJSONResponse(connection: connection, status: "200 OK", bodyData: json)
+            return
+        }
+
         if TailscaleFileShareSupport.shouldServeBrowserLandingPage(request: req) {
             let previewLookup: (item: TailscaleSharedFileItem?, expired: Bool) = {
                 stateLock.lock()
@@ -1550,6 +1587,7 @@ final class TailscaleFileShareService: ObservableObject {
             let html = TailscaleFileShareSupport.renderDownloadLandingHTML(
                 fileName: item.displayName,
                 formattedSize: item.formattedSize,
+                fileSize: item.fileSize,
                 remainingSummary: item.remainingSummary(korean: isKo),
                 oneTimeOnly: item.oneTimeOnly,
                 korean: isKo
@@ -1626,12 +1664,15 @@ final class TailscaleFileShareService: ObservableObject {
         }
 
         let totalSize = item.fileSize
+        let currentETag = Self.computeStrongETag(forPath: item.servedPath, fallbackSize: totalSize)
+        let ifRangeOK = TailscaleFileShareSupport.ifRangeMatches(req.headers["if-range"], currentETag: currentETag)
         // One-time links always serve a single full stream (`Accept-Ranges: none`) so partial
-        // range probing can never bypass single-download semantics.
-        let range: TailscaleByteRange? = item.oneTimeOnly
+        // range probing can never bypass single-download semantics. If `If-Range` mismatches,
+        // RFC 9110 requires serving the full `200 OK` representation.
+        let range: TailscaleByteRange? = (item.oneTimeOnly || !ifRangeOK)
             ? nil
             : TailscaleFileShareSupport.parseRangeHeader(rangeHeader, fileSize: totalSize)
-        if !item.oneTimeOnly && rangeHeader != nil && range == nil && totalSize > 0 {
+        if !item.oneTimeOnly && ifRangeOK && rangeHeader != nil && range == nil && totalSize > 0 {
             try? handle.close()
             completeInFlight(token: item.id, claimedDownload: lookup.claimedDownload)
             sendSimpleResponse(
@@ -1666,9 +1707,11 @@ final class TailscaleFileShareService: ObservableObject {
             "Content-Type: \(mimeType)",
             "Content-Length: \(bytesToSend)",
             "Content-Disposition: \(disposition)",
+            "Content-Encoding: identity",
+            "ETag: \(currentETag)",
             "Accept-Ranges: \(item.oneTimeOnly ? "none" : "bytes")",
             "X-Content-Type-Options: nosniff",
-            "Cache-Control: no-store, private",
+            "Cache-Control: no-store, private, no-transform",
             "Referrer-Policy: no-referrer",
             "Content-Security-Policy: default-src 'none'",
             "Connection: close",
@@ -1783,6 +1826,36 @@ final class TailscaleFileShareService: ObservableObject {
         )
     }
 
+    private static func computeStrongETag(forPath path: String, fallbackSize: UInt64) -> String {
+        var st = stat()
+        if stat(path, &st) == 0 {
+            let mtimeNs = Int64(st.st_mtimespec.tv_sec) &* 1_000_000_000 &+ Int64(st.st_mtimespec.tv_nsec)
+            return TailscaleFileShareSupport.strongETag(
+                inode: UInt64(st.st_ino),
+                fileSize: UInt64(max(0, st.st_size)),
+                mtimeNs: mtimeNs
+            )
+        }
+        return TailscaleFileShareSupport.strongETag(inode: 0, fileSize: fallbackSize, mtimeNs: 0)
+    }
+
+    private func sendJSONResponse(connection: NWConnection, status: String, bodyData: Data) {
+        let headers = [
+            "HTTP/1.1 \(status)",
+            "Content-Type: application/json; charset=utf-8",
+            "Content-Length: \(bodyData.count)",
+            "X-Content-Type-Options: nosniff",
+            "Cache-Control: no-store, private, no-transform",
+            "Referrer-Policy: no-referrer",
+            "Connection: close",
+            "",
+            "",
+        ].joined(separator: "\r\n")
+        var payload = Data(headers.utf8)
+        payload.append(bodyData)
+        sendFinalAndClose(connection: connection, data: payload)
+    }
+
     private func sendHTMLResponse(connection: NWConnection, status: String, html: String) {
         let bodyData = Data(html.utf8)
         let lines = [
@@ -1792,7 +1865,7 @@ final class TailscaleFileShareService: ObservableObject {
             "X-Content-Type-Options: nosniff",
             "Cache-Control: no-store, private",
             "Referrer-Policy: no-referrer",
-            "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'",
+            "Content-Security-Policy: default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'",
             "Connection: close",
         ]
         var payload = Data((lines + ["", ""]).joined(separator: "\r\n").utf8)

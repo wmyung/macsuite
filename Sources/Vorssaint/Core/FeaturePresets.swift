@@ -33,8 +33,8 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
         case .essential:
             return [.mixer, .keepAwake,
                     .tailIME, .keyboardMapper, .mouseButtonShortcuts, .batteryLimit, .musicBlock, .menuBarOrganizer,
-                    .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator,
-                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .skyObservatory,
+                    .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator,
+                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory,
                     .monitorCPU, .monitorGPU, .monitorMemory,
                     .monitorNetwork, .monitorDisk, .monitorPower]
         case .windows:
@@ -157,7 +157,7 @@ extension AppFeature {
              .quickToggles, .quitApps, .colorPicker,
              .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
              .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .fanControl,
-             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ:
+             .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ, .winampPlayer:
             return .idle
         case .appUpdates:
             // The list is on demand; only a background schedule keeps a timer.

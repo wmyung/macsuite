@@ -254,6 +254,12 @@ enum SettingsBackupSupport {
         DefaultsKey.notchCameraFitHeight,
         // User-supplied local voice samples and custom styles stay strictly on this Mac.
         DefaultsKey.aiPlaylistDJLocalAssets,
+        // Machine-local playlist paths, floating window position, and mounted drive bindings stay on this Mac.
+        DefaultsKey.winampSavedPlaylist,
+        DefaultsKey.winampWindowX,
+        DefaultsKey.winampWindowY,
+        DefaultsKey.cloudDriveAccounts,
+        DefaultsKey.resumableDownloadDirectory,
     ]
 
     /// The file's content: an envelope with the format version, the app

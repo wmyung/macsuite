@@ -412,6 +412,19 @@ final class FeatureRuntime: ObservableObject {
                 AIPlaylistService.stopAndClearCacheIfLoaded()
             }
         },
+        .winampPlayer: {
+            if !AppFeature.winampPlayer.isAvailable {
+                WinampPlayerService.shared.stop()
+                WinampPlayerService.shared.closeFloatingWindow()
+            }
+        },
+        .cloudDriveMount: {
+            if AppFeature.cloudDriveMount.isAvailable {
+                CloudDriveMountService.shared.start()
+            } else {
+                CloudDriveMountService.shared.stop()
+            }
+        },
         .qrCodeGenerator: {},
         .tailscaleFileShare: {
             if !AppFeature.tailscaleFileShare.isAvailable && !AppFeature.tailscaleQuick.isAvailable {

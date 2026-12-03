@@ -244,12 +244,14 @@ enum SettingsDirectory {
         let bluetoothAudio = FeatureStrings.bluetoothAudio(language)
         let tailscaleQuick = FeatureStrings.tailscaleQuick(language)
         let tailscaleFileShare = FeatureStrings.tailscaleFileShare(language)
+        let cloudDriveMount = FeatureStrings.cloudDriveMount(language)
         let qrCodeGenerator = FeatureStrings.qrCodeGenerator(language)
         let youtubeDownloader = FeatureStrings.youtubeDownloader(language)
         let pdfFileTools = FeatureStrings.pdfFileTools(language)
         let aiTokenBar = FeatureStrings.aiTokenBar(language)
         let worldRadio = FeatureStrings.worldRadio(language)
         let aiPlaylistDJ = FeatureStrings.aiPlaylistDJ(language)
+        let winampPlayer = FeatureStrings.winampPlayer(language)
         let skyObservatory = FeatureStrings.skyObservatory(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
@@ -560,8 +562,27 @@ enum SettingsDirectory {
                                                  tailscaleFileShare.ttlLabel,
                                                  tailscaleFileShare.oneTimeLabel,
                                                  tailscaleFileShare.activeLinksSection,
+                                                 tailscaleFileShare.downloadSectionTitle,
+                                                 tailscaleFileShare.downloadURLLabel,
+                                                 tailscaleFileShare.downloadFolderLabel,
+                                                 tailscaleFileShare.downloadConcurrencyLabel,
                                                  "Cloudflare", "Tailscale", "Funnel", "Serve", "LAN", "QR",
-                                                 "파일 공유", "임시 공유", "임시 주소", "임시 링크", "무제한"]),
+                                                 "파일 공유", "임시 공유", "임시 주소", "임시 링크", "무제한",
+                                                 "분할 다운로드", "이어받기", "대용량", "Resumable", "Chunked"]),
+                SettingsDirectoryItem(page: .cloudDriveMount,
+                                      title: cloudDriveMount.pageTitle,
+                                      icon: "externaldrive.connected.to.line.below.fill",
+                                      keywords: [cloudDriveMount.accountsSection,
+                                                 cloudDriveMount.addAccountSection,
+                                                 cloudDriveMount.displayNameLabel,
+                                                 cloudDriveMount.cacheModeLabel,
+                                                 cloudDriveMount.readOnlyLabel,
+                                                 cloudDriveMount.autoMountLabel,
+                                                 cloudDriveMount.sharedWithMeLabel,
+                                                 cloudDriveMount.teamDriveLabel,
+                                                 cloudDriveMount.engineSection,
+                                                 "RaiDrive", "Google Drive", "Cloud Drive", "rclone", "NFS", "Mount",
+                                                 "구글드라이브", "구글 드라이브", "클라우드 드라이브", "로컬 드라이브", "마운트", "다중 계정"]),
                 SettingsDirectoryItem(page: .qrCodeGenerator,
                                       title: qrCodeGenerator.pageTitle,
                                       icon: "qrcode",
@@ -843,6 +864,18 @@ enum SettingsDirectory {
                                                  "Codex", "Claude", "Ollama", "Apple Intelligence",
                                                  "유튜브", "플레이리스트", "재생목록", "음악", "선곡", "보이스", "사연", "디제이",
                                                  "보이스 스타일", "스타일 JSON", "목소리", "라디오 DJ"]),
+                SettingsDirectoryItem(page: .winampPlayer,
+                                      title: winampPlayer.pageTitle,
+                                      icon: "hifispeaker.2.fill",
+                                      keywords: [winampPlayer.playerSection,
+                                                 winampPlayer.alwaysOnTopLabel,
+                                                 winampPlayer.equalizerSection,
+                                                 winampPlayer.eqEnableLabel,
+                                                 winampPlayer.eqPresetLabel,
+                                                 winampPlayer.eqPreampLabel,
+                                                 winampPlayer.playlistSection,
+                                                 "Winamp", "MacAmp", "MP3", "FLAC", "M4A", "WAV", "M3U", "EQ", "Equalizer", "Spectrum",
+                                                 "윈앰프", "음악 플레이어", "MP3 플레이어", "이퀄라이저", "스펙트럼", "재생목록"]),
                 SettingsDirectoryItem(page: .skyObservatory,
                                       title: skyObservatory.pageTitle,
                                       icon: "moon.stars.fill",

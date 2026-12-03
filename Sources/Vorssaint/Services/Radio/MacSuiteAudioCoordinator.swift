@@ -11,6 +11,7 @@ final class MacSuiteAudioCoordinator {
     enum Owner: String, Equatable {
         case worldRadio
         case aiPlaylist
+        case winampPlayer
     }
 
     private let lock = NSLock()

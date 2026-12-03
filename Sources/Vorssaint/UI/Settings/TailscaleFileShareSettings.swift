@@ -35,6 +35,8 @@ struct TailscaleFileShareSettings: View {
 
                 TailscaleFileShareCardView()
 
+                ResumableShareDownloaderCardView(strings: strings)
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: "info.circle")
@@ -486,6 +488,213 @@ struct TailscaleFileShareCardView: View {
                 ttl: shareTTL,
                 oneTimeOnly: shareOneTime
             )
+        }
+    }
+}
+
+/// Native multi-connection segmented & resumable large-file downloader card embedded inside
+/// Temporary File Share Settings: handles Cloudflare Quick Tunnel, Tailscale, LAN, and any HTTP/HTTPS URL.
+struct ResumableShareDownloaderCardView: View {
+    @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var downloader = ResumableDownloadService.shared
+
+    let strings: TailscaleFileShareStrings
+
+    @State private var urlInput: String = ""
+    @State private var inputError: String?
+
+    private var isKo: Bool { l10n.language == .ko }
+
+    var body: some View {
+        SettingsCard(title: strings.downloadSectionTitle) {
+            SettingsRow(
+                symbol: "arrow.down.circle",
+                title: strings.downloadURLLabel,
+                caption: isKo
+                    ? "Cloudflare · Tailscale 임시 공유 주소나 대용량 HTTP/HTTPS 파일 주소를 붙여넣으면 8~16MB 분할·병렬로 받고, 끊겨도 실패 조각부터 자동 이어받습니다."
+                    : "Paste any Cloudflare/Tailscale share URL or HTTP/HTTPS file link for multi-part chunked downloading with automatic retry and crash-safe resume."
+            ) {
+                HStack(spacing: 6) {
+                    TextField(isKo ? "https://….trycloudflare.com/d/…" : "https://…", text: $urlInput)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 240)
+                    Button(isKo ? "붙여넣기" : "Paste") {
+                        if let clip = NSPasteboard.general.string(forType: .string) {
+                            urlInput = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                            inputError = nil
+                        }
+                    }
+                    .controlSize(.small)
+                    Button(isKo ? "분할 받기" : "Download") {
+                        if let err = downloader.startDownload(rawURL: urlInput) {
+                            inputError = err
+                        } else {
+                            inputError = nil
+                            urlInput = ""
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            if let inputError {
+                Text(inputError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            Divider()
+
+            SettingsRow(
+                symbol: "folder",
+                title: strings.downloadFolderLabel,
+                caption: (downloader.downloadDirectory as NSString).abbreviatingWithTildeInPath
+            ) {
+                HStack(spacing: 6) {
+                    Button(isKo ? "열기" : "Open") {
+                        downloader.openDownloadFolder()
+                    }
+                    .controlSize(.small)
+                    Button(isKo ? "변경…" : "Change…") {
+                        chooseFolder()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            SettingsRow(
+                symbol: "square.split.2x2",
+                title: strings.downloadConcurrencyLabel,
+                caption: isKo
+                    ? "동시에 받을 분할 연결 수입니다. (권장: 4)"
+                    : "Concurrent Range connections per download (recommended: 4)."
+            ) {
+                Picker("", selection: $downloader.concurrency) {
+                    ForEach([1, 2, 4, 6, 8], id: \.self) { count in
+                        Text("\(count)×").tag(count)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 80)
+            }
+
+            if !downloader.tasks.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(downloader.tasks) { task in
+                        downloadTaskRow(task)
+                    }
+                }
+            }
+        }
+    }
+
+    private func downloadTaskRow(_ task: ResumableDownloadTaskView) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: iconName(for: task.state))
+                    .foregroundStyle(iconColor(for: task.state))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.fileName)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        Text(task.formattedProgress)
+                        if task.totalChunks > 1 {
+                            Text("· \(task.completedChunks)/\(task.totalChunks)")
+                        }
+                        if let speed = task.formattedSpeed {
+                            Text("· \(speed)")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                taskActionButtons(task)
+            }
+
+            if task.totalBytes > 0 {
+                ProgressView(value: task.progress)
+                    .progressViewStyle(.linear)
+            } else if case .probing = task.state {
+                ProgressView()
+                    .controlSize(.small)
+            }
+
+            if case .failed(let msg) = task.state {
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(9)
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func taskActionButtons(_ task: ResumableDownloadTaskView) -> some View {
+        switch task.state {
+        case .probing, .downloading:
+            Button(isKo ? "일시정지" : "Pause") {
+                downloader.pauseDownload(id: task.id)
+            }
+            .controlSize(.small)
+        case .paused, .failed:
+            Button(isKo ? "이어받기" : "Resume") {
+                downloader.resumeDownload(id: task.id)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            Button(isKo ? "삭제" : "Remove") {
+                downloader.cancelAndRemoveDownload(id: task.id, deletePartial: true)
+            }
+            .controlSize(.small)
+        case .completed(let fileURL):
+            Button(isKo ? "Finder에서 보기" : "Reveal") {
+                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            }
+            .controlSize(.small)
+            Button {
+                downloader.cancelAndRemoveDownload(id: task.id, deletePartial: false)
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    private func iconName(for state: ResumableDownloadTaskView.State) -> String {
+        switch state {
+        case .probing, .downloading: return "arrow.down.circle.fill"
+        case .paused: return "pause.circle.fill"
+        case .completed: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func iconColor(for state: ResumableDownloadTaskView.State) -> Color {
+        switch state {
+        case .probing, .downloading: return .accentColor
+        case .paused: return .secondary
+        case .completed: return .green
+        case .failed: return .orange
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: downloader.downloadDirectory)
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            downloader.downloadDirectory = url.path
         }
     }
 }

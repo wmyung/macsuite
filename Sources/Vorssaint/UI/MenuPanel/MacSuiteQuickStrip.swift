@@ -21,6 +21,8 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var pdfTools = PDFFileToolsService.shared
     @ObservedObject private var worldRadio = WorldRadioService.shared
     @ObservedObject private var aiPlaylist = AIPlaylistService.shared
+    @ObservedObject private var winamp = WinampPlayerService.shared
+    @ObservedObject private var cloudDrive = CloudDriveMountService.shared
     @ObservedObject private var skyObservatory = SkyObservatoryService.shared
 
     private var hasAnyItem: Bool {
@@ -29,6 +31,7 @@ struct MacSuiteQuickStrip: View {
             || AppFeature.displayMode.isAvailable
             || AppFeature.tailscaleQuick.isAvailable
             || AppFeature.tailscaleFileShare.isAvailable
+            || AppFeature.cloudDriveMount.isAvailable
             || AppFeature.qrCodeGenerator.isAvailable
             || AppFeature.menuBarOrganizer.isAvailable
             || AppFeature.youtubeDownloader.isAvailable
@@ -36,6 +39,7 @@ struct MacSuiteQuickStrip: View {
             || AppFeature.aiTokenBar.isAvailable
             || AppFeature.worldRadio.isAvailable
             || AppFeature.aiPlaylistDJ.isAvailable
+            || AppFeature.winampPlayer.isAvailable
             || AppFeature.skyObservatory.isAvailable
     }
 
@@ -167,6 +171,16 @@ struct MacSuiteQuickStrip: View {
                         }
                         if AppFeature.qrCodeGenerator.isAvailable {
                             qrCodeChip
+                        }
+                    }
+                }
+                if AppFeature.winampPlayer.isAvailable || AppFeature.cloudDriveMount.isAvailable {
+                    HStack(spacing: 6) {
+                        if AppFeature.winampPlayer.isAvailable {
+                            winampChip
+                        }
+                        if AppFeature.cloudDriveMount.isAvailable {
+                            cloudDriveChip
                         }
                     }
                 }
@@ -782,6 +796,99 @@ struct MacSuiteQuickStrip: View {
             }
             .buttonStyle(.plain)
             .help(sky.startScreenSaverButton)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var winampChip: some View {
+        let isKo = l10n.language == .ko
+        let active = winamp.isPlaying
+        return HStack(spacing: 5) {
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.winampPlayer))
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "hifispeaker.2.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(active ? Color.green : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(isKo ? "MacAmp 플레이어" : "MacAmp Player")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(winamp.currentTrack?.title ?? (isKo ? "클래식 MP3 · 10밴드 EQ" : "Classic MP3 · 10-band EQ"))
+                            .font(.system(size: 9))
+                            .foregroundStyle(active ? Color.green : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if winamp.isFloatingWindowOpen {
+                    winamp.closeFloatingWindow()
+                } else {
+                    winamp.openFloatingWindow()
+                }
+            } label: {
+                Image(systemName: winamp.isFloatingWindowOpen ? "macwindow.on.rectangle" : "macwindow")
+                    .font(.system(size: 10))
+                    .foregroundStyle(winamp.isFloatingWindowOpen ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(isKo ? "미니 창 열기/닫기" : "Toggle floating player")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var cloudDriveChip: some View {
+        let isKo = l10n.language == .ko
+        let connectedCount = cloudDrive.accounts.filter {
+            if case .connected = cloudDrive.states[$0.id] { return true }
+            return false
+        }.count
+        return HStack(spacing: 5) {
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "externaldrive.connected.to.line.below.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(connectedCount > 0 ? Color.green : Color.accentColor)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(isKo ? "클라우드 드라이브" : "Cloud Drive")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                        Text(connectedCount > 0
+                             ? (isKo ? "\(connectedCount)개 연결됨" : "\(connectedCount) mounted")
+                             : (isKo ? "Google Drive 마운트" : "Google Drive Mount"))
+                            .font(.system(size: 9))
+                            .foregroundStyle(connectedCount > 0 ? Color.green : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            if connectedCount > 0 {
+                Button {
+                    cloudDrive.openMountsRootInFinder()
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(isKo ? "Finder에서 열기" : "Open in Finder")
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
