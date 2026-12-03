@@ -1,15 +1,15 @@
 # MacSuite
 
-**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME (TailIME, works even without Karabiner), standalone AI Token & Quota Bar (Claude/Codex/Cursor/OpenCode/Copilot), keyword-driven AI YouTube Playlist Player (Apple On-Device AI / Codex / Claude / Ollama / YouTube), offline 3D Sky Observatory Live Wallpaper & Screen Saver (Ground Sky, Celestial Sphere, Live Earth with saved camera/zoom + 68 curated NASA/JWST/Hubble random space photos), hybrid global keyboard shortcuts & Karabiner-Elements companion toggle rules, simplified standard mouse button & side-wheel mapper (coexists cleanly with Logi Options+), 18-action Rectangle-compatible window manager, interactive visual PDF page editor & universal file converter (including pure-Swift HWP/HWPX), interactive 3D Worldwide Radio Globe, per-monitor Display HiDPI/Hz/Rotation (0°/90°/180°/270°) with shortcuts, Tailscale-free Cloudflare Quick Tunnel & LAN temporary file sharing, offline QR Code Generator, full-playlist YouTube downloader with live progress bars, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, universal Bluetooth earphones & mic lock, and 95 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
+**All-in-one modular macOS Apple Silicon menu bar suite — built-in zero-lag Korean/English IME (TailIME, works even without Karabiner), standalone AI Token & Quota Bar (Claude/Codex/Cursor/OpenCode/Copilot), keyword-driven AI YouTube Playlist Player (Apple On-Device AI / Codex / Claude / Ollama / YouTube), MacAmp classic Winamp-homage MP3/FLAC player with 20-band FFT spectrum & 10-band EQ, RaiDrive-style multi-account Google Drive local mount (`rclone nfsmount`, zero macFUSE), built-in Archive Manager & Finder right-click compression/extraction (Bandizip/Keka replacement with Korean CP949 ZIP repair), wireless Tailscale Extended Secondary Monitor (iPad/iPhone/Mac/Windows Sidecar), offline 3D Sky Observatory Live Wallpaper & Screen Saver, hybrid global keyboard shortcuts & Karabiner-Elements companion toggle rules, simplified standard mouse button & side-wheel mapper (coexists cleanly with Logi Options+), 18-action Rectangle-compatible window manager, interactive visual PDF page editor & universal file converter (including pure-Swift HWP/HWPX), interactive 3D Worldwide Radio Globe, per-monitor Display HiDPI/Hz/Rotation & Headless Virtual Display, Cloudflare Quick Tunnel & Tailscale temporary file sharing with chunked resumable downloads, offline QR Code Generator, full-playlist YouTube downloader, SMC battery charge limit, Apple Music blocker, notch-aware menu bar organizer, universal Bluetooth earphones & mic lock, and 97 install-only-what-you-use modules. Zero telemetry. No subscriptions.**
 
 **English** | [한국어 (Korean Guide)](README.ko.md)
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#build-from-source)
-[![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#key-modules-in-detail)
+[![Modules](https://img.shields.io/badge/modular%20hub-97%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.9-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.9)
+[![Download](https://img.shields.io/badge/Release-v1.8.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.8.0)
 
 ---
 
@@ -19,18 +19,18 @@ Setting up a productive Mac usually means installing 10 to 15 separate menu bar 
 
 ---
 
-## Direct Download (`v1.6.9`)
+## Direct Download (`v1.8.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.6.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.9/MacSuite-1.6.9.dmg)** | `31.9 MB` | `13b00f1c2d61a0b7e85518b9eae6e35a22cbfeac94737e3d493d135059f97de5` |
-| **Portable Archive** | **[MacSuite-1.6.9-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.9/MacSuite-1.6.9-arm64.zip)** | `31.8 MB` | `f15fd1fff20e354973bd818f19b5116705362ef9862d4300837a33b0cccae9ba` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.9/SHA256SUMS.txt)** | `176 B` | [Release v1.6.9 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.6.9) |
+| **Disk Image (Recommended)** | **[MacSuite-1.8.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.8.0/MacSuite-1.8.0.dmg)** | `32.7 MB` | `a85389f29c9543e4a22740e233733311443d9c7337702f296e14a63677d05502` |
+| **Portable Archive** | **[MacSuite-1.8.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.8.0/MacSuite-1.8.0-arm64.zip)** | `32.6 MB` | `5d726369ba7dd8d4841522337bf2ca8f436c499c84f67dd80e26c0f93fa2a6aa` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.8.0/SHA256SUMS.txt)** | `176 B` | [Release v1.8.0 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.8.0) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.6.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.9/MacSuite-1.6.9.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.8.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.8.0/MacSuite-1.8.0.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -55,7 +55,11 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 | **Visual PDF Page Editor & Universal File Converter (+ HWP/HWPX)** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute`, HWP viewers | **Interactive thumbnail grid** with drag-and-drop reorder, rotate, duplicate, delete, multi-PDF insertion, and 40-step Undo/Redo; plus merge/split/PDF↔images and local batch conversion across **HWP v5 / HWPX** (pure Swift → PDF/DOCX/RTF/HTML/TXT/MD, plus LibreOffice fallback for legacy HWP97), images, DOCX/RTF/HTML/MD/PDF, CSV/JSON/TSV/PLIST, and `ffmpeg` media |
 | **3D Sky Observatory & NASA Space Photo Wallpaper / Screen Saver** | Live wallpaper / planetarium / NASA photo apps | Offline 3D WebGL astronomy engine (**Ground Sky**, **Celestial Sphere**, **Live Earth**, **Auto Cycle**) with **persisted 3D camera & zoom sync** across preview, wallpaper, screen saver, and static snapshots + **68 curated NASA / James Webb / Hubble random space photos** (native AppKit crossfade & Ken Burns slideshow, bounded 150 MB cache, offline fallback) |
 | **Worldwide 3D Radio Globe** | `Radio Garden`, web radio apps | Horizon-clamped Natural Earth 3D globe with atmospheric glow, smooth `0.75x–40x` scroll/pinch/double-click zoom, momentum drag, **non-destructive spin** (browse without interrupting music), Korean/English search, favorites, sleep timer |
-| **Temporary File Share (Cloudflare / LAN / Tailscale) & Offline QR** | `browser-file-delivery`, file-drop sites, QR web tools | Dedicated **Settings › Files › Temporary File Share** (public **Cloudflare Quick Tunnel** with ZERO Tailscale required, local **Wi-Fi/LAN HTTP**, Tailscale Funnel/Serve up to **Unlimited**) + dedicated 100% offline **QR Code Generator** (Copy / Save PNG) |
+| **Temporary File Share (Cloudflare · Tailscale · LAN) & Resumable Downloader** | `browser-file-delivery`, file-drop sites, download managers, QR web tools | Dedicated **Settings › Files › Temporary File Share (Cloudflare · Tailscale)** (public **Cloudflare Quick Tunnel** with ZERO Tailscale required, local **Wi-Fi/LAN HTTP**, Tailscale Funnel/Serve up to **Unlimited**) + strong `ETag`/`If-Range` **multi-connection chunked resumable downloads** (both zero-install browser File System Access API & native MacSuite downloader) + 100% offline **QR Code Generator** |
+| **Cloud Drive Mount (Multi-Account Google Drive)** | `RaiDrive`, `Mountain Duck`, `CloudMounter` | Mount multiple Google Drive accounts as native local folders in Finder (`~/CloudDrives`) via macOS native NFS (`rclone nfsmount`, zero macFUSE kext, zero `sudo`) with Keychain-encrypted `0600` config, VFS cache modes, read-only/Shared Drive options, and live quota bars |
+| **MacAmp Classic MP3 Player (Winamp Homage)** | `Winamp`, `Audacious`, local MP3/FLAC players | Retro brushed-metal desktop MP3/FLAC/M4A/WAV player with live 20-band Accelerate `vDSP` FFT spectrum visualizer + peak hold, working 10-band graphic EQ + 12 presets, M3U/M3U8 playlists, Now Playing integration, and a detachable always-on-top floating window with Windowshade mode |
+| **Archive Manager & Finder Right-Click Compression** | `Bandizip`, `Keka`, `The Unarchiver` | Finder right-click Smart Extract, Extract Here, Preview, Quick ZIP, Password-Protected Compress, plus built-in Archive Manager supporting ZIP/7Z/TAR.GZ/XZ/ZST/BZ2, Windows Korean **CP949** ZIP filename repair, isolated PTY password handling, and Zip-Slip/zip-bomb protection |
+| **Tailscale Extended Secondary Monitor** | `Duet Display`, `Luna Display`, `Sidecar` (cross-platform) | Turns any Tailscale-connected iPad, iPhone, MacBook, or Windows PC into a real macOS extended secondary monitor with zero client install (browser/PWA + QR code + ScreenCaptureKit + Auto-Fit) |
 | **YouTube Downloader (Full Playlists + Progress)** | `Downie`, `yt-dlp` GUI wrappers | Save MP4 video (Best/4K/1080p/720p/480p), audio (M4A/MP3/WAV), and **full YouTube playlists** into numbered subfolders with real-time `%`, speed, ETA, and overall playlist progress bars |
 | **Built-in TailIME & Remote Mac Action Bridge** | `TailIME.app`, `gksdud`, `Input Source Pro` | Runs natively inside MacSuite by default — zero-lag direct TSM `keyDown` switch, per-app auto-switch & memory, `가`/`A` caret indicator, encrypted Tailscale Mac ↔ Mac/Windows remote IME sync, and **Tailscale Remote Mac Action Bridge** (forward Logi Options+ shortcuts like `⌃⌘←`/`⌃⌘→` or extra mouse buttons directly to snap/control windows on a remote Mac while focused in RustDesk / Screen Sharing / Jump Desktop) |
 | **SMC Battery Charge Limit** | `AlDente Pro`, `battery` CLI | Privileged `SMAppService` LaunchDaemon with 50–95% cap, MagSafe LED sync, SMC **Heat Protection**, daily scheduled 100% Top-Up, and 4-stage calibration |
@@ -70,7 +74,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.6.9`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.8.0`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |

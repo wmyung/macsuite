@@ -1,15 +1,15 @@
 # MacSuite
 
-**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 카라비너 없이도 동작하는 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 오프라인 3D 별그대 실시간 하늘(3D 확대·시점 저장 동기화) & 엄선 NASA/제임스웹/허블 랜덤 천문 사진 68장 바탕화면·화면보호기, 전역 단축키·인기 토글 & Karabiner-Elements 공식 동반자 규칙 연동, 단순화된 표준 마우스 버튼·가로 휠 동작(Logi Options+와 충돌 없는 공존), Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전(0°/90°/180°/270°)·단축키 & HiDPI/주사율, Tailscale 없이도 보내는 Cloudflare Quick Tunnel·Wi-Fi 임시 파일 공유, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 95개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
+**Apple Silicon Mac을 위한 올인원 모듈형 메뉴바 유틸리티 — 카라비너 없이도 동작하는 초저지연 한영 전환(TailIME 완전 내장), 메뉴바 AI 토큰·한도 게이지(Claude/Codex/Cursor/OpenCode/Copilot), 키워드 기반 AI 유튜브 플레이리스트 플레이어(Apple 온디바이스 AI·Codex·Claude·Ollama·YouTube), 클래식 Winamp 오마주 MP3/FLAC 플레이어(MacAmp · 20밴드 FFT 스펙트럼 · 10밴드 EQ · 미니 플로팅 창), RaiDrive 스타일 다중 Google Drive 로컬 마운트(macFUSE 없는 macOS 내장 NFS), Bandizip·Keka 대체 내장 압축 관리 및 Finder 우클릭 압축·해제(윈도우 한글 CP949 복구), Tailscale 무선 확장 보조모니터(iPad·iPhone·Mac·Windows), 오프라인 3D 별그대 실시간 하늘 & NASA 천문 사진 바탕화면·화면보호기, 전역 단축키·Karabiner 동반자 규칙, 단순화된 마우스 버튼·가로 휠 동작(Logi Options+ 공존), Rectangle 호환 18종 창 제어, 미리보기 PDF 편집·HWP/HWPX 포함 범용 파일 변환, 3D 지구본 전세계 라디오, 모니터별 화면 회전·HiDPI·헤드리스 가상 디스플레이, Cloudflare · Tailscale 임시 파일 공유 및 대용량 분할·이어받기 다운로더, 오프라인 QR 코드 생성기, 재생목록 전체 지원 유튜브 다운로더, SMC 배터리 제한, Apple Music 차단, 노치 대응 메뉴바 정리, 블루투스 이어폰·마이크 고정까지 97개 모듈을 앱 하나로. 텔레메트리 없음. 구독 없음.**
 
 [English](README.md) | **한국어**
 
 [![Platform](https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon%20arm64-black)](https://github.com/wmyung/macsuite/releases/latest)
 [![Runtime](https://img.shields.io/badge/runtime-native%20Swift%20%2F%20AppKit-orange)](#소스에서-직접-빌드)
-[![Modules](https://img.shields.io/badge/modular%20hub-95%20tools-blue)](#주요-기능-상세-안내)
+[![Modules](https://img.shields.io/badge/modular%20hub-97%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.6.9-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.6.9)
+[![Download](https://img.shields.io/badge/Release-v1.8.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.8.0)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.6.9`)
+## 설치파일 바로 다운로드 (`v1.8.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.6.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.9/MacSuite-1.6.9.dmg)** | `31.9 MB` | `13b00f1c2d61a0b7e85518b9eae6e35a22cbfeac94737e3d493d135059f97de5` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.6.9-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.6.9/MacSuite-1.6.9-arm64.zip)** | `31.8 MB` | `f15fd1fff20e354973bd818f19b5116705362ef9862d4300837a33b0cccae9ba` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.6.9/SHA256SUMS.txt)** | `176 B` | [v1.6.9 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.6.9) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.8.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.8.0/MacSuite-1.8.0.dmg)** | `32.7 MB` | `a85389f29c9543e4a22740e233733311443d9c7337702f296e14a63677d05502` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.8.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.8.0/MacSuite-1.8.0-arm64.zip)** | `32.6 MB` | `5d726369ba7dd8d4841522337bf2ca8f436c499c84f67dd80e26c0f93fa2a6aa` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.8.0/SHA256SUMS.txt)** | `176 B` | [v1.8.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.8.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.6.9.dmg](https://github.com/wmyung/macsuite/releases/download/v1.6.9/MacSuite-1.6.9.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.8.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.8.0/MacSuite-1.8.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -55,7 +55,11 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 | **미리보기 PDF 편집 · 파일 변환 (HWP/HWPX 포함)** | `PDFgear`, `Smallpdf`, `iLovePDF`, `Permute`, 한글 뷰어 | **페이지 썸네일 그리드에서 드래그 순서 변경·회전·복제·삭제·다중 PDF 삽입·40단계 실행 취소/다시 실행**, 합치기/분할/PDF↔이미지, **순수 Swift HWP v5 / HWPX → PDF·DOCX·RTF·HTML·TXT·MD 변환**(구형 HWP97은 LibreOffice 자동 폴백), 이미지·문서·데이터·`ffmpeg` 로컬 일괄 변환 |
 | **별그대 실시간 하늘 · NASA 천문 사진 바탕화면 / 화면보호기** | 라이브 월페이퍼 · 천체 화면보호기 · NASA 사진 앱 | 100% 오프라인 3D 천문 엔진(**땅에서 보는 하늘 · 실시간 천구 · 실시간 지구 · 자동 순환**)에서 **미리보기 확대·시점 자동 저장 및 바탕화면/화면보호기/정지 캡처 그대로 반영** + **엄선된 NASA · 제임스 웹 · 허블 랜덤 천문 사진 68장**(네이티브 AppKit 크로스페이드·Ken Burns 슬라이드쇼, 150 MB 로컬 캐시, 오프라인 폴백) |
 | **3D 지구본 전세계 라디오** | `Radio Garden`, 웹 라디오 앱 | Natural Earth 정사영 3D 지구본(지평선 클램핑 대륙·대기 글로우·`0.75x~40x` 부드러운 확대/축소·관성 회전), **지구본을 돌려도 재생 중인 방송이 바뀌지 않는 비파괴 탐색**, 한국어/영어 검색, 즐겨찾기, 수면 타이머 |
-| **임시 파일 공유 (Cloudflare/Wi-Fi/Tailscale) & 오프라인 QR** | `browser-file-delivery`, 임시 파일 공유 웹, QR 웹 사이트 | **설정 › 파일 › 임시 파일 공유**: Tailscale 없이 누구나 브라우저로 받는 **Cloudflare Quick Tunnel(기본)** · 같은 네트워크 **Wi-Fi/LAN 직접 공유** · Tailscale Funnel/Serve(최대 **무제한**) + **100% 오프라인 QR 코드 생성기**(복사·PNG 저장) |
+| **임시 파일 공유 (Cloudflare · Tailscale · LAN) & 분할 이어받기** | `browser-file-delivery`, 임시 파일 공유 웹, 다운로드 관리자, QR 웹 | **설정 › 파일 › 파일 임시 공유 (Cloudflare · Tailscale)**: Tailscale 없이 누구나 받는 **Cloudflare Quick Tunnel(기본)** · Wi-Fi/LAN · Tailscale Funnel/Serve(최대 **무제한**) + 강한 `ETag`/`If-Range` 기반 **대용량 병렬 분할 · 이어받기 다운로드**(무설치 브라우저 File System Access API + MacSuite 내장 네이티브 다운로더) + **100% 오프라인 QR 코드 생성기** |
+| **클라우드 드라이브 마운트 (다중 Google Drive)** | `RaiDrive`, `Mountain Duck`, `CloudMounter` | macFUSE 커널 확장·`sudo` 없이 macOS 내장 NFS(`rclone nfsmount`)로 여러 Google Drive 계정을 Finder의 로컬 폴더(`~/CloudDrives`)로 마운트(Keychain 암호화 `0600` 설정, VFS 캐시 모드, 읽기 전용/공유 드라이브, 실시간 용량 바) |
+| **MacAmp 클래식 MP3 플레이어 (Winamp 오마주)** | `Winamp`, `Audacious`, 로컬 MP3/FLAC 플레이어 | 브러시드 메탈 클래식 데크, 실시간 **20밴드 FFT 스펙트럼 + 피크 홀드**, 실제 동작하는 **10밴드 그래픽 EQ + 12종 프리셋**, M3U/M3U8 재생목록, Now Playing 연동, 항상 위 분리형 미니 창 + Windowshade 접기 모드 |
+| **내장 압축 관리 & Finder 우클릭 압축·해제** | `Bandizip`, `Keka`, `The Unarchiver` | Finder 우클릭 스마트 압축 풀기·여기에 풀기·미리보기·빠른 ZIP·암호 압축, ZIP/7Z/TAR.GZ/XZ/ZST/BZ2 생성, 윈도우 한글 **CP949** ZIP 파일명 자동 복구, 격리 PTY 암호 입력, Zip-Slip/집폭탄 차단 |
+| **Tailscale 무선 확장 보조모니터** | `Duet Display`, `Luna Display`, `Sidecar` (이기종) | Tailscale로 연결된 iPad·iPhone·다른 MacBook·Windows PC를 별도 앱 설치 없이(브라우저/PWA + QR) 진짜 macOS 확장 보조모니터로 연결(ScreenCaptureKit + 화면 자동 맞춤) |
 | **유튜브 다운로더 (재생목록 전체 + 진행바)** | `Downie`, `yt-dlp` CLI 래퍼 | MP4 영상(최고/4K/1080p/720p/480p)·오디오(M4A/MP3/WAV) 및 **유튜브 재생목록 전체(번호순 폴더)** 다운로드, 실시간 `%`·속도·ETA·전체 재생목록 진행바 표시 |
 | **초저지연 한영 전환 & 원격 Mac 액션 브리지** | `TailIME.app`, `gksdud`, `Input Source Pro` | 별도 앱 없이 기본 내장, 직접 TSM IPC `keyDown` 즉시 전환, 앱별 자동 한영 전환·기억, 커서 옆 `가`/`A` 표시기, Tailscale Mac ↔ Mac/Windows 암호화 원격 동기화 + **원격 Mac 액션 브리지**(RustDesk·화면 공유 창에서 Logi Options+ `⌃⌘←`/`⌃⌘→` 단축키나 마우스 앞/뒤 버튼으로 원격 Mac 창 좌·우 절반 배치·탭 닫기·Mission Control 직접 실행) |
 | **배터리 충전 제한 (SMC)** | `AlDente Pro`, `battery` CLI | `SMAppService` 특권 데몬 내장: 50~95% 상한, MagSafe LED 연동, 배터리 온도 **열 보호**, **매일 예약 100% 충전**, **4단계 캘리브레이션** |
@@ -70,7 +74,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.6.9`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.8.0`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |
