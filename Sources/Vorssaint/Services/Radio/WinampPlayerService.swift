@@ -177,6 +177,20 @@ final class WinampPlayerService: ObservableObject {
         playerNode.pan = balance
     }
 
+    private func reconnectAudioGraph(for format: AVAudioFormat?) {
+        WinampPlayerSupport.reconnectAudioGraph(
+            engine: engine,
+            playerNode: playerNode,
+            eqNode: eqNode,
+            format: format,
+            volume: volume,
+            balance: balance,
+            eqEnabled: eqEnabled,
+            eqPreampDB: eqPreampDB,
+            eqBandGains: eqBandGains
+        )
+    }
+
     private func handleAudioConfigurationChange() {
         let wasPlaying = isPlaying
         let savedTime = computeLiveTime()
@@ -184,13 +198,7 @@ final class WinampPlayerService: ObservableObject {
         if engine.isRunning {
             engine.stop()
         }
-        engine.disconnectNodeInput(eqNode)
-        engine.disconnectNodeInput(engine.mainMixerNode)
-        engine.connect(playerNode, to: eqNode, format: currentAudioFile?.processingFormat)
-        engine.connect(eqNode, to: engine.mainMixerNode, format: nil)
-        engine.mainMixerNode.outputVolume = volume
-        playerNode.pan = balance
-        applyEQParameters()
+        reconnectAudioGraph(for: currentAudioFile?.processingFormat)
 
         guard let file = currentAudioFile else { return }
         if wasPlaying {
@@ -200,21 +208,28 @@ final class WinampPlayerService: ObservableObject {
                 reconcileSpectrumTap()
             } catch {
                 lastError = error.localizedDescription
+                // Keep the track scheduled at savedTime so resuming after device settle plays cleanly.
+                scheduleFile(file, startingAtSeconds: savedTime, autoPlay: false)
+                currentTime = savedTime
                 isPlaying = false
                 isPaused = true
+                updateNowPlayingInfo()
             }
         } else if isPaused {
             // Re-schedule silently at the paused position so resuming after a route change plays immediately.
             scheduleFile(file, startingAtSeconds: savedTime, autoPlay: false)
+            currentTime = savedTime
         }
     }
 
-    private func applyEQParameters() {
-        eqNode.bypass = !eqEnabled
-        eqNode.globalGain = eqEnabled ? eqPreampDB : 0
-        for idx in 0..<min(eqNode.bands.count, eqBandGains.count) {
-            eqNode.bands[idx].gain = eqBandGains[idx]
-        }
+    private func applyEQParameters(sampleRate: Double? = nil) {
+        WinampPlayerSupport.applyEQParameters(
+            eqNode: eqNode,
+            eqEnabled: eqEnabled,
+            eqPreampDB: eqPreampDB,
+            eqBandGains: eqBandGains,
+            sampleRate: sampleRate ?? currentSampleRate
+        )
     }
 
     // MARK: - Visibility & Spectrum Tap Management
@@ -301,11 +316,21 @@ final class WinampPlayerService: ObservableObject {
             startTrack(at: index)
             return
         }
-        if isPaused, currentAudioFile != nil {
+        if isPaused, let file = currentAudioFile {
             MacSuiteAudioCoordinator.shared.claimPlayback(for: .winampPlayer)
             if !engine.isRunning {
-                try? engine.start()
+                do {
+                    reconnectAudioGraph(for: file.processingFormat)
+                    try engine.start()
+                    scheduleFile(file, startingAtSeconds: currentTime, autoPlay: false)
+                } catch {
+                    lastError = error.localizedDescription
+                    isPlaying = false
+                    isPaused = true
+                    return
+                }
             }
+            lastError = nil
             playerNode.play()
             isPlaying = true
             isPaused = false
@@ -414,10 +439,25 @@ final class WinampPlayerService: ObservableObject {
         guard index >= 0, index < playlist.count else { return }
         let track = playlist[index]
         let isKo = L10n.shared.language == .ko
+
+        // Always halt any previously playing audio before attempting to open the next track
+        // so an open/read error never leaves the prior song playing while UI reports stopped.
+        removeSpectrumTapIfNeeded()
+        playbackGeneration &+= 1
+        playerNode.stop()
+        if engine.isRunning {
+            engine.stop()
+        }
+        currentAudioFile = nil
+
         guard FileManager.default.fileExists(atPath: track.path) else {
             lastError = isKo ? "파일을 찾을 수 없습니다: \(track.url.lastPathComponent)" : "File not found: \(track.url.lastPathComponent)"
             isPlaying = false
             isPaused = false
+            stopUITimer()
+            resetVisualizerBars()
+            clearNowPlayingInfo()
+            MacSuiteAudioCoordinator.shared.releasePlayback(for: .winampPlayer)
             return
         }
 
@@ -428,6 +468,10 @@ final class WinampPlayerService: ObservableObject {
                 lastError = isKo ? "재생할 수 없는 오디오 파일입니다." : "Unplayable audio file."
                 isPlaying = false
                 isPaused = false
+                stopUITimer()
+                resetVisualizerBars()
+                clearNowPlayingInfo()
+                MacSuiteAudioCoordinator.shared.releasePlayback(for: .winampPlayer)
                 return
             }
 
@@ -435,35 +479,43 @@ final class WinampPlayerService: ObservableObject {
             MacSuiteAudioCoordinator.shared.claimPlayback(for: .winampPlayer)
             installRemoteCommandsIfNeeded()
 
-            removeSpectrumTapIfNeeded()
-            playbackGeneration &+= 1
-            playerNode.stop()
-            if engine.isRunning {
-                engine.stop()
-            }
-
-            engine.disconnectNodeInput(eqNode)
-            engine.disconnectNodeInput(engine.mainMixerNode)
-            engine.connect(playerNode, to: eqNode, format: format)
-            engine.connect(eqNode, to: engine.mainMixerNode, format: nil)
-            engine.mainMixerNode.outputVolume = volume
-            playerNode.pan = balance
-            applyEQParameters()
+            currentSampleRate = format.sampleRate
+            reconnectAudioGraph(for: format)
 
             try engine.start()
 
             currentAudioFile = audioFile
-            currentSampleRate = format.sampleRate
             currentFileLengthFrames = audioFile.length
             currentIndex = index
             duration = Double(audioFile.length) / format.sampleRate
             currentTime = 0
 
-            // Refresh accurate duration/sampleRate/channels in playlist item if needed
+            // Refresh accurate duration/sampleRate/channels/bitrate + lazy ID3 tags for large-folder tracks.
+            // Defer persisting until ID3 tags finish loading so an interrupted load retries cleanly next time.
             if playlist[index].sampleRateHz == 0 || playlist[index].duration <= 0 {
+                let trackID = track.id
+                let trackURL = track.url
                 playlist[index].duration = duration
                 playlist[index].sampleRateHz = Int(format.sampleRate.rounded())
                 playlist[index].channelCount = Int(format.channelCount)
+                if duration > 0,
+                   let size = (try? FileManager.default.attributesOfItem(atPath: track.path)[.size] as? NSNumber)?.doubleValue {
+                    playlist[index].bitrateKbps = Int(((size * 8.0) / duration / 1000.0).rounded())
+                }
+                metadataQueue.async { [weak self] in
+                    let loaded = Self.loadTrackMetadata(url: trackURL)
+                    DispatchQueue.main.async {
+                        guard let self, let liveIdx = self.playlist.firstIndex(where: { $0.id == trackID }) else { return }
+                        if !loaded.title.isEmpty { self.playlist[liveIdx].title = loaded.title }
+                        if !loaded.artist.isEmpty { self.playlist[liveIdx].artist = loaded.artist }
+                        if !loaded.album.isEmpty { self.playlist[liveIdx].album = loaded.album }
+                        if loaded.bitrateKbps > 0 { self.playlist[liveIdx].bitrateKbps = loaded.bitrateKbps }
+                        self.persistPlaylist()
+                        if self.currentIndex == liveIdx && MacSuiteAudioCoordinator.shared.isActiveOwner(.winampPlayer) {
+                            self.updateNowPlayingInfo()
+                        }
+                    }
+                }
             }
 
             scheduleFile(audioFile, startingAtSeconds: 0, autoPlay: true)
@@ -476,6 +528,10 @@ final class WinampPlayerService: ObservableObject {
             lastError = error.localizedDescription
             isPlaying = false
             isPaused = false
+            stopUITimer()
+            resetVisualizerBars()
+            clearNowPlayingInfo()
+            MacSuiteAudioCoordinator.shared.releasePlayback(for: .winampPlayer)
         }
     }
 
@@ -571,7 +627,12 @@ final class WinampPlayerService: ObservableObject {
                 }
             }
 
-            let newItems = discovered.map { Self.loadTrackMetadata(url: $0) }
+            // For large folders (e.g. cloud-mounted Google Drive libraries with hundreds of MP3s),
+            // avoid reading every file upfront so adding folders stays instant and doesn't trigger bulk cloud downloads.
+            let lightweight = discovered.count > 20
+            let newItems = discovered.map { url in
+                lightweight ? Self.lightweightTrackItem(url: url) : Self.loadTrackMetadata(url: url)
+            }
             guard !newItems.isEmpty else { return }
 
             DispatchQueue.main.async {
@@ -635,6 +696,20 @@ final class WinampPlayerService: ObservableObject {
             let content = WinampPlayerSupport.exportM3U8(tracks: playlist)
             try? content.write(to: url, atomically: true, encoding: .utf8)
         }
+    }
+
+    private static func lightweightTrackItem(url: URL) -> WinampTrackItem {
+        WinampTrackItem(
+            id: UUID(),
+            path: url.path,
+            title: url.deletingPathExtension().lastPathComponent,
+            artist: "",
+            album: "",
+            duration: 0,
+            bitrateKbps: 0,
+            sampleRateHz: 0,
+            channelCount: 0
+        )
     }
 
     private static func loadTrackMetadata(url: URL) -> WinampTrackItem {
@@ -872,7 +947,8 @@ final class WinampPlayerService: ObservableObject {
     }
 
     private func updateNowPlayingInfo() {
-        guard let track = currentTrack else { return }
+        guard MacSuiteAudioCoordinator.shared.isActiveOwner(.winampPlayer),
+              let track = currentTrack else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist.isEmpty ? "MacAmp" : track.artist,

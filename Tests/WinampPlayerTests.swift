@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 MacSuite Contributors
 
+import AVFoundation
 import Foundation
 
 enum WinampPlayerTests {
@@ -116,5 +117,80 @@ enum WinampPlayerTests {
                      && SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.winampWindowX)
                      && SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.winampWindowY),
                      "machine-local MacAmp playlist & window coordinates stay out of portable backups")
+
+        // 7. Regression guard: production WinampPlayerSupport.reconnectAudioGraph renders mono 44.1 kHz,
+        // stereo 22.05 kHz, mono 16 kHz, and stereo 48 kHz cleanly across a SINGLE reused AVAudioEngine
+        // into 48 kHz stereo output (verifying BOTH Left & Right channels) without CoreAudio -10868.
+        let sharedEngine = AVAudioEngine()
+        let sharedPlayer = AVAudioPlayerNode()
+        let sharedEQ = AVAudioUnitEQ(numberOfBands: WinampEQPreset.bandFrequencies.count)
+        sharedEngine.attach(sharedPlayer)
+        sharedEngine.attach(sharedEQ)
+        for (i, freq) in WinampEQPreset.bandFrequencies.enumerated() {
+            sharedEQ.bands[i].filterType = .parametric
+            sharedEQ.bands[i].frequency = freq
+            sharedEQ.bands[i].bandwidth = 1.0
+        }
+        let outFmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let manualModeOK = (try? sharedEngine.enableManualRenderingMode(.offline, format: outFmt, maximumFrameCount: 2048)) != nil
+        suite.expect(manualModeOK, "shared AVAudioEngine enables offline manual rendering mode cleanly")
+
+        let formatCases: [(String, Double, AVAudioChannelCount)] = [
+            ("mono-44.1k", 44_100, 1),
+            ("stereo-22.05k", 22_050, 2),
+            ("mono-16k", 16_000, 1),
+            ("stereo-48k", 48_000, 2),
+        ]
+        for (label, sr, ch) in formatCases {
+            var renderOK = false
+            do {
+                sharedPlayer.stop()
+                if sharedEngine.isRunning { sharedEngine.stop() }
+                let srcFmt = AVAudioFormat(standardFormatWithSampleRate: sr, channels: ch)!
+                WinampPlayerSupport.reconnectAudioGraph(
+                    engine: sharedEngine,
+                    playerNode: sharedPlayer,
+                    eqNode: sharedEQ,
+                    format: srcFmt,
+                    volume: 0.85,
+                    balance: 0.0,
+                    eqEnabled: true,
+                    eqPreampDB: 0.0,
+                    eqBandGains: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                )
+                try sharedEngine.start()
+
+                let frames = AVAudioFrameCount(sr * 0.25)
+                let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: frames)!
+                srcBuf.frameLength = frames
+                if let chData = srcBuf.floatChannelData {
+                    for c in 0..<Int(ch) {
+                        for i in 0..<Int(frames) {
+                            chData[c][i] = 0.5 * sinf(2.0 * Float.pi * 440.0 * Float(i) / Float(sr))
+                        }
+                    }
+                }
+                sharedPlayer.scheduleBuffer(srcBuf, at: nil, options: [], completionHandler: nil)
+                sharedPlayer.play()
+
+                let outBuf = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: 2048)!
+                var leftPeak: Float = 0
+                var rightPeak: Float = 0
+                for _ in 0..<6 {
+                    if (try? sharedEngine.renderOffline(2048, to: outBuf)) == .success, let outCh = outBuf.floatChannelData {
+                        for i in 0..<Int(outBuf.frameLength) {
+                            leftPeak = max(leftPeak, abs(outCh[0][i]))
+                            rightPeak = max(rightPeak, abs(outCh[1][i]))
+                        }
+                    }
+                }
+                renderOK = leftPeak > 0.1 && rightPeak > 0.1
+            } catch {
+                renderOK = false
+            }
+            suite.expect(renderOK, "production reconnectAudioGraph renders \(label) cleanly on BOTH L/R stereo channels")
+        }
+        sharedPlayer.stop()
+        sharedEngine.stop()
     }
 }

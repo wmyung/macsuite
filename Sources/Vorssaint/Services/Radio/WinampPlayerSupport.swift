@@ -2,6 +2,7 @@
 // Copyright (C) 2026 MacSuite Contributors
 
 import Accelerate
+import AVFoundation
 import Foundation
 
 enum WinampRepeatMode: String, CaseIterable, Identifiable, Codable {
@@ -233,6 +234,61 @@ enum WinampPlayerSupport {
             lines.append(t.path)
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Reconnects `playerNode -> eqNode -> mainMixerNode` with matching formats so `AVAudioUnitEQ`
+    /// never fails with `kAudioUnitErr_FormatNotSupported (-10868)` on mono or non-48 kHz tracks,
+    /// while `mainMixerNode` handles sample-rate conversion and mono-to-stereo upmixing.
+    static func reconnectAudioGraph(
+        engine: AVAudioEngine,
+        playerNode: AVAudioPlayerNode,
+        eqNode: AVAudioUnitEQ,
+        format: AVAudioFormat?,
+        volume: Float,
+        balance: Float,
+        eqEnabled: Bool,
+        eqPreampDB: Float,
+        eqBandGains: [Float]
+    ) {
+        engine.reset()
+        engine.disconnectNodeInput(eqNode)
+        engine.disconnectNodeInput(engine.mainMixerNode)
+        if let format, format.channelCount > 2 {
+            // Multi-channel (>2ch) files bypass the stereo/mono EQ directly into the mixer.
+            engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+        } else {
+            engine.connect(playerNode, to: eqNode, format: format)
+            engine.connect(eqNode, to: engine.mainMixerNode, format: format)
+        }
+        engine.mainMixerNode.outputVolume = clampVolume(volume)
+        playerNode.pan = clampBalance(balance)
+        applyEQParameters(
+            eqNode: eqNode,
+            eqEnabled: eqEnabled,
+            eqPreampDB: eqPreampDB,
+            eqBandGains: eqBandGains,
+            sampleRate: format?.sampleRate ?? 44_100
+        )
+        engine.prepare()
+    }
+
+    /// Applies 10-band EQ gains and bypasses any band above Nyquist (`sampleRate * 0.48`).
+    static func applyEQParameters(
+        eqNode: AVAudioUnitEQ,
+        eqEnabled: Bool,
+        eqPreampDB: Float,
+        eqBandGains: [Float],
+        sampleRate: Double
+    ) {
+        let sr = sampleRate > 0 ? sampleRate : 44_100
+        let nyquistGuard = Float(sr) * 0.48
+        eqNode.bypass = !eqEnabled
+        eqNode.globalGain = eqEnabled ? clampGainDB(eqPreampDB) : 0
+        for idx in 0..<min(eqNode.bands.count, eqBandGains.count) {
+            let band = eqNode.bands[idx]
+            band.gain = clampGainDB(eqBandGains[idx])
+            band.bypass = (band.frequency >= nyquistGuard)
+        }
     }
 }
 
