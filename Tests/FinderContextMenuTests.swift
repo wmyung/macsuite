@@ -12,6 +12,8 @@ enum FinderContextMenuTests {
             .pdfVisualEdit, .pdfMerge, .pdfSplitEdit, .pdfToImages, .imagesToPDF,
             .mediaCompressImage, .mediaCompressVideo, .mediaMakeGIF, .imageOCR,
             .uninstallApp,
+            .archiveSmartExtract, .archiveExtractHere, .archivePreview,
+            .archiveQuickZip, .archiveCompressWithOptions, .archiveCompressEachZip,
         ]
         var seenTags = Set<Int>()
         for action in directActions {
@@ -101,8 +103,8 @@ enum FinderContextMenuTests {
                      "single MP4 offers Compress Video, Create GIF, and MP3/M4A quick audio extraction")
 
         let appEntries = FinderContextMenuPlanner.entries(forPaths: ["/Applications/NotesApp.app"], config: fullKo)
-        suite.expect(appEntries.map(\.action) == [.addToShelf, .shareFile, .uninstallApp],
-                     "third-party .app bundle offers Shelf, Share, and Uninstall App")
+        suite.expect(appEntries.map(\.action) == [.archiveQuickZip, .archiveCompressWithOptions, .addToShelf, .shareFile, .uninstallApp],
+                     "third-party .app bundle offers Archive compress, Shelf, Share, and Uninstall App")
 
         let sysAppEntries = FinderContextMenuPlanner.entries(forPaths: ["/System/Applications/Safari.app"], config: fullKo)
         let selfAppEntries = FinderContextMenuPlanner.entries(forPaths: ["/Applications/MacSuite.app"], config: fullKo)
@@ -110,13 +112,47 @@ enum FinderContextMenuTests {
                         && !selfAppEntries.map(\.action).contains(.uninstallApp),
                      "system apps and MacSuite itself are excluded from Uninstall App")
 
-        // Mixed selection (.pdf + .txt): no shared quick convert, no PDF-only tools, File Converter still shown
+        // Mixed selection (.pdf + .txt): includes archive quick/options/individual + Shelf, Share, File Converter
         let mixedEntries = FinderContextMenuPlanner.entries(
             forPaths: ["/Users/demo/a.pdf", "/Users/demo/b.txt"],
             config: fullKo
         )
-        suite.expect(mixedEntries.map(\.action) == [.addToShelf, .shareFile, .openFileConverter],
-                     "mixed PDF + TXT selection keeps Shelf, Share, and File Converter without conflicting tool rows")
+        suite.expect(mixedEntries.map(\.action) == [
+            .archiveQuickZip, .archiveCompressWithOptions, .archiveCompressEachZip,
+            .addToShelf, .shareFile, .openFileConverter,
+        ],
+                     "mixed PDF + TXT selection keeps Archive actions, Shelf, Share, and File Converter without conflicting tool rows")
+
+        // Single archive (.zip) and compound archive (.tar.gz): offer Smart Extract, Extract Here, Preview, and Compress
+        let zipEntries = FinderContextMenuPlanner.entries(forPaths: ["/Users/demo/project.zip"], config: fullKo)
+        suite.expect(zipEntries.map(\.action).contains(.archiveSmartExtract)
+                        && zipEntries.map(\.action).contains(.archiveExtractHere)
+                        && zipEntries.map(\.action).contains(.archivePreview)
+                        && zipEntries.map(\.action).contains(.archiveQuickZip)
+                        && !zipEntries.map(\.action).contains(.archiveCompressEachZip),
+                     "single archive offers Smart Extract, Extract Here, Preview, and re-compress options")
+
+        let multiArchiveEntries = FinderContextMenuPlanner.entries(
+            forPaths: ["/Users/demo/a.tar.gz", "/Users/demo/b.7z.001"],
+            config: fullKo
+        )
+        suite.expect(multiArchiveEntries.map(\.action).contains(.archiveSmartExtract)
+                        && multiArchiveEntries.map(\.action).contains(.archiveExtractHere)
+                        && !multiArchiveEntries.map(\.action).contains(.archivePreview),
+                     "multiple archives offer batch Smart Extract and Extract Here without single-file Preview")
+
+        var noArchiveCfg = fullKo
+        noArchiveCfg.showArchiveTools = false
+        let noArchiveEntries = FinderContextMenuPlanner.entries(forPaths: ["/Users/demo/project.zip"], config: noArchiveCfg)
+        suite.expect(!noArchiveEntries.map(\.action).contains(.archiveSmartExtract)
+                        && !noArchiveEntries.map(\.action).contains(.archiveQuickZip),
+                     "showArchiveTools=false hides all archive actions")
+
+        // Backwards-compatible decoding of legacy config.json without showArchiveTools
+        let legacyJSON = Data("{\"enabled\":true,\"languageCode\":\"ko\",\"showShelf\":true}".utf8)
+        let decodedLegacy = try? JSONDecoder().decode(FinderContextMenuConfig.self, from: legacyJSON)
+        suite.expect(decodedLegacy?.showArchiveTools == true,
+                     "legacy FinderContextMenuConfig JSON defaults showArchiveTools to true")
 
         // Per-item toggles and Feature Hub availability strictly filter rows
         var selective = fullKo
@@ -320,10 +356,11 @@ enum FinderContextMenuTests {
             "pluginkit status parser accurately distinguishes active, disabledBySystem, and notRegistered"
         )
 
-        // 6. Settings backup exports all 9 Finder context menu preferences
+        // 6. Settings backup exports all 10 Finder context menu preferences
         let exported = SettingsBackupSupport.exportKeys()
         let finderKeys = [
             DefaultsKey.finderContextMenuEnabled,
+            DefaultsKey.finderContextMenuShowArchiveTools,
             DefaultsKey.finderContextMenuShowShelf,
             DefaultsKey.finderContextMenuShowFileShare,
             DefaultsKey.finderContextMenuShowQuickConvert,
@@ -334,7 +371,7 @@ enum FinderContextMenuTests {
             DefaultsKey.finderContextMenuShowAppUninstaller,
         ]
         suite.expect(finderKeys.allSatisfy { exported.contains($0) },
-                     "all 9 Finder context menu preferences travel in settings backups")
+                     "all 10 Finder context menu preferences travel in settings backups")
 
         // 7. Localized UI strings obey the no-em-dash / ellipsis rules
         for lang in [AppLanguage.ko, .enUS] {

@@ -9,6 +9,7 @@ enum PDFFileToolTab: String, CaseIterable, Identifiable {
     case splitEditPDF
     case pdfImages
     case fileConverter
+    case archiveManager
 
     var id: String { rawValue }
 }

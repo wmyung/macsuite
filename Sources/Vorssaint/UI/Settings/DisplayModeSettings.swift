@@ -91,6 +91,7 @@ struct DisplayModeSettings: View {
                     Button(strings.refreshButton) {
                         service.refresh()
                         virtualDisplay.reconcileNow()
+                        TailscaleDisplayService.shared.refreshEnvironment()
                     }
                 }
 
@@ -112,6 +113,7 @@ struct DisplayModeSettings: View {
 
                 if virtualDisplay.isSupported {
                     virtualDisplayCard
+                    TailscaleDisplayCardView(strings: strings)
                 }
 
                 SettingsCard {

@@ -11,12 +11,27 @@ enum VirtualDisplayIdentity {
     static let serialNumber: UInt32 = 0x4D53_0001
     static let displayName = "MacSuite Virtual Display"
 
+    /// Distinct identity for the Tailscale Extended Secondary Monitor so WindowServer
+    /// never merges arrangement/preferences with the primary headless virtual display.
+    static let extendedProductID: UInt32 = 0x5645 // 'VE' (Virtual Extended)
+    static let extendedSerialNumber: UInt32 = 0x4D53_0002
+    static let extendedDisplayName = "MacSuite Extended Display"
+
     /// macOS WindowServer's built-in headless placeholder display ('unkn' / 'virt').
     static let headlessPlaceholderVendor: UInt32 = 0x756E_6B6E // 'unkn'
     static let headlessPlaceholderModel: UInt32 = 0x7669_7274  // 'virt'
 
-    static func isMacSuiteVirtualDisplay(vendor: UInt32, model: UInt32, serial: UInt32) -> Bool {
+    static func isPrimaryVirtualDisplay(vendor: UInt32, model: UInt32, serial: UInt32) -> Bool {
         vendor == vendorID && model == productID && (serial == serialNumber || serial == 0)
+    }
+
+    static func isExtendedVirtualDisplay(vendor: UInt32, model: UInt32, serial: UInt32) -> Bool {
+        vendor == vendorID && model == extendedProductID && (serial == extendedSerialNumber || serial == 0)
+    }
+
+    static func isMacSuiteVirtualDisplay(vendor: UInt32, model: UInt32, serial: UInt32) -> Bool {
+        isPrimaryVirtualDisplay(vendor: vendor, model: model, serial: serial)
+            || isExtendedVirtualDisplay(vendor: vendor, model: model, serial: serial)
     }
 
     static func isHeadlessPlaceholder(vendor: UInt32, model: UInt32) -> Bool {

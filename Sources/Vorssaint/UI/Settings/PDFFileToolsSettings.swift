@@ -51,15 +51,17 @@ struct PDFFileToolsSettings: View {
                 }
 
                 SettingsCard(title: strings.modeSection) {
-                    Picker("", selection: $activeTab) {
-                        Text(strings.tabVisualEditPDF).tag(PDFFileToolTab.visualEditPDF)
-                        Text(strings.tabMergePDF).tag(PDFFileToolTab.mergePDF)
-                        Text(strings.tabSplitEditPDF).tag(PDFFileToolTab.splitEditPDF)
-                        Text(strings.tabPDFImages).tag(PDFFileToolTab.pdfImages)
-                        Text(strings.tabFileConverter).tag(PDFFileToolTab.fileConverter)
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 112), spacing: 6)],
+                        spacing: 6
+                    ) {
+                        tabPill(.archiveManager, title: strings.tabArchiveManager, symbol: "archivebox.fill")
+                        tabPill(.visualEditPDF, title: strings.tabVisualEditPDF, symbol: "rectangle.grid.2x2")
+                        tabPill(.mergePDF, title: strings.tabMergePDF, symbol: "doc.on.doc")
+                        tabPill(.splitEditPDF, title: strings.tabSplitEditPDF, symbol: "scissors")
+                        tabPill(.pdfImages, title: strings.tabPDFImages, symbol: "photo.on.rectangle")
+                        tabPill(.fileConverter, title: strings.tabFileConverter, symbol: "arrow.triangle.2.circlepath")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
 
                     Divider()
 
@@ -86,10 +88,17 @@ struct PDFFileToolsSettings: View {
                     pdfImagesCards
                 case .fileConverter:
                     fileConverterCard
+                case .archiveManager:
+                    ArchiveManagerView(
+                        strings: strings,
+                        onShareTailscale: { shareOutputViaTailscale(path: $0) }
+                    )
                 }
 
-                statusBanner
-                recentCard
+                if activeTab != .archiveManager {
+                    statusBanner
+                    recentCard
+                }
 
                 Text(strings.ffmpegNotice)
                     .font(.caption)
@@ -139,7 +148,38 @@ struct PDFFileToolsSettings: View {
                 convertURLs = supported
                 syncSelectedTargetFormat()
             }
+        case .archiveManager:
+            if ArchiveManagerService.shared.pendingStageRequest == nil, !req.urls.isEmpty {
+                let kind: ArchiveManagerService.ArchiveLaunchRequest.Kind =
+                    (req.urls.count == 1 && ArchiveExtensions.isArchiveURL(req.urls[0])) ? .preview : .compress
+                ArchiveManagerService.shared.pendingStageRequest = .init(kind: kind, urls: req.urls)
+            }
         }
+    }
+
+    private func tabPill(_ tab: PDFFileToolTab, title: String, symbol: String) -> some View {
+        let selected = activeTab == tab
+        return Button {
+            activeTab = tab
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? Color.accentColor : Color.secondary.opacity(0.10))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Visual Page-by-Page PDF Editor

@@ -279,6 +279,8 @@ struct MetricsTests {
             ("qr-display-rotation", { QRCodeAndDisplayRotationTests.run(suite) }),
             ("ai-playlist", { AIPlaylistTests.run(suite) }),
             ("sky-observatory", { SkyObservatoryTests.run(suite) }),
+            ("archive-manager", { ArchiveManagerTests.run(suite) }),
+            ("tailscale-display", { TailscaleDisplayTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

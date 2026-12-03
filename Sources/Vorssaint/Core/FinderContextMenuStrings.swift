@@ -16,6 +16,8 @@ struct FinderContextMenuStrings {
     let itemsSectionTitle: String
     let presetAllButton: String
     let presetMinimalButton: String
+    let showArchiveToolsLabel: String
+    let showArchiveToolsCaption: String
     let showShelfLabel: String
     let showShelfCaption: String
     let showFileShareLabel: String
@@ -57,7 +59,9 @@ extension FinderContextMenuStrings {
         openSystemSettingsButton: "시스템 설정 열기",
         itemsSectionTitle: "우클릭 메뉴에 표시할 항목",
         presetAllButton: "전체 선택",
-        presetMinimalButton: "핵심만 (선반 · 전송 · 변환)",
+        presetMinimalButton: "핵심만 (압축 · 선반 · 전송 · 변환)",
+        showArchiveToolsLabel: "압축 관리 (스마트 풀기 · ZIP · 암호 압축)",
+        showArchiveToolsCaption: "즉시 실행 / 창 열기: 파일·폴더를 빠르게 ZIP 압축하거나 암호·분할·7Z 설정으로 압축하고, 압축 파일을 스마트 풀기·미리보기 합니다.",
         showShelfLabel: "선반에 담기",
         showShelfCaption: "즉시 실행: 선택한 파일·폴더를 MacSuite 선반에 바로 담습니다.",
         showFileShareLabel: "임시 파일 전송",
@@ -90,6 +94,8 @@ extension FinderContextMenuStrings {
         itemsSectionTitle: "Actions shown in the submenu",
         presetAllButton: "Select All",
         presetMinimalButton: "Essentials Only",
+        showArchiveToolsLabel: "Archive Tools (Smart Extract, Quick ZIP, Encrypted Archive)",
+        showArchiveToolsCaption: "Immediate / Opens window: smart-extract or preview archives, quick-ZIP selections, or configure password/7Z/split archive options.",
         showShelfLabel: "Add to Shelf",
         showShelfCaption: "Immediate: drops selected files or folders straight into the MacSuite Shelf.",
         showFileShareLabel: "Share File Link",

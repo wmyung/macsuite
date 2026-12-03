@@ -1,19 +1,30 @@
 #define __APPLE_USE_RFC_3542 1
+#define __STDC_WANT_LIB_EXT1__ 1
 #include "CSystemBridge.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <libproc.h>
 #include <mach/mach.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <servers/bootstrap.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/proc_info.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+#include <util.h>
 #include <IOKit/IOKitLib.h>
 
 static bool contains_case_insensitive(const char *haystack, const char *needle) {
@@ -332,4 +343,294 @@ bool tailime_enable_ipv6_pktinfo(int32_t fd) {
 
 int32_t tailime_ipv6_pktinfo_cmsg_type(void) {
     return IPV6_PKTINFO;
+}
+
+void macsuite_wipe_memory(void *ptr, size_t len) {
+    if (!ptr || len == 0) return;
+    memset_s(ptr, len, 0, len);
+}
+
+static int64_t ms_monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+}
+
+static void ms_write_all_fd(int fd, const uint8_t *data, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = write(fd, data + sent, len - sent);
+        if (n > 0) {
+            sent += (size_t)n;
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+}
+
+static void ms_terminate_pgroup(pid_t pid) {
+    if (pid <= 1) return;
+    kill(-pid, SIGTERM);
+    kill(pid, SIGTERM);
+    int64_t deadline = ms_monotonic_ms() + 250;
+    int status = 0;
+    while (ms_monotonic_ms() < deadline) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) return;
+        struct timespec req = {0, 20 * 1000 * 1000};
+        nanosleep(&req, NULL);
+    }
+    kill(-pid, SIGKILL);
+    kill(pid, SIGKILL);
+}
+
+MacSuitePTYRunResult macsuite_pty_run_with_password(
+    const char *executable,
+    char *const argv[],
+    const char *working_dir,
+    const uint8_t *password_bytes,
+    size_t password_len,
+    int32_t max_password_prompts,
+    int32_t timeout_ms,
+    volatile int32_t *cancel_flag,
+    char *out_buf,
+    int32_t out_cap) {
+    MacSuitePTYRunResult res;
+    memset(&res, 0, sizeof(res));
+    res.exit_code = -1;
+    if (out_buf && out_cap > 0) out_buf[0] = '\0';
+    if (!executable || !argv || !argv[0]) return res;
+
+    int master_fd = -1;
+    int slave_fd = -1;
+    if (openpty(&master_fd, &slave_fd, NULL, NULL, NULL) != 0) {
+        return res;
+    }
+
+    // Disable local echo on PTY so password bytes are never echoed into output buffer.
+    struct termios tio;
+    if (tcgetattr(slave_fd, &tio) == 0) {
+        tio.c_lflag &= ~(tcflag_t)(ECHO | ECHOE | ECHOK | ECHONL);
+        tcsetattr(slave_fd, TCSANOW, &tio);
+    }
+
+    fcntl(master_fd, F_SETFD, FD_CLOEXEC);
+    fcntl(slave_fd, F_SETFD, FD_CLOEXEC);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(master_fd);
+        close(slave_fd);
+        return res;
+    }
+
+    if (pid == 0) {
+        close(master_fd);
+        setsid();
+        ioctl(slave_fd, TIOCSCTTY, 0);
+        dup2(slave_fd, STDIN_FILENO);
+        dup2(slave_fd, STDOUT_FILENO);
+        dup2(slave_fd, STDERR_FILENO);
+        if (slave_fd > STDERR_FILENO) close(slave_fd);
+        // Close any inherited fds above stderr.
+        int max_fd = (int)sysconf(_SC_OPEN_MAX);
+        if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+        for (int fd = 3; fd < max_fd; fd++) {
+            close(fd);
+        }
+        if (working_dir && working_dir[0] != '\0') {
+            if (chdir(working_dir) != 0) {
+                _exit(126);
+            }
+        }
+        execv(executable, argv);
+        _exit(127);
+    }
+
+    close(slave_fd);
+    int flags = fcntl(master_fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(master_fd, F_SETFL, flags | O_NONBLOCK);
+
+    int64_t start_ms = ms_monotonic_ms();
+    int64_t deadline_ms = (timeout_ms > 0) ? (start_ms + (int64_t)timeout_ms) : 0;
+    int32_t out_used = 0;
+    int32_t max_writable = (out_buf && out_cap > 1) ? (out_cap - 1) : 0;
+    char prompt_tail[256];
+    size_t tail_len = 0;
+    prompt_tail[0] = '\0';
+    bool exited = false;
+    bool pty_eof = false;
+    int wait_status = 0;
+    int64_t last_pw_ms = 0;
+
+    while (true) {
+        if (cancel_flag && *cancel_flag != 0) {
+            res.cancelled = true;
+            ms_terminate_pgroup(pid);
+            break;
+        }
+        int64_t now_ms = ms_monotonic_ms();
+        if (deadline_ms > 0 && now_ms >= deadline_ms) {
+            res.timed_out = true;
+            ms_terminate_pgroup(pid);
+            break;
+        }
+
+        if (!pty_eof) {
+            struct pollfd pfd;
+            pfd.fd = master_fd;
+            pfd.events = POLLIN | POLLHUP;
+            pfd.revents = 0;
+            int wait_slice = 50;
+            if (deadline_ms > 0) {
+                int64_t rem = deadline_ms - now_ms;
+                if (rem < wait_slice) wait_slice = (rem > 1) ? (int)rem : 1;
+            }
+            int pr = poll(&pfd, 1, wait_slice);
+            if (pr > 0 && (pfd.revents & (POLLIN | POLLHUP))) {
+                char chunk[1024];
+                ssize_t n = read(master_fd, chunk, sizeof(chunk));
+                if (n > 0) {
+                    if (max_writable > out_used) {
+                        int32_t copy_n = (int32_t)n;
+                        if (copy_n > max_writable - out_used) {
+                            copy_n = max_writable - out_used;
+                            res.truncated = true;
+                        }
+                        memcpy(out_buf + out_used, chunk, (size_t)copy_n);
+                        out_used += copy_n;
+                        out_buf[out_used] = '\0';
+                    } else if (out_buf && out_cap > 0) {
+                        res.truncated = true;
+                    }
+                    // Maintain rolling tail to detect password prompts cleanly across reads.
+                    for (ssize_t i = 0; i < n; i++) {
+                        char ch = chunk[i];
+                        if (ch == '\0') continue;
+                        if (tail_len + 1 >= sizeof(prompt_tail)) {
+                            memmove(prompt_tail, prompt_tail + 128, tail_len - 128);
+                            tail_len -= 128;
+                        }
+                        prompt_tail[tail_len++] = ch;
+                    }
+                    prompt_tail[tail_len] = '\0';
+
+                    if (contains_case_insensitive(prompt_tail, "incorrect password") ||
+                        contains_case_insensitive(prompt_tail, "password incorrect") ||
+                        contains_case_insensitive(prompt_tail, "wrong password") ||
+                        contains_case_insensitive(prompt_tail, "cannot open encrypted")) {
+                        res.wrong_password_detected = true;
+                    }
+
+                    bool looks_like_prompt =
+                        contains_case_insensitive(prompt_tail, "password:") ||
+                        contains_case_insensitive(prompt_tail, "passphrase:") ||
+                        contains_case_insensitive(prompt_tail, "reenter:") ||
+                        contains_case_insensitive(prompt_tail, "reenter):") ||
+                        (contains_case_insensitive(prompt_tail, "enter password") && strchr(prompt_tail, ':') != NULL);
+                    if (looks_like_prompt) {
+                        if (password_bytes && max_password_prompts > 0 && res.passwords_sent < max_password_prompts) {
+                            // Wait briefly for interactive tools (e.g. Info-ZIP getpass) that print the
+                            // prompt and THEN call tcsetattr(..., TCSAFLUSH, &noecho); writing before
+                            // TCSAFLUSH causes the kernel to discard our password and echo it.
+                            for (int wait_i = 0; wait_i < 12; wait_i++) {
+                                struct timespec req = {0, 5 * 1000 * 1000}; // 5ms
+                                nanosleep(&req, NULL);
+                                struct termios cur_tio;
+                                if (tcgetattr(master_fd, &cur_tio) == 0 && (cur_tio.c_lflag & ECHO) == 0 && wait_i >= 3) {
+                                    break;
+                                }
+                            }
+                            if (password_len > 0) {
+                                ms_write_all_fd(master_fd, password_bytes, password_len);
+                            }
+                            const uint8_t nl = '\n';
+                            ms_write_all_fd(master_fd, &nl, 1);
+                            res.passwords_sent += 1;
+                            last_pw_ms = ms_monotonic_ms();
+                            tail_len = 0;
+                            prompt_tail[0] = '\0';
+                        } else {
+                            // Tool asked for password when none supplied, or asked again after we supplied it.
+                            res.wrong_password_detected = true;
+                            const uint8_t eot = 0x04;
+                            ms_write_all_fd(master_fd, &eot, 1);
+                            ms_terminate_pgroup(pid);
+                            break;
+                        }
+                    }
+                } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+                    // Slave side closed; keep polling waitpid under timeout/cancel until child exits.
+                    pty_eof = true;
+                }
+            }
+        } else {
+            struct timespec req = {0, 20 * 1000 * 1000}; // 20ms
+            nanosleep(&req, NULL);
+        }
+
+        pid_t w = waitpid(pid, &wait_status, WNOHANG);
+        if (w == pid) {
+            exited = true;
+            if (!pty_eof) {
+                char drain[512];
+                while (true) {
+                    ssize_t dn = read(master_fd, drain, sizeof(drain));
+                    if (dn <= 0) break;
+                    if (max_writable > out_used) {
+                        int32_t copy_n = (int32_t)dn;
+                        if (copy_n > max_writable - out_used) {
+                            copy_n = max_writable - out_used;
+                            res.truncated = true;
+                        }
+                        memcpy(out_buf + out_used, drain, (size_t)copy_n);
+                        out_used += copy_n;
+                        out_buf[out_used] = '\0';
+                    } else if (out_buf && out_cap > 0) {
+                        res.truncated = true;
+                    }
+                }
+            }
+            break;
+        } else if (w < 0 && errno == ECHILD) {
+            break;
+        }
+    }
+
+    close(master_fd);
+    if (!exited) {
+        pid_t wr = waitpid(pid, &wait_status, 0);
+        while (wr < 0 && errno == EINTR) {
+            wr = waitpid(pid, &wait_status, 0);
+        }
+        if (wr == pid) {
+            exited = true;
+        }
+    }
+
+    if (res.timed_out || res.cancelled) {
+        res.exit_code = -1;
+    } else if (!exited) {
+        res.exit_code = -1;
+    } else if (WIFEXITED(wait_status)) {
+        res.exit_code = WEXITSTATUS(wait_status);
+    } else if (WIFSIGNALED(wait_status)) {
+        res.exit_code = 128 + WTERMSIG(wait_status);
+    } else {
+        res.exit_code = -1;
+    }
+    // Defense-in-depth: scrub password bytes from out_buf if any tool ever echoed them.
+    if (out_buf && out_used > 0 && password_bytes && password_len > 0 && password_len <= (size_t)out_used) {
+        for (int32_t i = 0; i + (int32_t)password_len <= out_used; i++) {
+            if (memcmp(out_buf + i, password_bytes, password_len) == 0) {
+                memset(out_buf + i, '*', password_len);
+                i += (int32_t)password_len - 1;
+            }
+        }
+    }
+    res.output_len = out_used;
+    macsuite_wipe_memory(prompt_tail, sizeof(prompt_tail));
+    return res;
 }

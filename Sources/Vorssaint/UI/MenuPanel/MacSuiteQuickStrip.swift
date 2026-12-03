@@ -13,6 +13,7 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var btAudio = BluetoothAudioService.shared
     @ObservedObject private var displayMode = DisplayModeService.shared
     @ObservedObject private var virtualDisplay = VirtualDisplayService.shared
+    @ObservedObject private var tailscaleDisplay = TailscaleDisplayService.shared
     @ObservedObject private var tailscale = TailscaleQuickService.shared
     @ObservedObject private var tailscaleShare = TailscaleFileShareService.shared
     @ObservedObject private var menuBarOrganizer = MenuBarOrganizerService.shared
@@ -337,6 +338,24 @@ struct MacSuiteQuickStrip: View {
                                 } else {
                                     Text(mode.label(korean: isKo))
                                 }
+                            }
+                        }
+                    }
+                    Divider()
+                    Section(isKo ? "Tailscale 보조 모니터" : "Tailscale Secondary Monitor") {
+                        if tailscaleDisplay.isRunning {
+                            Button(isKo
+                                   ? "보조 모니터 중지 (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight))"
+                                   : "Stop Secondary Monitor (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight))") {
+                                tailscaleDisplay.stop()
+                            }
+                            Button(isKo ? "연결 주소 복사" : "Copy Connection URL") {
+                                tailscaleDisplay.copyConnectionURL()
+                            }
+                        } else {
+                            Button(isKo ? "보조 모니터 시작 (QR · 브라우저)" : "Start Secondary Monitor (QR / Browser)") {
+                                tailscaleDisplay.start()
+                                appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
                             }
                         }
                     }

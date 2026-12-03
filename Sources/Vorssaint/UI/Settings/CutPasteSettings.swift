@@ -14,6 +14,7 @@ struct CutPasteSettings: View {
     @AppStorage(DefaultsKey.finderRenameShortcut) private var renameShortcutRaw =
         GlobalShortcut.finderRenameDefault.storageValue
     @AppStorage(DefaultsKey.finderContextMenuEnabled) private var contextMenuEnabled = true
+    @AppStorage(DefaultsKey.finderContextMenuShowArchiveTools) private var showArchiveTools = true
     @AppStorage(DefaultsKey.finderContextMenuShowShelf) private var showShelf = true
     @AppStorage(DefaultsKey.finderContextMenuShowFileShare) private var showFileShare = true
     @AppStorage(DefaultsKey.finderContextMenuShowQuickConvert) private var showQuickConvert = true
@@ -86,6 +87,9 @@ struct CutPasteSettings: View {
                     }
                     .padding(.top, 4)
 
+                    contextMenuItemToggle(contextMenuText.showArchiveToolsLabel,
+                                          caption: contextMenuText.showArchiveToolsCaption,
+                                          isOn: $showArchiveTools)
                     contextMenuItemToggle(contextMenuText.showShelfLabel,
                                           caption: contextMenuText.showShelfCaption,
                                           isOn: $showShelf)

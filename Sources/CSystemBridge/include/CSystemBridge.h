@@ -106,6 +106,41 @@ uint32_t macsuite_virtual_display_get_id(MacSuiteVirtualDisplayRef ref);
 /// Safely invalidates and destroys a virtual display handle (safe on NULL).
 void macsuite_virtual_display_destroy(MacSuiteVirtualDisplayRef ref);
 
+// MARK: - Secure Memory Wipe & PTY Subprocess Password Runner
+
+/// Securely zeroes memory using memset_s so the compiler cannot optimize it away.
+void macsuite_wipe_memory(void *ptr, size_t len);
+
+typedef struct {
+    int32_t exit_code;
+    bool timed_out;
+    bool cancelled;
+    bool truncated;
+    bool wrong_password_detected;
+    int32_t passwords_sent;
+    int32_t output_len;
+} MacSuitePTYRunResult;
+
+/// Runs an executable inside an isolated PTY/process-group so interactive tools (`zip -e`,
+/// `unzip`, `7zz`) receive passwords over `/dev/tty` instead of process argv/env.
+/// - `argv` must be NULL-terminated with `argv[0]` set to executable name/path.
+/// - `working_dir` may be NULL.
+/// - `password_bytes` / `password_len`: raw UTF-8 password bytes (never copied to argv/env).
+/// - `max_password_prompts`: max times to answer a "password" prompt (e.g. 2 for zip -e, 1 for unzip).
+/// - `cancel_flag`: optional atomic/volatile int32 pointer; non-zero cancels and kills `-pgid`.
+/// - `out_buf` / `out_cap`: bounded output buffer (NUL-terminated).
+MacSuitePTYRunResult macsuite_pty_run_with_password(
+    const char *executable,
+    char *const argv[],
+    const char *working_dir,
+    const uint8_t *password_bytes,
+    size_t password_len,
+    int32_t max_password_prompts,
+    int32_t timeout_ms,
+    volatile int32_t *cancel_flag,
+    char *out_buf,
+    int32_t out_cap);
+
 #ifdef __cplusplus
 }
 #endif

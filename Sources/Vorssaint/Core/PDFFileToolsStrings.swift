@@ -13,6 +13,17 @@ struct PDFFileToolsStrings {
     let tabSplitEditPDF: String
     let tabPDFImages: String
     let tabFileConverter: String
+    let tabArchiveManager: String
+    let archiveCompressSection: String
+    let archiveExtractSection: String
+    let archiveFormatLabel: String
+    let archiveLevelLabel: String
+    let archivePasswordLabel: String
+    let archiveSplitLabel: String
+    let archiveExcludeJunkLabel: String
+    let archiveIndividualLabel: String
+    let archiveEngineSection: String
+    let archiveRecentSection: String
     let visualOpenButton: String
     let visualAppendButton: String
     let visualSaveButton: String
@@ -84,14 +95,25 @@ extension FeatureStrings {
 
 extension PDFFileToolsStrings {
     static let enUS = PDFFileToolsStrings(
-        pageTitle: "PDF & File Converter",
-        hubDescription: "Visually reorder, delete, duplicate, rotate, or combine PDF pages with live previews, convert PDFs to/from images, and batch-convert documents, images, data, and media locally.",
+        pageTitle: "PDF, File & Archive Tools",
+        hubDescription: "Visually edit PDF pages, convert documents/images/data/media, and compress or extract ZIP/7Z/TAR/RAR archives with password protection and Korean CP949 filename repair.",
         modeSection: "Workspace",
         tabVisualEditPDF: "Visual Pages",
         tabMergePDF: "Merge PDF",
         tabSplitEditPDF: "Split & Range",
         tabPDFImages: "PDF ↔ Images",
         tabFileConverter: "File Converter",
+        tabArchiveManager: "Archive Manager",
+        archiveCompressSection: "Compress Files & Folders",
+        archiveExtractSection: "Preview & Extract Archive",
+        archiveFormatLabel: "Archive format",
+        archiveLevelLabel: "Compression level",
+        archivePasswordLabel: "Archive password",
+        archiveSplitLabel: "Split volumes",
+        archiveExcludeJunkLabel: "Exclude macOS metadata",
+        archiveIndividualLabel: "Separate archive per item",
+        archiveEngineSection: "Archive Engines",
+        archiveRecentSection: "Recent Archive Tasks",
         visualOpenButton: "Open PDF…",
         visualAppendButton: "+ Insert PDF…",
         visualSaveButton: "Save Edited PDF",
@@ -141,14 +163,25 @@ extension PDFFileToolsStrings {
     )
 
     static let ko = PDFFileToolsStrings(
-        pageTitle: "PDF 편집 · 파일 변환",
-        hubDescription: "PDF 각 페이지를 미리보기로 보면서 드래그로 순서 변경·삭제·회전·복제·다른 PDF 끼워 넣기를 바로 편집하고, PDF↔이미지 및 주요 파일 형식을 로컬에서 변환합니다.",
+        pageTitle: "PDF · 파일 변환 · 압축 관리",
+        hubDescription: "PDF 페이지 미리보기 편집, 주요 파일 상호 변환과 함께 Keka·반디집처럼 암호 압축, 스마트 압축 풀기, 미리보기 선택 해제, 한글 CP949 깨짐 복구를 로컬에서 처리합니다.",
         modeSection: "작업 선택",
         tabVisualEditPDF: "페이지 미리보기 편집",
         tabMergePDF: "PDF 합치기",
         tabSplitEditPDF: "범위 분할 · 자르기",
         tabPDFImages: "PDF ↔ 이미지",
         tabFileConverter: "파일 변환",
+        tabArchiveManager: "압축 관리",
+        archiveCompressSection: "파일 · 폴더 압축하기",
+        archiveExtractSection: "압축 파일 미리보기 · 풀기",
+        archiveFormatLabel: "압축 형식",
+        archiveLevelLabel: "압축률",
+        archivePasswordLabel: "압축 암호",
+        archiveSplitLabel: "분할 압축",
+        archiveExcludeJunkLabel: "macOS 메타파일 제외",
+        archiveIndividualLabel: "항목별 개별 압축",
+        archiveEngineSection: "압축 엔진 상태",
+        archiveRecentSection: "최근 압축 · 해제 작업",
         visualOpenButton: "PDF 열기…",
         visualAppendButton: "+ PDF 페이지 추가…",
         visualSaveButton: "편집본 PDF 저장",
@@ -206,6 +239,17 @@ extension PDFFileToolsStrings {
         tabSplitEditPDF: "範囲分割・編集",
         tabPDFImages: "PDF ↔ 画像",
         tabFileConverter: "ファイル変換",
+        tabArchiveManager: "圧縮・解凍",
+        archiveCompressSection: "ファイル・フォルダを圧縮",
+        archiveExtractSection: "アーカイブのプレビュー・解凍",
+        archiveFormatLabel: "圧縮形式",
+        archiveLevelLabel: "圧縮率",
+        archivePasswordLabel: "パスワード保護",
+        archiveSplitLabel: "分割ボリューム",
+        archiveExcludeJunkLabel: "macOS 不要ファイルを除外",
+        archiveIndividualLabel: "項目ごとに個別圧縮",
+        archiveEngineSection: "圧縮エンジン",
+        archiveRecentSection: "最近の圧縮・解凍",
         visualOpenButton: "PDF を開く…",
         visualAppendButton: "+ PDF を追加…",
         visualSaveButton: "編集済み PDF を保存",
@@ -263,6 +307,17 @@ extension PDFFileToolsStrings {
         tabSplitEditPDF: "范围拆分",
         tabPDFImages: "PDF ↔ 图片",
         tabFileConverter: "文件转换",
+        tabArchiveManager: "压缩与解压",
+        archiveCompressSection: "压缩文件与文件夹",
+        archiveExtractSection: "预览与解压归档",
+        archiveFormatLabel: "压缩格式",
+        archiveLevelLabel: "压缩级别",
+        archivePasswordLabel: "压缩密码",
+        archiveSplitLabel: "分卷压缩",
+        archiveExcludeJunkLabel: "排除 macOS 元数据",
+        archiveIndividualLabel: "逐项单独压缩",
+        archiveEngineSection: "压缩引擎状态",
+        archiveRecentSection: "最近归档任务",
         visualOpenButton: "打开 PDF…",
         visualAppendButton: "+ 插入 PDF…",
         visualSaveButton: "保存编辑后的 PDF",
@@ -320,6 +375,17 @@ extension PDFFileToolsStrings {
         tabSplitEditPDF: "範圍分割",
         tabPDFImages: "PDF ↔ 圖片",
         tabFileConverter: "檔案轉換",
+        tabArchiveManager: "壓縮與解壓",
+        archiveCompressSection: "壓縮檔案與資料夾",
+        archiveExtractSection: "預覽與解壓封存檔",
+        archiveFormatLabel: "壓縮格式",
+        archiveLevelLabel: "壓縮等級",
+        archivePasswordLabel: "壓縮密碼",
+        archiveSplitLabel: "分割壓縮",
+        archiveExcludeJunkLabel: "排除 macOS 中繼資料",
+        archiveIndividualLabel: "逐項單獨壓縮",
+        archiveEngineSection: "壓縮引擎狀態",
+        archiveRecentSection: "最近封存作業",
         visualOpenButton: "開啟 PDF…",
         visualAppendButton: "+ 插入 PDF…",
         visualSaveButton: "儲存編輯後的 PDF",

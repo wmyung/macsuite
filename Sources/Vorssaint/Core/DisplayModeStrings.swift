@@ -23,6 +23,11 @@ struct DisplayModeStrings {
     let virtualActivationModeLabel: String
     let virtualHiDPILabel: String
     let virtualRefreshRateLabel: String
+    let tailscaleDisplaySectionTitle: String
+    let tailscaleDisplayPresetLabel: String
+    let tailscaleDisplayPlacementLabel: String
+    let tailscaleDisplayQualityLabel: String
+    let tailscaleDisplayRemoteInputLabel: String
 
     init(
         pageTitle: String,
@@ -43,7 +48,12 @@ struct DisplayModeStrings {
         rotationLabel: String = "Screen rotation",
         virtualActivationModeLabel: String = "Virtual Display Mode",
         virtualHiDPILabel: String = "HiDPI (Retina 2× Scaling)",
-        virtualRefreshRateLabel: String = "Virtual Refresh Rate"
+        virtualRefreshRateLabel: String = "Virtual Refresh Rate",
+        tailscaleDisplaySectionTitle: String = "Tailscale Secondary Monitor",
+        tailscaleDisplayPresetLabel: String = "Device / Resolution Preset",
+        tailscaleDisplayPlacementLabel: String = "Monitor Position",
+        tailscaleDisplayQualityLabel: String = "Stream Quality",
+        tailscaleDisplayRemoteInputLabel: String = "Remote Touch & Mouse Input"
     ) {
         self.pageTitle = pageTitle
         self.hubDescription = hubDescription
@@ -64,6 +74,11 @@ struct DisplayModeStrings {
         self.virtualActivationModeLabel = virtualActivationModeLabel
         self.virtualHiDPILabel = virtualHiDPILabel
         self.virtualRefreshRateLabel = virtualRefreshRateLabel
+        self.tailscaleDisplaySectionTitle = tailscaleDisplaySectionTitle
+        self.tailscaleDisplayPresetLabel = tailscaleDisplayPresetLabel
+        self.tailscaleDisplayPlacementLabel = tailscaleDisplayPlacementLabel
+        self.tailscaleDisplayQualityLabel = tailscaleDisplayQualityLabel
+        self.tailscaleDisplayRemoteInputLabel = tailscaleDisplayRemoteInputLabel
     }
 }
 
@@ -90,7 +105,12 @@ extension FeatureStrings {
                 rotationLabel: "화면 회전",
                 virtualActivationModeLabel: "가상 디스플레이 동작 방식",
                 virtualHiDPILabel: "HiDPI (Retina 2× 선명하게)",
-                virtualRefreshRateLabel: "가상 디스플레이 주사율"
+                virtualRefreshRateLabel: "가상 디스플레이 주사율",
+                tailscaleDisplaySectionTitle: "Tailscale 보조 모니터 (iPad · iPhone · Mac · Windows)",
+                tailscaleDisplayPresetLabel: "기기 · 해상도 프리셋",
+                tailscaleDisplayPlacementLabel: "보조 모니터 배치 위치",
+                tailscaleDisplayQualityLabel: "전송 화질 · 프레임",
+                tailscaleDisplayRemoteInputLabel: "원격 터치 · 마우스 입력 허용"
             )
         case .ja:
             return DisplayModeStrings(

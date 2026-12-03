@@ -73,6 +73,7 @@ final class FinderContextMenuService: ObservableObject {
         let config = FinderContextMenuConfig(
             enabled: defaults.bool(forKey: DefaultsKey.finderContextMenuEnabled),
             languageCode: L10n.shared.language.rawValue,
+            showArchiveTools: defaults.bool(forKey: DefaultsKey.finderContextMenuShowArchiveTools),
             showShelf: defaults.bool(forKey: DefaultsKey.finderContextMenuShowShelf),
             showFileShare: defaults.bool(forKey: DefaultsKey.finderContextMenuShowFileShare),
             showQuickConvert: defaults.bool(forKey: DefaultsKey.finderContextMenuShowQuickConvert),
@@ -109,6 +110,7 @@ final class FinderContextMenuService: ObservableObject {
 
     func applyPreset(all: Bool) {
         let defaults = UserDefaults.standard
+        defaults.set(true, forKey: DefaultsKey.finderContextMenuShowArchiveTools)
         defaults.set(true, forKey: DefaultsKey.finderContextMenuShowShelf)
         defaults.set(true, forKey: DefaultsKey.finderContextMenuShowFileShare)
         defaults.set(true, forKey: DefaultsKey.finderContextMenuShowQuickConvert)
@@ -404,6 +406,39 @@ final class FinderContextMenuService: ObservableObject {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: appURL.path, isDirectory: &isDir), isDir.boolValue else { return }
             onOpenUninstaller?(appURL)
+
+        case .archiveSmartExtract:
+            executeArchiveExtract(urls: urls, mode: .smartAuto, isKo: isKo)
+
+        case .archiveExtractHere:
+            executeArchiveExtract(urls: urls, mode: .here, isKo: isKo)
+
+        case .archivePreview:
+            guard AppFeature.pdfFileTools.isAvailable,
+                  let first = urls.first(where: { isRegularFile($0) && FinderContextMenuPlanner.isArchivePath($0.path) }) else { return }
+            ArchiveManagerService.shared.pendingStageRequest = ArchiveManagerService.ArchiveLaunchRequest(
+                kind: .preview, urls: [first]
+            )
+            PDFFileToolsService.shared.pendingLaunchRequest = PDFFileToolsLaunchRequest(
+                tab: .archiveManager, urls: [first], editOperation: nil
+            )
+            onOpenSettingsPage?(.pdfFileTools)
+
+        case .archiveQuickZip:
+            executeArchiveQuickZip(urls: urls, individual: false, isKo: isKo)
+
+        case .archiveCompressWithOptions:
+            guard AppFeature.pdfFileTools.isAvailable else { return }
+            ArchiveManagerService.shared.pendingStageRequest = ArchiveManagerService.ArchiveLaunchRequest(
+                kind: .compress, urls: urls
+            )
+            PDFFileToolsService.shared.pendingLaunchRequest = PDFFileToolsLaunchRequest(
+                tab: .archiveManager, urls: urls, editOperation: nil
+            )
+            onOpenSettingsPage?(.pdfFileTools)
+
+        case .archiveCompressEachZip:
+            executeArchiveQuickZip(urls: urls, individual: true, isKo: isKo)
         }
     }
 
@@ -486,6 +521,122 @@ final class FinderContextMenuService: ObservableObject {
             }
             DispatchQueue.main.async {
                 ScreenTextService.shared.copyText(from: cgImage)
+            }
+        }
+    }
+
+    private func executeArchiveExtract(urls: [URL], mode: ArchiveExtractMode, isKo: Bool) {
+        guard AppFeature.pdfFileTools.isAvailable else { return }
+        let archives = urls.filter { isRegularFile($0) && FinderContextMenuPlanner.isArchivePath($0.path) }
+        guard !archives.isEmpty else { return }
+
+        QuickToolHUD.show(
+            icon: "archivebox.fill",
+            message: isKo
+                ? (archives.count > 1 ? "압축 파일 \(archives.count)개 푸는 중…" : "\(archives[0].lastPathComponent) 압축 푸는 중…")
+                : (archives.count > 1 ? "Extracting \(archives.count) archives…" : "Extracting \(archives[0].lastPathComponent)…")
+        )
+
+        var allOutputs: [URL] = []
+
+        func extractAt(index: Int, password: String?, attempt: Int) {
+            guard index < archives.count else {
+                if !allOutputs.isEmpty {
+                    let msg = isKo
+                        ? "압축 풀기 완료 (\(allOutputs.count)개 항목)"
+                        : "Extracted \(allOutputs.count) item(s)"
+                    QuickToolHUD.show(icon: "checkmark.circle.fill", message: msg)
+                    NSWorkspace.shared.activateFileViewerSelecting(allOutputs)
+                }
+                return
+            }
+            let archive = archives[index]
+            let parent = archive.deletingLastPathComponent()
+            let destDir = FileManager.default.isWritableFile(atPath: parent.path)
+                ? parent
+                : URL(fileURLWithPath: PDFFileToolsService.shared.outputDirectory, isDirectory: true)
+
+            ArchiveManagerService.shared.extractArchive(
+                at: archive,
+                destinationDirectory: destDir,
+                mode: mode,
+                password: password,
+                selectedEntryPaths: nil,
+                revealInFinder: false
+            ) { result in
+                switch result {
+                case .success(let outputs):
+                    allOutputs.append(contentsOf: outputs)
+                    extractAt(index: index + 1, password: nil, attempt: 0)
+                case .failure(.passwordRequired), .failure(.wrongPassword):
+                    guard attempt < 3 else {
+                        QuickToolHUD.show(
+                            icon: "exclamationmark.triangle.fill",
+                            message: isKo ? "암호 입력 횟수를 초과했습니다" : "Too many incorrect password attempts"
+                        )
+                        return
+                    }
+                    guard let entered = ArchiveManagerService.shared.promptPasswordModal(
+                        for: archive.lastPathComponent,
+                        isRetry: attempt > 0
+                    ) else {
+                        QuickToolHUD.show(
+                            icon: "xmark.circle",
+                            message: isKo ? "압축 풀기를 취소했습니다" : "Extraction cancelled"
+                        )
+                        return
+                    }
+                    extractAt(index: index, password: entered, attempt: attempt + 1)
+                case .failure(let err):
+                    QuickToolHUD.show(icon: "exclamationmark.triangle.fill", message: err.localizedDescription)
+                }
+            }
+        }
+
+        extractAt(index: 0, password: nil, attempt: 0)
+    }
+
+    private func executeArchiveQuickZip(urls: [URL], individual: Bool, isKo: Bool) {
+        guard AppFeature.pdfFileTools.isAvailable, !urls.isEmpty else { return }
+        let parentDirs = Set(urls.map { $0.deletingLastPathComponent().standardizedFileURL })
+        let destDir: URL = {
+            if parentDirs.count == 1, let only = parentDirs.first,
+               FileManager.default.isWritableFile(atPath: only.path) {
+                return only
+            }
+            return URL(fileURLWithPath: PDFFileToolsService.shared.outputDirectory, isDirectory: true)
+        }()
+
+        QuickToolHUD.show(
+            icon: "doc.zipper",
+            message: isKo
+                ? (individual ? "\(urls.count)개 항목 개별 ZIP 압축 중…" : "ZIP 압축 중…")
+                : (individual ? "Creating \(urls.count) individual ZIP archives…" : "Compressing to ZIP…")
+        )
+        let options = ArchiveCompressOptions(
+            format: .zip,
+            level: .normal,
+            excludeMacOSJunk: true,
+            splitSize: .none,
+            encryptFilenames: false,
+            individualArchives: individual,
+            password: nil
+        )
+        ArchiveManagerService.shared.compressItems(
+            urls: urls,
+            destinationDirectory: destDir,
+            archiveName: nil,
+            options: options,
+            revealInFinder: true
+        ) { result in
+            switch result {
+            case .success(let outputs):
+                let msg = isKo
+                    ? (outputs.count == 1 ? "\(outputs[0].lastPathComponent) 생성 완료" : "ZIP 파일 \(outputs.count)개 생성 완료")
+                    : (outputs.count == 1 ? "Created \(outputs[0].lastPathComponent)" : "Created \(outputs.count) ZIP archive(s)")
+                QuickToolHUD.show(icon: "checkmark.circle.fill", message: msg)
+            case .failure(let err):
+                QuickToolHUD.show(icon: "exclamationmark.triangle.fill", message: err.localizedDescription)
             }
         }
     }

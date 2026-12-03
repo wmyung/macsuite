@@ -110,6 +110,7 @@ final class DisplayModeService: ObservableObject {
     func stop() {
         // Revert any unconfirmed trial mode or rotation cleanly before stopping/quitting.
         cancelRevertTimer(revert: true)
+        TailscaleDisplayService.shared.stop()
         VirtualDisplayService.shared.stop()
         unregisterAllRotationHotKeys()
         if let obs = screenObserver {

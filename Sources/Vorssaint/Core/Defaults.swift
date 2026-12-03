@@ -190,6 +190,7 @@ enum DefaultsKey {
     static let finderRenameEnabled = "finderRenameEnabled"
     static let finderRenameShortcut = "finderRenameShortcut"
     static let finderContextMenuEnabled = "finderContextMenuEnabled"
+    static let finderContextMenuShowArchiveTools = "finderContextMenuShowArchiveTools"
     static let finderContextMenuShowShelf = "finderContextMenuShowShelf"
     static let finderContextMenuShowFileShare = "finderContextMenuShowFileShare"
     static let finderContextMenuShowQuickConvert = "finderContextMenuShowQuickConvert"
@@ -1089,6 +1090,9 @@ enum DefaultsKey {
     static let virtualDisplayTargetHiDPI = "virtualDisplayTargetHiDPI"
     static let virtualDisplayTargetHz = "virtualDisplayTargetHz"
     static let virtualDisplayCustomResolutions = "virtualDisplayCustomResolutions"
+    static let tailscaleDisplayPreset = "tailscaleDisplayPreset"
+    static let tailscaleDisplayPlacement = "tailscaleDisplayPlacement"
+    static let tailscaleDisplayQuality = "tailscaleDisplayQuality"
 
     // Bluetooth Audio Quick Connect & Mic Lock
     static let bluetoothAudioMicLock = "bluetoothAudioMicLock"
@@ -2024,6 +2028,7 @@ enum Defaults {
         DefaultsKey.finderRenameEnabled: false,
         DefaultsKey.finderRenameShortcut: GlobalShortcut.finderRenameDefault.storageValue,
         DefaultsKey.finderContextMenuEnabled: true,
+        DefaultsKey.finderContextMenuShowArchiveTools: true,
         DefaultsKey.finderContextMenuShowShelf: true,
         DefaultsKey.finderContextMenuShowFileShare: true,
         DefaultsKey.finderContextMenuShowQuickConvert: true,
@@ -2260,6 +2265,9 @@ enum Defaults {
         DefaultsKey.virtualDisplayTargetHiDPI: false,
         DefaultsKey.virtualDisplayTargetHz: 60,
         DefaultsKey.virtualDisplayCustomResolutions: "[]",
+        DefaultsKey.tailscaleDisplayPreset: "ipadPro13",
+        DefaultsKey.tailscaleDisplayPlacement: "right",
+        DefaultsKey.tailscaleDisplayQuality: "balanced",
         DefaultsKey.bluetoothAudioMicLock: true,
         DefaultsKey.bluetoothAudioSwitchOutput: true,
         DefaultsKey.bluetoothAudioPreferredMicUID: "",

@@ -22,15 +22,22 @@ enum FinderContextActionKind: String, Codable, Equatable {
     case mediaMakeGIF
     case imageOCR
     case uninstallApp
+    case archiveSmartExtract
+    case archiveExtractHere
+    case archivePreview
+    case archiveQuickZip
+    case archiveCompressWithOptions
+    case archiveCompressEachZip
 
     /// Immediate background actions never steal focus from Finder.
     var isImmediateBackgroundAction: Bool {
         switch self {
-        case .addToShelf, .quickConvert, .imageOCR:
+        case .addToShelf, .quickConvert, .imageOCR,
+             .archiveSmartExtract, .archiveExtractHere, .archiveQuickZip, .archiveCompressEachZip:
             return true
         case .shareFile, .openFileConverter, .pdfVisualEdit, .pdfMerge, .pdfSplitEdit,
              .pdfToImages, .imagesToPDF, .mediaCompressImage, .mediaCompressVideo,
-             .mediaMakeGIF, .uninstallApp:
+             .mediaMakeGIF, .uninstallApp, .archivePreview, .archiveCompressWithOptions:
             return false
         }
     }
@@ -44,6 +51,7 @@ struct FinderContextMenuConfig: Codable, Equatable {
     var languageCode: String = "ko"
 
     // User-configurable visibility toggles
+    var showArchiveTools: Bool = true
     var showShelf: Bool = true
     var showFileShare: Bool = true
     var showQuickConvert: Bool = true
@@ -60,6 +68,65 @@ struct FinderContextMenuConfig: Codable, Equatable {
     var availableMediaTools: Bool = true
     var availableScreenOCR: Bool = true
     var availableUninstaller: Bool = true
+
+    init(
+        enabled: Bool = true,
+        languageCode: String = "ko",
+        showArchiveTools: Bool = true,
+        showShelf: Bool = true,
+        showFileShare: Bool = true,
+        showQuickConvert: Bool = true,
+        showFileConverter: Bool = true,
+        showPDFTools: Bool = true,
+        showMediaTools: Bool = true,
+        showImageOCR: Bool = true,
+        showAppUninstaller: Bool = true,
+        availableShelf: Bool = true,
+        availableFileShare: Bool = true,
+        availablePDFFileTools: Bool = true,
+        availableMediaTools: Bool = true,
+        availableScreenOCR: Bool = true,
+        availableUninstaller: Bool = true
+    ) {
+        self.enabled = enabled
+        self.languageCode = languageCode
+        self.showArchiveTools = showArchiveTools
+        self.showShelf = showShelf
+        self.showFileShare = showFileShare
+        self.showQuickConvert = showQuickConvert
+        self.showFileConverter = showFileConverter
+        self.showPDFTools = showPDFTools
+        self.showMediaTools = showMediaTools
+        self.showImageOCR = showImageOCR
+        self.showAppUninstaller = showAppUninstaller
+        self.availableShelf = availableShelf
+        self.availableFileShare = availableFileShare
+        self.availablePDFFileTools = availablePDFFileTools
+        self.availableMediaTools = availableMediaTools
+        self.availableScreenOCR = availableScreenOCR
+        self.availableUninstaller = availableUninstaller
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        languageCode = try c.decodeIfPresent(String.self, forKey: .languageCode) ?? "ko"
+        showArchiveTools = try c.decodeIfPresent(Bool.self, forKey: .showArchiveTools) ?? true
+        showShelf = try c.decodeIfPresent(Bool.self, forKey: .showShelf) ?? true
+        showFileShare = try c.decodeIfPresent(Bool.self, forKey: .showFileShare) ?? true
+        showQuickConvert = try c.decodeIfPresent(Bool.self, forKey: .showQuickConvert) ?? true
+        showFileConverter = try c.decodeIfPresent(Bool.self, forKey: .showFileConverter) ?? true
+        showPDFTools = try c.decodeIfPresent(Bool.self, forKey: .showPDFTools) ?? true
+        showMediaTools = try c.decodeIfPresent(Bool.self, forKey: .showMediaTools) ?? true
+        showImageOCR = try c.decodeIfPresent(Bool.self, forKey: .showImageOCR) ?? true
+        showAppUninstaller = try c.decodeIfPresent(Bool.self, forKey: .showAppUninstaller) ?? true
+        availableShelf = try c.decodeIfPresent(Bool.self, forKey: .availableShelf) ?? true
+        availableFileShare = try c.decodeIfPresent(Bool.self, forKey: .availableFileShare) ?? true
+        availablePDFFileTools = try c.decodeIfPresent(Bool.self, forKey: .availablePDFFileTools) ?? true
+        availableMediaTools = try c.decodeIfPresent(Bool.self, forKey: .availableMediaTools) ?? true
+        availableScreenOCR = try c.decodeIfPresent(Bool.self, forKey: .availableScreenOCR) ?? true
+        availableUninstaller = try c.decodeIfPresent(Bool.self, forKey: .availableUninstaller) ?? true
+    }
 
     var isKorean: Bool {
         languageCode.lowercased().hasPrefix("ko")
@@ -114,6 +181,13 @@ enum FinderContextMenuTag {
 
     static let uninstallApp = 500
 
+    static let archiveSmartExtract = 600
+    static let archiveExtractHere = 601
+    static let archivePreview = 602
+    static let archiveQuickZip = 603
+    static let archiveCompressWithOptions = 604
+    static let archiveCompressEachZip = 605
+
     static func tag(for action: FinderContextActionKind, targetFormat: String? = nil) -> Int? {
         switch action {
         case .addToShelf: return addToShelf
@@ -133,6 +207,12 @@ enum FinderContextMenuTag {
         case .mediaMakeGIF: return mediaMakeGIF
         case .imageOCR: return imageOCR
         case .uninstallApp: return uninstallApp
+        case .archiveSmartExtract: return archiveSmartExtract
+        case .archiveExtractHere: return archiveExtractHere
+        case .archivePreview: return archivePreview
+        case .archiveQuickZip: return archiveQuickZip
+        case .archiveCompressWithOptions: return archiveCompressWithOptions
+        case .archiveCompressEachZip: return archiveCompressEachZip
         }
     }
 
@@ -151,6 +231,12 @@ enum FinderContextMenuTag {
         case mediaMakeGIF: return (.mediaMakeGIF, nil)
         case imageOCR: return (.imageOCR, nil)
         case uninstallApp: return (.uninstallApp, nil)
+        case archiveSmartExtract: return (.archiveSmartExtract, nil)
+        case archiveExtractHere: return (.archiveExtractHere, nil)
+        case archivePreview: return (.archivePreview, nil)
+        case archiveQuickZip: return (.archiveQuickZip, nil)
+        case archiveCompressWithOptions: return (.archiveCompressWithOptions, nil)
+        case archiveCompressEachZip: return (.archiveCompressEachZip, nil)
         default:
             let offset = tag - quickConvertBase
             if offset >= 0, offset < quickConvertFormats.count {
@@ -165,6 +251,25 @@ enum FinderContextMenuTag {
 /// and unit tests. Never touches the filesystem or file contents so it remains
 /// instant and sandbox-safe on every right-click.
 enum FinderContextMenuPlanner {
+    static let archiveCompoundExtensions: [String] = [
+        ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz4", ".tar.z",
+        ".7z.001", ".zip.001", ".part1.rar", ".part01.rar", ".part001.rar",
+    ]
+    static let archiveSingleExtensions: Set<String> = [
+        "zip", "7z", "rar", "tar", "tgz", "tbz", "tbz2", "txz", "tzst",
+        "gz", "bz2", "xz", "zst", "lz4", "cab", "cpio", "xar",
+        "lha", "lzh", "arj", "iso", "z01",
+    ]
+
+    static func isArchivePath(_ path: String) -> Bool {
+        let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        guard !name.isEmpty else { return false }
+        for suffix in archiveCompoundExtensions where name.hasSuffix(suffix) && name.count > suffix.count {
+            return true
+        }
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        return archiveSingleExtensions.contains(ext)
+    }
     static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp",
     ]
@@ -275,9 +380,74 @@ enum FinderContextMenuPlanner {
         let allPDF = exts.allSatisfy { $0 == "pdf" }
         let allImages = exts.allSatisfy { imageExtensions.contains($0) }
         let allVideos = exts.allSatisfy { videoExtensions.contains($0) }
+        let allArchives = paths.allSatisfy { isArchivePath($0) }
         let anyConvertible = exts.contains { category(forExtension: $0) != nil }
 
         var result: [FinderContextMenuEntry] = []
+
+        // Group 0: Archive Manager (Bandizip / Keka-grade extract & compress)
+        if config.showArchiveTools && config.availablePDFFileTools {
+            if allArchives {
+                let smartTitle = isKo
+                    ? (count > 1 ? "스마트 압축 풀기 (\(count)개)" : "스마트 압축 풀기")
+                    : (count > 1 ? "Smart Extract (\(count) Archives)" : "Smart Extract")
+                result.append(FinderContextMenuEntry(
+                    tag: FinderContextMenuTag.archiveSmartExtract,
+                    action: .archiveSmartExtract,
+                    targetFormat: nil,
+                    title: smartTitle,
+                    symbolName: "archivebox.fill",
+                    group: 0
+                ))
+                result.append(FinderContextMenuEntry(
+                    tag: FinderContextMenuTag.archiveExtractHere,
+                    action: .archiveExtractHere,
+                    targetFormat: nil,
+                    title: isKo ? "여기에 바로 풀기" : "Extract Here",
+                    symbolName: "arrow.down.doc",
+                    group: 0
+                ))
+                if count == 1 {
+                    result.append(FinderContextMenuEntry(
+                        tag: FinderContextMenuTag.archivePreview,
+                        action: .archivePreview,
+                        targetFormat: nil,
+                        title: isKo ? "압축 파일 미리보기…" : "Preview Archive…",
+                        symbolName: "eye",
+                        group: 0
+                    ))
+                }
+            }
+            let quickZipTitle = isKo
+                ? (count > 1 ? "ZIP으로 빠르게 압축 (\(count)개)" : "ZIP으로 빠르게 압축")
+                : (count > 1 ? "Quick Compress \(count) Items to ZIP" : "Quick Compress to ZIP")
+            result.append(FinderContextMenuEntry(
+                tag: FinderContextMenuTag.archiveQuickZip,
+                action: .archiveQuickZip,
+                targetFormat: nil,
+                title: quickZipTitle,
+                symbolName: "doc.zipper",
+                group: 0
+            ))
+            result.append(FinderContextMenuEntry(
+                tag: FinderContextMenuTag.archiveCompressWithOptions,
+                action: .archiveCompressWithOptions,
+                targetFormat: nil,
+                title: isKo ? "압축 설정 · 암호 넣기…" : "Compress with Options & Password…",
+                symbolName: "lock.doc",
+                group: 0
+            ))
+            if count >= 2 && !allArchives {
+                result.append(FinderContextMenuEntry(
+                    tag: FinderContextMenuTag.archiveCompressEachZip,
+                    action: .archiveCompressEachZip,
+                    targetFormat: nil,
+                    title: isKo ? "각 항목을 개별 ZIP으로 압축" : "Compress Each Item to Separate ZIP",
+                    symbolName: "square.stack.3d.up",
+                    group: 0
+                ))
+            }
+        }
 
         // Group 1: Shelf & File Share (works on any file or folder)
         if config.showShelf && config.availableShelf {
