@@ -49,7 +49,9 @@ enum DisplayModeCatalog {
     static func deduplicateAndSort(_ raw: [DisplayModeDescriptor], includeStandard: Bool) -> [DisplayModeDescriptor] {
         var bestByID: [String: DisplayModeDescriptor] = [:]
         for mode in raw {
-            guard mode.logicalWidth >= 800, mode.logicalHeight >= 600 else { continue }
+            // Allow super-ultrawide & compact macOS scaled heights (e.g. 2048x576, 1920x540, 960x540, 840x525)
+            // while still excluding legacy tiny modes like 640x480.
+            guard mode.logicalWidth >= 800, mode.logicalHeight >= 500 else { continue }
             if !includeStandard && !mode.isHiDPI { continue }
             if let existing = bestByID[mode.id] {
                 if mode.isNative && !existing.isNative {

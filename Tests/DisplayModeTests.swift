@@ -239,15 +239,46 @@ enum DisplayModeTests {
 
         suite.expect(VirtualDisplayCustomResolution.validate(widthText: "3440", heightText: "1440")
                      == .success(VirtualDisplayCustomResolution(width: 3440, height: 1440)),
-                     "accepts valid even custom resolution")
-        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "3441", heightText: "1440") == .failure(.oddDimension),
-                     "rejects odd pixel dimension")
+                     "accepts valid custom resolution")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "840", heightText: "525")
+                     == .success(VirtualDisplayCustomResolution(width: 840, height: 525)),
+                     "accepts valid Apple scaled resolution with height >= 500 and odd height (840x525)")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "1710", heightText: "1107")
+                     == .success(VirtualDisplayCustomResolution(width: 1710, height: 1107)),
+                     "accepts MacBook Air 15-inch native logical resolution (1710x1107)")
+        suite.expect(VirtualDisplayCustomResolution.validate(widthText: "3441", heightText: "1440") == .failure(.oddWidth),
+                     "rejects odd width for remote video encoder compatibility")
         suite.expect(VirtualDisplayCustomResolution.validate(widthText: "640", heightText: "480") == .failure(.outOfRange),
                      "rejects below-minimum custom resolution")
         suite.expect(VirtualDisplayCustomResolution.validate(widthText: "8000", heightText: "4320") == .failure(.outOfRange),
                      "rejects above-maximum custom resolution")
         suite.expect(VirtualDisplayCustomResolution.validate(widthText: "wide", heightText: "1440") == .failure(.invalidNumbers),
                      "rejects non-numeric input")
+
+        // Verify full macOS 32:9 DQHD + classic resolution ladder (matching System Settings "Show all resolutions")
+        let fullMacLadder: [(Int, Int)] = [
+            (5120, 1440), (4608, 1296), (4096, 1152), (3840, 1080),
+            (3360, 946), (3200, 900), (3008, 846), (2560, 1440),
+            (2560, 720), (2304, 648), (2048, 576), (1920, 1080),
+            (1920, 540), (1680, 1050), (1600, 1200), (1600, 900),
+            (1344, 1008), (1280, 1024), (1280, 960), (1280, 720),
+            (1152, 864), (1024, 768), (960, 540), (840, 525), (800, 600),
+        ]
+        let missingFromSpecs = fullMacLadder.filter { w, h in
+            !specs8K.contains(where: { Int($0.width) == w && Int($0.height) == h })
+        }
+        suite.expect(missingFromSpecs.isEmpty,
+                     "all 25 macOS 32:9 & classic resolutions are registered in modeSpecs (missing: \(missingFromSpecs))")
+        let syntheticLadderDescs = fullMacLadder.enumerated().map { idx, pair in
+            DisplayModeDescriptor(
+                logicalWidth: pair.0, logicalHeight: pair.1,
+                pixelWidth: pair.0, pixelHeight: pair.1,
+                refreshRateHz: 60, isNative: false, ioModeID: Int32(100 + idx)
+            )
+        }
+        let filteredLadder = DisplayModeCatalog.deduplicateAndSort(syntheticLadderDescs, includeStandard: true)
+        suite.expect(filteredLadder.count == fullMacLadder.count,
+                     "DisplayModeCatalog preserves all 25 resolutions including 2048x576, 1920x540, 960x540, 840x525 (got \(filteredLadder.count))")
 
         let manyCustom = (0..<24).map { VirtualDisplayCustomResolution(width: 1600 + $0 * 20, height: 900) }
         let encoded = VirtualDisplayCustomResolution.encodeList(manyCustom)

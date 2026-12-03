@@ -81,7 +81,7 @@ enum VirtualDisplayAspectCategory: String, CaseIterable, Identifiable, Codable {
         case .macBook16x10:
             return korean ? "16:10 맥북" : "16:10 MacBook"
         case .productivity:
-            return korean ? "3:2 · 세로" : "3:2 / Tall"
+            return korean ? "4:3 · 3:2 · 세로" : "4:3 / 3:2 / Tall"
         case .custom:
             return korean ? "사용자 지정" : "Custom"
         }
@@ -125,14 +125,14 @@ struct VirtualDisplayCustomResolution: Codable, Equatable, Hashable, Identifiabl
 
     static let minWidth = 800
     static let maxWidth = 7680
-    static let minHeight = 600
+    static let minHeight = 500
     static let maxHeight = 4320
     static let maxSavedCount = 16
 
     enum ValidationError: Error, Equatable {
         case invalidNumbers
         case outOfRange
-        case oddDimension
+        case oddWidth
 
         func message(korean: Bool) -> String {
             switch self {
@@ -142,10 +142,10 @@ struct VirtualDisplayCustomResolution: Codable, Equatable, Hashable, Identifiabl
                 return korean
                     ? "해상도는 가로 \(minWidth)~\(maxWidth), 세로 \(minHeight)~\(maxHeight) 범위여야 합니다."
                     : "Resolution must be within \(minWidth)–\(maxWidth) × \(minHeight)–\(maxHeight)."
-            case .oddDimension:
+            case .oddWidth:
                 return korean
-                    ? "원격 인코더 호환성을 위해 가로와 세로는 짝수 픽셀이어야 합니다."
-                    : "Width and height must be even numbers for remote video encoder compatibility."
+                    ? "원격 영상 인코더 호환성을 위해 가로 픽셀은 짝수여야 합니다."
+                    : "Width must be an even number for remote video encoder compatibility."
             }
         }
     }
@@ -163,8 +163,8 @@ struct VirtualDisplayCustomResolution: Codable, Equatable, Hashable, Identifiabl
         guard width >= minWidth, width <= maxWidth, height >= minHeight, height <= maxHeight else {
             return .failure(.outOfRange)
         }
-        guard width % 2 == 0, height % 2 == 0 else {
-            return .failure(.oddDimension)
+        guard width % 2 == 0 else {
+            return .failure(.oddWidth)
         }
         return .success(VirtualDisplayCustomResolution(width: width, height: height))
     }
@@ -232,47 +232,93 @@ enum VirtualDisplayPresetCatalog {
     static let safeFallbackHeight = 1080
 
     static let allPresets: [VirtualDisplayPreset] = [
-        // 21:9 Ultrawide (1x defaults keep RustDesk frames <= 4096px wide where possible)
-        VirtualDisplayPreset(width: 3440, height: 1440, defaultHiDPI: false, category: .ultrawide21x9,
-                             titleKo: "34\" UWQHD · 원격 최적", titleEn: "34\" UWQHD · Remote Optimal"),
-        VirtualDisplayPreset(width: 2560, height: 1080, defaultHiDPI: false, category: .ultrawide21x9,
-                             titleKo: "29\" UW-FHD · 빠른 전송", titleEn: "29\" UW-FHD · Fast Stream"),
-        VirtualDisplayPreset(width: 3840, height: 1600, defaultHiDPI: false, category: .ultrawide21x9,
-                             titleKo: "38\" WQHD+ · 넓은 작업공간", titleEn: "38\" WQHD+ · Wide Workspace"),
+        // 21:9 Ultrawide (complete macOS 29"/34"/38"/40" ladder)
         VirtualDisplayPreset(width: 5120, height: 2160, defaultHiDPI: false, category: .ultrawide21x9,
                              titleKo: "40\" 5K2K 초고해상도", titleEn: "40\" 5K2K Ultra-Res"),
+        VirtualDisplayPreset(width: 4096, height: 1728, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "21:9 4K 와이드", titleEn: "21:9 4K Wide"),
+        VirtualDisplayPreset(width: 3840, height: 1600, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "38\" WQHD+ · 넓은 작업공간", titleEn: "38\" WQHD+ · Wide Workspace"),
+        VirtualDisplayPreset(width: 3440, height: 1440, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "34\" UWQHD · 원격 최적", titleEn: "34\" UWQHD · Remote Optimal"),
+        VirtualDisplayPreset(width: 3360, height: 1440, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "21:9 넓게 스케일", titleEn: "21:9 Scaled More Space"),
+        VirtualDisplayPreset(width: 3008, height: 1260, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "21:9 중간 스케일", titleEn: "21:9 Medium Scale"),
+        VirtualDisplayPreset(width: 2560, height: 1080, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "29\" UW-FHD · 빠른 전송", titleEn: "29\" UW-FHD · Fast Stream"),
+        VirtualDisplayPreset(width: 2304, height: 960, defaultHiDPI: false, category: .ultrawide21x9,
+                             titleKo: "21:9 큰 글씨", titleEn: "21:9 Larger Text"),
         VirtualDisplayPreset(width: 1920, height: 800, defaultHiDPI: true, category: .ultrawide21x9,
                              titleKo: "38\" Retina 큰 글씨", titleEn: "38\" Retina Larger Text"),
         VirtualDisplayPreset(width: 1720, height: 720, defaultHiDPI: true, category: .ultrawide21x9,
                              titleKo: "34\" Retina 큰 글씨", titleEn: "34\" Retina Larger Text"),
 
-        // 32:9 Super-Ultrawide
+        // 32:9 Super-Ultrawide (complete macOS 49" DQHD 5120x1440 scaling ladder)
+        VirtualDisplayPreset(width: 5120, height: 1440, defaultHiDPI: false, category: .superUltrawide32x9,
+                             titleKo: "49\" DQHD 기본 (1x)", titleEn: "49\" DQHD Native (1x)"),
+        VirtualDisplayPreset(width: 4608, height: 1296, defaultHiDPI: false, category: .superUltrawide32x9,
+                             titleKo: "32:9 아주 넓게", titleEn: "32:9 Extra Wide"),
+        VirtualDisplayPreset(width: 4096, height: 1152, defaultHiDPI: false, category: .superUltrawide32x9,
+                             titleKo: "32:9 넓게", titleEn: "32:9 Wide"),
         VirtualDisplayPreset(width: 3840, height: 1080, defaultHiDPI: false, category: .superUltrawide32x9,
                              titleKo: "49\" DFHD · 듀얼 FHD", titleEn: "49\" DFHD · Dual FHD"),
-        VirtualDisplayPreset(width: 5120, height: 1440, defaultHiDPI: false, category: .superUltrawide32x9,
-                             titleKo: "49\" DQHD · 듀얼 QHD", titleEn: "49\" DQHD · Dual QHD"),
+        VirtualDisplayPreset(width: 3360, height: 946, defaultHiDPI: true, category: .superUltrawide32x9,
+                             titleKo: "32:9 Retina 넓게", titleEn: "32:9 Retina More Space"),
+        VirtualDisplayPreset(width: 3200, height: 900, defaultHiDPI: true, category: .superUltrawide32x9,
+                             titleKo: "32:9 Retina 중간", titleEn: "32:9 Retina Medium"),
+        VirtualDisplayPreset(width: 3008, height: 846, defaultHiDPI: true, category: .superUltrawide32x9,
+                             titleKo: "32:9 Retina 추천", titleEn: "32:9 Retina Recommended"),
         VirtualDisplayPreset(width: 2560, height: 720, defaultHiDPI: true, category: .superUltrawide32x9,
-                             titleKo: "49\" Retina 큰 글씨", titleEn: "49\" Retina Larger Text"),
+                             titleKo: "32:9 Retina 기본 큰 글씨", titleEn: "32:9 Retina Larger"),
+        VirtualDisplayPreset(width: 2304, height: 648, defaultHiDPI: true, category: .superUltrawide32x9,
+                             titleKo: "32:9 Retina 더 크게", titleEn: "32:9 Retina Large"),
+        VirtualDisplayPreset(width: 2048, height: 576, defaultHiDPI: true, category: .superUltrawide32x9,
+                             titleKo: "32:9 Retina 아주 크게", titleEn: "32:9 Retina Extra Large"),
+        VirtualDisplayPreset(width: 1920, height: 540, defaultHiDPI: true, category: .superUltrawide32x9,
+                             titleKo: "32:9 Retina 최대 글씨", titleEn: "32:9 Retina Largest"),
 
-        // 16:9 Standard Wide
-        VirtualDisplayPreset(width: 2560, height: 1440, defaultHiDPI: false, category: .standard16x9,
-                             titleKo: "27\" QHD · 기본 권장", titleEn: "27\" QHD · Recommended"),
-        VirtualDisplayPreset(width: 1920, height: 1080, defaultHiDPI: true, category: .standard16x9,
-                             titleKo: "FHD / 4K Retina", titleEn: "FHD / 4K Retina"),
+        // 16:9 Standard Wide (complete macOS 6K/5K/4K -> 960x540 ladder)
+        VirtualDisplayPreset(width: 6016, height: 3384, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "6K Pro Display XDR", titleEn: "6K Pro Display XDR"),
+        VirtualDisplayPreset(width: 5120, height: 2880, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "5K Studio Display", titleEn: "5K Studio Display"),
         VirtualDisplayPreset(width: 3840, height: 2160, defaultHiDPI: false, category: .standard16x9,
                              titleKo: "4K UHD 네이티브", titleEn: "4K UHD Native"),
+        VirtualDisplayPreset(width: 3360, height: 1890, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "16:9 넓게 스케일", titleEn: "16:9 Scaled More Space"),
         VirtualDisplayPreset(width: 3200, height: 1800, defaultHiDPI: false, category: .standard16x9,
                              titleKo: "QHD+ 16:9", titleEn: "QHD+ 16:9"),
+        VirtualDisplayPreset(width: 3008, height: 1692, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "16:9 고밀도 (6K 1/2 크기)", titleEn: "16:9 Dense (Half 6K Size)"),
+        VirtualDisplayPreset(width: 2560, height: 1440, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "27\" QHD · 기본 권장", titleEn: "27\" QHD · Recommended"),
+        VirtualDisplayPreset(width: 2304, height: 1296, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "16:9 중간 스케일", titleEn: "16:9 Medium Scale"),
         VirtualDisplayPreset(width: 2048, height: 1152, defaultHiDPI: false, category: .standard16x9,
                              titleKo: "2K 16:9", titleEn: "2K 16:9"),
+        VirtualDisplayPreset(width: 1920, height: 1080, defaultHiDPI: true, category: .standard16x9,
+                             titleKo: "FHD / 4K Retina", titleEn: "FHD / 4K Retina"),
         VirtualDisplayPreset(width: 1600, height: 900, defaultHiDPI: false, category: .standard16x9,
                              titleKo: "HD+ 큰 글씨", titleEn: "HD+ Larger Text"),
+        VirtualDisplayPreset(width: 1440, height: 810, defaultHiDPI: false, category: .standard16x9,
+                             titleKo: "16:9 더 큰 글씨", titleEn: "16:9 Large Text"),
         VirtualDisplayPreset(width: 1280, height: 720, defaultHiDPI: false, category: .standard16x9,
                              titleKo: "HD 초저대역", titleEn: "HD Low Bandwidth"),
+        VirtualDisplayPreset(width: 960, height: 540, defaultHiDPI: true, category: .standard16x9,
+                             titleKo: "FHD 2x 최대 글씨", titleEn: "FHD 2x Largest Text"),
 
-        // 16:10 MacBook Ratios (zero black bars in fullscreen RustDesk on MacBook Air / Pro)
+        // 16:10 MacBook Ratios (complete MacBook Air / Pro + classic 16:10 ladder)
+        VirtualDisplayPreset(width: 3360, height: 2100, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "16:10 초고해상도", titleEn: "16:10 Ultra-Res"),
+        VirtualDisplayPreset(width: 2880, height: 1800, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "16:10 고해상도", titleEn: "16:10 High-Res"),
         VirtualDisplayPreset(width: 2560, height: 1600, defaultHiDPI: false, category: .macBook16x10,
                              titleKo: "16:10 WQXGA", titleEn: "16:10 WQXGA"),
+        VirtualDisplayPreset(width: 2304, height: 1440, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "16:10 넓게", titleEn: "16:10 More Space"),
+        VirtualDisplayPreset(width: 2048, height: 1280, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "16:10 중간", titleEn: "16:10 Medium"),
         VirtualDisplayPreset(width: 1920, height: 1200, defaultHiDPI: true, category: .macBook16x10,
                              titleKo: "16:10 WUXGA Retina", titleEn: "16:10 WUXGA Retina"),
         VirtualDisplayPreset(width: 1728, height: 1117, defaultHiDPI: true, category: .macBook16x10,
@@ -280,29 +326,55 @@ enum VirtualDisplayPresetCatalog {
         VirtualDisplayPreset(width: 1710, height: 1107, defaultHiDPI: true, category: .macBook16x10,
                              titleKo: "MacBook Air 15\" 비율", titleEn: "MacBook Air 15\" Fit"),
         VirtualDisplayPreset(width: 1680, height: 1050, defaultHiDPI: true, category: .macBook16x10,
-                             titleKo: "MacBook 16:10 넓게", titleEn: "MacBook 16:10 More Space"),
-        VirtualDisplayPreset(width: 2880, height: 1800, defaultHiDPI: false, category: .macBook16x10,
-                             titleKo: "16:10 고해상도", titleEn: "16:10 High-Res"),
+                             titleKo: "MacBook 16:10 넓게", titleEn: "MacBook 16:10 Classic"),
+        VirtualDisplayPreset(width: 1512, height: 982, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "MacBook Pro 14\" 비율", titleEn: "MacBook Pro 14\" Fit"),
+        VirtualDisplayPreset(width: 1470, height: 956, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "MacBook Air 13\" 비율", titleEn: "MacBook Air 13\" Fit"),
+        VirtualDisplayPreset(width: 1440, height: 900, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "16:10 표준", titleEn: "16:10 Standard"),
+        VirtualDisplayPreset(width: 1280, height: 800, defaultHiDPI: false, category: .macBook16x10,
+                             titleKo: "16:10 큰 글씨", titleEn: "16:10 Larger Text"),
+        VirtualDisplayPreset(width: 840, height: 525, defaultHiDPI: true, category: .macBook16x10,
+                             titleKo: "16:10 Retina 최대 글씨", titleEn: "16:10 Retina Largest"),
 
-        // 3:2 & Portrait / Classic
+        // 3:2, 4:3, 5:4 & Portrait (complete macOS classic & vertical modes)
         VirtualDisplayPreset(width: 3000, height: 2000, defaultHiDPI: false, category: .productivity,
                              titleKo: "3:2 와이드 작업용", titleEn: "3:2 Productivity"),
         VirtualDisplayPreset(width: 2160, height: 1440, defaultHiDPI: false, category: .productivity,
                              titleKo: "3:2 컴팩트", titleEn: "3:2 Compact"),
         VirtualDisplayPreset(width: 1600, height: 1200, defaultHiDPI: false, category: .productivity,
+                             titleKo: "4:3 UXGA", titleEn: "4:3 UXGA"),
+        VirtualDisplayPreset(width: 1344, height: 1008, defaultHiDPI: false, category: .productivity,
+                             titleKo: "4:3 스케일", titleEn: "4:3 Scaled"),
+        VirtualDisplayPreset(width: 1280, height: 1024, defaultHiDPI: false, category: .productivity,
+                             titleKo: "5:4 SXGA", titleEn: "5:4 SXGA"),
+        VirtualDisplayPreset(width: 1280, height: 960, defaultHiDPI: false, category: .productivity,
                              titleKo: "4:3 클래식", titleEn: "4:3 Classic"),
+        VirtualDisplayPreset(width: 1152, height: 864, defaultHiDPI: false, category: .productivity,
+                             titleKo: "4:3 XGA+", titleEn: "4:3 XGA+"),
+        VirtualDisplayPreset(width: 1024, height: 768, defaultHiDPI: false, category: .productivity,
+                             titleKo: "4:3 XGA", titleEn: "4:3 XGA"),
+        VirtualDisplayPreset(width: 800, height: 600, defaultHiDPI: true, category: .productivity,
+                             titleKo: "4:3 SVGA", titleEn: "4:3 SVGA"),
         VirtualDisplayPreset(width: 2160, height: 3840, defaultHiDPI: false, category: .productivity,
                              titleKo: "세로 4K (9:16)", titleEn: "Portrait 4K (9:16)"),
         VirtualDisplayPreset(width: 1440, height: 2560, defaultHiDPI: false, category: .productivity,
                              titleKo: "세로 QHD (9:16)", titleEn: "Portrait QHD (9:16)"),
+        VirtualDisplayPreset(width: 1080, height: 1920, defaultHiDPI: false, category: .productivity,
+                             titleKo: "세로 FHD (9:16)", titleEn: "Portrait FHD (9:16)"),
     ]
 
     /// Compact curated subset surfaced directly in the menu bar Quick Strip menu.
     static let quickMenuPresetIDs: [String] = [
+        "5120x1440",
+        "3840x1080",
+        "3360x946",
+        "3008x846",
+        "2560x720",
         "3440x1440",
         "3840x1600",
         "2560x1080",
-        "5120x1440",
         "2560x1440",
         "1920x1080",
         "3840x2160",
@@ -333,6 +405,11 @@ enum VirtualDisplayPresetCatalog {
         "3440x1440",
         "3840x1600",
         "3840x2160",
+        "5120x1440",
+        "3840x1080",
+        "3360x946",
+        "3200x900",
+        "3008x846",
         "1728x1117",
     ]
 

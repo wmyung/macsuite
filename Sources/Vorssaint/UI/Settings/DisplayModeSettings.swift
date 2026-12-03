@@ -353,10 +353,20 @@ struct DisplayModeSettings: View {
     }
 
     private func presetTile(preset: VirtualDisplayPreset, isSelected: Bool, isKo: Bool) -> some View {
-        let px = preset.backingPixels(hiDPI: preset.defaultHiDPI)
-        let isHeavy = preset.isHeavyForRemote(hiDPI: preset.defaultHiDPI)
+        let fitsActiveTier: Bool = {
+            guard let tier = virtualDisplay.activeMaxPixelTier else { return true }
+            return UInt32(preset.width) <= tier.maxPixelsWide && UInt32(preset.height) <= tier.maxPixelsHigh
+        }()
+        let effectiveHiDPI: Bool = {
+            guard preset.defaultHiDPI else { return false }
+            guard let tier = virtualDisplay.activeMaxPixelTier else { return true }
+            return UInt32(preset.width * 2) <= tier.maxPixelsWide
+                && UInt32(preset.height * 2) <= tier.maxPixelsHigh
+        }()
+        let px = preset.backingPixels(hiDPI: effectiveHiDPI)
+        let isHeavy = preset.isHeavyForRemote(hiDPI: effectiveHiDPI)
         return Button {
-            virtualDisplay.selectPreset(preset)
+            virtualDisplay.selectPreset(preset, hiDPI: effectiveHiDPI)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -364,15 +374,15 @@ struct DisplayModeSettings: View {
                         .font(.system(.callout, design: .monospaced).weight(.semibold))
                         .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                     Spacer(minLength: 4)
-                    Text(preset.defaultHiDPI ? "HiDPI" : "1x")
+                    Text(effectiveHiDPI ? "HiDPI" : "1x")
                         .font(.system(size: 9.5, weight: .semibold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(
-                            (preset.defaultHiDPI ? Color.accentColor : Color.secondary).opacity(0.15),
+                            (effectiveHiDPI ? Color.accentColor : Color.secondary).opacity(0.15),
                             in: Capsule()
                         )
-                        .foregroundStyle(preset.defaultHiDPI ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(effectiveHiDPI ? Color.accentColor : Color.secondary)
                     if isHeavy {
                         Text(isKo ? "고부하" : "Heavy")
                             .font(.system(size: 9, weight: .semibold))
@@ -388,7 +398,7 @@ struct DisplayModeSettings: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    if preset.defaultHiDPI {
+                    if effectiveHiDPI {
                         Text("\(px.width)×\(px.height)px")
                             .font(.system(size: 9.5, design: .monospaced))
                             .foregroundStyle(.tertiary)
@@ -406,9 +416,11 @@ struct DisplayModeSettings: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.5 : 1)
             )
+            .opacity(fitsActiveTier ? 1.0 : 0.45)
         }
         .buttonStyle(.plain)
-        .disabled(virtualDisplay.isTransitioning)
+        .disabled(virtualDisplay.isTransitioning || !fitsActiveTier)
+        .help(fitsActiveTier ? "" : (isKo ? "현재 Mac GPU 가상 화면 최대 해상도 한도를 초과합니다." : "Exceeds this Mac's active virtual display pixel limit."))
     }
 
     private func customResolutionBuilder(isKo: Bool, liveWidth: Int, liveHeight: Int) -> some View {
@@ -435,8 +447,8 @@ struct DisplayModeSettings: View {
             }
 
             Text(isKo
-                 ? "짝수 픽셀로 800×600 ~ 7680×4320 범위에서 자유롭게 입력할 수 있습니다. 새 해상도를 추가하면 가상 화면이 잠시 재초기화되며 15초 자동 복구가 적용됩니다."
-                 : "Enter even dimensions between 800×600 and 7680×4320. New custom sizes recreate the virtual display cleanly with 15s automatic rollback.")
+                 ? "800×500 ~ 7680×4320 범위(가로 짝수 픽셀)에서 사용자 지정 해상도를 추가할 수 있습니다. 새 해상도를 추가하면 가상 화면이 잠시 재초기화되며 15초 자동 복구가 적용됩니다."
+                 : "Enter custom sizes between 800×500 and 7680×4320 (even width). New sizes recreate the virtual display cleanly with 15s automatic rollback.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

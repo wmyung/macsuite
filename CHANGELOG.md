@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.6.9:
+  - **Complete macOS Display Resolution Ladder for Headless Virtual Display (`VirtualDisplaySupport` / `DisplayModeSupport` / `DisplayModeSettings`)**:
+    - Expanded `VirtualDisplayPresetCatalog` to cover the complete macOS System Settings ("Show all resolutions") scaling ladders across every aspect ratio:
+      - **32:9 Super-Ultrawide (49" DQHD full ladder)**: `5120×1440`, `4608×1296`, `4096×1152`, `3840×1080`, `3360×946`, `3200×900`, `3008×846`, `2560×720`, `2304×648`, `2048×576`, `1920×540` (both HiDPI Retina and 1× low-res modes, plus 120 Hz options for primary modes).
+      - **21:9 Ultrawide**: added intermediate scaled steps `4096×1728`, `3360×1440`, `3008×1260`, `2304×960` alongside `5120×2160`, `3840×1600`, `3440×1440`, `2560×1080`, `1920×800`, `1720×720`.
+      - **16:9 / 16:10 / 4:3 / 5:4 / 3:2 / Portrait**: added `6016×3384`, `5120×2880`, `3360×1890`, `3008×1692`, `2304×1296`, `1440×810`, `960×540`, `3360×2100`, `2304×1440`, `2048×1280`, `1512×982`, `1470×956`, `1440×900`, `1280×800`, `840×525`, `1344×1008`, `1280×1024`, `1280×960`, `1152×864`, `1024×768`, `800×600`, and `1080×1920`.
+    - Lowered the minimum desktop height threshold in `DisplayModeCatalog` and `VirtualDisplayCustomResolution` from `600` to `500` (still filtering legacy `640×480`) and allowed Apple scaled heights like `840×525` and `1710×1107` in custom resolutions so every standard macOS scaled mode within the active GPU pixel tier is selectable in MacSuite Settings, macOS System Settings, and RustDesk (with curated favorites in the Menu Panel Quick Strip).
 - MacSuite v1.6.8:
   - **Built-in Headless Virtual Display — Ultrawide, MacBook 16:10, 4K, HiDPI & Custom Resolutions Without a Dummy Plug (`VirtualDisplayBridge` / `VirtualDisplaySupport` / `VirtualDisplayService` / `DisplayModeService` / `DisplayModeSettings` / `MacSuiteQuickStrip`)**:
     - Added a runtime-resolved, ARC-safe CoreGraphics `CGVirtualDisplay` engine (`Sources/CSystemBridge/VirtualDisplayBridge.m`) with fixed virtual hardware identity (`0x4D53`/`0x5644`), `@try/@catch` SPI protection, lock-free teardown ordering, and 4-tier Apple Silicon pixel-pipe fallback (`7680×4320 → 6016×3384 → 5120×2880 → 3840×2160`), enabling headless Macs accessed via RustDesk or Screen Sharing to run rich resolutions with zero HDMI dummy plug and zero powered-on monitor.
