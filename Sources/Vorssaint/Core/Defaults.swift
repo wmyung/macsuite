@@ -408,6 +408,7 @@ enum DefaultsKey {
     static let panelControlInputExpanded = "panelControlInputExpanded"
     static let panelControlFilesExpanded = "panelControlFilesExpanded"
     // Show/hide whole panel sections that have no monitorShow* key of their own.
+    static let panelShowFavorites = "panelShowFavorites"
     static let panelShowKeepAwake = "panelShowKeepAwake"
     static let panelShowBrightness = "panelShowBrightness"
     static let panelShowUtilities = "panelShowUtilities"
@@ -542,6 +543,8 @@ enum DefaultsKey {
     // collapsed, both comma-joined section ids (see PanelSectionID). Absent keys
     // mean the canonical order and nothing collapsed, so no defaults registration.
     static let panelSectionOrder = "panelSectionOrder"
+    static let panelQuickStripHiddenIDs = "panelQuickStripHiddenIDs" // comma-separated QuickStripItemID raw values moved into the overflow menu
+    static let panelQuickStripOrder = "panelQuickStripOrder"         // comma-separated QuickStripItemID raw values in user-preferred order
     static let panelUtilityOrder = "panelUtilityOrder"
     static let panelControlOrder = "panelControlOrder"
     static let panelToggleOrder = "panelToggleOrder"
@@ -1186,6 +1189,8 @@ enum DefaultsKey {
 
     // Cloud Drive Mount (RaiDrive-style Multi-Account Google Drive via rclone NFS)
     static let cloudDriveAccounts = "cloudDriveAccounts"     // machine-local Data (no tokens)
+    static let cloudDriveOpenFinderOnConnect = "cloudDriveOpenFinderOnConnect"
+    static let cloudDriveShowDesktopShortcuts = "cloudDriveShowDesktopShortcuts"
 
     // Sky Observatory Live Wallpaper & Screen Saver
     static let skyObservatoryConfig = "skyObservatoryConfig"
@@ -1860,6 +1865,7 @@ enum Defaults {
         DefaultsKey.panelControlWindowsExpanded: false,
         DefaultsKey.panelControlInputExpanded: false,
         DefaultsKey.panelControlFilesExpanded: false,
+        DefaultsKey.panelShowFavorites: true,
         DefaultsKey.panelShowKeepAwake: true,
         DefaultsKey.panelShowBrightness: true,
         DefaultsKey.panelShowUtilities: true,

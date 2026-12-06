@@ -120,6 +120,10 @@ struct PanelLayoutEditor: View {
 private extension PanelSectionID {
     func description(_ text: GeneralSettingsStrings) -> String {
         switch self {
+        case .favorites:
+            return L10n.shared.language == .ko
+                ? "자주 쓰는 기능을 골라 첫 화면에 모아두는 즐겨찾기"
+                : "Pinned favorite tools shown on the first tab"
         case .keepAwake: return text.sectionKeepAwake
         case .brightness: return text.sectionDisplays
         case .mixer: return text.sectionMixer

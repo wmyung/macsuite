@@ -97,6 +97,8 @@ enum SettingsBackupSupport {
         DefaultsKey.menuBarBattery,
         DefaultsKey.menuBarPower,
         DefaultsKey.panelSectionOrder,
+        DefaultsKey.panelQuickStripHiddenIDs,
+        DefaultsKey.panelQuickStripOrder,
         DefaultsKey.panelUtilityOrder,
         DefaultsKey.panelControlOrder,
         DefaultsKey.panelToggleOrder,

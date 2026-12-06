@@ -692,6 +692,7 @@ if (( TEST )); then
         Sources/Vorssaint/Core/TailscaleFileShareStrings.swift
         Sources/Vorssaint/Services/CloudDrive/CloudDriveMountSupport.swift
         Sources/Vorssaint/Core/CloudDriveMountStrings.swift
+        Sources/Vorssaint/UI/MenuPanel/QuickStripSupport.swift
         Sources/Vorssaint/Services/Media/InMemoryZIPReader.swift
         Sources/Vorssaint/Services/Media/QRCodeGeneratorSupport.swift
         Sources/Vorssaint/Core/QRCodeGeneratorStrings.swift

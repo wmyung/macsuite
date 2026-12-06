@@ -41,6 +41,14 @@ All notable changes to this project are documented here. The format follows
     - Replaced the legacy `.pickerStyle(.segmented)` rotation control in `DisplayModeSettings` with a pure-SwiftUI `DisplaySegmentedChoice` pill selector to prevent macOS 26 `SystemSegmentedControl` `ObservationRegistrar` leaks.
 
 ### Fixed & Improved
+- MacSuite v1.8.5:
+  - **Independent First-Tab Customizable Favorites (`즐겨찾기`) & Cleaner Menu Panel Header (`PanelLayout` / `MenuPanelView` / `MacSuiteQuickStrip` / `QuickStripSupport`)**:
+    - Promoted `MacSuiteQuickStrip` into its own independent first tab (`PanelSectionID.favorites`, `star.fill`) right before Keep Awake & Volume Mixer so the first screen shows only your pinned favorites, while Keep Awake / Volume Mixer / System tabs each get the full popover height cleanly.
+    - Removed the decorative top BrandMark header icon (`MenuPanelHeader`) from the Menu Panel popover to reclaim ~48 pt of vertical space.
+    - Added inline **편집 (Edit)** customization right inside the Favorites tab: check only frequently used tools to pin them in the 2-column grid, reorder them up/down, and access unchecked tools anytime from the compact **더보기 (N) / More (N)** dropdown menu right next to Edit.
+  - **Zero-Click `EBUSY (exit status 16)` Auto-Recovery & Effortless Finder Access for Cloud Drive Mount (`CloudDriveMountService` / `CloudDriveMountSupport` / `CloudDriveMountSettings` / `MacSuiteQuickStrip`)**:
+    - Automatically retries up to 2 sibling fallback folders (`<name> (2)`, `<name> (3)`) inside the same mount action whenever macOS NFS returns `EBUSY (exit status 16)` (plus a 150 ms kernel vnode settle after stale unmount), so users never need to click Mount twice.
+    - Added **Auto-Open Finder on Connect** (enabled by default for manual connects/new accounts; quiet for background login/wake mounts), optional lifecycle-managed **Desktop Shortcuts** (`~/Desktop/<DriveName>` symlinks tagged with explicit MacSuite ownership xattr and verified strictly inside `~/CloudDrives/` before creation/removal), a 1-click **Reveal for Sidebar (`⌃⌘T`)** button, clickable mount paths + 1-click copy path, a direct **Open in Finder** action on the connected banner, and a 1-click **Cloud Drive Quick Bar** right inside the MacSuite Menu Bar panel to open or connect any drive immediately.
 - MacSuite v1.8.4:
   - **Fixed macOS NFS `EBUSY (exit status 16)` Mount Failure & Busy-Unmount Hangs (`CloudDriveMountService` / `CloudDriveMountSupport`)**:
     - Reversed macOS NFS unmount order to run `/sbin/umount` → `/sbin/umount -f` **while `rclone` is still alive** (unmounting in ~15 ms even with open files in Finder/MacAmp) and removed `/usr/sbin/diskutil unmount force` (which hung indefinitely on busy macOS NFS mounts), then cleanly terminating `rclone` and any verified orphan `rclone nfsmount` processes.

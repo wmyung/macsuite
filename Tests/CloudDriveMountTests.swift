@@ -269,7 +269,22 @@ enum CloudDriveMountTests {
                      && resolvedLocal == "/Users/test/.local/bin/rclone",
                      "resolveRclonePath checks managed bin then trusted Homebrew/usr-local/user-local paths")
 
-        // 11. Localization & machine-local backup isolation
+        // 11. Desktop shortcut safety guards (only direct children inside ~/CloudDrives/)
+        let desktopDir = URL(fileURLWithPath: "/Users/test/Desktop", isDirectory: true)
+        let safeMP = URL(fileURLWithPath: "/Users/test/CloudDrives/smbhealer", isDirectory: true)
+        let desktopLink = CloudDriveMountSupport.desktopShortcutURL(forMountPoint: safeMP, desktopDirectory: desktopDir)
+        suite.expect(desktopLink?.path == "/Users/test/Desktop/smbhealer",
+                     "desktopShortcutURL computes ~/Desktop/<mountFolderName>")
+        suite.expect(CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/smbhealer", mountsRoot: "/Users/test/CloudDrives")
+                     && CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/smbhealer (2)", mountsRoot: "/Users/test/CloudDrives")
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives", mountsRoot: "/Users/test/CloudDrives")
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/a/b", mountsRoot: "/Users/test/CloudDrives")
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/../Documents/secret", mountsRoot: "/Users/test/CloudDrives")
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/Desktop/important", mountsRoot: "/Users/test/CloudDrives")
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("relative/path", mountsRoot: "/Users/test/CloudDrives"),
+                     "isSafeDesktopShortcutTarget accepts only direct children of mountsRoot and rejects traversal/outside paths")
+
+        // 12. Localization & machine-local backup isolation
         for lang in AppLanguage.allCases {
             let s = FeatureStrings.cloudDriveMount(lang)
             suite.expect(!s.pageTitle.isEmpty && !s.accountsSection.isEmpty && !s.addAccountSection.isEmpty,

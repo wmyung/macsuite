@@ -45,14 +45,33 @@ final class CloudDriveMountService: ObservableObject {
     @Published private(set) var isAuthorizing: Bool = false
     @Published private(set) var reauthorizingAccountID: UUID?
     @Published private(set) var lastAddedAccountID: UUID?
+    @Published private(set) var lastMountedURL: URL?
     @Published private(set) var statusMessage: String?
     @Published private(set) var errorMessage: String?
+    @Published var openFinderOnConnect: Bool {
+        didSet {
+            UserDefaults.standard.set(openFinderOnConnect, forKey: DefaultsKey.cloudDriveOpenFinderOnConnect)
+        }
+    }
+    @Published var showDesktopShortcuts: Bool {
+        didSet {
+            UserDefaults.standard.set(showDesktopShortcuts, forKey: DefaultsKey.cloudDriveShowDesktopShortcuts)
+            let newVal = showDesktopShortcuts
+            lock.withLock {
+                lockedShowDesktopShortcuts = newVal
+                if newVal { desktopShortcutsEverEnabled = true }
+            }
+            scheduleDesktopShortcutReconcile()
+        }
+    }
 
     /// Dedicated queues so OAuth browser waits, quota queries, and different accounts never block each other.
     private let authQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.auth", qos: .userInitiated)
     private let mountQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.mount", qos: .userInitiated, attributes: .concurrent)
     private let quotaQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.quota", qos: .utility)
     private let monitorQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.monitor", qos: .utility)
+    /// Strict serial queue for all Desktop shortcut operations so toggles and mount/unmount transitions never race.
+    private let desktopShortcutQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.desktop-shortcuts", qos: .utility)
 
     private let lock = NSLock()
     /// Strict per-account serial FIFO queues so unmount/update/remove/reauth wait cleanly for any in-flight mount
@@ -67,6 +86,9 @@ final class CloudDriveMountService: ObservableObject {
     private var mountedProcesses: [UUID: Process] = [:]
     private var mountedAt: [UUID: Date] = [:]
     private var lockedActiveMountPoints: [UUID: URL] = [:]
+    private var lockedDesktopShortcuts: [UUID: String] = [:]
+    private var lockedShowDesktopShortcuts: Bool = false
+    private var desktopShortcutsEverEnabled: Bool = false
     private var ebusyBlockedPaths: Set<String> = []
     private var intentionalUnmountIDs: Set<UUID> = []
     private var reconnectAttempts: [UUID: Int] = [:]
@@ -88,10 +110,17 @@ final class CloudDriveMountService: ObservableObject {
 
     private static let keychainService = "com.wmyung.macsuite.cloud-drive"
     private static let keychainAccount = "rclone-config-passphrase"
+    private static let desktopShortcutXattrName = "com.wmyung.macsuite.cloud-drive-shortcut"
+    private static let desktopShortcutXattrValue = "1"
 
     var mountsRootDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(CloudDriveMountSupport.defaultMountsFolderName, isDirectory: true)
+    }
+
+    private var desktopDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop", isDirectory: true)
     }
 
     private var configDirectory: URL {
@@ -135,6 +164,16 @@ final class CloudDriveMountService: ObservableObject {
     }
 
     private init() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: DefaultsKey.cloudDriveOpenFinderOnConnect) != nil {
+            self.openFinderOnConnect = defaults.bool(forKey: DefaultsKey.cloudDriveOpenFinderOnConnect)
+        } else {
+            self.openFinderOnConnect = true
+        }
+        let showDesk = defaults.bool(forKey: DefaultsKey.cloudDriveShowDesktopShortcuts)
+        self.showDesktopShortcuts = showDesk
+        self.lockedShowDesktopShortcuts = showDesk
+        self.desktopShortcutsEverEnabled = showDesk
         loadSavedAccounts()
         let found = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory)
         rclonePath = found
@@ -272,9 +311,211 @@ final class CloudDriveMountService: ObservableObject {
         NSWorkspace.shared.open(mountsRootDirectory)
     }
 
+    func revealMountsRootInFinder() {
+        ensureMountsRootExists()
+        NSWorkspace.shared.activateFileViewerSelecting([mountsRootDirectory])
+    }
+
+    func openURLInFinder(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
     func openAccountInFinder(_ account: CloudDriveAccount) {
         guard let mp = effectiveMountPoint(for: account) else { return }
         NSWorkspace.shared.open(mp)
+    }
+
+    func copyMountPathToClipboard(for account: CloudDriveAccount) -> String? {
+        guard let mp = effectiveMountPoint(for: account) else { return nil }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(mp.path, forType: .string)
+        return mp.path
+    }
+
+    /// Schedules a strictly serialized reconciliation of `~/Desktop/<DriveName>` symlinks against live state.
+    /// Never touches `~/Desktop` at all if the user has never enabled Desktop shortcuts (zero spurious TCC prompts).
+    private func scheduleDesktopShortcutReconcile() {
+        let shouldWork: Bool = lock.withLock {
+            lockedShowDesktopShortcuts || desktopShortcutsEverEnabled || !lockedDesktopShortcuts.isEmpty
+        }
+        guard shouldWork else { return }
+        desktopShortcutQueue.async { [weak self] in
+            self?.reconcileDesktopShortcutsSync()
+        }
+    }
+
+    /// Reconciles `~/Desktop` symlinks on `desktopShortcutQueue` using live state under `lock`,
+    /// directory-fd (`O_DIRECTORY`) + `O_SYMLINK | O_NOFOLLOW` descriptor checks, and an explicit
+    /// MacSuite ownership xattr (`com.wmyung.macsuite.cloud-drive-shortcut = "1"`) so user files
+    /// and user-created symlinks on Desktop are NEVER overwritten or deleted.
+    private func reconcileDesktopShortcutsSync() {
+        let (enabled, everEnabled, liveMounted, trackedMap, accountsSnap): (
+            Bool, Bool, [UUID: URL], [UUID: String], [CloudDriveAccount]
+        ) = lock.withLock {
+            var mounted: [UUID: URL] = [:]
+            for (id, url) in lockedActiveMountPoints {
+                if lockedStates[id]?.isMounted == true && mountedProcesses[id]?.isRunning == true {
+                    mounted[id] = url
+                }
+            }
+            return (lockedShowDesktopShortcuts, desktopShortcutsEverEnabled, mounted, lockedDesktopShortcuts, lockedAccounts)
+        }
+        guard enabled || everEnabled || !trackedMap.isEmpty else { return }
+
+        let dirFD = open(desktopDirectory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard dirFD >= 0 else { return }
+        defer { close(dirFD) }
+
+        if !enabled {
+            for (id, name) in trackedMap {
+                removeOwnedDesktopSymlink(named: name, inDirFD: dirFD)
+                lock.withLock { _ = lockedDesktopShortcuts.removeValue(forKey: id) }
+            }
+            // Also clean any MacSuite-xattr-tagged shortcut left from a prior session.
+            for acc in accountsSnap {
+                var names = [acc.mountFolderName]
+                names.append(contentsOf: CloudDriveMountSupport.fallbackFolderNames(for: acc.mountFolderName))
+                for name in names {
+                    removeOwnedDesktopSymlink(named: name, inDirFD: dirFD)
+                }
+            }
+            return
+        }
+
+        // Remove tracked shortcuts for accounts that disconnected or changed mount folder name.
+        for (id, oldName) in trackedMap {
+            let desiredName = liveMounted[id].flatMap {
+                CloudDriveMountSupport.desktopShortcutURL(forMountPoint: $0, desktopDirectory: desktopDirectory)?.lastPathComponent
+            }
+            if desiredName != oldName {
+                removeOwnedDesktopSymlink(named: oldName, inDirFD: dirFD)
+                lock.withLock {
+                    if lockedDesktopShortcuts[id] == oldName {
+                        lockedDesktopShortcuts.removeValue(forKey: id)
+                    }
+                }
+            }
+        }
+
+        // Ensure owned symlinks exist for all currently mounted accounts.
+        for (id, mp) in liveMounted {
+            guard let linkName = CloudDriveMountSupport.desktopShortcutURL(
+                forMountPoint: mp,
+                desktopDirectory: desktopDirectory
+            )?.lastPathComponent else { continue }
+            if ensureOwnedDesktopSymlink(named: linkName, targetPath: mp.path, inDirFD: dirFD) {
+                lock.withLock { lockedDesktopShortcuts[id] = linkName }
+            }
+        }
+    }
+
+    private func isOwnedDesktopSymlink(fd: Int32, named name: String, inDirFD dirFD: Int32, outTarget: inout String?) -> Bool {
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK else {
+            return false
+        }
+        var xattrBuf = [CChar](repeating: 0, count: 16)
+        let xlen = fgetxattr(fd, Self.desktopShortcutXattrName, &xattrBuf, xattrBuf.count, 0, 0)
+        guard xlen == Self.desktopShortcutXattrValue.utf8.count else {
+            return false
+        }
+        let xval = String(bytes: xattrBuf.prefix(Int(xlen)).map { UInt8(bitPattern: $0) }, encoding: .utf8)
+        guard xval == Self.desktopShortcutXattrValue else {
+            return false
+        }
+        var linkBuf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let n = readlinkat(dirFD, name, &linkBuf, linkBuf.count - 1)
+        guard n > 0 else { return false }
+        linkBuf[n] = 0
+        let target = String(cString: linkBuf)
+        guard CloudDriveMountSupport.isSafeDesktopShortcutTarget(target, mountsRoot: mountsRootDirectory.path) else {
+            return false
+        }
+        outTarget = target
+        return true
+    }
+
+    private func stampDesktopShortcutXattr(named name: String, inDirFD dirFD: Int32) -> Bool {
+        let linkFD = openat(dirFD, name, O_SYMLINK | O_NOFOLLOW | O_CLOEXEC)
+        guard linkFD >= 0 else { return false }
+        defer { close(linkFD) }
+        var st = stat()
+        guard fstat(linkFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK else { return false }
+        let valBytes = Array(Self.desktopShortcutXattrValue.utf8)
+        return valBytes.withUnsafeBytes { raw in
+            fsetxattr(linkFD, Self.desktopShortcutXattrName, raw.baseAddress, raw.count, 0, 0) == 0
+        }
+    }
+
+    private func ensureOwnedDesktopSymlink(named name: String, targetPath: String, inDirFD dirFD: Int32) -> Bool {
+        let existingFD = openat(dirFD, name, O_SYMLINK | O_NOFOLLOW | O_CLOEXEC)
+        if existingFD >= 0 {
+            defer { close(existingFD) }
+            var existingSt = stat()
+            guard fstat(existingFD, &existingSt) == 0 else { return false }
+            var existingTarget: String?
+            guard isOwnedDesktopSymlink(fd: existingFD, named: name, inDirFD: dirFD, outTarget: &existingTarget) else {
+                // Existing entry is a user file, folder, or user-created symlink: never overwrite it.
+                return false
+            }
+            if let existingTarget,
+               CloudDriveMountSupport.canonicalNormalizedPath(existingTarget) == CloudDriveMountSupport.canonicalNormalizedPath(targetPath) {
+                return true
+            }
+            // Atomically replace owned symlink via a pre-tagged temp symlink + inode re-check + renameat.
+            let tmpName = ".macsuite-shortcut.\(UUID().uuidString)"
+            guard symlinkat(targetPath, dirFD, tmpName) == 0 else { return false }
+            guard stampDesktopShortcutXattr(named: tmpName, inDirFD: dirFD) else {
+                _ = unlinkat(dirFD, tmpName, 0)
+                return false
+            }
+            var curSt = stat()
+            guard fstatat(dirFD, name, &curSt, AT_SYMLINK_NOFOLLOW) == 0,
+                  curSt.st_dev == existingSt.st_dev,
+                  curSt.st_ino == existingSt.st_ino else {
+                _ = unlinkat(dirFD, tmpName, 0)
+                return false
+            }
+            if renameat(dirFD, tmpName, dirFD, name) != 0 {
+                _ = unlinkat(dirFD, tmpName, 0)
+                return false
+            }
+            return true
+        }
+        guard errno == ENOENT else { return false }
+        // Create temp symlink -> stamp ownership xattr FIRST -> publish atomically with RENAME_EXCL
+        // so it NEVER overwrites any user file created concurrently and NEVER exposes an untagged symlink.
+        let tmpName = ".macsuite-shortcut.\(UUID().uuidString)"
+        guard symlinkat(targetPath, dirFD, tmpName) == 0 else { return false }
+        guard stampDesktopShortcutXattr(named: tmpName, inDirFD: dirFD) else {
+            _ = unlinkat(dirFD, tmpName, 0)
+            return false
+        }
+        if renameatx_np(dirFD, tmpName, dirFD, name, UInt32(RENAME_EXCL)) != 0 {
+            _ = unlinkat(dirFD, tmpName, 0)
+            return false
+        }
+        return true
+    }
+
+    private func removeOwnedDesktopSymlink(named name: String, inDirFD dirFD: Int32) {
+        let linkFD = openat(dirFD, name, O_SYMLINK | O_NOFOLLOW | O_CLOEXEC)
+        guard linkFD >= 0 else { return }
+        defer { close(linkFD) }
+        var fdSt = stat()
+        guard fstat(linkFD, &fdSt) == 0 else { return }
+        var target: String?
+        guard isOwnedDesktopSymlink(fd: linkFD, named: name, inDirFD: dirFD, outTarget: &target) else {
+            return
+        }
+        // Re-verify the directory entry still refers to the exact same inode before unlinking.
+        var curSt = stat()
+        guard fstatat(dirFD, name, &curSt, AT_SYMLINK_NOFOLLOW) == 0,
+              curSt.st_dev == fdSt.st_dev,
+              curSt.st_ino == fdSt.st_ino else {
+            return
+        }
+        _ = unlinkat(dirFD, name, 0)
     }
 
     private func effectiveMountPoint(for account: CloudDriveAccount) -> URL? {
@@ -711,7 +952,7 @@ final class CloudDriveMountService: ObservableObject {
 
             let currentGen = self.lock.withLock { self.isStarted ? self.lifecycleGeneration : nil }
             self.serialQueue(for: newAccount.id).async { [weak self] in
-                self?.mountSync(account: newAccount, isAutoReconnect: false, expectedGeneration: currentGen)
+                self?.mountSync(account: newAccount, isAutoReconnect: false, expectedGeneration: currentGen, openFinderOnSuccess: true)
             }
         }
     }
@@ -863,7 +1104,7 @@ final class CloudDriveMountService: ObservableObject {
                     }
                 }
                 guard let latestAcc else { return }
-                self.mountSync(account: latestAcc, isAutoReconnect: false, expectedGeneration: currentGen)
+                self.mountSync(account: latestAcc, isAutoReconnect: false, expectedGeneration: currentGen, openFinderOnSuccess: true)
             }
         }
     }
@@ -880,7 +1121,7 @@ final class CloudDriveMountService: ObservableObject {
 
     // MARK: - Mount / Unmount / Update / Safe Cache Clear / Remove
 
-    func mount(accountID: UUID) {
+    func mount(accountID: UUID, openFinderOnSuccess: Bool = true) {
         guard let acc = accounts.first(where: { $0.id == accountID }) else { return }
         errorMessage = nil
         let gen: UInt64? = lock.withLock {
@@ -891,7 +1132,7 @@ final class CloudDriveMountService: ObservableObject {
             return isStarted ? lifecycleGeneration : nil
         }
         serialQueue(for: accountID).async { [weak self] in
-            self?.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen)
+            self?.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen, openFinderOnSuccess: openFinderOnSuccess)
         }
     }
 
@@ -1094,10 +1335,12 @@ final class CloudDriveMountService: ObservableObject {
                 self.lockedStates.removeValue(forKey: accountID)
                 _ = self.accountQueues.removeValue(forKey: accountID)
             }
+            self.scheduleDesktopShortcutReconcile()
             DispatchQueue.main.async {
                 self.accounts.removeAll { $0.id == accountID }
                 self.states.removeValue(forKey: accountID)
                 self.quotas.removeValue(forKey: accountID)
+                self.lastMountedURL = nil
                 self.persistAccounts()
                 self.statusMessage = isKo
                     ? "‘\(acc.displayName)’ 계정을 안전하게 삭제했습니다."
@@ -1115,7 +1358,13 @@ final class CloudDriveMountService: ObservableObject {
 
     // MARK: - Synchronous Per-Account Mount / Unmount Internals (Per-Account Serial Queue)
 
-    private func mountSync(account: CloudDriveAccount, isAutoReconnect: Bool, expectedGeneration: UInt64?) {
+    private func mountSync(
+        account: CloudDriveAccount,
+        isAutoReconnect: Bool,
+        expectedGeneration: UInt64?,
+        openFinderOnSuccess: Bool = false,
+        ebusyRetryCount: Int = 0
+    ) {
         let isKo = L10n.shared.language == .ko
 
         // Check lifecycle & already-running state before doing any work.
@@ -1176,6 +1425,10 @@ final class CloudDriveMountService: ObservableObject {
         }
         if !preferredOwnedByOther && mountCheckState(preferredMP.path) == .mounted {
             unmountPathSync(preferredMP.path)
+            if mountCheckState(preferredMP.path) == .notMounted {
+                // Brief settle so macOS kernel finishes draining the old NFS vnode before remounting.
+                Thread.sleep(forTimeInterval: 0.15)
+            }
         }
 
         // Step 2: Atomically select & reserve an unmounted, non-colliding mountpoint under `lock`
@@ -1337,6 +1590,7 @@ final class CloudDriveMountService: ObservableObject {
             // During the 15s startup phase, mountSync owns all state transitions & retry scheduling.
             guard postStartup, wasTracked, stillExists else { return }
 
+            self.scheduleDesktopShortcutReconcile()
             if wasIntentional || finished.terminationStatus == 0 {
                 self.setState(.disconnected, for: account.id)
                 return
@@ -1477,8 +1731,12 @@ final class CloudDriveMountService: ObservableObject {
 
         if mounted {
             reconcileWatchdog()
+            scheduleDesktopShortcutReconcile()
+            let shouldOpenFinder = openFinderOnSuccess
+                && (UserDefaults.standard.object(forKey: DefaultsKey.cloudDriveOpenFinderOnConnect) as? Bool ?? true)
             DispatchQueue.main.async {
                 self.errorMessage = nil
+                self.lastMountedURL = mountPoint
                 if usedFallbackMount {
                     self.statusMessage = isKo
                         ? "이전 폴더가 macOS에 잠겨 있어 ‘\(account.displayName)’ 드라이브를 \(mountPoint.path)에 안전하게 연결했습니다."
@@ -1487,6 +1745,9 @@ final class CloudDriveMountService: ObservableObject {
                     self.statusMessage = isKo
                         ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
                         : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
+                }
+                if shouldOpenFinder {
+                    NSWorkspace.shared.open(mountPoint)
                 }
             }
             quotaQueue.async { [weak self] in
@@ -1498,31 +1759,13 @@ final class CloudDriveMountService: ObservableObject {
             if mountCheckState(mountPoint.path) == .mounted {
                 unmountPathSync(mountPoint.path)
             }
-            let detachedCleanly = (mountCheckState(mountPoint.path) == .notMounted)
+            let postCheckState = mountCheckState(mountPoint.path)
+            let detachedCleanly = (postCheckState == .notMounted)
             if timedOutWhileRunning && detachedCleanly {
                 Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
             }
-            if detachedCleanly {
+            if detachedCleanly || !proc.isRunning {
                 _ = terminationDoneSem.wait(timeout: .now() + 1.5)
-                lock.withLock {
-                    if mountedProcesses[account.id] === proc {
-                        mountedProcesses.removeValue(forKey: account.id)
-                    }
-                    mountedAt.removeValue(forKey: account.id)
-                }
-                setActiveMountPoint(nil, for: account.id)
-            }
-            reconcileWatchdog()
-
-            let aborted: Bool = lock.withLock {
-                let stopped = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
-                return stopped || intentionalUnmountIDs.contains(account.id)
-            }
-            if aborted {
-                if detachedCleanly {
-                    setState(.disconnected, for: account.id)
-                }
-                return
             }
 
             let (parsedError, rawSnapshot): (CloudDriveClassifiedError?, String) = errBufLock.withLock {
@@ -1545,9 +1788,50 @@ final class CloudDriveMountService: ObservableObject {
                 )
             }
 
+            // Only untrack if the mount is confirmed `.notMounted`, OR if our own `rclone` already exited
+            // specifically with `EBUSY (16)` (proving it never mounted onto this pre-wedged path) and `getfsstat`
+            // is healthy (`!= .unknown`). Never untrack on `.unknown` or while a mount we started may still be active.
+            let failedToMountPreWedged = finalError.isMountPointBusy && !proc.isRunning && postCheckState != .unknown
+            let canUntrack = (detachedCleanly || failedToMountPreWedged) && !proc.isRunning
+            if canUntrack {
+                lock.withLock {
+                    if mountedProcesses[account.id] === proc {
+                        mountedProcesses.removeValue(forKey: account.id)
+                    }
+                    mountedAt.removeValue(forKey: account.id)
+                }
+                setActiveMountPoint(nil, for: account.id)
+            }
+            reconcileWatchdog()
+            scheduleDesktopShortcutReconcile()
+
+            let aborted: Bool = lock.withLock {
+                let stopped = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
+                return stopped || intentionalUnmountIDs.contains(account.id)
+            }
+            if aborted {
+                if detachedCleanly {
+                    setState(.disconnected, for: account.id)
+                }
+                return
+            }
+
             if finalError.isMountPointBusy {
                 let blockedLower = CloudDriveMountSupport.canonicalNormalizedPath(mountPoint.path).lowercased()
                 lock.withLock { _ = ebusyBlockedPaths.insert(blockedLower) }
+                // Automatically recover onto the next clean sibling folder (`<name> (2)`) within the
+                // same click (up to 2 automatic retries) so users never hit a manual EBUSY 16 failure.
+                if canUntrack && ebusyRetryCount < 2 {
+                    Thread.sleep(forTimeInterval: 0.2)
+                    mountSync(
+                        account: account,
+                        isAutoReconnect: isAutoReconnect,
+                        expectedGeneration: expectedGeneration,
+                        openFinderOnSuccess: openFinderOnSuccess,
+                        ebusyRetryCount: ebusyRetryCount + 1
+                    )
+                    return
+                }
             }
 
             if finalError.needsReauth {
@@ -1600,6 +1884,7 @@ final class CloudDriveMountService: ObservableObject {
         if proc?.isRunning != true {
             setActiveMountPoint(nil, for: account.id)
             setState(.disconnected, for: account.id)
+            scheduleDesktopShortcutReconcile()
             return true
         }
         let isKo = L10n.shared.language == .ko
@@ -1654,6 +1939,14 @@ final class CloudDriveMountService: ObservableObject {
         }
 
         _ = group.wait(timeout: .now() + timeoutSeconds)
+        let shouldCleanDesktop: Bool = lock.withLock {
+            lockedShowDesktopShortcuts || desktopShortcutsEverEnabled || !lockedDesktopShortcuts.isEmpty
+        }
+        if shouldCleanDesktop {
+            desktopShortcutQueue.sync {
+                self.reconcileDesktopShortcutsSync()
+            }
+        }
     }
 
     // MARK: - Health Watchdog, Sleep/Wake & Network Recovery
@@ -2341,6 +2634,7 @@ final class CloudDriveMountService: ObservableObject {
             if case .error = newState {
                 // Never leave a stale blue "Mounted" banner contradicting a newly surfaced error.
                 self.statusMessage = nil
+                self.lastMountedURL = nil
             }
         }
     }

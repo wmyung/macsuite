@@ -78,6 +78,7 @@ struct MenuPanelView: View {
     @AppStorage(DefaultsKey.monitorShowDisk) private var showDisk = true
     @AppStorage(DefaultsKey.monitorShowPower) private var showPower = true
     @AppStorage(DefaultsKey.panelShowFanControl) private var showFanControl = true
+    @AppStorage(DefaultsKey.panelShowFavorites) private var showFavorites = true
     @AppStorage(DefaultsKey.panelShowKeepAwake) private var showKeepAwake = true
     @AppStorage(DefaultsKey.panelShowBrightness) private var showBrightness = true
     @AppStorage(DefaultsKey.brightnessControlEnabled) private var brightnessEnabled = false
@@ -89,7 +90,7 @@ struct MenuPanelView: View {
     @State private var navigableContentHeight: CGFloat = 0
     @State private var metricContentHeight: CGFloat = 0
     @State private var updateBannerHeight: CGFloat = 0
-    @State private var selectedSection: PanelSectionID = PanelLayout.order.first ?? .keepAwake
+    @State private var selectedSection: PanelSectionID = PanelLayout.order.first ?? .favorites
     @State private var selectedMetric: MetricDetailKind?
     @FocusState private var focusedSection: PanelSectionID?
 
@@ -213,15 +214,11 @@ struct MenuPanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             UpdateBanner()
                 .reportHeight($updateBannerHeight)
-            header
             sectionNavigation
 
             OverlayScrollView(measuredHeight: $navigableContentHeight) {
-                VStack(alignment: .leading, spacing: 12) {
-                    MacSuiteQuickStrip()
-                    section(for: activeSection, collapsible: false)
-                }
-                .frame(width: 308)
+                section(for: activeSection, collapsible: false)
+                    .frame(width: 308)
             }
             .frame(width: 308, height: navigableScrollHeight)
 
@@ -236,7 +233,6 @@ struct MenuPanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             UpdateBanner()
                 .reportHeight($updateBannerHeight)
-            header
 
             if let selectedMetric {
                 metricNavigationHeader(selectedMetric)
@@ -268,7 +264,7 @@ struct MenuPanelView: View {
     }
 
     private var activeSection: PanelSectionID {
-        visibleSections.contains(selectedSection) ? selectedSection : (visibleSections.first ?? .keepAwake)
+        visibleSections.contains(selectedSection) ? selectedSection : (visibleSections.first ?? .favorites)
     }
 
     private var navigableScrollHeight: CGFloat {
@@ -293,11 +289,12 @@ struct MenuPanelView: View {
         let bannerHeight = updates.state.showsMenuPanelBanner(manualFeedbackVisible: updates.manualFeedbackVisible)
             ? (max(updateBannerHeight, 48) + 12)
             : 0
-        return 180 + bannerHeight
+        return 132 + bannerHeight
     }
 
     private var estimatedNavigableContentHeight: CGFloat {
         switch activeSection {
+        case .favorites: return 280
         case .keepAwake: return 250
         case .brightness: return 140
         case .mixer: return 250
@@ -330,6 +327,7 @@ struct MenuPanelView: View {
     @ViewBuilder
     private func section(for id: PanelSectionID, collapsible: Bool = true) -> some View {
         switch id {
+        case .favorites: if showFavorites { MacSuiteQuickStrip() }
         case .keepAwake: KeepAwakeCard(collapsible: collapsible)
         case .brightness: if showBrightness { BrightnessSection(collapsible: collapsible) }
         case .mixer: if showMixer { mixerOrPrioritySection(collapsible: collapsible) }
@@ -369,7 +367,7 @@ struct MenuPanelView: View {
     /// The rule lives in PanelLayout; reading the @AppStorage values here is
     /// what keeps the tabs refreshing when Settings flips one of them.
     private func isSectionVisible(_ id: PanelSectionID) -> Bool {
-        _ = (showKeepAwake, showBrightness, brightnessEnabled, showMixer, showSystem, showNetwork,
+        _ = (showFavorites, showKeepAwake, showBrightness, brightnessEnabled, showMixer, showSystem, showNetwork,
              showDisk, showPower, showFanControl, showUtilities, showControls, showToggles, showWallpaper)
         return PanelLayout.isVisibleInPanel(id)
     }
@@ -455,10 +453,6 @@ struct MenuPanelView: View {
         // alert, it isn't stranded on top of the still-open panel.
         appDelegate()?.closePopover()
         CleaningModeManager.shared.activate()
-    }
-
-    private var header: some View {
-        MenuPanelHeader()
     }
 
     private var footer: some View {
@@ -580,40 +574,6 @@ struct MenuPanelView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-    }
-}
-
-private struct MenuPanelHeader: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var l10n = L10n.shared
-
-    var body: some View {
-        ZStack {
-            BrandMark(width: 48, tint: markTint)
-                .frame(height: 28)
-                .accessibilityHidden(true)
-
-            if AppInfo.isBeta {
-                HStack {
-                    Text(l10n.s.betaBadgeLabel.uppercased())
-                        .font(.system(size: 9, weight: .bold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.18))
-                        .foregroundStyle(.orange)
-                        .clipShape(Capsule())
-
-                    Spacer()
-                }
-            }
-        }
-        .frame(height: 28)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var markTint: Color {
-        colorScheme == .light ? Color(white: 0.03) : .white
     }
 }
 

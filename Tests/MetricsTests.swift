@@ -284,6 +284,7 @@ struct MetricsTests {
             ("resumable-download", { ResumableDownloadTests.run(suite) }),
             ("winamp-player", { WinampPlayerTests.run(suite) }),
             ("cloud-drive-mount", { CloudDriveMountTests.run(suite) }),
+            ("quick-strip", { QuickStripTests.run(suite) }),
         ]
         var selected = Set<String>()
         var listOnly = false

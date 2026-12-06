@@ -19,6 +19,7 @@ struct CloudDriveMountSettings: View {
     @State private var customClientID: String = ""
     @State private var customClientSecret: String = ""
     @State private var copiedBrewCmd: Bool = false
+    @State private var copiedPathAccountID: UUID?
     @State private var pendingRemovalAccount: CloudDriveAccount?
     @State private var editingAccountID: UUID?
     @State private var editDraftName: String = ""
@@ -39,10 +40,21 @@ struct CloudDriveMountSettings: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button(strings.openDrivesFolderButton) {
-                        service.openMountsRootInFinder()
+                    HStack(spacing: 6) {
+                        Button(isKo ? "사이드바용 위치 보기" : "Reveal for Sidebar") {
+                            service.revealMountsRootInFinder()
+                        }
+                        .controlSize(.small)
+                        .help(isKo
+                              ? "Finder에서 CloudDrives 폴더를 선택해 엽니다. ⌃⌘T를 누르거나 사이드바 즐겨찾기로 드래그해 고정하세요."
+                              : "Reveals ~/CloudDrives in Finder. Press ⌃⌘T or drag it to Finder Sidebar Favorites.")
+
+                        Button(strings.openDrivesFolderButton) {
+                            service.openMountsRootInFinder()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
 
                 if let err = service.errorMessage {
@@ -53,12 +65,23 @@ struct CloudDriveMountSettings: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 } else if let msg = service.statusMessage {
-                    Label(msg, systemImage: "info.circle.fill")
-                        .font(.callout)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 10) {
+                        Label(msg, systemImage: "info.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(Color.accentColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        if let url = service.lastMountedURL {
+                            Button(isKo ? "Finder로 열기" : "Open in Finder") {
+                                service.openURLInFinder(url)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
 
                 accountsListCard
@@ -114,6 +137,23 @@ struct CloudDriveMountSettings: View {
                     }
                 }
             }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 16) {
+                    Toggle(isKo ? "연결 시 Finder 자동 열기" : "Open Finder on Connect", isOn: $service.openFinderOnConnect)
+                    Toggle(isKo ? "바탕화면에 바로가기 표시" : "Show Desktop Shortcuts", isOn: $service.showDesktopShortcuts)
+                }
+                .font(.caption)
+
+                Text(isKo
+                     ? "팁: 연결된 드라이브는 상단 메뉴바 MacSuite 패널에서도 바로 열 수 있습니다. Finder 사이드바에 고정하려면 ‘사이드바용 위치 보기’ 클릭 후 ⌃⌘T를 누르세요."
+                     : "Tip: Open connected drives anytime from the MacSuite menu bar panel, or click ‘Reveal for Sidebar’ and press ⌃⌘T in Finder to pin ~/CloudDrives.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -145,9 +185,46 @@ struct CloudDriveMountSettings: View {
                             pillBadge(isKo ? "공유 문서함" : "Shared", tint: .purple)
                         }
                     }
-                    Text("\(mountPreview) · \(statusLabel(state))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Button {
+                            if state.isMounted {
+                                service.openAccountInFinder(account)
+                            } else {
+                                service.openMountsRootInFinder()
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 10))
+                                Text(mountPreview)
+                                    .underline(state.isMounted)
+                            }
+                            .font(.caption)
+                            .foregroundStyle(state.isMounted ? Color.accentColor : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(isKo ? "클릭해 Finder에서 열기" : "Click to open in Finder")
+
+                        Button {
+                            _ = service.copyMountPathToClipboard(for: account)
+                            copiedPathAccountID = account.id
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                if copiedPathAccountID == account.id {
+                                    copiedPathAccountID = nil
+                                }
+                            }
+                        } label: {
+                            Image(systemName: copiedPathAccountID == account.id ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(copiedPathAccountID == account.id ? Color.green : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(isKo ? "전체 경로 복사" : "Copy full path")
+
+                        Text("· \(statusLabel(state))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Spacer()
@@ -157,6 +234,7 @@ struct CloudDriveMountSettings: View {
                         Button(isKo ? "Finder 열기" : "Open") {
                             service.openAccountInFinder(account)
                         }
+                        .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         Button(isKo ? "연결 해제" : "Unmount") {
                             service.unmount(accountID: account.id)

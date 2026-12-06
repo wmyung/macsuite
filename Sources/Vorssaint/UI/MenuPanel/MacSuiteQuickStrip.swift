@@ -25,22 +25,30 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var cloudDrive = CloudDriveMountService.shared
     @ObservedObject private var skyObservatory = SkyObservatoryService.shared
 
+    @AppStorage(DefaultsKey.panelQuickStripHiddenIDs) private var hiddenIDsRaw = ""
+    @AppStorage(DefaultsKey.panelQuickStripOrder) private var customOrderRaw = ""
+    @State private var isEditingQuickStrip = false
+
+    private var availableItems: Set<QuickStripItemID> {
+        Set(QuickStripItemID.allCases.filter { $0.feature.isAvailable })
+    }
+
     private var hasAnyItem: Bool {
-        AppFeature.tailIME.isAvailable
-            || AppFeature.bluetoothAudio.isAvailable
-            || AppFeature.displayMode.isAvailable
-            || AppFeature.tailscaleQuick.isAvailable
-            || AppFeature.tailscaleFileShare.isAvailable
-            || AppFeature.cloudDriveMount.isAvailable
-            || AppFeature.qrCodeGenerator.isAvailable
-            || AppFeature.menuBarOrganizer.isAvailable
-            || AppFeature.youtubeDownloader.isAvailable
-            || AppFeature.pdfFileTools.isAvailable
-            || AppFeature.aiTokenBar.isAvailable
-            || AppFeature.worldRadio.isAvailable
-            || AppFeature.aiPlaylistDJ.isAvailable
-            || AppFeature.winampPlayer.isAvailable
-            || AppFeature.skyObservatory.isAvailable
+        !availableItems.isEmpty
+    }
+
+    private var partitioned: (pinned: [QuickStripItemID], overflow: [QuickStripItemID]) {
+        QuickStripSupport.partitionItems(
+            available: availableItems,
+            hiddenRaw: hiddenIDsRaw,
+            customOrderRaw: customOrderRaw
+        )
+    }
+
+    private var shouldShowCloudDriveQuickBar: Bool {
+        guard AppFeature.cloudDriveMount.isAvailable && !cloudDrive.accounts.isEmpty else { return false }
+        let anyMounted = cloudDrive.accounts.contains { cloudDrive.states[$0.id]?.isMounted == true }
+        return partitioned.pinned.contains(.cloudDriveMount) || anyMounted
     }
 
     var body: some View {
@@ -124,77 +132,251 @@ struct MacSuiteQuickStrip: View {
                     .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
-                HStack(spacing: 6) {
-                    if AppFeature.tailIME.isAvailable {
-                        tailIMEChip
-                    }
-                    if AppFeature.bluetoothAudio.isAvailable {
-                        bluetoothChip
-                    }
+                quickStripHeaderBar
+
+                if isEditingQuickStrip {
+                    quickStripCustomizerCard
                 }
 
-                if AppFeature.displayMode.isAvailable || AppFeature.tailscaleQuick.isAvailable {
+                let rows = QuickStripSupport.pairRows(partitioned.pinned)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 6) {
-                        if AppFeature.displayMode.isAvailable {
-                            displayChip
-                        }
-                        if AppFeature.tailscaleQuick.isAvailable {
-                            tailscaleChip
+                        ForEach(row) { item in
+                            chipView(for: item)
                         }
                     }
                 }
 
-                if AppFeature.menuBarOrganizer.isAvailable || AppFeature.youtubeDownloader.isAvailable {
-                    HStack(spacing: 6) {
-                        if AppFeature.menuBarOrganizer.isAvailable {
-                            menuBarOrganizerChip
-                        }
-                        if AppFeature.youtubeDownloader.isAvailable {
-                            youtubeChip
+                if shouldShowCloudDriveQuickBar {
+                    cloudDriveQuickBar
+                }
+            }
+        }
+    }
+
+    private var quickStripHeaderBar: some View {
+        let isKo = l10n.language == .ko
+        let overflow = partitioned.overflow
+        return HStack(spacing: 6) {
+            Text(isKo ? "즐겨찾기" : "Favorites")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !overflow.isEmpty {
+                Menu {
+                    ForEach(overflow) { item in
+                        Button {
+                            openFeature(for: item)
+                        } label: {
+                            Label(item.label(korean: isKo), systemImage: item.sfSymbol)
                         }
                     }
-                }
-                if AppFeature.pdfFileTools.isAvailable || AppFeature.worldRadio.isAvailable {
-                    HStack(spacing: 6) {
-                        if AppFeature.pdfFileTools.isAvailable {
-                            pdfToolsChip
-                        }
-                        if AppFeature.worldRadio.isAvailable {
-                            worldRadioChip
-                        }
+                    Divider()
+                    Button {
+                        isEditingQuickStrip = true
+                    } label: {
+                        Label(isKo ? "빠른 메뉴 구성 편집…" : "Customize Quick Menu…", systemImage: "slider.horizontal.3")
                     }
-                }
-                if AppFeature.aiPlaylistDJ.isAvailable || AppFeature.qrCodeGenerator.isAvailable {
-                    HStack(spacing: 6) {
-                        if AppFeature.aiPlaylistDJ.isAvailable {
-                            aiPlaylistChip
-                        }
-                        if AppFeature.qrCodeGenerator.isAvailable {
-                            qrCodeChip
-                        }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 10))
+                        Text(isKo ? "더보기 (\(overflow.count))" : "More (\(overflow.count))")
+                            .font(.system(size: 9.5, weight: .medium))
                     }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.05), in: Capsule())
                 }
-                if AppFeature.winampPlayer.isAvailable || AppFeature.cloudDriveMount.isAvailable {
-                    HStack(spacing: 6) {
-                        if AppFeature.winampPlayer.isAvailable {
-                            winampChip
-                        }
-                        if AppFeature.cloudDriveMount.isAvailable {
-                            cloudDriveChip
-                        }
-                    }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(isKo ? "숨겨둔 기능 메뉴에서 바로 열기" : "Open hidden tools from menu")
+            }
+
+            Button {
+                isEditingQuickStrip.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: isEditingQuickStrip ? "checkmark" : "slider.horizontal.3")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(isEditingQuickStrip ? (isKo ? "완료" : "Done") : (isKo ? "편집" : "Edit"))
+                        .font(.system(size: 9.5, weight: .medium))
                 }
-                if AppFeature.aiTokenBar.isAvailable || AppFeature.skyObservatory.isAvailable {
-                    HStack(spacing: 6) {
-                        if AppFeature.aiTokenBar.isAvailable {
-                            aiTokenBarChip
+                .foregroundStyle(isEditingQuickStrip ? Color.white : .secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    isEditingQuickStrip ? Color.accentColor : Color.primary.opacity(0.05),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .help(isKo ? "빠른 메뉴에 올릴 항목 선택 및 순서 변경" : "Choose which tiles appear in Quick Menu and reorder")
+        }
+    }
+
+    private var quickStripCustomizerCard: some View {
+        let isKo = l10n.language == .ko
+        let available = availableItems
+        let ordered = QuickStripSupport.orderedAvailableItems(available: available, customOrderRaw: customOrderRaw)
+        let hiddenSet = Set(QuickStripSupport.decodeIDs(hiddenIDsRaw))
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(isKo
+                 ? "자주 쓰는 항목만 체크해 위 화면에 올리세요. 해제한 항목은 ‘더보기’ 메뉴에서 바로 열 수 있습니다."
+                 : "Check favorites to pin them above. Unchecked tools stay accessible in the ‘More’ menu.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ScrollView {
+                VStack(spacing: 3) {
+                    ForEach(Array(ordered.enumerated()), id: \.element) { idx, item in
+                        let isPinned = !hiddenSet.contains(item)
+                        HStack(spacing: 6) {
+                            Button {
+                                hiddenIDsRaw = QuickStripSupport.toggleHidden(item, hiddenRaw: hiddenIDsRaw)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isPinned ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isPinned ? Color.accentColor : .secondary)
+                                    Image(systemName: item.sfSymbol)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(isPinned ? .primary : .secondary)
+                                        .frame(width: 14)
+                                    Text(item.label(korean: isKo))
+                                        .font(.system(size: 10, weight: isPinned ? .medium : .regular))
+                                        .foregroundStyle(isPinned ? .primary : .secondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            HStack(spacing: 2) {
+                                Button {
+                                    customOrderRaw = QuickStripSupport.moveItem(
+                                        item,
+                                        delta: -1,
+                                        available: available,
+                                        customOrderRaw: customOrderRaw
+                                    )
+                                } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .frame(width: 16, height: 16)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(idx == 0 ? .quaternary : .secondary)
+                                .disabled(idx == 0)
+
+                                Button {
+                                    customOrderRaw = QuickStripSupport.moveItem(
+                                        item,
+                                        delta: 1,
+                                        available: available,
+                                        customOrderRaw: customOrderRaw
+                                    )
+                                } label: {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .frame(width: 16, height: 16)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(idx == ordered.count - 1 ? .quaternary : .secondary)
+                                .disabled(idx == ordered.count - 1)
+                            }
                         }
-                        if AppFeature.skyObservatory.isAvailable {
-                            skyObservatoryChip
-                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            isPinned ? Color.accentColor.opacity(0.08) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
                     }
                 }
             }
+            .frame(maxHeight: 190)
+
+            HStack(spacing: 6) {
+                Button(isKo ? "전체 올리기" : "Show All") {
+                    hiddenIDsRaw = ""
+                }
+                .controlSize(.mini)
+                .disabled(hiddenIDsRaw.isEmpty)
+
+                Button(isKo ? "순서 초기화" : "Reset Order") {
+                    customOrderRaw = ""
+                }
+                .controlSize(.mini)
+                .disabled(customOrderRaw.isEmpty)
+
+                Spacer()
+
+                Button(isKo ? "완료" : "Done") {
+                    isEditingQuickStrip = false
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func chipView(for item: QuickStripItemID) -> some View {
+        switch item {
+        case .tailIME: tailIMEChip
+        case .bluetoothAudio: bluetoothChip
+        case .displayMode: displayChip
+        case .tailscaleQuick: tailscaleChip
+        case .menuBarOrganizer: menuBarOrganizerChip
+        case .youtubeDownloader: youtubeChip
+        case .pdfFileTools: pdfToolsChip
+        case .worldRadio: worldRadioChip
+        case .aiPlaylistDJ: aiPlaylistChip
+        case .qrCodeGenerator: qrCodeChip
+        case .winampPlayer: winampChip
+        case .cloudDriveMount: cloudDriveChip
+        case .aiTokenBar: aiTokenBarChip
+        case .skyObservatory: skyObservatoryChip
+        }
+    }
+
+    private func openFeature(for item: QuickStripItemID) {
+        switch item {
+        case .tailIME:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.tailIME))
+        case .bluetoothAudio:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.bluetoothAudio))
+        case .displayMode:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
+        case .tailscaleQuick:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.tailscaleQuick))
+        case .menuBarOrganizer:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.menuBarOrganizer))
+        case .youtubeDownloader:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.youtubeDownloader))
+        case .pdfFileTools:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.pdfFileTools))
+        case .worldRadio:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.worldRadio))
+        case .aiPlaylistDJ:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiPlaylistDJ))
+        case .qrCodeGenerator:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.qrCodeGenerator))
+        case .winampPlayer:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.winampPlayer))
+        case .cloudDriveMount:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
+        case .aiTokenBar:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiTokenBar))
+        case .skyObservatory:
+            appDelegate()?.openSettings(to: FeatureSettingsDestination(.skyObservatory))
         }
     }
 
@@ -851,12 +1033,15 @@ struct MacSuiteQuickStrip: View {
     private var cloudDriveChip: some View {
         let isKo = l10n.language == .ko
         let connectedCount = cloudDrive.accounts.filter {
-            if case .connected = cloudDrive.states[$0.id] { return true }
-            return false
+            cloudDrive.states[$0.id]?.isMounted == true
         }.count
         return HStack(spacing: 5) {
             Button {
-                appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
+                if connectedCount > 0 {
+                    cloudDrive.openMountsRootInFinder()
+                } else {
+                    appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
+                }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "externaldrive.connected.to.line.below.fill")
@@ -867,7 +1052,7 @@ struct MacSuiteQuickStrip: View {
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
                         Text(connectedCount > 0
-                             ? (isKo ? "\(connectedCount)개 연결됨" : "\(connectedCount) mounted")
+                             ? (isKo ? "\(connectedCount)개 연결됨 · 클릭해 열기" : "\(connectedCount) mounted · Open")
                              : (isKo ? "Google Drive 마운트" : "Google Drive Mount"))
                             .font(.system(size: 9))
                             .foregroundStyle(connectedCount > 0 ? Color.green : .secondary)
@@ -878,21 +1063,65 @@ struct MacSuiteQuickStrip: View {
             }
             .buttonStyle(.plain)
 
-            if connectedCount > 0 {
-                Button {
-                    cloudDrive.openMountsRootInFinder()
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(isKo ? "Finder에서 열기" : "Open in Finder")
+            Button {
+                appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
             }
+            .buttonStyle(.plain)
+            .help(isKo ? "클라우드 드라이브 설정" : "Cloud Drive Settings")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var cloudDriveQuickBar: some View {
+        let isKo = l10n.language == .ko
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(cloudDrive.accounts) { account in
+                    let state = cloudDrive.states[account.id] ?? .disconnected
+                    let isMounted = state.isMounted
+                    let isBusy = state.isBusy
+                    let isErr: Bool = {
+                        if case .error = state { return true }
+                        return false
+                    }()
+                    Button {
+                        if isMounted {
+                            cloudDrive.openAccountInFinder(account)
+                        } else if !isBusy {
+                            cloudDrive.mount(accountID: account.id, openFinderOnSuccess: true)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(isMounted ? Color.green : (isErr ? Color.orange : Color.secondary.opacity(0.45)))
+                                .frame(width: 6, height: 6)
+                            Text(account.displayName)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: isMounted ? "folder.fill" : (isBusy ? "hourglass" : "bolt.fill"))
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(isMounted ? Color.accentColor : .secondary)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            (isMounted ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05)),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(isMounted
+                          ? (isKo ? "Finder에서 ‘\(account.displayName)’ 열기" : "Open ‘\(account.displayName)’ in Finder")
+                          : (isKo ? "‘\(account.displayName)’ 연결 후 Finder로 열기" : "Connect ‘\(account.displayName)’ and open in Finder"))
+                }
+            }
+        }
     }
 }

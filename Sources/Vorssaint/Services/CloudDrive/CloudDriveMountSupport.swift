@@ -305,6 +305,41 @@ enum CloudDriveMountSupport {
         return !remainder.isEmpty && !remainder.contains("/")
     }
 
+    /// Computes a safe `~/Desktop/<DriveName>` symlink URL for a mounted Cloud Drive folder.
+    /// Rejects empty, `.`, `..`, or path-separator components.
+    static func desktopShortcutURL(forMountPoint mountPoint: URL, desktopDirectory: URL) -> URL? {
+        let name = mountPoint.lastPathComponent.precomposedStringWithCanonicalMapping
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains("\0") else {
+            return nil
+        }
+        return desktopDirectory.appendingPathComponent(name, isDirectory: false)
+    }
+
+    /// Returns true ONLY when a Desktop symlink target (`readlink`) is an absolute path pointing
+    /// strictly to a direct child inside `mountsRoot` (`~/CloudDrives/<name>`), guaranteeing MacSuite
+    /// can never overwrite or unlink unrelated Desktop files or symlinks.
+    static func isSafeDesktopShortcutTarget(_ rawTarget: String, mountsRoot: String) -> Bool {
+        guard rawTarget.hasPrefix("/"),
+              !rawTarget.contains("\0") else {
+            return false
+        }
+        let components = rawTarget.split(separator: "/")
+        if components.contains("..") || components.contains(".") {
+            return false
+        }
+        let rootNorm = canonicalNormalizedPath(mountsRoot).lowercased()
+        let prefix = rootNorm.hasSuffix("/") ? rootNorm : rootNorm + "/"
+        let targetNorm = canonicalNormalizedPath(rawTarget).lowercased()
+        guard targetNorm.hasPrefix(prefix) else { return false }
+        let remainder = targetNorm.dropFirst(prefix.count)
+        return !remainder.isEmpty && !remainder.contains("/")
+    }
+
     /// Trusted HTTPS hosts permitted during official rclone archive download & redirects.
     static let trustedRcloneDownloadHosts: Set<String> = [
         "downloads.rclone.org",
