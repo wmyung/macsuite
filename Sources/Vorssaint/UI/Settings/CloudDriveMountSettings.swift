@@ -120,7 +120,8 @@ struct CloudDriveMountSettings: View {
     private func accountRow(_ account: CloudDriveAccount) -> some View {
         let state = service.states[account.id] ?? .disconnected
         let quota = service.quotas[account.id]
-        let mountPreview = "~/\(CloudDriveMountSupport.defaultMountsFolderName)/\(account.mountFolderName)"
+        let liveFolder = service.activeMountPoints[account.id]?.lastPathComponent ?? account.mountFolderName
+        let mountPreview = "~/\(CloudDriveMountSupport.defaultMountsFolderName)/\(liveFolder)"
         let isEditing = (editingAccountID == account.id)
         let isReauthing = (service.isAuthorizing && service.reauthorizingAccountID == account.id)
 

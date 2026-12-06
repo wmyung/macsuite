@@ -41,6 +41,10 @@ All notable changes to this project are documented here. The format follows
     - Replaced the legacy `.pickerStyle(.segmented)` rotation control in `DisplayModeSettings` with a pure-SwiftUI `DisplaySegmentedChoice` pill selector to prevent macOS 26 `SystemSegmentedControl` `ObservationRegistrar` leaks.
 
 ### Fixed & Improved
+- MacSuite v1.8.4:
+  - **Fixed macOS NFS `EBUSY (exit status 16)` Mount Failure & Busy-Unmount Hangs (`CloudDriveMountService` / `CloudDriveMountSupport`)**:
+    - Reversed macOS NFS unmount order to run `/sbin/umount` → `/sbin/umount -f` **while `rclone` is still alive** (unmounting in ~15 ms even with open files in Finder/MacAmp) and removed `/usr/sbin/diskutil unmount force` (which hung indefinitely on busy macOS NFS mounts), then cleanly terminating `rclone` and any verified orphan `rclone nfsmount` processes.
+    - Eliminated the false `"Mounted"` blue banner race caused by pre-existing stale mounts: `mountSync` now verifies the target path is unmounted before launching `rclone`, requires both the new `NFS Server running at` banner and kernel mount presence plus a settle check, clears stale `statusMessage` banners on error, and automatically falls back to a clean sibling folder (`<name> (2)`) if an older crash left the primary folder kernel-wedged (`EBUSY 16`).
 - MacSuite v1.8.3:
   - **Major Reliability Overhaul for Cloud Drive Mount (`CloudDriveMountSupport` / `CloudDriveMountService` / `CloudDriveMountSettings`)**:
     - Replaced blocking `statfs(path)` checks with 100% non-blocking `getfsstat(..., MNT_NOWAIT)` + NFC/NFD Korean canonical path normalization so dead or stale localhost NFS mounts can never freeze the service or mis-detect mounted drives.

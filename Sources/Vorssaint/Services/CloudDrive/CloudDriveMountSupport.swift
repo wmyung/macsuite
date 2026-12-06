@@ -83,6 +83,14 @@ struct CloudDriveClassifiedError: Equatable {
     let message: String
     let needsReauth: Bool
     let isTransientNetwork: Bool
+    let isMountPointBusy: Bool
+
+    init(message: String, needsReauth: Bool, isTransientNetwork: Bool, isMountPointBusy: Bool = false) {
+        self.message = message
+        self.needsReauth = needsReauth
+        self.isTransientNetwork = isTransientNetwork
+        self.isMountPointBusy = isMountPointBusy
+    }
 }
 
 /// Pure, unit-testable path sanitization, rclone argument building, error classification,
@@ -196,6 +204,58 @@ enum CloudDriveMountSupport {
         let canonicalCandidate = canonicalNormalizedPath(candidate.path)
         guard canonicalCandidate.hasPrefix(prefix) else { return nil }
         return candidate
+    }
+
+    /// Deterministic sibling fallback folder names (`<base> (2)` ... `<base> (16)`),
+    /// reserving 5 chars for suffix so 64-char names never collapse back onto primary.
+    static func fallbackFolderNames(for preferredFolderName: String) -> [String] {
+        let fullBase = sanitizeMountFolderName(preferredFolderName)
+        let maxBaseLen = max(1, maxFolderNameLength - 5)
+        let truncatedBase = String(fullBase.prefix(maxBaseLen)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeBase = truncatedBase.isEmpty ? "GoogleDrive" : truncatedBase
+        return (2...16).map { "\(safeBase) (\($0))" }
+    }
+
+    /// Selects the preferred mountpoint when unmounted, or a clean sibling fallback (`<name> (2)`, ...)
+    /// when a prior crash left the preferred path kernel-wedged in macOS NFS (`EBUSY` / exit status 16).
+    static func resolveAvailableMountPoint(
+        preferredFolderName: String,
+        baseDirectory: URL,
+        isBlocked: (URL) -> Bool
+    ) -> (url: URL, usedFallback: Bool)? {
+        guard let primary = mountPointURL(forFolderName: preferredFolderName, baseDirectory: baseDirectory) else {
+            return nil
+        }
+        if !isBlocked(primary) {
+            return (primary, false)
+        }
+        for candidateName in fallbackFolderNames(for: preferredFolderName) {
+            if let candidate = mountPointURL(forFolderName: candidateName, baseDirectory: baseDirectory),
+               !isBlocked(candidate) {
+                return (candidate, true)
+            }
+        }
+        return nil
+    }
+
+    /// Verifies an untruncated `ps -ww` command line belongs strictly to an `rclone nfsmount`
+    /// instance using `configPath` and targeting `mountPointPath` as an exact path (even with spaces like `Drive (2)`).
+    static func commandLineMatchesRcloneNFSMount(
+        _ cmdLine: String,
+        configPath: String,
+        mountPointPath: String
+    ) -> Bool {
+        guard cmdLine.contains("rclone"),
+              cmdLine.contains(" nfsmount ") else {
+            return false
+        }
+        let variants = Set([mountPointPath, canonicalNormalizedPath(mountPointPath)])
+        for path in variants {
+            if cmdLine.contains(" \(path) --config \(configPath)") {
+                return true
+            }
+        }
+        return false
     }
 
     /// Normalizes a filesystem path to NFC standardized form (resolving `/var` -> `/private/var` etc. when possible)
@@ -453,6 +513,19 @@ enum CloudDriveMountSupport {
                     : "Mount folder is not empty or is already mounted. Move any local files out of it and try again.",
                 needsReauth: false,
                 isTransientNetwork: false
+            )
+        }
+
+        if lower.contains("failed with 16")
+            || lower.contains("exit status 16")
+            || lower.contains("resource busy") {
+            return CloudDriveClassifiedError(
+                message: korean
+                    ? "이전 NFS 마운트가 macOS 커널에 잠겨 있어(EBUSY 16) 해당 경로에 바로 연결하지 못했습니다. ‘연결’을 다시 누르면 깨끗한 경로로 자동 복구됩니다."
+                    : "Previous NFS mount is still locked by macOS kernel (EBUSY 16). Click ‘Mount’ again to recover onto a clean mount path.",
+                needsReauth: false,
+                isTransientNetwork: false,
+                isMountPointBusy: true
             )
         }
 

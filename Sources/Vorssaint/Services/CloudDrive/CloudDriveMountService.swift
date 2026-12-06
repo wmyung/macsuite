@@ -40,6 +40,7 @@ final class CloudDriveMountService: ObservableObject {
     @Published private(set) var isInstallingRclone: Bool = false
     @Published private(set) var accounts: [CloudDriveAccount] = []
     @Published private(set) var states: [UUID: CloudDriveConnectionState] = [:]
+    @Published private(set) var activeMountPoints: [UUID: URL] = [:]
     @Published private(set) var quotas: [UUID: CloudDriveQuota] = [:]
     @Published private(set) var isAuthorizing: Bool = false
     @Published private(set) var reauthorizingAccountID: UUID?
@@ -57,8 +58,16 @@ final class CloudDriveMountService: ObservableObject {
     /// Strict per-account serial FIFO queues so unmount/update/remove/reauth wait cleanly for any in-flight mount
     /// instead of silently skipping, while separate accounts mount/unmount concurrently.
     private var accountQueues: [UUID: DispatchQueue] = [:]
+    private enum MountCheckState {
+        case mounted
+        case notMounted
+        case unknown
+    }
+
     private var mountedProcesses: [UUID: Process] = [:]
     private var mountedAt: [UUID: Date] = [:]
+    private var lockedActiveMountPoints: [UUID: URL] = [:]
+    private var ebusyBlockedPaths: Set<String> = []
     private var intentionalUnmountIDs: Set<UUID> = []
     private var reconnectAttempts: [UUID: Int] = [:]
     private var pendingReconnectItems: [UUID: DispatchWorkItem] = [:]
@@ -264,11 +273,35 @@ final class CloudDriveMountService: ObservableObject {
     }
 
     func openAccountInFinder(_ account: CloudDriveAccount) {
-        guard let mp = CloudDriveMountSupport.mountPointURL(
+        guard let mp = effectiveMountPoint(for: account) else { return }
+        NSWorkspace.shared.open(mp)
+    }
+
+    private func effectiveMountPoint(for account: CloudDriveAccount) -> URL? {
+        if let active = lock.withLock({ lockedActiveMountPoints[account.id] }) {
+            return active
+        }
+        return CloudDriveMountSupport.mountPointURL(
             forFolderName: account.mountFolderName,
             baseDirectory: mountsRootDirectory
-        ) else { return }
-        NSWorkspace.shared.open(mp)
+        )
+    }
+
+    private func setActiveMountPoint(_ url: URL?, for id: UUID) {
+        lock.withLock {
+            if let url {
+                lockedActiveMountPoints[id] = url
+            } else {
+                lockedActiveMountPoints.removeValue(forKey: id)
+            }
+        }
+        DispatchQueue.main.async {
+            if let url {
+                self.activeMountPoints[id] = url
+            } else {
+                self.activeMountPoints.removeValue(forKey: id)
+            }
+        }
     }
 
     // MARK: - 1-Click Verified rclone Auto-Installer (HTTPS + Trusted Redirect + SHA-256 + Entry Check)
@@ -1106,7 +1139,7 @@ final class CloudDriveMountService: ObservableObject {
         }
 
         ensureMountsRootExists()
-        guard let mountPoint = CloudDriveMountSupport.mountPointURL(
+        guard let preferredMP = CloudDriveMountSupport.mountPointURL(
             forFolderName: account.mountFolderName,
             baseDirectory: mountsRootDirectory
         ) else {
@@ -1118,13 +1151,88 @@ final class CloudDriveMountService: ObservableObject {
             setState(.connecting, for: account.id)
         }
 
-        // If a stale mount is sitting on this mountpoint, unmount it cleanly without blocking on statfs.
-        if isPathNFSMountedNonBlocking(mountPoint.path) {
-            unmountPathSync(mountPoint.path)
+        // Step 1: Clean up any prior active fallback path AND any stale NFS mount on the preferred path
+        // via `/sbin/umount` -> `/sbin/umount -f` BEFORE terminating any orphan rclone process.
+        if let prevActive = lock.withLock({ lockedActiveMountPoints[account.id] }),
+           prevActive.path != preferredMP.path {
+            let prevState = mountCheckState(prevActive.path)
+            if prevState == .mounted {
+                unmountPathSync(prevActive.path)
+            }
+            if mountCheckState(prevActive.path) != .notMounted {
+                setState(.error(isKo
+                    ? "이전 대체 마운트 경로(\(prevActive.lastPathComponent))가 아직 사용 중이어서 새 연결을 시작할 수 없습니다."
+                    : "Previous fallback mount ‘\(prevActive.lastPathComponent)’ is still busy; cannot start a new mount."), for: account.id)
+                return
+            }
+            setActiveMountPoint(nil, for: account.id)
         }
+        let preferredNormLower = CloudDriveMountSupport.canonicalNormalizedPath(preferredMP.path).lowercased()
+        let preferredOwnedByOther: Bool = lock.withLock {
+            lockedActiveMountPoints.contains { (otherID, otherURL) in
+                otherID != account.id
+                    && CloudDriveMountSupport.canonicalNormalizedPath(otherURL.path).lowercased() == preferredNormLower
+            }
+        }
+        if !preferredOwnedByOther && mountCheckState(preferredMP.path) == .mounted {
+            unmountPathSync(preferredMP.path)
+        }
+
+        // Step 2: Atomically select & reserve an unmounted, non-colliding mountpoint under `lock`
+        // (case-insensitive for macOS APFS) excluding kernel-wedged EBUSY paths and other accounts' paths.
+        var mountPoint = preferredMP
+        var usedFallbackMount = false
+        guard let liveMountedLower = currentMountedNFSPaths() else {
+            setState(.error(isKo ? "시스템 마운트 목록(getfsstat)을 조회하지 못했습니다. 잠시 후 다시 시도해 주세요." : "Could not inspect system mount table (getfsstat). Please retry."), for: account.id)
+            return
+        }
+        let reserved: (url: URL, usedFallback: Bool)? = lock.withLock {
+            var reservedByOthers: Set<String> = []
+            for other in lockedAccounts where other.id != account.id {
+                if let otherPrimary = CloudDriveMountSupport.mountPointURL(forFolderName: other.mountFolderName, baseDirectory: mountsRootDirectory) {
+                    reservedByOthers.insert(CloudDriveMountSupport.canonicalNormalizedPath(otherPrimary.path).lowercased())
+                }
+                if let otherActive = lockedActiveMountPoints[other.id] {
+                    reservedByOthers.insert(CloudDriveMountSupport.canonicalNormalizedPath(otherActive.path).lowercased())
+                }
+            }
+            let primaryBlocked = liveMountedLower.contains(preferredNormLower)
+                || reservedByOthers.contains(preferredNormLower)
+                || ebusyBlockedPaths.contains(preferredNormLower)
+            if !primaryBlocked {
+                lockedActiveMountPoints[account.id] = preferredMP
+                return (preferredMP, false)
+            }
+            guard let fallback = CloudDriveMountSupport.resolveAvailableMountPoint(
+                preferredFolderName: account.mountFolderName,
+                baseDirectory: mountsRootDirectory,
+                isBlocked: { candidate in
+                    let normLower = CloudDriveMountSupport.canonicalNormalizedPath(candidate.path).lowercased()
+                    if liveMountedLower.contains(normLower)
+                        || reservedByOthers.contains(normLower)
+                        || self.ebusyBlockedPaths.contains(normLower) {
+                        return true
+                    }
+                    return self.hasBlockingLocalItem(at: candidate)
+                }
+            ) else {
+                return nil
+            }
+            lockedActiveMountPoints[account.id] = fallback.url
+            return fallback
+        }
+        guard let reserved else {
+            setState(.error(isKo
+                ? "이전 비정상 종료로 마운트 경로(\(preferredMP.lastPathComponent))가 macOS 커널에 잠겨 있습니다. Mac을 재시동한 뒤 다시 연결해 주세요."
+                : "Mount path ‘\(preferredMP.lastPathComponent)’ is locked by macOS kernel from an earlier crash. Restart your Mac to release it."), for: account.id)
+            return
+        }
+        mountPoint = reserved.url
+        usedFallbackMount = reserved.usedFallback
 
         // Prepare empty mountpoint directory (reject symlinks, unlink only regular harmless metadata files).
         if let prepError = prepareEmptyMountPoint(at: mountPoint, korean: isKo) {
+            setActiveMountPoint(nil, for: account.id)
             setState(.error(prepError), for: account.id)
             return
         }
@@ -1145,7 +1253,7 @@ final class CloudDriveMountService: ObservableObject {
             sharedWithMe: account.sharedWithMe,
             teamDriveID: account.teamDriveID,
             nfsCacheDir: nfsCacheDir,
-            volumeName: account.displayName
+            volumeName: mountPoint.lastPathComponent
         ) else {
             setState(.error(isKo ? "마운트 인자 생성에 실패했습니다." : "Invalid mount arguments."), for: account.id)
             return
@@ -1165,6 +1273,7 @@ final class CloudDriveMountService: ObservableObject {
         let errBufLock = NSLock()
         var errTail = Data()
         let maxErrBytes = 16384
+        var nfsServerStarted = false
         var startupPhaseCompleted = false
         var processHasExited = false
         var classifiedExit: CloudDriveClassifiedError?
@@ -1180,6 +1289,11 @@ final class CloudDriveMountService: ObservableObject {
                 errTail.append(chunk)
                 if errTail.count > maxErrBytes {
                     errTail.removeFirst(errTail.count - maxErrBytes)
+                }
+                if !nfsServerStarted,
+                   let str = String(data: errTail, encoding: .utf8),
+                   str.contains("NFS Server running at") {
+                    nfsServerStarted = true
                 }
             }
         }
@@ -1256,6 +1370,7 @@ final class CloudDriveMountService: ObservableObject {
             return true
         }
         guard registered else {
+            setActiveMountPoint(nil, for: account.id)
             errPipe.fileHandleForReading.readabilityHandler = nil
             try? errPipe.fileHandleForReading.close()
             return
@@ -1269,6 +1384,7 @@ final class CloudDriveMountService: ObservableObject {
                     mountedProcesses.removeValue(forKey: account.id)
                 }
             }
+            setActiveMountPoint(nil, for: account.id)
             errPipe.fileHandleForReading.readabilityHandler = nil
             try? errPipe.fileHandleForReading.close()
             setState(.error(error.localizedDescription), for: account.id)
@@ -1277,28 +1393,36 @@ final class CloudDriveMountService: ObservableObject {
 
         // Re-check lifecycle generation right after proc.run() in case stop() ran concurrently during launch.
         if let expected = expectedGeneration, !isLifecycleCurrent(expected) {
-            Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
-            if isPathNFSMountedNonBlocking(mountPoint.path) {
+            if mountCheckState(mountPoint.path) == .mounted {
                 unmountPathSync(mountPoint.path)
             }
-            lock.withLock {
-                if mountedProcesses[account.id] === proc {
-                    mountedProcesses.removeValue(forKey: account.id)
+            if mountCheckState(mountPoint.path) == .notMounted {
+                Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+                lock.withLock {
+                    if mountedProcesses[account.id] === proc {
+                        mountedProcesses.removeValue(forKey: account.id)
+                    }
                 }
+                setActiveMountPoint(nil, for: account.id)
             }
             return
         }
 
-        // Wait up to 15 seconds for macOS native NFS mount to appear in getfsstat (100% non-blocking).
+        // Wait up to 15 seconds for BOTH the new rclone NFS server banner AND confirmed `.mounted` state
+        // (never treating `.unknown` getfsstat failures as mounted!).
         let deadline = Date().addingTimeInterval(15.0)
         var mounted = false
         while Date() < deadline {
             if let expected = expectedGeneration, !isLifecycleCurrent(expected) { break }
             if lock.withLock({ intentionalUnmountIDs.contains(account.id) }) { break }
             if !proc.isRunning { break }
-            if isPathNFSMountedNonBlocking(mountPoint.path) {
-                mounted = true
-                break
+            let serverReady = errBufLock.withLock { nfsServerStarted }
+            if serverReady && mountCheckState(mountPoint.path) == .mounted {
+                Thread.sleep(forTimeInterval: 0.25)
+                if proc.isRunning && mountCheckState(mountPoint.path) == .mounted {
+                    mounted = true
+                    break
+                }
             }
             Thread.sleep(forTimeInterval: 0.2)
         }
@@ -1309,22 +1433,26 @@ final class CloudDriveMountService: ObservableObject {
                 return stopped || intentionalUnmountIDs.contains(account.id)
             }
             if abortedDuringMount {
-                Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
-                if isPathNFSMountedNonBlocking(mountPoint.path) {
+                if mountCheckState(mountPoint.path) == .mounted {
                     unmountPathSync(mountPoint.path)
                 }
-                lock.withLock {
-                    if mountedProcesses[account.id] === proc {
-                        mountedProcesses.removeValue(forKey: account.id)
+                if mountCheckState(mountPoint.path) == .notMounted {
+                    Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
+                    lock.withLock {
+                        if mountedProcesses[account.id] === proc {
+                            mountedProcesses.removeValue(forKey: account.id)
+                        }
+                        mountedAt.removeValue(forKey: account.id)
                     }
-                    mountedAt.removeValue(forKey: account.id)
+                    setActiveMountPoint(nil, for: account.id)
+                    setState(.disconnected, for: account.id)
                 }
-                setState(.disconnected, for: account.id)
                 return
             }
 
             // Record connected metadata BEFORE opening post-startup handoff so terminationHandler
             // can never race ahead and have its error/reconnecting state overwritten by .connected.
+            setActiveMountPoint(mountPoint, for: account.id)
             lock.withLock {
                 mountedAt[account.id] = Date()
                 offlineRecoverableIDs.remove(account.id)
@@ -1350,27 +1478,39 @@ final class CloudDriveMountService: ObservableObject {
         if mounted {
             reconcileWatchdog()
             DispatchQueue.main.async {
-                self.statusMessage = isKo
-                    ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
-                    : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
+                self.errorMessage = nil
+                if usedFallbackMount {
+                    self.statusMessage = isKo
+                        ? "이전 폴더가 macOS에 잠겨 있어 ‘\(account.displayName)’ 드라이브를 \(mountPoint.path)에 안전하게 연결했습니다."
+                        : "Previous folder was locked by macOS; mounted ‘\(account.displayName)’ cleanly at \(mountPoint.path)."
+                } else {
+                    self.statusMessage = isKo
+                        ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
+                        : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
+                }
             }
             quotaQueue.async { [weak self] in
                 self?.fetchQuotaSync(account: account)
             }
         } else {
             let timedOutWhileRunning = proc.isRunning
-            if timedOutWhileRunning {
-                Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
-            }
-            if isPathNFSMountedNonBlocking(mountPoint.path) {
+            // Always unmount BEFORE terminating rclone; NEVER kill rclone if the mount failed to detach!
+            if mountCheckState(mountPoint.path) == .mounted {
                 unmountPathSync(mountPoint.path)
             }
-            _ = terminationDoneSem.wait(timeout: .now() + 1.5)
-            lock.withLock {
-                if mountedProcesses[account.id] === proc {
-                    mountedProcesses.removeValue(forKey: account.id)
+            let detachedCleanly = (mountCheckState(mountPoint.path) == .notMounted)
+            if timedOutWhileRunning && detachedCleanly {
+                Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
+            }
+            if detachedCleanly {
+                _ = terminationDoneSem.wait(timeout: .now() + 1.5)
+                lock.withLock {
+                    if mountedProcesses[account.id] === proc {
+                        mountedProcesses.removeValue(forKey: account.id)
+                    }
+                    mountedAt.removeValue(forKey: account.id)
                 }
-                mountedAt.removeValue(forKey: account.id)
+                setActiveMountPoint(nil, for: account.id)
             }
             reconcileWatchdog()
 
@@ -1379,7 +1519,9 @@ final class CloudDriveMountService: ObservableObject {
                 return stopped || intentionalUnmountIDs.contains(account.id)
             }
             if aborted {
-                setState(.disconnected, for: account.id)
+                if detachedCleanly {
+                    setState(.disconnected, for: account.id)
+                }
                 return
             }
 
@@ -1391,7 +1533,8 @@ final class CloudDriveMountService: ObservableObject {
             if !timedOutWhileRunning, let parsedError {
                 finalError = parsedError
             } else if !rawSnapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                finalError = CloudDriveMountSupport.classifyRcloneError(rawSnapshot, exitCode: proc.terminationStatus, korean: isKo)
+                let code: Int32 = proc.isRunning ? -1 : proc.terminationStatus
+                finalError = CloudDriveMountSupport.classifyRcloneError(rawSnapshot, exitCode: code, korean: isKo)
             } else {
                 finalError = CloudDriveClassifiedError(
                     message: isKo
@@ -1400,6 +1543,11 @@ final class CloudDriveMountService: ObservableObject {
                     needsReauth: false,
                     isTransientNetwork: true
                 )
+            }
+
+            if finalError.isMountPointBusy {
+                let blockedLower = CloudDriveMountSupport.canonicalNormalizedPath(mountPoint.path).lowercased()
+                lock.withLock { _ = ebusyBlockedPaths.insert(blockedLower) }
             }
 
             if finalError.needsReauth {
@@ -1419,54 +1567,50 @@ final class CloudDriveMountService: ObservableObject {
     @discardableResult
     private func unmountSync(account: CloudDriveAccount) -> Bool {
         setState(.unmounting, for: account.id)
-        let proc: Process? = lock.withLock {
-            mountedAt.removeValue(forKey: account.id)
-            return mountedProcesses.removeValue(forKey: account.id)
-        }
-        reconcileWatchdog()
+        let proc: Process? = lock.withLock { mountedProcesses[account.id] }
+        let mp = effectiveMountPoint(for: account)
 
-        let mp = CloudDriveMountSupport.mountPointURL(
-            forFolderName: account.mountFolderName,
-            baseDirectory: mountsRootDirectory
-        )
-
-        // Step 1: SIGTERM rclone FIRST so it flushes VFS state and performs its own clean unmount.
-        if let proc, proc.isRunning {
-            proc.terminate()
-            let termDeadline = Date().addingTimeInterval(4.0)
-            while proc.isRunning && Date() < termDeadline {
-                Thread.sleep(forTimeInterval: 0.08)
-            }
-        }
-
-        // Step 2: If mount is still attached (e.g. Finder held open handle), force-unmount cleanly.
+        // CRITICAL macOS NFS rule: ALWAYS unmount (`/sbin/umount` -> `/sbin/umount -f`)
+        // WHILE rclone is STILL ALIVE AND STILL TRACKED! If `umount -f` fails, NEVER kill rclone
+        // (killing rclone while still mounted wedges the macOS kernel NFS mount into EIO/EBUSY 16).
         if let mp, isPathNFSMountedNonBlocking(mp.path) {
             unmountPathSync(mp.path)
         }
 
-        // Step 3: Last-resort SIGKILL if rclone is still stuck after unmount.
-        if let proc, proc.isRunning {
-            Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+        let stillMounted = mp.map { isPathNFSMountedNonBlocking($0.path) } ?? false
+        if stillMounted {
+            let isKo = L10n.shared.language == .ko
+            setState(.error(isKo ? "드라이브가 사용 중이어서 해제할 수 없습니다. 열린 파일을 닫고 다시 시도해 주세요." : "Drive is busy and could not be unmounted. Close open files and retry."), for: account.id)
+            return false
         }
 
-        let stillMounted = mp.map { isPathNFSMountedNonBlocking($0.path) } ?? false
-        let stillRunning = proc?.isRunning == true
-        if !stillMounted && !stillRunning {
+        // Mount is confirmed detached: now safely remove tracking and terminate rclone.
+        lock.withLock {
+            mountedAt.removeValue(forKey: account.id)
+            if let proc, mountedProcesses[account.id] === proc {
+                mountedProcesses.removeValue(forKey: account.id)
+            }
+        }
+        reconcileWatchdog()
+
+        if let proc, proc.isRunning {
+            Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
+        }
+
+        if proc?.isRunning != true {
+            setActiveMountPoint(nil, for: account.id)
             setState(.disconnected, for: account.id)
             return true
         }
         let isKo = L10n.shared.language == .ko
-        setState(.error(isKo ? "드라이브가 사용 중이어서 완전히 해제되지 않았습니다. 열린 파일을 닫고 다시 시도해 주세요." : "Drive is busy and could not be completely unmounted. Close open files and retry."), for: account.id)
+        setState(.error(isKo ? "rclone 프로세스가 정상 종료되지 않았습니다. 다시 시도해 주세요." : "rclone process did not exit cleanly. Please retry."), for: account.id)
         return false
     }
 
     private func unmountAllSynchronously(timeoutSeconds: TimeInterval) {
-        let (pairs, currentAccounts): ([(UUID, Process)], [CloudDriveAccount]) = lock.withLock {
+        let (pairs, currentAccounts, activeMap): ([(UUID, Process)], [CloudDriveAccount], [UUID: URL]) = lock.withLock {
             for acc in lockedAccounts { intentionalUnmountIDs.insert(acc.id) }
-            let copy = Array(mountedProcesses)
-            mountedProcesses.removeAll()
-            mountedAt.removeAll()
-            return (copy, lockedAccounts)
+            return (Array(mountedProcesses), lockedAccounts, lockedActiveMountPoints)
         }
 
         let group = DispatchGroup()
@@ -1474,33 +1618,37 @@ final class CloudDriveMountService: ObservableObject {
 
         for acc in currentAccounts {
             let proc = procByID[acc.id]
-            let mp = CloudDriveMountSupport.mountPointURL(
+            let mp = activeMap[acc.id] ?? CloudDriveMountSupport.mountPointURL(
                 forFolderName: acc.mountFolderName,
                 baseDirectory: mountsRootDirectory
             )
-            let mounted = mp.map { isPathNFSMountedNonBlocking($0.path) } ?? false
-            guard proc != nil || mounted else { continue }
+            let check = mp.map { mountCheckState($0.path) } ?? .notMounted
+            guard proc != nil || check == .mounted else { continue }
 
             group.enter()
             mountQueue.async { [weak self] in
                 defer { group.leave() }
                 guard let self else { return }
-                // Bounded per-account shutdown (1.6s + 1.5s + 1.5s + 0.5s <= 5.1s < 6.0s total wait).
-                if let proc, proc.isRunning {
-                    proc.terminate()
-                    let d = Date().addingTimeInterval(1.6)
-                    while proc.isRunning && Date() < d {
-                        Thread.sleep(forTimeInterval: 0.05)
+                // Unmount WHILE rclone is still alive (`umount` -> `umount -f`), then ONLY terminate & untrack if confirmed detached.
+                if let mp, self.mountCheckState(mp.path) == .mounted {
+                    let r1 = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [mp.path], timeout: 1.5, captureOutput: false)
+                    if r1?.exitCode != 0 || self.mountCheckState(mp.path) != .notMounted {
+                        _ = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: ["-f", mp.path], timeout: 2.0, captureOutput: false)
                     }
                 }
-                if let mp, self.isPathNFSMountedNonBlocking(mp.path) {
-                    _ = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [mp.path], timeout: 1.5, captureOutput: false)
-                    if self.isPathNFSMountedNonBlocking(mp.path) {
-                        _ = TailscaleDiscovery.runCLISync(executable: "/usr/sbin/diskutil", arguments: ["unmount", "force", mp.path], timeout: 1.5, captureOutput: false)
+                let detached = mp.map { self.mountCheckState($0.path) == .notMounted } ?? true
+                if detached {
+                    self.lock.withLock {
+                        if let proc, self.mountedProcesses[acc.id] === proc {
+                            self.mountedProcesses.removeValue(forKey: acc.id)
+                        }
+                        self.mountedAt.removeValue(forKey: acc.id)
                     }
-                }
-                if let proc, proc.isRunning {
-                    Self.terminateProcessCleanly(proc, graceSeconds: 0.5)
+                    self.setActiveMountPoint(nil, for: acc.id)
+                    if let proc, proc.isRunning {
+                        Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+                    }
+                    self.setState(.disconnected, for: acc.id)
                 }
             }
         }
@@ -1588,7 +1736,7 @@ final class CloudDriveMountService: ObservableObject {
 
     /// 100% non-blocking periodic check: detects external Finder ejects or dropped mounts immediately.
     private func runHealthCheckTick() {
-        let mountedPaths = currentMountedNFSPaths()
+        guard let mountedPaths = currentMountedNFSPaths() else { return }
         let snapshot: [(CloudDriveAccount, Process)] = lock.withLock {
             lockedAccounts.compactMap { acc in
                 guard let proc = mountedProcesses[acc.id] else { return nil }
@@ -1601,12 +1749,9 @@ final class CloudDriveMountService: ObservableObject {
         }
 
         for (acc, proc) in snapshot {
-            guard let mp = CloudDriveMountSupport.mountPointURL(
-                forFolderName: acc.mountFolderName,
-                baseDirectory: mountsRootDirectory
-            ) else { continue }
-            let normPath = CloudDriveMountSupport.canonicalNormalizedPath(mp.path)
-            let isStillMounted = mountedPaths.contains(normPath)
+            guard let mp = effectiveMountPoint(for: acc) else { continue }
+            let normPathLower = CloudDriveMountSupport.canonicalNormalizedPath(mp.path).lowercased()
+            let isStillMounted = mountedPaths.contains(normPathLower)
             let connectedSince = lock.withLock { mountedAt[acc.id] }
 
             // Never touch mounts that are still in their startup window (mountedAt not yet recorded).
@@ -1625,6 +1770,7 @@ final class CloudDriveMountService: ObservableObject {
                     }
                     mountedAt.removeValue(forKey: acc.id)
                 }
+                setActiveMountPoint(nil, for: acc.id)
                 Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
                 setState(.disconnected, for: acc.id)
             }
@@ -1644,11 +1790,11 @@ final class CloudDriveMountService: ObservableObject {
         }
         guard let gen, !candidates.isEmpty else { return }
 
-        let liveMountedPaths = currentMountedNFSPaths()
+        guard let liveMountedPaths = currentMountedNFSPaths() else { return }
         for acc in candidates {
             let isRunning = lock.withLock { mountedProcesses[acc.id]?.isRunning == true }
-            let mp = CloudDriveMountSupport.mountPointURL(forFolderName: acc.mountFolderName, baseDirectory: mountsRootDirectory)
-            let isMounted = mp.map { liveMountedPaths.contains(CloudDriveMountSupport.canonicalNormalizedPath($0.path)) } ?? false
+            let mp = effectiveMountPoint(for: acc)
+            let isMounted = mp.map { liveMountedPaths.contains(CloudDriveMountSupport.canonicalNormalizedPath($0.path).lowercased()) } ?? false
             if isRunning && isMounted {
                 continue
             }
@@ -1757,14 +1903,15 @@ final class CloudDriveMountService: ObservableObject {
         return enumerationFailed
     }
 
-    private func currentMountedNFSPaths() -> Set<String> {
+    private func currentMountedNFSPaths() -> Set<String>? {
         let count = getfsstat(nil, 0, MNT_NOWAIT)
-        guard count > 0 else { return [] }
+        guard count >= 0 else { return nil }
+        if count == 0 { return [] }
         var stats = Array<Darwin.statfs>(repeating: Darwin.statfs(), count: Int(count) + 8)
         let actual = stats.withUnsafeMutableBufferPointer { buf in
             getfsstat(buf.baseAddress, Int32(buf.count * MemoryLayout<Darwin.statfs>.stride), MNT_NOWAIT)
         }
-        guard actual > 0 else { return [] }
+        guard actual >= 0 else { return nil }
         var mounted: Set<String> = []
         for i in 0..<Int(actual) {
             let fsType = withUnsafePointer(to: stats[i].f_fstypename) { ptr in
@@ -1774,29 +1921,46 @@ final class CloudDriveMountService: ObservableObject {
             let mntOn = withUnsafePointer(to: stats[i].f_mntonname) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
-            mounted.insert(CloudDriveMountSupport.canonicalNormalizedPath(mntOn))
+            mounted.insert(CloudDriveMountSupport.canonicalNormalizedPath(mntOn).lowercased())
         }
         return mounted
     }
 
+    private func mountCheckState(_ path: String) -> MountCheckState {
+        let targetLower = CloudDriveMountSupport.canonicalNormalizedPath(path).lowercased()
+        guard let mounted = currentMountedNFSPaths() else { return .unknown }
+        return mounted.contains(targetLower) ? .mounted : .notMounted
+    }
+
     private func isPathNFSMountedNonBlocking(_ path: String) -> Bool {
-        let target = CloudDriveMountSupport.canonicalNormalizedPath(path)
-        return currentMountedNFSPaths().contains(target)
+        // Fail-closed helper for cleanup/delete guards: treat .unknown as mounted/busy.
+        mountCheckState(path) != .notMounted
     }
 
     /// Scans `getfsstat(..., MNT_NOWAIT)` on startup to clean up ONLY MacSuite-owned orphaned
-    /// loopback NFS mounts directly under `~/CloudDrives/` belonging to known accounts or `gdrive_` exports.
+    /// loopback NFS mounts directly under `~/CloudDrives/` belonging to known accounts (including fallback names) or `gdrive_` exports.
+    /// Skips any mount still actively tracked by a running `rclone` process in this session.
     private func cleanupOrphanedMountsSync() {
         let rootPath = mountsRootDirectory.path
         let currentUID = getuid()
-        let knownMountPaths: Set<String> = Set(
-            lock.withLock { lockedAccounts }.compactMap { acc in
-                CloudDriveMountSupport.mountPointURL(
-                    forFolderName: acc.mountFolderName,
-                    baseDirectory: mountsRootDirectory
-                ).map { CloudDriveMountSupport.canonicalNormalizedPath($0.path) }
+        let (knownMountPaths, activeTrackedPaths): (Set<String>, Set<String>) = lock.withLock {
+            var known: Set<String> = []
+            for acc in lockedAccounts {
+                if let baseMP = CloudDriveMountSupport.mountPointURL(forFolderName: acc.mountFolderName, baseDirectory: mountsRootDirectory) {
+                    known.insert(CloudDriveMountSupport.canonicalNormalizedPath(baseMP.path).lowercased())
+                }
+                for fbName in CloudDriveMountSupport.fallbackFolderNames(for: acc.mountFolderName) {
+                    if let fbMP = CloudDriveMountSupport.mountPointURL(forFolderName: fbName, baseDirectory: mountsRootDirectory) {
+                        known.insert(CloudDriveMountSupport.canonicalNormalizedPath(fbMP.path).lowercased())
+                    }
+                }
             }
-        )
+            var tracked: Set<String> = []
+            for (accID, url) in lockedActiveMountPoints where mountedProcesses[accID]?.isRunning == true {
+                tracked.insert(CloudDriveMountSupport.canonicalNormalizedPath(url.path).lowercased())
+            }
+            return (known, tracked)
+        }
         let count = getfsstat(nil, 0, MNT_NOWAIT)
         guard count > 0 else { return }
         var stats = Array<Darwin.statfs>(repeating: Darwin.statfs(), count: Int(count) + 8)
@@ -1815,8 +1979,9 @@ final class CloudDriveMountService: ObservableObject {
             let mntFrom = withUnsafePointer(to: stats[i].f_mntfromname) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
-            let normMntOn = CloudDriveMountSupport.canonicalNormalizedPath(mntOn)
-            let ownedByMacSuite = knownMountPaths.contains(normMntOn) || mntFrom.contains("gdrive_")
+            let normMntOnLower = CloudDriveMountSupport.canonicalNormalizedPath(mntOn).lowercased()
+            guard !activeTrackedPaths.contains(normMntOnLower) else { continue }
+            let ownedByMacSuite = knownMountPaths.contains(normMntOnLower) || mntFrom.contains("gdrive_")
             if ownedByMacSuite && CloudDriveMountSupport.isLoopbackNFSMount(
                 fsType: fsType,
                 mntFrom: mntFrom,
@@ -1871,10 +2036,59 @@ final class CloudDriveMountService: ObservableObject {
         }
     }
 
+    private func hasBlockingLocalItem(at mountPoint: URL) -> Bool {
+        var st = stat()
+        guard lstat(mountPoint.path, &st) == 0 else { return false }
+        let fileType = st.st_mode & S_IFMT
+        if fileType != S_IFDIR { return true }
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: mountPoint.path)) ?? []
+        return entries.contains { !CloudDriveMountSupport.isHarmlessMountPointArtifact($0) }
+    }
+
+    /// Unmounts a macOS NFS mountpoint via `/sbin/umount` -> `/sbin/umount -f` (NEVER `diskutil unmount force`,
+    /// which hangs indefinitely on busy NFS mounts!). Only if the mount is confirmed detached does it terminate
+    /// any verified orphan `rclone nfsmount` process targeting that exact path.
     private func unmountPathSync(_ path: String) {
-        let r1 = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [path], timeout: 3.0, captureOutput: false)
-        if r1?.exitCode == 0 && !isPathNFSMountedNonBlocking(path) { return }
-        _ = TailscaleDiscovery.runCLISync(executable: "/usr/sbin/diskutil", arguments: ["unmount", "force", path], timeout: 4.0, captureOutput: false)
+        let r1 = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [path], timeout: 2.0, captureOutput: false)
+        if r1?.exitCode != 0 || isPathNFSMountedNonBlocking(path) {
+            _ = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: ["-f", path], timeout: 3.0, captureOutput: false)
+        }
+        // Only terminate orphan rclone AFTER confirming the kernel mount is detached!
+        if !isPathNFSMountedNonBlocking(path) {
+            terminateOrphanRcloneForMountPoint(path)
+        }
+    }
+
+    /// Finds and cleanly terminates any orphaned `rclone nfsmount` process (not tracked in `mountedProcesses`)
+    /// serving `mountPointPath` using exact path-boundary matching on untruncated `ps -ww` output.
+    private func terminateOrphanRcloneForMountPoint(_ mountPointPath: String) {
+        let trackedPIDs: Set<Int32> = lock.withLock {
+            Set(mountedProcesses.values.filter(\.isRunning).map(\.processIdentifier))
+        }
+        guard let psRes = TailscaleDiscovery.runCLISync(
+            executable: "/bin/ps",
+            arguments: ["-ww", "-ax", "-o", "pid=,command="],
+            timeout: 2.0,
+            captureOutput: true
+        ), psRes.exitCode == 0, let text = String(data: psRes.output, encoding: .utf8) else {
+            return
+        }
+        let configPath = rcloneConfigURL.path
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let parts = trimmed.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard parts.count == 2,
+                  let pid = Int32(parts[0]),
+                  pid > 1,
+                  !trackedPIDs.contains(pid) else { continue }
+            let cmd = String(parts[1])
+            guard CloudDriveMountSupport.commandLineMatchesRcloneNFSMount(
+                cmd,
+                configPath: configPath,
+                mountPointPath: mountPointPath
+            ) else { continue }
+            _ = kill(pid, SIGTERM)
+        }
     }
 
     private func fetchQuotaSync(account: CloudDriveAccount) {
@@ -2124,6 +2338,10 @@ final class CloudDriveMountService: ObservableObject {
         }
         DispatchQueue.main.async {
             self.states[id] = newState
+            if case .error = newState {
+                // Never leave a stale blue "Mounted" banner contradicting a newly surfaced error.
+                self.statusMessage = nil
+            }
         }
     }
 

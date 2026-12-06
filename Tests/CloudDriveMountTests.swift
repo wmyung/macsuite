@@ -165,6 +165,48 @@ enum CloudDriveMountTests {
         suite.expect(!portErr.needsReauth && portErr.message.contains("53682"),
                      "classifyRcloneError detects OAuth callback port 53682 collisions")
 
+        let ebusyErr = CloudDriveMountSupport.classifyRcloneError(
+            "mount: /Users/test/CloudDrives/smbhealer failed with 16: failed to mount NFS volume: exit status 16",
+            exitCode: 1,
+            korean: true
+        )
+        suite.expect(!ebusyErr.needsReauth && ebusyErr.message.contains("16"),
+                     "classifyRcloneError detects macOS NFS EBUSY exit status 16 cleanly")
+
+        let resolvedPrimary = CloudDriveMountSupport.resolveAvailableMountPoint(
+            preferredFolderName: "smbhealer",
+            baseDirectory: base,
+            isBlocked: { _ in false }
+        )
+        let resolvedFallback = CloudDriveMountSupport.resolveAvailableMountPoint(
+            preferredFolderName: "smbhealer",
+            baseDirectory: base,
+            isBlocked: { $0.lastPathComponent == "smbhealer" }
+        )
+        suite.expect(resolvedPrimary?.url.lastPathComponent == "smbhealer"
+                     && resolvedPrimary?.usedFallback == false
+                     && resolvedFallback?.url.lastPathComponent == "smbhealer (2)"
+                     && resolvedFallback?.usedFallback == true,
+                     "resolveAvailableMountPoint falls back cleanly when primary path is kernel-wedged")
+
+        let longName = String(repeating: "a", count: 64)
+        let resolvedLongFallback = CloudDriveMountSupport.resolveAvailableMountPoint(
+            preferredFolderName: longName,
+            baseDirectory: base,
+            isBlocked: { $0.lastPathComponent == longName }
+        )
+        suite.expect(resolvedLongFallback != nil
+                     && resolvedLongFallback?.usedFallback == true
+                     && resolvedLongFallback?.url.lastPathComponent != longName
+                     && resolvedLongFallback?.url.lastPathComponent.hasSuffix(" (2)") == true,
+                     "resolveAvailableMountPoint truncates 64-char names cleanly to make room for fallback suffix")
+
+        let cmdDrive2 = "/opt/homebrew/bin/rclone nfsmount gdrive_1: /Users/test/CloudDrives/Drive (2) --config /cfg/rclone.conf"
+        let cmdDrive1 = "/opt/homebrew/bin/rclone nfsmount gdrive_1: /Users/test/CloudDrives/Drive --config /cfg/rclone.conf"
+        suite.expect(CloudDriveMountSupport.commandLineMatchesRcloneNFSMount(cmdDrive1, configPath: "/cfg/rclone.conf", mountPointPath: "/Users/test/CloudDrives/Drive")
+                     && !CloudDriveMountSupport.commandLineMatchesRcloneNFSMount(cmdDrive2, configPath: "/cfg/rclone.conf", mountPointPath: "/Users/test/CloudDrives/Drive"),
+                     "commandLineMatchesRcloneNFSMount enforces exact path boundaries so Drive never matches Drive (2)")
+
         // 7. Verified rclone release version & SHA256SUMS parsing
         suite.expect(CloudDriveMountSupport.parseRcloneVersionText("rclone v1.76.0\n") == "v1.76.0"
                      && CloudDriveMountSupport.parseRcloneVersionText("rclone ../evil") == nil,
