@@ -770,6 +770,8 @@ final class WinampPlayerService: ObservableObject {
             backing: .buffered,
             defer: false
         )
+        win.isReleasedWhenClosed = false
+        win.isRestorable = false
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = true
@@ -782,15 +784,16 @@ final class WinampPlayerService: ObservableObject {
             forName: NSWindow.willCloseNotification,
             object: win,
             queue: .main
-        ) { [weak self] _ in
-            self?.handleFloatingWindowClosed()
+        ) { [weak self, weak win] _ in
+            guard let self, let win else { return }
+            self.handleExternalWindowWillClose(win)
         }
         windowOcclusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification,
             object: win,
             queue: .main
-        ) { [weak self] _ in
-            guard let self, let w = self.floatingWindow else { return }
+        ) { [weak self, weak win] _ in
+            guard let self, let w = win, self.floatingWindow === w else { return }
             self.isFloatingOccluded = !w.occlusionState.contains(.visible)
             self.reconcileSpectrumTap()
         }
@@ -798,8 +801,8 @@ final class WinampPlayerService: ObservableObject {
             forName: NSWindow.didMoveNotification,
             object: win,
             queue: .main
-        ) { [weak self] _ in
-            guard let w = self?.floatingWindow else { return }
+        ) { [weak self, weak win] _ in
+            guard let self, let w = win, self.floatingWindow === w else { return }
             UserDefaults.standard.set(Double(w.frame.origin.x), forKey: DefaultsKey.winampWindowX)
             UserDefaults.standard.set(Double(w.frame.origin.y), forKey: DefaultsKey.winampWindowY)
         }
@@ -814,14 +817,29 @@ final class WinampPlayerService: ObservableObject {
     }
 
     func closeFloatingWindow() {
-        floatingWindow?.close()
+        guard let win = floatingWindow else { return }
+        win.orderOut(nil)
+        detachFloatingWindow()
+        // Defer AppKit close & NSHostingController teardown past the active SwiftUI button
+        // event and autorelease pool drain so AppKit never releases views mid-event.
+        DispatchQueue.main.async {
+            win.close()
+            win.contentViewController = nil
+        }
     }
 
-    private func handleFloatingWindowClosed() {
+    private func handleExternalWindowWillClose(_ win: NSWindow) {
+        guard floatingWindow === win else { return }
+        detachFloatingWindow()
+        DispatchQueue.main.async {
+            win.contentViewController = nil
+        }
+    }
+
+    private func detachFloatingWindow() {
         if let obs = windowCloseObserver { NotificationCenter.default.removeObserver(obs); windowCloseObserver = nil }
         if let obs = windowOcclusionObserver { NotificationCenter.default.removeObserver(obs); windowOcclusionObserver = nil }
         if let obs = windowMoveObserver { NotificationCenter.default.removeObserver(obs); windowMoveObserver = nil }
-        floatingWindow?.contentViewController = nil
         floatingWindow = nil
         isFloatingWindowOpen = false
         isFloatingOccluded = false

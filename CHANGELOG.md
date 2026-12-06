@@ -41,6 +41,10 @@ All notable changes to this project are documented here. The format follows
     - Replaced the legacy `.pickerStyle(.segmented)` rotation control in `DisplayModeSettings` with a pure-SwiftUI `DisplaySegmentedChoice` pill selector to prevent macOS 26 `SystemSegmentedControl` `ObservationRegistrar` leaks.
 
 ### Fixed & Improved
+- MacSuite v1.8.2:
+  - **Fixed App Crash (`EXC_BAD_ACCESS` in `objc_release`) When Closing MacAmp Floating Window (`WinampPlayerService`)**:
+    - Set `isReleasedWhenClosed = false` and `isRestorable = false` on `WinampFloatingWindow` (`NSWindow` subclass) so AppKit no longer performs an unbalanced extra `objc_release` when closing the ARC-owned floating window.
+    - Hardened `closeFloatingWindow()` and `NSWindow.willCloseNotification` cleanup (`handleExternalWindowWillClose` / `detachFloatingWindow`) to `orderOut(nil)` and detach observers immediately while deferring `win.close()` and `win.contentViewController = nil` to the next main-runloop turn so SwiftUI button actions and AppKit's event autorelease pool unwind safely.
 - MacSuite v1.8.1:
   - **Fixed Silent MP3 Playback in MacAmp (`WinampPlayerService`)**:
     - Diagnosed and fixed CoreAudio `kAudioUnitErr_FormatNotSupported (-10868)` when playing mono (1-channel) MP3s (e.g. voice/lecture recordings) or non-48 kHz MP3s (44.1 kHz, 22.05 kHz, 24 kHz, 16 kHz) on 48 kHz macOS output devices: `AVAudioUnitEQ` requires matching input and output formats, whereas `eqNode -> mainMixerNode` previously passed `format: nil` (defaulting to stereo 48 kHz).
