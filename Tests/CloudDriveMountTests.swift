@@ -33,7 +33,7 @@ enum CloudDriveMountTests {
         suite.expect(unique == "Work 3",
                      "uniqueMountFolderName resolves case-insensitive collisions deterministically")
 
-        // 3. Canonical mountpoint containment
+        // 3. Canonical mountpoint containment & loopback NFS matching (NFC vs NFD Korean)
         let base = URL(fileURLWithPath: "/Users/test/CloudDrives", isDirectory: true)
         let mp = CloudDriveMountSupport.mountPointURL(forFolderName: "개인 드라이브", baseDirectory: base)
         suite.expect(mp?.path == "/Users/test/CloudDrives/개인 드라이브",
@@ -41,8 +41,50 @@ enum CloudDriveMountTests {
         suite.expect(CloudDriveMountSupport.mountPointURL(forFolderName: "...", baseDirectory: base) == nil,
                      "mountPointURL rejects folder names that sanitize to empty")
 
-        // 4. Zero-shell rclone nfsmount & config create argument builders
+        let nfdMntOn = "/Users/test/CloudDrives/" + "개인 드라이브".decomposedStringWithCanonicalMapping
+        suite.expect(CloudDriveMountSupport.isLoopbackNFSMount(
+            fsType: "nfs", mntFrom: "localhost:/개인 드라이브", mntOn: nfdMntOn, mountsRoot: base.path
+        ), "isLoopbackNFSMount matches NFD Korean mount path under NFC mountsRoot")
+        suite.expect(CloudDriveMountSupport.isLoopbackNFSMount(
+            fsType: "nfs", mntFrom: "127.0.0.1:/drive", mntOn: "/Users/test/CloudDrives/Work", mountsRoot: base.path
+        ) && !CloudDriveMountSupport.isLoopbackNFSMount(
+            fsType: "nfs", mntFrom: "localhost:/nested", mntOn: "/Users/test/CloudDrives/Work/Nested", mountsRoot: base.path
+        ) && !CloudDriveMountSupport.isLoopbackNFSMount(
+            fsType: "nfs", mntFrom: "192.168.1.10:/nas", mntOn: "/Users/test/CloudDrives/NAS", mountsRoot: base.path
+        ) && !CloudDriveMountSupport.isLoopbackNFSMount(
+            fsType: "nfs", mntFrom: "localhost:/other", mntOn: "/Users/test/Other/Mount", mountsRoot: base.path
+        ), "isLoopbackNFSMount restricts cleanup strictly to direct-child loopback NFS mounts inside ~/CloudDrives")
+
+        // 3b. Trusted HTTPS download URL, archive entry traversal guard & VFS dirty-write guard
+        suite.expect(CloudDriveMountSupport.isTrustedRcloneDownloadURL(URL(string: "https://downloads.rclone.org/v1.76.0/SHA256SUMS")!)
+                     && !CloudDriveMountSupport.isTrustedRcloneDownloadURL(URL(string: "http://downloads.rclone.org/v1.76.0/SHA256SUMS")!)
+                     && !CloudDriveMountSupport.isTrustedRcloneDownloadURL(URL(string: "https://evil.example/rclone.zip")!),
+                     "isTrustedRcloneDownloadURL enforces HTTPS and official host allowlist")
+        suite.expect(CloudDriveMountSupport.areRcloneArchiveEntriesSafe(
+            ["rclone-v1.76.0-osx-arm64/", "rclone-v1.76.0-osx-arm64/rclone"],
+            expectedRootFolder: "rclone-v1.76.0-osx-arm64"
+        ) && !CloudDriveMountSupport.areRcloneArchiveEntriesSafe(
+            ["rclone-v1.76.0-osx-arm64/../evil"],
+            expectedRootFolder: "rclone-v1.76.0-osx-arm64"
+        ) && !CloudDriveMountSupport.areRcloneArchiveEntriesSafe(
+            ["/etc/passwd"],
+            expectedRootFolder: "rclone-v1.76.0-osx-arm64"
+        ), "areRcloneArchiveEntriesSafe rejects traversal, absolute, and out-of-root ZIP entries")
+        suite.expect(CloudDriveMountSupport.isVFSMetaDirty(Data("{\"Dirty\":true}".utf8))
+                     && !CloudDriveMountSupport.isVFSMetaDirty(Data("{\"Dirty\":false}".utf8))
+                     && CloudDriveMountSupport.isVFSMetaDirty(Data("corrupt".utf8)),
+                     "isVFSMetaDirty detects pending uploads and fails closed on corrupt metadata")
+
+        // 4. Harmless mountpoint artifact sweep whitelist (never matches real user files)
+        suite.expect(CloudDriveMountSupport.isHarmlessMountPointArtifact(".DS_Store")
+                     && CloudDriveMountSupport.isHarmlessMountPointArtifact(".metadata_never_index")
+                     && !CloudDriveMountSupport.isHarmlessMountPointArtifact("report.pdf")
+                     && !CloudDriveMountSupport.isHarmlessMountPointArtifact(".env"),
+                     "isHarmlessMountPointArtifact only whitelists safe Finder/Spotlight metadata files")
+
+        // 5. Hardened zero-shell rclone nfsmount, config create & config reconnect argument builders
         let cache = URL(fileURLWithPath: "/Users/test/Caches/gdrive", isDirectory: true)
+        let nfsCache = URL(fileURLWithPath: "/Users/test/Caches/nfs", isDirectory: true)
         let mountArgs = CloudDriveMountSupport.nfsmountArguments(
             configPath: "/Users/test/rclone.conf",
             remoteName: remote,
@@ -51,16 +93,26 @@ enum CloudDriveMountTests {
             readOnly: true,
             cacheMode: .full,
             sharedWithMe: true,
-            teamDriveID: "0A1B2C3D"
+            teamDriveID: "0A1B2C3D",
+            nfsCacheDir: nfsCache,
+            volumeName: "개인 드라이브"
         )
         suite.expect(mountArgs != nil
                      && mountArgs?.first == "nfsmount"
+                     && mountArgs?.contains("--ask-password=false") == true
+                     && mountArgs?.contains("--volname") == true
+                     && mountArgs?.contains("--nfs-cache-type") == true
+                     && mountArgs?.contains("disk") == true
+                     && mountArgs?.contains("--nfs-cache-dir") == true
+                     && mountArgs?.contains("1000000") == true
+                     && mountArgs?.contains("--noappledouble") == true
+                     && mountArgs?.contains("--noapplexattr") == true
+                     && mountArgs?.contains("--vfs-read-chunk-size") == true
                      && mountArgs?.contains("--read-only") == true
                      && mountArgs?.contains("--drive-shared-with-me") == true
                      && mountArgs?.contains("--drive-team-drive") == true
-                     && mountArgs?.contains("--vfs-cache-mode") == true
-                     && mountArgs?.contains("--no-appledouble") == false,
-                     "nfsmountArguments builds exact macOS-supported rclone nfsmount flags without invalid options")
+                     && mountArgs?.contains("--non-interactive") == false,
+                     "nfsmountArguments builds hardened macOS rclone nfsmount flags with disk NFS handle cache and valid global flags")
         suite.expect(CloudDriveMountSupport.nfsmountArguments(
             configPath: "/tmp/c", remoteName: "-bad", mountPoint: mp!, cacheDir: cache,
             readOnly: false, cacheMode: .full, sharedWithMe: false, teamDriveID: ""
@@ -79,7 +131,62 @@ enum CloudDriveMountTests {
                      && createArgs?.contains(where: { $0.contains("client_secret") }) == false,
                      "configCreateArguments passes drive/team_drive/client_id cleanly and never puts client_secret in argv")
 
-        // 5. Quota JSON parsing
+        let reconnectArgs = CloudDriveMountSupport.configReconnectArguments(
+            configPath: "/Users/test/rclone.conf",
+            remoteName: remote
+        )
+        suite.expect(reconnectArgs != nil
+                     && reconnectArgs?.starts(with: ["config", "reconnect", "\(remote):"]) == true
+                     && reconnectArgs?.contains("--auto-confirm") == true,
+                     "configReconnectArguments builds safe in-place OAuth reconnect flags")
+
+        // 6. Error classification (re-auth vs transient network vs port conflict + secret redaction)
+        let expiredErr = CloudDriveMountSupport.classifyRcloneError(
+            "oauth2: cannot fetch token: 400 Bad Request {\"error\":\"invalid_grant\",\"access_token\":\"ya29.secret\"}",
+            exitCode: 1,
+            korean: true
+        )
+        suite.expect(expiredErr.needsReauth && !expiredErr.isTransientNetwork && !expiredErr.message.contains("ya29.secret"),
+                     "classifyRcloneError flags expired Google tokens for re-authentication and redacts secrets")
+
+        let netErr = CloudDriveMountSupport.classifyRcloneError(
+            "dial tcp: lookup www.googleapis.com: no such host",
+            exitCode: 1,
+            korean: false
+        )
+        suite.expect(!netErr.needsReauth && netErr.isTransientNetwork,
+                     "classifyRcloneError marks offline DNS errors as transient network failures for auto-recovery")
+
+        let portErr = CloudDriveMountSupport.classifyRcloneError(
+            "listen tcp 127.0.0.1:53682: bind: address already in use",
+            exitCode: 1,
+            korean: false
+        )
+        suite.expect(!portErr.needsReauth && portErr.message.contains("53682"),
+                     "classifyRcloneError detects OAuth callback port 53682 collisions")
+
+        // 7. Verified rclone release version & SHA256SUMS parsing
+        suite.expect(CloudDriveMountSupport.parseRcloneVersionText("rclone v1.76.0\n") == "v1.76.0"
+                     && CloudDriveMountSupport.parseRcloneVersionText("rclone ../evil") == nil,
+                     "parseRcloneVersionText strictly validates semantic vX.Y.Z release strings")
+
+        let sums = """
+        aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff66667777888899990000  rclone-v1.76.0-osx-amd64.zip
+        e72dc90b70f4947a7b72b61bde4a4fbba5777b2874fb448951ffdde67ebd0ab7  rclone-v1.76.0-osx-arm64.zip
+        """
+        suite.expect(
+            CloudDriveMountSupport.parseRcloneSHA256Sums(sums, filename: "rclone-v1.76.0-osx-arm64.zip")
+                == "e72dc90b70f4947a7b72b61bde4a4fbba5777b2874fb448951ffdde67ebd0ab7"
+            && CloudDriveMountSupport.parseRcloneSHA256Sums(sums, filename: "missing.zip") == nil,
+            "parseRcloneSHA256Sums extracts exact 64-hex SHA-256 digest for target archive"
+        )
+
+        suite.expect(CloudDriveMountSupport.reconnectBackoffSeconds(attempt: 1) == 3.0
+                     && CloudDriveMountSupport.reconnectBackoffSeconds(attempt: 2) == 8.0
+                     && CloudDriveMountSupport.reconnectBackoffSeconds(attempt: 3) == 20.0,
+                     "reconnectBackoffSeconds follows bounded 3s -> 8s -> 20s escalation")
+
+        // 8. Quota JSON parsing
         let quotaJSON = Data("{\"total\":16106127360,\"used\":5368709120,\"free\":10737418240}".utf8)
         let quota = CloudDriveMountSupport.parseQuotaJSON(quotaJSON)
         suite.expect(quota?.totalBytes == 16_106_127_360
@@ -89,31 +196,38 @@ enum CloudDriveMountTests {
         suite.expect(CloudDriveMountSupport.parseQuotaJSON(Data("not json".utf8)) == nil,
                      "parseQuotaJSON returns nil on invalid JSON")
 
-        // 6. OAuth secret redaction
-        let leaky = #"Failed: {"access_token": "ya29.supersecret", "refresh_token": "1//0gSECRET"} Authorization: Bearer abc.def_123 client_secret=TOPSECRET"#
+        // 9. OAuth secret redaction (JSON, =, :, Bearer, URL query)
+        let leaky = #"Failed: {"access_token": "ya29.supersecret", "token": "JSONTOKEN99", 'client_secret': 'SINGLEKEYSECRET', "refresh_token": "1//0gSECRET"} Authorization: Bearer abc.def_123 client_secret: "QUOTEDSECRET" token='SINGLEQUOTED' https://example.test/cb?code=AUTHCODE123&state=ok"#
         let redacted = CloudDriveMountSupport.redactSecrets(from: leaky)
         suite.expect(!redacted.contains("ya29.supersecret")
+                     && !redacted.contains("JSONTOKEN99")
+                     && !redacted.contains("SINGLEKEYSECRET")
                      && !redacted.contains("1//0gSECRET")
                      && !redacted.contains("abc.def_123")
-                     && !redacted.contains("TOPSECRET")
+                     && !redacted.contains("QUOTEDSECRET")
+                     && !redacted.contains("SINGLEQUOTED")
+                     && !redacted.contains("AUTHCODE123")
                      && redacted.contains("[REDACTED]"),
-                     "redactSecrets strips OAuth access_token, refresh_token, Bearer tokens, and client_secret")
+                     "redactSecrets strips OAuth JSON, quoted/single-quoted key:value, Bearer tokens, and query codes")
 
-        // 7. Trusted rclone path resolver (prefers managed bin, then Homebrew, never $PATH)
+        // 10. Trusted rclone path resolver (prefers managed bin, then Homebrew/usr-local/opt-local/user-local)
         let managed = URL(fileURLWithPath: "/AppSupport/bin", isDirectory: true)
+        let home = URL(fileURLWithPath: "/Users/test", isDirectory: true)
         let resolvedManaged = CloudDriveMountSupport.resolveRclonePath(
             managedBinDir: managed,
+            homeDirectory: home,
             isExecutable: { $0 == "/AppSupport/bin/rclone" || $0 == "/opt/homebrew/bin/rclone" }
         )
-        let resolvedHomebrew = CloudDriveMountSupport.resolveRclonePath(
+        let resolvedLocal = CloudDriveMountSupport.resolveRclonePath(
             managedBinDir: managed,
-            isExecutable: { $0 == "/opt/homebrew/bin/rclone" }
+            homeDirectory: home,
+            isExecutable: { $0 == "/Users/test/.local/bin/rclone" }
         )
         suite.expect(resolvedManaged == "/AppSupport/bin/rclone"
-                     && resolvedHomebrew == "/opt/homebrew/bin/rclone",
-                     "resolveRclonePath checks managed bin then trusted Homebrew/usr-local paths")
+                     && resolvedLocal == "/Users/test/.local/bin/rclone",
+                     "resolveRclonePath checks managed bin then trusted Homebrew/usr-local/user-local paths")
 
-        // 8. Localization & machine-local backup isolation
+        // 11. Localization & machine-local backup isolation
         for lang in AppLanguage.allCases {
             let s = FeatureStrings.cloudDriveMount(lang)
             suite.expect(!s.pageTitle.isEmpty && !s.accountsSection.isEmpty && !s.addAccountSection.isEmpty,

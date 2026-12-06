@@ -2,33 +2,80 @@
 // Copyright (C) 2026 MacSuite Contributors
 
 import AppKit
+import CryptoKit
 import CSystemBridge
 import Darwin
 import Foundation
+import Network
 import Security
+
+/// Rejects any non-HTTPS or untrusted-host redirect hop during official `rclone` archive downloads.
+private final class TrustedRcloneDownloadDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if let nextURL = request.url, CloudDriveMountSupport.isTrustedRcloneDownloadURL(nextURL) {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+        }
+    }
+}
 
 /// RaiDrive-style Multi-Account Google Drive local mount service using macOS native NFS
 /// (`rclone nfsmount` — zero macFUSE kext, zero sudo, Apple Silicon native) with isolated
-/// Keychain-encrypted `rclone.conf`, stale-mount recovery via `getfsstat`, and live quota reporting.
+/// Keychain-encrypted `rclone.conf`, non-blocking `getfsstat` mount verification, disk-backed
+/// NFS handle cache, per-account serial FIFO queues, sleep/wake & network recovery, bounded
+/// auto-reconnect, dirty-VFS data-loss protection, in-place OAuth re-authentication, and
+/// SHA-256-verified 1-click `rclone` installation.
 final class CloudDriveMountService: ObservableObject {
     static let shared = CloudDriveMountService()
 
     @Published private(set) var rclonePath: String?
+    @Published private(set) var rcloneVersion: String?
+    @Published private(set) var isInstallingRclone: Bool = false
     @Published private(set) var accounts: [CloudDriveAccount] = []
     @Published private(set) var states: [UUID: CloudDriveConnectionState] = [:]
     @Published private(set) var quotas: [UUID: CloudDriveQuota] = [:]
     @Published private(set) var isAuthorizing: Bool = false
+    @Published private(set) var reauthorizingAccountID: UUID?
+    @Published private(set) var lastAddedAccountID: UUID?
     @Published private(set) var statusMessage: String?
     @Published private(set) var errorMessage: String?
 
-    private let workQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.work", qos: .userInitiated)
+    /// Dedicated queues so OAuth browser waits, quota queries, and different accounts never block each other.
+    private let authQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.auth", qos: .userInitiated)
+    private let mountQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.mount", qos: .userInitiated, attributes: .concurrent)
+    private let quotaQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.quota", qos: .utility)
+    private let monitorQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.monitor", qos: .utility)
+
     private let lock = NSLock()
+    /// Strict per-account serial FIFO queues so unmount/update/remove/reauth wait cleanly for any in-flight mount
+    /// instead of silently skipping, while separate accounts mount/unmount concurrently.
+    private var accountQueues: [UUID: DispatchQueue] = [:]
     private var mountedProcesses: [UUID: Process] = [:]
+    private var mountedAt: [UUID: Date] = [:]
+    private var intentionalUnmountIDs: Set<UUID> = []
+    private var reconnectAttempts: [UUID: Int] = [:]
+    private var pendingReconnectItems: [UUID: DispatchWorkItem] = [:]
+    private var offlineRecoverableIDs: Set<UUID> = []
     private var lockedStates: [UUID: CloudDriveConnectionState] = [:]
     private var lockedAccounts: [CloudDriveAccount] = []
     private var activeAuthProcess: Process?
     private var authCancelled: Bool = false
     private var isStarted: Bool = false
+    private var lifecycleGeneration: UInt64 = 0
+
+    private var watchdogTimer: DispatchSourceTimer?
+    private var wakeObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
+    private var pathMonitor: NWPathMonitor?
+    private var wasNetworkOffline: Bool = false
+    private var accountsMountedBeforeSleep: Set<UUID> = []
 
     private static let keychainService = "com.wmyung.macsuite.cloud-drive"
     private static let keychainAccount = "rclone-config-passphrase"
@@ -60,9 +107,13 @@ final class CloudDriveMountService: ObservableObject {
             .appendingPathComponent("CloudDriveVFS", isDirectory: true)
     }
 
-    private init() {
-        loadSavedAccounts()
-        rclonePath = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory)
+    private var nfsHandleCacheRootDirectory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Caches", isDirectory: true)
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite"
+        return caches
+            .appendingPathComponent(bundleID, isDirectory: true)
+            .appendingPathComponent("CloudDriveNFSHandles", isDirectory: true)
     }
 
     private var managedBinDirectory: URL {
@@ -74,32 +125,136 @@ final class CloudDriveMountService: ObservableObject {
             .appendingPathComponent("bin", isDirectory: true)
     }
 
+    private init() {
+        loadSavedAccounts()
+        let found = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory)
+        rclonePath = found
+        if let found {
+            probeRcloneVersionAsync(path: found)
+        }
+    }
+
+    deinit {
+        stopSystemObservers()
+    }
+
+    private func serialQueue(for accountID: UUID) -> DispatchQueue {
+        lock.withLock {
+            if let existing = accountQueues[accountID] {
+                return existing
+            }
+            let q = DispatchQueue(
+                label: "com.wmyung.macsuite.cloud-drive.acct.\(accountID.uuidString.prefix(8))",
+                qos: .userInitiated,
+                target: mountQueue
+            )
+            accountQueues[accountID] = q
+            return q
+        }
+    }
+
     // MARK: - Lifecycle
 
     func start() {
-        guard !isStarted else { return }
-        isStarted = true
+        let gen: UInt64? = lock.withLock {
+            guard !isStarted else { return nil }
+            isStarted = true
+            lifecycleGeneration &+= 1
+            // Clear prior stop()-era intentional unmounts so toggling the feature off and back on auto-mounts cleanly.
+            intentionalUnmountIDs.removeAll()
+            return lifecycleGeneration
+        }
+        guard let gen else { return }
         refreshEnvironment()
-        let saved = accounts
-        workQueue.async { [weak self] in
+        installSystemObservers()
+        let saved = lock.withLock { lockedAccounts }
+        mountQueue.async { [weak self] in
             guard let self else { return }
+            guard self.isLifecycleCurrent(gen) else { return }
             self.cleanupOrphanedMountsSync()
             for acc in saved where acc.autoMount {
-                self.mountSync(account: acc)
+                self.serialQueue(for: acc.id).async { [weak self] in
+                    self?.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen)
+                }
             }
         }
     }
 
     func stop() {
-        isStarted = false
+        let shouldUnmount: Bool = lock.withLock {
+            let prev = isStarted
+            isStarted = false
+            lifecycleGeneration &+= 1
+            for (_, item) in pendingReconnectItems { item.cancel() }
+            pendingReconnectItems.removeAll()
+            reconnectAttempts.removeAll()
+            offlineRecoverableIDs.removeAll()
+            accountsMountedBeforeSleep.removeAll()
+            return prev || !mountedProcesses.isEmpty
+        }
+        stopSystemObservers()
+        stopWatchdog()
         cancelAuthorization()
-        unmountAllSynchronously(timeoutSeconds: 6.0)
+        if shouldUnmount {
+            unmountAllSynchronously(timeoutSeconds: 6.0)
+        }
+    }
+
+    private func isLifecycleCurrent(_ expectedGeneration: UInt64?) -> Bool {
+        lock.withLock {
+            guard isStarted else { return false }
+            if let expected = expectedGeneration {
+                return lifecycleGeneration == expected
+            }
+            return true
+        }
     }
 
     func refreshEnvironment() {
         let found = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory)
-        if rclonePath != found {
-            rclonePath = found
+        DispatchQueue.main.async {
+            if self.rclonePath != found {
+                self.rclonePath = found
+            }
+            if found == nil {
+                self.rcloneVersion = nil
+            }
+        }
+        if let found {
+            probeRcloneVersionAsync(path: found)
+        }
+    }
+
+    private func probeRcloneVersionAsync(path: String) {
+        quotaQueue.async { [weak self] in
+            guard let self else { return }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: path)
+            proc.arguments = ["version"]
+            proc.standardInput = FileHandle.nullDevice
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = FileHandle.nullDevice
+            let sem = DispatchSemaphore(value: 0)
+            proc.terminationHandler = { _ in sem.signal() }
+            guard (try? proc.run()) != nil, sem.wait(timeout: .now() + 4.0) == .success else {
+                Self.terminateProcessCleanly(proc, graceSeconds: 1.0)
+                return
+            }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            try? pipe.fileHandleForReading.close()
+            if proc.terminationStatus == 0,
+               let firstLine = String(data: data, encoding: .utf8)?
+                .split(whereSeparator: \.isNewline)
+                .first
+                .map({ String($0).trimmingCharacters(in: .whitespacesAndNewlines) }),
+               firstLine.hasPrefix("rclone ") {
+                DispatchQueue.main.async {
+                    if self.rclonePath == path {
+                        self.rcloneVersion = firstLine
+                    }
+                }
+            }
         }
     }
 
@@ -116,7 +271,207 @@ final class CloudDriveMountService: ObservableObject {
         NSWorkspace.shared.open(mp)
     }
 
-    // MARK: - Add Google Drive Account (Serialized Browser OAuth)
+    // MARK: - 1-Click Verified rclone Auto-Installer (HTTPS + Trusted Redirect + SHA-256 + Entry Check)
+
+    func installRcloneAutomatically() {
+        let isKo = L10n.shared.language == .ko
+        guard !isInstallingRclone else { return }
+        isInstallingRclone = true
+        errorMessage = nil
+        statusMessage = isKo
+            ? "공식 rclone(Apple Silicon) 최신 버전을 확인하고 안전하게 내려받는 중…"
+            : "Checking and downloading official rclone (Apple Silicon)…"
+
+        authQueue.async { [weak self] in
+            guard let self else { return }
+            do {
+                let installedPath = try self.downloadAndInstallRcloneSync()
+                DispatchQueue.main.async {
+                    self.isInstallingRclone = false
+                    self.rclonePath = installedPath
+                    self.errorMessage = nil
+                    self.statusMessage = isKo
+                        ? "rclone 설치 및 HTTPS/SHA-256 무결성 검증이 완료되었습니다."
+                        : "rclone installed and verified via HTTPS & SHA-256."
+                }
+                self.probeRcloneVersionAsync(path: installedPath)
+            } catch {
+                DispatchQueue.main.async {
+                    self.isInstallingRclone = false
+                    self.statusMessage = nil
+                    self.errorMessage = isKo
+                        ? "rclone 자동 설치에 실패했습니다: \(error.localizedDescription)"
+                        : "Automatic rclone install failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func downloadAndInstallRcloneSync() throws -> String {
+        let isKo = L10n.shared.language == .ko
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        let delegate = TrustedRcloneDownloadDelegate()
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        func fetchData(_ urlString: String) throws -> Data {
+            guard let url = URL(string: urlString), CloudDriveMountSupport.isTrustedRcloneDownloadURL(url) else {
+                throw NSError(domain: "CloudDrive", code: 1, userInfo: [NSLocalizedDescriptionKey: "Untrusted download URL"])
+            }
+            var resultData: Data?
+            var resultError: Error?
+            var statusCode = 0
+            let sem = DispatchSemaphore(value: 0)
+            let task = session.dataTask(with: url) { data, resp, err in
+                if let http = resp as? HTTPURLResponse {
+                    statusCode = http.statusCode
+                    if let finalURL = http.url, !CloudDriveMountSupport.isTrustedRcloneDownloadURL(finalURL) {
+                        resultError = NSError(domain: "CloudDrive", code: 2, userInfo: [NSLocalizedDescriptionKey: "Untrusted redirect blocked"])
+                        sem.signal()
+                        return
+                    }
+                }
+                resultData = data
+                resultError = err
+                sem.signal()
+            }
+            task.resume()
+            guard sem.wait(timeout: .now() + 90) == .success else {
+                task.cancel()
+                throw NSError(domain: "CloudDrive", code: 3, userInfo: [NSLocalizedDescriptionKey: isKo ? "다운로드 시간 초과" : "Download timed out"])
+            }
+            if let resultError { throw resultError }
+            guard (200...299).contains(statusCode), let data = resultData else {
+                throw NSError(domain: "CloudDrive", code: 4, userInfo: [NSLocalizedDescriptionKey: "HTTP \(statusCode)"])
+            }
+            return data
+        }
+
+        let verData = try fetchData("https://downloads.rclone.org/version.txt")
+        guard let verText = String(data: verData, encoding: .utf8),
+              let version = CloudDriveMountSupport.parseRcloneVersionText(verText) else {
+            throw NSError(domain: "CloudDrive", code: 5, userInfo: [NSLocalizedDescriptionKey: isKo ? "rclone 버전 정보 해석 실패" : "Failed to parse rclone version"])
+        }
+
+        let archSuffix: String
+        #if arch(arm64)
+        archSuffix = "osx-arm64"
+        #else
+        archSuffix = "osx-amd64"
+        #endif
+        let rootFolder = "rclone-\(version)-\(archSuffix)"
+        let zipFilename = "\(rootFolder).zip"
+
+        let sumsData = try fetchData("https://downloads.rclone.org/\(version)/SHA256SUMS")
+        guard let sumsText = String(data: sumsData, encoding: .utf8),
+              let expectedHash = CloudDriveMountSupport.parseRcloneSHA256Sums(sumsText, filename: zipFilename) else {
+            throw NSError(domain: "CloudDrive", code: 6, userInfo: [NSLocalizedDescriptionKey: isKo ? "SHA256SUMS 체크섬을 찾을 수 없습니다" : "Checksum not found in SHA256SUMS"])
+        }
+
+        let zipData = try fetchData("https://downloads.rclone.org/\(version)/\(zipFilename)")
+        let digest = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+        guard digest == expectedHash else {
+            throw NSError(domain: "CloudDrive", code: 7, userInfo: [NSLocalizedDescriptionKey: isKo ? "SHA-256 무결성 검증 실패" : "SHA-256 checksum mismatch"])
+        }
+
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("macsuite-rclone-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let zipURL = tempDir.appendingPathComponent(zipFilename)
+        try zipData.write(to: zipURL, options: .atomic)
+
+        // Inspect archive members before extraction so traversal / unexpected entries are rejected upfront.
+        let listRes = TailscaleDiscovery.runCLISync(
+            executable: "/usr/bin/zipinfo",
+            arguments: ["-1", zipURL.path],
+            timeout: 15.0,
+            captureOutput: true
+        )
+        let listText = listRes.flatMap { String(data: $0.output, encoding: .utf8) } ?? ""
+        let entries = listText.split(whereSeparator: \.isNewline).map(String.init)
+        guard let listRes, listRes.exitCode == 0, !listRes.timedOut, !listRes.truncated,
+              CloudDriveMountSupport.areRcloneArchiveEntriesSafe(entries, expectedRootFolder: rootFolder) else {
+            throw NSError(domain: "CloudDrive", code: 8, userInfo: [NSLocalizedDescriptionKey: isKo ? "압축 파일 구조 검증 실패" : "Archive structure validation failed"])
+        }
+
+        let extractDir = tempDir.appendingPathComponent("extract", isDirectory: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        let unzipRes = TailscaleDiscovery.runCLISync(
+            executable: "/usr/bin/ditto",
+            arguments: ["-x", "-k", zipURL.path, extractDir.path],
+            timeout: 30.0,
+            captureOutput: false
+        )
+        guard unzipRes?.exitCode == 0 else {
+            throw NSError(domain: "CloudDrive", code: 9, userInfo: [NSLocalizedDescriptionKey: isKo ? "압축 해제 실패" : "Failed to extract rclone archive"])
+        }
+
+        // Verify every path component under extractDir is a real directory/regular file (zero symlinks).
+        let extractedFolder = extractDir.appendingPathComponent(rootFolder, isDirectory: true)
+        var folderSt = stat()
+        guard lstat(extractedFolder.path, &folderSt) == 0, (folderSt.st_mode & S_IFMT) == S_IFDIR else {
+            throw NSError(domain: "CloudDrive", code: 10, userInfo: [NSLocalizedDescriptionKey: isKo ? "추출 폴더 검증 실패" : "Extracted folder validation failed"])
+        }
+        let extractedBin = extractedFolder.appendingPathComponent("rclone")
+        var binSt = stat()
+        guard lstat(extractedBin.path, &binSt) == 0, (binSt.st_mode & S_IFMT) == S_IFREG else {
+            throw NSError(domain: "CloudDrive", code: 11, userInfo: [NSLocalizedDescriptionKey: isKo ? "추출된 rclone 바이너리가 유효하지 않습니다" : "Extracted rclone binary invalid"])
+        }
+
+        // Verify Mach-O magic before setting executable bit or running.
+        if let fh = try? FileHandle(forReadingFrom: extractedBin) {
+            let magic = (try? fh.read(upToCount: 4)) ?? Data()
+            try? fh.close()
+            let validMagics: Set<Data> = [
+                Data([0xCF, 0xFA, 0xED, 0xFE]), // MH_MAGIC_64
+                Data([0xFE, 0xED, 0xFA, 0xCF]),
+                Data([0xCA, 0xFE, 0xBA, 0xBE]), // FAT_MAGIC
+                Data([0xBE, 0xBA, 0xFE, 0xCA]),
+            ]
+            guard validMagics.contains(magic) else {
+                throw NSError(domain: "CloudDrive", code: 12, userInfo: [NSLocalizedDescriptionKey: isKo ? "유효한 macOS 실행 파일이 아닙니다" : "Not a valid macOS Mach-O executable"])
+            }
+        } else {
+            throw NSError(domain: "CloudDrive", code: 12, userInfo: [NSLocalizedDescriptionKey: "Cannot read extracted binary"])
+        }
+
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: extractedBin.path)
+        _ = removexattr(extractedBin.path, "com.apple.quarantine", XATTR_NOFOLLOW)
+
+        let verifyProc = Process()
+        verifyProc.executableURL = extractedBin
+        verifyProc.arguments = ["version"]
+        verifyProc.standardInput = FileHandle.nullDevice
+        verifyProc.standardOutput = FileHandle.nullDevice
+        verifyProc.standardError = FileHandle.nullDevice
+        let sem = DispatchSemaphore(value: 0)
+        verifyProc.terminationHandler = { _ in sem.signal() }
+        try verifyProc.run()
+        guard sem.wait(timeout: .now() + 8.0) == .success, verifyProc.terminationStatus == 0 else {
+            Self.terminateProcessCleanly(verifyProc, graceSeconds: 1.0)
+            throw NSError(domain: "CloudDrive", code: 13, userInfo: [NSLocalizedDescriptionKey: isKo ? "rclone 바이너리 실행 검증 실패" : "rclone binary verification failed"])
+        }
+
+        try fm.createDirectory(at: managedBinDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let targetBin = managedBinDirectory.appendingPathComponent("rclone")
+        let stagingBin = managedBinDirectory.appendingPathComponent("rclone.tmp.\(UUID().uuidString)")
+        try fm.copyItem(at: extractedBin, to: stagingBin)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagingBin.path)
+        _ = removexattr(stagingBin.path, "com.apple.quarantine", XATTR_NOFOLLOW)
+        if rename(stagingBin.path, targetBin.path) != 0 {
+            let errNo = errno
+            try? fm.removeItem(at: stagingBin)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errNo))
+        }
+        return targetBin.path
+    }
+
+    // MARK: - Add & Re-Authenticate Google Drive Account (Dedicated authQueue)
 
     func addGoogleDriveAccount(
         displayName: String,
@@ -130,10 +485,10 @@ final class CloudDriveMountService: ObservableObject {
     ) {
         let isKo = L10n.shared.language == .ko
         refreshEnvironment()
-        guard let rcloneBin = rclonePath else {
+        guard let rcloneBin = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory) else {
             errorMessage = isKo
-                ? "rclone이 설치되어 있지 않습니다. 터미널에서 `brew install rclone`을 실행한 뒤 다시 시도해 주세요."
-                : "rclone is not installed. Run `brew install rclone` and try again."
+                ? "rclone이 설치되어 있지 않습니다. 아래 ‘rclone 자동 설치’ 버튼을 눌러 설치해 주세요."
+                : "rclone is not installed. Click ‘Install Automatically’ below."
             return
         }
         guard !isAuthorizing else {
@@ -144,7 +499,7 @@ final class CloudDriveMountService: ObservableObject {
         }
 
         let cleanDisplay = displayName.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalDisplay = cleanDisplay.isEmpty ? (isKo ? "Google Drive" : "Google Drive") : cleanDisplay
+        let finalDisplay = cleanDisplay.isEmpty ? "Google Drive" : cleanDisplay
         let existingNames = Set(accounts.map(\.mountFolderName))
         let folderName = CloudDriveMountSupport.uniqueMountFolderName(finalDisplay, existingNames: existingNames)
         let accountID = UUID()
@@ -152,12 +507,13 @@ final class CloudDriveMountService: ObservableObject {
         let cleanTeamID = CloudDriveMountSupport.sanitizeTeamDriveID(teamDriveID)
 
         isAuthorizing = true
+        reauthorizingAccountID = nil
         errorMessage = nil
         statusMessage = isKo
             ? "브라우저가 열리면 Google 계정 로그인과 권한 허용을 완료해 주세요…"
             : "Complete Google sign-in and consent in your browser…"
 
-        workQueue.async { [weak self] in
+        authQueue.async { [weak self] in
             guard let self else { return }
             self.ensureConfigDirectoryExists()
             guard let configPass = self.loadOrCreateConfigPassphrase() else {
@@ -184,16 +540,26 @@ final class CloudDriveMountService: ObservableObject {
                 return
             }
 
+            let trimmedSecret = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let secret = trimmedSecret, !secret.isEmpty {
+                guard self.saveCustomClientSecret(secret, forRemote: remoteName) else {
+                    DispatchQueue.main.async {
+                        self.isAuthorizing = false
+                        self.statusMessage = nil
+                        self.errorMessage = isKo
+                            ? "개인 OAuth Client Secret을 Keychain에 저장하지 못해 계정 추가를 중단했습니다."
+                            : "Could not save custom OAuth Client Secret to Keychain; aborted setup."
+                    }
+                    return
+                }
+            }
+
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: rcloneBin)
             proc.arguments = args
-            if let secret = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
-                // Persist optional custom client_secret in Keychain so subsequent nfsmount / about token refreshes succeed.
-                self.saveCustomClientSecret(secret, forRemote: remoteName)
-            }
+            proc.standardInput = FileHandle.nullDevice
             var env = self.rcloneEnvironment(passphrase: configPass, remoteName: remoteName)
-            if let secret = customClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines), !secret.isEmpty {
-                // Pass custom client_secret strictly via environment variable, never argv.
+            if let secret = trimmedSecret, !secret.isEmpty {
                 env["RCLONE_CONFIG_\(remoteName.uppercased())_CLIENT_SECRET"] = secret
             }
             proc.environment = env
@@ -213,6 +579,7 @@ final class CloudDriveMountService: ObservableObject {
                 try proc.run()
             } catch {
                 self.lock.withLock { self.activeAuthProcess = nil }
+                self.deleteCustomClientSecret(forRemote: remoteName)
                 DispatchQueue.main.async {
                     self.isAuthorizing = false
                     self.errorMessage = error.localizedDescription
@@ -227,7 +594,9 @@ final class CloudDriveMountService: ObservableObject {
             }
 
             if waitResult != .success {
-                Self.terminateProcessCleanly(proc)
+                Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+                self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: remoteName, passphrase: configPass)
+                self.deleteCustomClientSecret(forRemote: remoteName)
                 DispatchQueue.main.async {
                     self.isAuthorizing = false
                     self.statusMessage = nil
@@ -242,8 +611,8 @@ final class CloudDriveMountService: ObservableObject {
             try? outPipe.fileHandleForReading.close()
 
             if wasCancelled {
-                // Clean up any partial remote entry if cancelled mid-way.
                 self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: remoteName, passphrase: configPass)
+                self.deleteCustomClientSecret(forRemote: remoteName)
                 DispatchQueue.main.async {
                     self.isAuthorizing = false
                     self.statusMessage = isKo ? "Google 계정 추가를 취소했습니다." : "Google account sign-in cancelled."
@@ -252,40 +621,34 @@ final class CloudDriveMountService: ObservableObject {
             }
 
             guard proc.terminationStatus == 0 else {
-                let safeErr = CloudDriveMountSupport.redactSecrets(from: rawOutput).trimmingCharacters(in: .whitespacesAndNewlines)
-                let shortErr = safeErr.split(whereSeparator: \.isNewline).last.map(String.init) ?? "exit \(proc.terminationStatus)"
+                self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: remoteName, passphrase: configPass)
+                self.deleteCustomClientSecret(forRemote: remoteName)
+                let classified = CloudDriveMountSupport.classifyRcloneError(rawOutput, exitCode: proc.terminationStatus, korean: isKo)
                 DispatchQueue.main.async {
                     self.isAuthorizing = false
                     self.statusMessage = nil
                     self.errorMessage = isKo
-                        ? "Google 로그인에 실패했습니다: \(shortErr)"
-                        : "Google sign-in failed: \(shortErr)"
+                        ? "Google 로그인에 실패했습니다: \(classified.message)"
+                        : "Google sign-in failed: \(classified.message)"
                 }
                 return
             }
 
-            // Harden permissions (0600) and verify config encryption with Keychain passphrase.
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: self.rcloneConfigURL.path)
             guard self.ensureConfigEncryptedSync(rcloneBin: rcloneBin, passphrase: configPass) else {
                 let deletedWithPass = self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: remoteName, passphrase: configPass)
                 let deletedPlain = deletedWithPass ? true : self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: remoteName, passphrase: nil)
                 var cleanedUp = deletedWithPass || deletedPlain
                 if !cleanedUp && self.lock.withLock({ self.lockedAccounts.isEmpty }) {
-                    // No other accounts exist; remove the unencrypted config file directly so tokens never remain.
                     cleanedUp = (try? FileManager.default.removeItem(at: self.rcloneConfigURL)) != nil
                 }
+                self.deleteCustomClientSecret(forRemote: remoteName)
                 DispatchQueue.main.async {
                     self.isAuthorizing = false
                     self.statusMessage = nil
-                    if cleanedUp {
-                        self.errorMessage = isKo
-                            ? "rclone 설정 파일 Keychain 암호화에 실패해 계정 추가를 중단하고 임시 인증 정보를 정리했습니다."
-                            : "Failed to encrypt rclone config with Keychain passphrase; aborted and cleaned up credentials."
-                    } else {
-                        self.errorMessage = isKo
-                            ? "rclone 설정 파일 Keychain 암호화 및 임시 원격 정리에 실패했습니다. 설정 폴더(\(self.rcloneConfigURL.path))를 확인해 주세요."
-                            : "Failed to encrypt rclone config and could not confirm cleanup; inspect \(self.rcloneConfigURL.path)."
-                    }
+                    self.errorMessage = cleanedUp
+                        ? (isKo ? "rclone 설정 파일 Keychain 암호화에 실패해 계정 추가를 중단하고 임시 인증 정보를 정리했습니다." : "Failed to encrypt rclone config with Keychain passphrase; aborted and cleaned up credentials.")
+                        : (isKo ? "rclone 설정 파일 Keychain 암호화 및 임시 원격 정리에 실패했습니다. 설정 폴더(\(self.rcloneConfigURL.path))를 확인해 주세요." : "Failed to encrypt rclone config and could not confirm cleanup; inspect \(self.rcloneConfigURL.path).")
                 }
                 return
             }
@@ -306,13 +669,169 @@ final class CloudDriveMountService: ObservableObject {
             DispatchQueue.main.async {
                 self.accounts.append(newAccount)
                 self.persistAccounts()
+                self.lastAddedAccountID = accountID
                 self.isAuthorizing = false
                 self.statusMessage = isKo
                     ? "‘\(finalDisplay)’ 계정이 추가되었습니다. 드라이브를 마운트합니다…"
                     : "Added ‘\(finalDisplay)’. Mounting drive…"
             }
 
-            self.mountSync(account: newAccount)
+            let currentGen = self.lock.withLock { self.isStarted ? self.lifecycleGeneration : nil }
+            self.serialQueue(for: newAccount.id).async { [weak self] in
+                self?.mountSync(account: newAccount, isAutoReconnect: false, expectedGeneration: currentGen)
+            }
+        }
+    }
+
+    /// Re-authenticates an existing account's OAuth token in place via `rclone config reconnect`
+    /// without losing display name, mount folder, or preferences.
+    func reauthorizeAccount(accountID: UUID) {
+        let isKo = L10n.shared.language == .ko
+        guard let acc = accounts.first(where: { $0.id == accountID }) else { return }
+        guard let rcloneBin = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory) else {
+            errorMessage = isKo ? "rclone이 설치되어 있지 않습니다." : "rclone is not installed."
+            return
+        }
+        guard !isAuthorizing else {
+            errorMessage = isKo ? "이미 다른 Google 계정 인증이 진행 중입니다." : "Another Google sign-in is already in progress."
+            return
+        }
+
+        isAuthorizing = true
+        reauthorizingAccountID = accountID
+        errorMessage = nil
+        statusMessage = isKo
+            ? "브라우저에서 ‘\(acc.displayName)’ 계정의 Google 재인증을 완료해 주세요…"
+            : "Complete Google re-authentication for ‘\(acc.displayName)’ in your browser…"
+
+        authQueue.async { [weak self] in
+            guard let self else { return }
+            // Wait for per-account serial unmount to finish before rewriting OAuth token.
+            let unmounted = self.serialQueue(for: acc.id).sync { () -> Bool in
+                self.lock.withLock {
+                    self.cancelPendingReconnectLocked(for: acc.id)
+                    _ = self.intentionalUnmountIDs.insert(acc.id)
+                }
+                return self.unmountSync(account: acc)
+            }
+            guard unmounted else {
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                    self.statusMessage = nil
+                    self.errorMessage = isKo
+                        ? "기존 마운트 해제에 실패해 재인증을 중단했습니다."
+                        : "Could not unmount existing drive before re-authentication."
+                }
+                return
+            }
+
+            let configPass = self.loadOrCreateConfigPassphrase()
+            guard let args = CloudDriveMountSupport.configReconnectArguments(
+                configPath: self.rcloneConfigURL.path,
+                remoteName: acc.remoteName
+            ) else {
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                }
+                return
+            }
+
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: rcloneBin)
+            proc.arguments = args
+            proc.standardInput = FileHandle.nullDevice
+            proc.environment = self.rcloneEnvironment(passphrase: configPass, remoteName: acc.remoteName)
+            let outPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = outPipe
+
+            let sem = DispatchSemaphore(value: 0)
+            proc.terminationHandler = { _ in sem.signal() }
+
+            self.lock.withLock {
+                self.authCancelled = false
+                self.activeAuthProcess = proc
+            }
+
+            do {
+                try proc.run()
+            } catch {
+                self.lock.withLock { self.activeAuthProcess = nil }
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                    self.errorMessage = error.localizedDescription
+                }
+                return
+            }
+
+            let waitResult = sem.wait(timeout: .now() + 180)
+            let wasCancelled = self.lock.withLock { () -> Bool in
+                self.activeAuthProcess = nil
+                return self.authCancelled
+            }
+
+            if waitResult != .success {
+                Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                    self.statusMessage = nil
+                    self.errorMessage = isKo ? "재인증 시간이 초과되었습니다(3분)." : "Re-authentication timed out after 3 minutes."
+                }
+                return
+            }
+
+            let rawOutput = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            try? outPipe.fileHandleForReading.close()
+
+            if wasCancelled {
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                    self.statusMessage = isKo ? "재인증을 취소했습니다." : "Re-authentication cancelled."
+                }
+                return
+            }
+
+            guard proc.terminationStatus == 0 else {
+                let classified = CloudDriveMountSupport.classifyRcloneError(rawOutput, exitCode: proc.terminationStatus, korean: isKo)
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                    self.statusMessage = nil
+                    self.errorMessage = isKo ? "재인증 실패: \(classified.message)" : "Re-authentication failed: \(classified.message)"
+                }
+                return
+            }
+
+            if let configPass {
+                _ = self.ensureConfigEncryptedSync(rcloneBin: rcloneBin, passphrase: configPass)
+            }
+            self.serialQueue(for: acc.id).async { [weak self] in
+                guard let self else { return }
+                let (latestAcc, currentGen): (CloudDriveAccount?, UInt64?) = self.lock.withLock {
+                    guard let live = self.lockedAccounts.first(where: { $0.id == acc.id }) else {
+                        return (nil, nil)
+                    }
+                    self.intentionalUnmountIDs.remove(live.id)
+                    self.reconnectAttempts[live.id] = 0
+                    return (live, self.isStarted ? self.lifecycleGeneration : nil)
+                }
+                DispatchQueue.main.async {
+                    self.isAuthorizing = false
+                    self.reauthorizingAccountID = nil
+                    if let latestAcc {
+                        self.statusMessage = isKo
+                            ? "‘\(latestAcc.displayName)’ 재인증 완료. 드라이브를 다시 연결합니다…"
+                            : "Re-authenticated ‘\(latestAcc.displayName)’. Re-mounting drive…"
+                    }
+                }
+                guard let latestAcc else { return }
+                self.mountSync(account: latestAcc, isAutoReconnect: false, expectedGeneration: currentGen)
+            }
         }
     }
 
@@ -322,86 +841,269 @@ final class CloudDriveMountService: ObservableObject {
             return activeAuthProcess
         }
         if let proc {
-            Self.terminateProcessCleanly(proc)
+            Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
         }
     }
 
-    // MARK: - Mount / Unmount / Remove
+    // MARK: - Mount / Unmount / Update / Safe Cache Clear / Remove
 
     func mount(accountID: UUID) {
         guard let acc = accounts.first(where: { $0.id == accountID }) else { return }
         errorMessage = nil
-        workQueue.async { [weak self] in
-            self?.mountSync(account: acc)
+        let gen: UInt64? = lock.withLock {
+            cancelPendingReconnectLocked(for: accountID)
+            reconnectAttempts[accountID] = 0
+            offlineRecoverableIDs.remove(accountID)
+            intentionalUnmountIDs.remove(accountID)
+            return isStarted ? lifecycleGeneration : nil
+        }
+        serialQueue(for: accountID).async { [weak self] in
+            self?.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen)
         }
     }
 
     func unmount(accountID: UUID) {
         guard let acc = accounts.first(where: { $0.id == accountID }) else { return }
-        workQueue.async { [weak self] in
-            self?.unmountSync(account: acc)
+        lock.withLock {
+            cancelPendingReconnectLocked(for: accountID)
+            reconnectAttempts[accountID] = 0
+            offlineRecoverableIDs.remove(accountID)
+            _ = intentionalUnmountIDs.insert(accountID)
+        }
+        serialQueue(for: accountID).async { [weak self] in
+            _ = self?.unmountSync(account: acc)
         }
     }
 
     func updateAccount(_ updated: CloudDriveAccount) {
         guard let idx = accounts.firstIndex(where: { $0.id == updated.id }) else { return }
-        let wasMounted = states[updated.id]?.isMounted == true
         let oldAcc = accounts[idx]
-        accounts[idx] = updated
+        var normalized = updated
+        let cleanDisplay = updated.displayName.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        normalized.displayName = cleanDisplay.isEmpty ? oldAcc.displayName : cleanDisplay
+        normalized.teamDriveID = CloudDriveMountSupport.sanitizeTeamDriveID(updated.teamDriveID)
+
+        if normalized.displayName != oldAcc.displayName {
+            let otherNames = Set(accounts.filter { $0.id != updated.id }.map(\.mountFolderName))
+            normalized.mountFolderName = CloudDriveMountSupport.uniqueMountFolderName(normalized.displayName, existingNames: otherNames)
+        }
+
+        let (wasMounted, gen): (Bool, UInt64?) = lock.withLock {
+            let active = mountedProcesses[updated.id]?.isRunning == true || lockedStates[updated.id]?.isMounted == true
+            return (active, isStarted ? lifecycleGeneration : nil)
+        }
+        accounts[idx] = normalized
         persistAccounts()
-        if wasMounted {
-            workQueue.async { [weak self] in
+
+        let needsRemount = oldAcc.displayName != normalized.displayName
+            || oldAcc.mountFolderName != normalized.mountFolderName
+            || oldAcc.readOnly != normalized.readOnly
+            || oldAcc.cacheMode != normalized.cacheMode
+            || oldAcc.sharedWithMe != normalized.sharedWithMe
+            || oldAcc.teamDriveID != normalized.teamDriveID
+
+        if wasMounted && needsRemount {
+            serialQueue(for: updated.id).async { [weak self] in
                 guard let self else { return }
-                self.unmountSync(account: oldAcc)
-                self.mountSync(account: updated)
+                self.lock.withLock { _ = self.intentionalUnmountIDs.insert(oldAcc.id) }
+                let unmounted = self.unmountSync(account: oldAcc)
+                guard unmounted else {
+                    let isKo = L10n.shared.language == .ko
+                    self.setState(.error(isKo ? "기존 마운트 해제에 실패해 설정을 다시 적용하지 못했습니다." : "Could not unmount existing drive to apply updated settings."), for: normalized.id)
+                    return
+                }
+                if oldAcc.mountFolderName != normalized.mountFolderName,
+                   let oldMP = CloudDriveMountSupport.mountPointURL(forFolderName: oldAcc.mountFolderName, baseDirectory: self.mountsRootDirectory),
+                   !self.isPathNFSMountedNonBlocking(oldMP.path) {
+                    self.sweepHarmlessMountPointArtifacts(at: oldMP)
+                    _ = Darwin.rmdir(oldMP.path)
+                }
+                self.lock.withLock { _ = self.intentionalUnmountIDs.remove(normalized.id) }
+                self.mountSync(account: normalized, isAutoReconnect: false, expectedGeneration: gen)
+            }
+        }
+    }
+
+    func clearAccountCache(accountID: UUID) {
+        let isKo = L10n.shared.language == .ko
+        guard accounts.contains(where: { $0.id == accountID }) else { return }
+        serialQueue(for: accountID).async { [weak self] in
+            guard let self else { return }
+            let (liveAcc, wasMounted, gen): (CloudDriveAccount?, Bool, UInt64?) = self.lock.withLock {
+                guard let acc = self.lockedAccounts.first(where: { $0.id == accountID }) else {
+                    return (nil, false, nil)
+                }
+                let mp = CloudDriveMountSupport.mountPointURL(forFolderName: acc.mountFolderName, baseDirectory: self.mountsRootDirectory)
+                let active = (self.mountedProcesses[accountID]?.isRunning == true)
+                    || (mp.map { self.isPathNFSMountedNonBlocking($0.path) } ?? false)
+                return (acc, active, self.isStarted ? self.lifecycleGeneration : nil)
+            }
+            guard let acc = liveAcc else { return }
+
+            if wasMounted {
+                self.lock.withLock { _ = self.intentionalUnmountIDs.insert(accountID) }
+                let unmounted = self.unmountSync(account: acc)
+                guard unmounted else {
+                    DispatchQueue.main.async {
+                        self.errorMessage = isKo
+                            ? "드라이브를 안전하게 해제하지 못해 캐시 정리를 중단했습니다."
+                            : "Aborted cache cleanup because the drive did not unmount cleanly."
+                    }
+                    return
+                }
+            }
+
+            let fm = FileManager.default
+            let vfsDir = self.vfsCacheRootDirectory.appendingPathComponent(acc.remoteName, isDirectory: true)
+            let nfsDir = self.nfsHandleCacheRootDirectory.appendingPathComponent(acc.remoteName, isDirectory: true)
+
+            // Always safe to clear NFS handle cache; NEVER delete VFS cache if unuploaded dirty writes exist!
+            try? fm.removeItem(at: nfsDir)
+            if self.hasDirtyVFSCacheEntries(at: vfsDir) {
+                DispatchQueue.main.async {
+                    self.statusMessage = nil
+                    self.errorMessage = isKo
+                        ? "‘\(acc.displayName)’ 캐시에 아직 Google Drive로 업로드되지 않은 파일이 남아 있어 VFS 캐시를 보존했습니다. 연결 후 업로드가 끝난 뒤 다시 시도해 주세요."
+                        : "Preserved VFS cache for ‘\(acc.displayName)’ because unuploaded writes are still pending. Reconnect to finish uploading first."
+                }
+            } else {
+                try? fm.removeItem(at: vfsDir)
+                DispatchQueue.main.async {
+                    self.errorMessage = nil
+                    self.statusMessage = isKo
+                        ? "‘\(acc.displayName)’ 로컬 VFS·NFS 캐시를 안전하게 정리했습니다."
+                        : "Safely cleared local VFS & NFS cache for ‘\(acc.displayName)’."
+                }
+            }
+
+            if wasMounted {
+                self.lock.withLock { _ = self.intentionalUnmountIDs.remove(accountID) }
+                self.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen)
             }
         }
     }
 
     func removeAccount(accountID: UUID) {
-        guard let acc = accounts.first(where: { $0.id == accountID }) else { return }
-        accounts.removeAll { $0.id == accountID }
-        states.removeValue(forKey: accountID)
-        quotas.removeValue(forKey: accountID)
-        persistAccounts()
+        let isKo = L10n.shared.language == .ko
+        guard accounts.contains(where: { $0.id == accountID }) else { return }
 
-        workQueue.async { [weak self] in
+        lock.withLock {
+            cancelPendingReconnectLocked(for: accountID)
+            reconnectAttempts.removeValue(forKey: accountID)
+            offlineRecoverableIDs.remove(accountID)
+            _ = intentionalUnmountIDs.insert(accountID)
+        }
+
+        serialQueue(for: accountID).async { [weak self] in
             guard let self else { return }
-            self.unmountSync(account: acc)
-            if let rcloneBin = CloudDriveMountSupport.resolveRclonePath(managedBinDir: self.managedBinDirectory) {
+            guard let acc = self.lock.withLock({ self.lockedAccounts.first(where: { $0.id == accountID }) }) else { return }
+
+            let unmounted = self.unmountSync(account: acc)
+            guard unmounted else {
+                DispatchQueue.main.async {
+                    self.errorMessage = isKo
+                        ? "‘\(acc.displayName)’ 드라이브가 사용 중이어서 계정을 삭제하지 않았습니다. 열린 파일을 닫고 다시 시도해 주세요."
+                        : "Could not remove ‘\(acc.displayName)’ because the drive is busy. Close open files and retry."
+                }
+                return
+            }
+
+            let fm = FileManager.default
+            let vfsDir = self.vfsCacheRootDirectory.appendingPathComponent(acc.remoteName, isDirectory: true)
+            let nfsDir = self.nfsHandleCacheRootDirectory.appendingPathComponent(acc.remoteName, isDirectory: true)
+
+            // Fail-closed: never discard credentials if unuploaded dirty VFS files still need this remote to finish uploading.
+            if self.hasDirtyVFSCacheEntries(at: vfsDir) {
+                DispatchQueue.main.async {
+                    self.statusMessage = nil
+                    self.errorMessage = isKo
+                        ? "‘\(acc.displayName)’ 캐시에 아직 업로드되지 않은 파일이 남아 있어 계정과 인증 정보를 삭제하지 않았습니다. 다시 연결해 업로드를 마친 뒤 삭제해 주세요."
+                        : "Kept ‘\(acc.displayName)’ and its credentials because unuploaded VFS writes remain. Reconnect to finish uploading before removing."
+                }
+                return
+            }
+
+            let configExists = fm.fileExists(atPath: self.rcloneConfigURL.path)
+            if configExists {
+                guard let rcloneBin = CloudDriveMountSupport.resolveRclonePath(managedBinDir: self.managedBinDirectory) else {
+                    DispatchQueue.main.async {
+                        self.errorMessage = isKo
+                            ? "rclone을 찾을 수 없어 설정 파일의 OAuth 토큰을 제거하지 못했습니다. rclone 설치 후 다시 삭제해 주세요."
+                            : "Cannot remove OAuth token from rclone.conf because rclone binary was not found."
+                    }
+                    return
+                }
                 let pass = self.loadExistingConfigPassphrase()
-                self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: acc.remoteName, passphrase: pass)
+                guard self.deleteRemoteFromConfigSync(rcloneBin: rcloneBin, remoteName: acc.remoteName, passphrase: pass) else {
+                    DispatchQueue.main.async {
+                        self.errorMessage = isKo
+                            ? "rclone 설정 파일에서 ‘\(acc.displayName)’ 인증 정보를 제거하지 못했습니다. 다시 시도해 주세요."
+                            : "Failed to remove ‘\(acc.displayName)’ remote from rclone.conf. Please retry."
+                    }
+                    return
+                }
             }
             self.deleteCustomClientSecret(forRemote: acc.remoteName)
+            try? fm.removeItem(at: nfsDir)
+            try? fm.removeItem(at: vfsDir)
+
             if let mp = CloudDriveMountSupport.mountPointURL(
                 forFolderName: acc.mountFolderName,
                 baseDirectory: self.mountsRootDirectory
-            ) {
-                // Use POSIX rmdir so non-empty folders containing user files are NEVER deleted.
-                if !self.isPathNFSMounted(mp.path) {
-                    _ = Darwin.rmdir(mp.path)
-                }
+            ), !self.isPathNFSMountedNonBlocking(mp.path) {
+                self.sweepHarmlessMountPointArtifacts(at: mp)
+                _ = Darwin.rmdir(mp.path)
+            }
+
+            // Update lockedAccounts synchronously BEFORE releasing accountQueues so concurrent reauth/mount cannot see a deleted account.
+            self.lock.withLock {
+                self.lockedAccounts.removeAll { $0.id == accountID }
+                self.lockedStates.removeValue(forKey: accountID)
+                _ = self.accountQueues.removeValue(forKey: accountID)
+            }
+            DispatchQueue.main.async {
+                self.accounts.removeAll { $0.id == accountID }
+                self.states.removeValue(forKey: accountID)
+                self.quotas.removeValue(forKey: accountID)
+                self.persistAccounts()
+                self.statusMessage = isKo
+                    ? "‘\(acc.displayName)’ 계정을 안전하게 삭제했습니다."
+                    : "Safely removed ‘\(acc.displayName)’."
             }
         }
     }
 
     func refreshQuota(accountID: UUID) {
         guard let acc = accounts.first(where: { $0.id == accountID }) else { return }
-        workQueue.async { [weak self] in
+        quotaQueue.async { [weak self] in
             self?.fetchQuotaSync(account: acc)
         }
     }
 
-    // MARK: - Synchronous Worker Internals (workQueue only)
+    // MARK: - Synchronous Per-Account Mount / Unmount Internals (Per-Account Serial Queue)
 
-    private func mountSync(account: CloudDriveAccount) {
+    private func mountSync(account: CloudDriveAccount, isAutoReconnect: Bool, expectedGeneration: UInt64?) {
         let isKo = L10n.shared.language == .ko
+
+        // Check lifecycle & already-running state before doing any work.
+        let canProceed: Bool = lock.withLock {
+            if let expected = expectedGeneration, (!isStarted || lifecycleGeneration != expected) {
+                return false
+            }
+            if intentionalUnmountIDs.contains(account.id) {
+                return false
+            }
+            if mountedProcesses[account.id]?.isRunning == true {
+                return false
+            }
+            return true
+        }
+        guard canProceed else { return }
+
         guard let rcloneBin = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory) else {
             setState(.error(isKo ? "rclone을 찾을 수 없습니다." : "rclone binary not found."), for: account.id)
             return
         }
-        let alreadyRunning = lock.withLock { mountedProcesses[account.id]?.isRunning == true }
-        if alreadyRunning { return }
 
         ensureMountsRootExists()
         guard let mountPoint = CloudDriveMountSupport.mountPointURL(
@@ -412,31 +1114,26 @@ final class CloudDriveMountService: ObservableObject {
             return
         }
 
-        setState(.connecting, for: account.id)
+        if !isAutoReconnect {
+            setState(.connecting, for: account.id)
+        }
 
-        // If a stale mount is sitting on this mountpoint, unmount it cleanly first.
-        if isPathNFSMounted(mountPoint.path) {
+        // If a stale mount is sitting on this mountpoint, unmount it cleanly without blocking on statfs.
+        if isPathNFSMountedNonBlocking(mountPoint.path) {
             unmountPathSync(mountPoint.path)
         }
 
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        if fm.fileExists(atPath: mountPoint.path, isDirectory: &isDir) {
-            guard isDir.boolValue else {
-                setState(.error(isKo ? "동일한 이름의 파일이 마운트 경로에 있습니다." : "A non-directory file exists at the mount path."), for: account.id)
-                return
-            }
-        } else {
-            do {
-                try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-            } catch {
-                setState(.error(error.localizedDescription), for: account.id)
-                return
-            }
+        // Prepare empty mountpoint directory (reject symlinks, unlink only regular harmless metadata files).
+        if let prepError = prepareEmptyMountPoint(at: mountPoint, korean: isKo) {
+            setState(.error(prepError), for: account.id)
+            return
         }
 
+        let fm = FileManager.default
         let cacheDir = vfsCacheRootDirectory.appendingPathComponent(account.remoteName, isDirectory: true)
+        let nfsCacheDir = nfsHandleCacheRootDirectory.appendingPathComponent(account.remoteName, isDirectory: true)
         try? fm.createDirectory(at: cacheDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.createDirectory(at: nfsCacheDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
         guard let args = CloudDriveMountSupport.nfsmountArguments(
             configPath: rcloneConfigURL.path,
@@ -446,7 +1143,9 @@ final class CloudDriveMountService: ObservableObject {
             readOnly: account.readOnly,
             cacheMode: account.cacheMode,
             sharedWithMe: account.sharedWithMe,
-            teamDriveID: account.teamDriveID
+            teamDriveID: account.teamDriveID,
+            nfsCacheDir: nfsCacheDir,
+            volumeName: account.displayName
         ) else {
             setState(.error(isKo ? "마운트 인자 생성에 실패했습니다." : "Invalid mount arguments."), for: account.id)
             return
@@ -456,16 +1155,21 @@ final class CloudDriveMountService: ObservableObject {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: rcloneBin)
         proc.arguments = args
+        proc.standardInput = FileHandle.nullDevice
         proc.environment = rcloneEnvironment(passphrase: pass, remoteName: account.remoteName)
         let errPipe = Pipe()
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = errPipe
 
-        // Continuously drain stderr into a bounded 8 KiB tail buffer so a long-running rclone
-        // mount can never fill the 64 KiB pipe buffer and stall Finder / the NFS server.
+        // Bounded 16 KiB rolling stderr buffer so rclone can NEVER block on a full pipe.
         let errBufLock = NSLock()
         var errTail = Data()
-        let maxErrBytes = 8192
+        let maxErrBytes = 16384
+        var startupPhaseCompleted = false
+        var processHasExited = false
+        var classifiedExit: CloudDriveClassifiedError?
+        let terminationDoneSem = DispatchSemaphore(value: 0)
+
         errPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
             if chunk.isEmpty {
@@ -484,139 +1188,613 @@ final class CloudDriveMountService: ObservableObject {
             errPipe.fileHandleForReading.readabilityHandler = nil
             let finalChunk = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
             try? errPipe.fileHandleForReading.close()
-            let rawErr: String = errBufLock.withLock {
+            let (rawErr, postStartup): (String, Bool) = errBufLock.withLock {
+                processHasExited = true
                 if !finalChunk.isEmpty {
                     errTail.append(finalChunk)
                     if errTail.count > maxErrBytes {
                         errTail.removeFirst(errTail.count - maxErrBytes)
                     }
                 }
-                return String(data: errTail, encoding: .utf8) ?? ""
+                return (String(data: errTail, encoding: .utf8) ?? "", startupPhaseCompleted)
             }
+            let classified = CloudDriveMountSupport.classifyRcloneError(
+                rawErr,
+                exitCode: finished.terminationStatus,
+                korean: L10n.shared.language == .ko
+            )
+            errBufLock.withLock { classifiedExit = classified }
+            terminationDoneSem.signal()
+
             guard let self else { return }
-            let wasTracked: Bool = self.lock.withLock {
-                if self.mountedProcesses[account.id] === finished {
+            let (wasTracked, wasIntentional, wasStable, stillExists): (Bool, Bool, Bool, Bool) = self.lock.withLock {
+                let tracked = (self.mountedProcesses[account.id] === finished)
+                if tracked {
                     self.mountedProcesses.removeValue(forKey: account.id)
-                    return true
                 }
+                let startAt = self.mountedAt.removeValue(forKey: account.id)
+                let stable = startAt.map { Date().timeIntervalSince($0) >= CloudDriveMountSupport.stableConnectionResetSeconds } ?? false
+                let intentional = self.intentionalUnmountIDs.contains(account.id)
+                let exists = self.lockedAccounts.contains(where: { $0.id == account.id })
+                return (tracked, intentional, stable, exists)
+            }
+            self.reconcileWatchdog()
+
+            // During the 15s startup phase, mountSync owns all state transitions & retry scheduling.
+            guard postStartup, wasTracked, stillExists else { return }
+
+            if wasIntentional || finished.terminationStatus == 0 {
+                self.setState(.disconnected, for: account.id)
+                return
+            }
+
+            if classified.needsReauth {
+                self.lock.withLock {
+                    self.reconnectAttempts[account.id] = 0
+                    self.offlineRecoverableIDs.remove(account.id)
+                }
+                self.setState(.error(classified.message, needsReauth: true), for: account.id)
+                return
+            }
+
+            self.scheduleAutoReconnectIfEligible(
+                account: account,
+                classified: classified,
+                resetBackoff: wasStable
+            )
+        }
+
+        // Register BEFORE proc.run() under lock after re-verifying lifecycle generation so stop() & terminationHandler never race.
+        let registered: Bool = lock.withLock {
+            if let expected = expectedGeneration, (!isStarted || lifecycleGeneration != expected) {
                 return false
             }
-            guard wasTracked else { return }
-            if finished.terminationStatus == 0 {
-                self.setState(.disconnected, for: account.id)
-            } else {
-                let safe = CloudDriveMountSupport.redactSecrets(from: rawErr)
-                    .split(whereSeparator: \.isNewline).last.map(String.init)
-                    ?? (isKo ? "연결이 끊어졌습니다 (코드 \(finished.terminationStatus))" : "Disconnected (exit \(finished.terminationStatus))")
-                self.setState(.error(safe), for: account.id)
+            if intentionalUnmountIDs.contains(account.id) {
+                return false
             }
+            mountedProcesses[account.id] = proc
+            return true
+        }
+        guard registered else {
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            try? errPipe.fileHandleForReading.close()
+            return
         }
 
         do {
             try proc.run()
         } catch {
+            lock.withLock {
+                if mountedProcesses[account.id] === proc {
+                    mountedProcesses.removeValue(forKey: account.id)
+                }
+            }
             errPipe.fileHandleForReading.readabilityHandler = nil
             try? errPipe.fileHandleForReading.close()
             setState(.error(error.localizedDescription), for: account.id)
             return
         }
 
-        lock.withLock {
-            mountedProcesses[account.id] = proc
-        }
-
-        // Wait up to 12 seconds for macOS native NFS mount to come online.
-        let deadline = Date().addingTimeInterval(12.0)
-        var mounted = false
-        while Date() < deadline {
-            if !proc.isRunning { break }
-            if isPathNFSMounted(mountPoint.path) {
-                mounted = true
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-
-        if mounted {
-            setState(.connected, for: account.id)
-            DispatchQueue.main.async {
-                self.statusMessage = isKo
-                    ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
-                    : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
-            }
-            fetchQuotaSync(account: account)
-        } else {
-            if proc.isRunning {
-                Self.terminateProcessCleanly(proc)
+        // Re-check lifecycle generation right after proc.run() in case stop() ran concurrently during launch.
+        if let expected = expectedGeneration, !isLifecycleCurrent(expected) {
+            Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+            if isPathNFSMountedNonBlocking(mountPoint.path) {
+                unmountPathSync(mountPoint.path)
             }
             lock.withLock {
                 if mountedProcesses[account.id] === proc {
                     mountedProcesses.removeValue(forKey: account.id)
                 }
             }
-            let currentState = lock.withLock { lockedStates[account.id] }
-            if case .error = currentState {
-                // Already recorded specific error from terminationHandler
+            return
+        }
+
+        // Wait up to 15 seconds for macOS native NFS mount to appear in getfsstat (100% non-blocking).
+        let deadline = Date().addingTimeInterval(15.0)
+        var mounted = false
+        while Date() < deadline {
+            if let expected = expectedGeneration, !isLifecycleCurrent(expected) { break }
+            if lock.withLock({ intentionalUnmountIDs.contains(account.id) }) { break }
+            if !proc.isRunning { break }
+            if isPathNFSMountedNonBlocking(mountPoint.path) {
+                mounted = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+
+        if mounted {
+            let abortedDuringMount: Bool = lock.withLock {
+                let stopped = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
+                return stopped || intentionalUnmountIDs.contains(account.id)
+            }
+            if abortedDuringMount {
+                Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
+                if isPathNFSMountedNonBlocking(mountPoint.path) {
+                    unmountPathSync(mountPoint.path)
+                }
+                lock.withLock {
+                    if mountedProcesses[account.id] === proc {
+                        mountedProcesses.removeValue(forKey: account.id)
+                    }
+                    mountedAt.removeValue(forKey: account.id)
+                }
+                setState(.disconnected, for: account.id)
+                return
+            }
+
+            // Record connected metadata BEFORE opening post-startup handoff so terminationHandler
+            // can never race ahead and have its error/reconnecting state overwritten by .connected.
+            lock.withLock {
+                mountedAt[account.id] = Date()
+                offlineRecoverableIDs.remove(account.id)
+                if !isAutoReconnect {
+                    reconnectAttempts[account.id] = 0
+                }
+            }
+            setState(.connected, for: account.id)
+
+            let stillAliveForHandoff: Bool = errBufLock.withLock {
+                if processHasExited || !proc.isRunning {
+                    return false
+                }
+                startupPhaseCompleted = true
+                return true
+            }
+            if !stillAliveForHandoff {
+                lock.withLock { _ = mountedAt.removeValue(forKey: account.id) }
+                mounted = false
+            }
+        }
+
+        if mounted {
+            reconcileWatchdog()
+            DispatchQueue.main.async {
+                self.statusMessage = isKo
+                    ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
+                    : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
+            }
+            quotaQueue.async { [weak self] in
+                self?.fetchQuotaSync(account: account)
+            }
+        } else {
+            let timedOutWhileRunning = proc.isRunning
+            if timedOutWhileRunning {
+                Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
+            }
+            if isPathNFSMountedNonBlocking(mountPoint.path) {
+                unmountPathSync(mountPoint.path)
+            }
+            _ = terminationDoneSem.wait(timeout: .now() + 1.5)
+            lock.withLock {
+                if mountedProcesses[account.id] === proc {
+                    mountedProcesses.removeValue(forKey: account.id)
+                }
+                mountedAt.removeValue(forKey: account.id)
+            }
+            reconcileWatchdog()
+
+            let aborted: Bool = lock.withLock {
+                let stopped = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
+                return stopped || intentionalUnmountIDs.contains(account.id)
+            }
+            if aborted {
+                setState(.disconnected, for: account.id)
+                return
+            }
+
+            let (parsedError, rawSnapshot): (CloudDriveClassifiedError?, String) = errBufLock.withLock {
+                (classifiedExit, String(data: errTail, encoding: .utf8) ?? "")
+            }
+
+            let finalError: CloudDriveClassifiedError
+            if !timedOutWhileRunning, let parsedError {
+                finalError = parsedError
+            } else if !rawSnapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finalError = CloudDriveMountSupport.classifyRcloneError(rawSnapshot, exitCode: proc.terminationStatus, korean: isKo)
             } else {
-                setState(.error(isKo ? "NFS 마운트 시간 초과 — Google 인증 또는 네트워크를 확인해 주세요." : "NFS mount timed out. Check Google authorization or network."), for: account.id)
+                finalError = CloudDriveClassifiedError(
+                    message: isKo
+                        ? "NFS 마운트 시간 초과 — 네트워크 상태 또는 Google 인증을 확인해 주세요."
+                        : "NFS mount timed out. Check network or Google authorization.",
+                    needsReauth: false,
+                    isTransientNetwork: true
+                )
+            }
+
+            if finalError.needsReauth {
+                lock.withLock {
+                    reconnectAttempts[account.id] = 0
+                    offlineRecoverableIDs.remove(account.id)
+                }
+                setState(.error(finalError.message, needsReauth: true), for: account.id)
+            } else if finalError.isTransientNetwork {
+                scheduleAutoReconnectIfEligible(account: account, classified: finalError, resetBackoff: false)
+            } else {
+                setState(.error(finalError.message, needsReauth: false), for: account.id)
             }
         }
     }
 
-    private func unmountSync(account: CloudDriveAccount) {
+    @discardableResult
+    private func unmountSync(account: CloudDriveAccount) -> Bool {
         setState(.unmounting, for: account.id)
         let proc: Process? = lock.withLock {
-            mountedProcesses.removeValue(forKey: account.id)
+            mountedAt.removeValue(forKey: account.id)
+            return mountedProcesses.removeValue(forKey: account.id)
         }
-        if let mp = CloudDriveMountSupport.mountPointURL(
+        reconcileWatchdog()
+
+        let mp = CloudDriveMountSupport.mountPointURL(
             forFolderName: account.mountFolderName,
             baseDirectory: mountsRootDirectory
-        ), isPathNFSMounted(mp.path) {
+        )
+
+        // Step 1: SIGTERM rclone FIRST so it flushes VFS state and performs its own clean unmount.
+        if let proc, proc.isRunning {
+            proc.terminate()
+            let termDeadline = Date().addingTimeInterval(4.0)
+            while proc.isRunning && Date() < termDeadline {
+                Thread.sleep(forTimeInterval: 0.08)
+            }
+        }
+
+        // Step 2: If mount is still attached (e.g. Finder held open handle), force-unmount cleanly.
+        if let mp, isPathNFSMountedNonBlocking(mp.path) {
             unmountPathSync(mp.path)
         }
+
+        // Step 3: Last-resort SIGKILL if rclone is still stuck after unmount.
         if let proc, proc.isRunning {
-            Self.terminateProcessCleanly(proc)
+            Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
         }
-        setState(.disconnected, for: account.id)
+
+        let stillMounted = mp.map { isPathNFSMountedNonBlocking($0.path) } ?? false
+        let stillRunning = proc?.isRunning == true
+        if !stillMounted && !stillRunning {
+            setState(.disconnected, for: account.id)
+            return true
+        }
+        let isKo = L10n.shared.language == .ko
+        setState(.error(isKo ? "드라이브가 사용 중이어서 완전히 해제되지 않았습니다. 열린 파일을 닫고 다시 시도해 주세요." : "Drive is busy and could not be completely unmounted. Close open files and retry."), for: account.id)
+        return false
     }
 
     private func unmountAllSynchronously(timeoutSeconds: TimeInterval) {
-        let sem = DispatchSemaphore(value: 0)
-        workQueue.async { [weak self] in
-            defer { sem.signal() }
-            guard let self else { return }
-            let (pairs, currentAccounts): ([(UUID, Process)], [CloudDriveAccount]) = self.lock.withLock {
-                let copy = Array(self.mountedProcesses)
-                self.mountedProcesses.removeAll()
-                return (copy, self.lockedAccounts)
-            }
-            for acc in currentAccounts {
-                if let mp = CloudDriveMountSupport.mountPointURL(
-                    forFolderName: acc.mountFolderName,
-                    baseDirectory: self.mountsRootDirectory
-                ), self.isPathNFSMounted(mp.path) {
-                    self.unmountPathSync(mp.path)
+        let (pairs, currentAccounts): ([(UUID, Process)], [CloudDriveAccount]) = lock.withLock {
+            for acc in lockedAccounts { intentionalUnmountIDs.insert(acc.id) }
+            let copy = Array(mountedProcesses)
+            mountedProcesses.removeAll()
+            mountedAt.removeAll()
+            return (copy, lockedAccounts)
+        }
+
+        let group = DispatchGroup()
+        let procByID = Dictionary(uniqueKeysWithValues: pairs)
+
+        for acc in currentAccounts {
+            let proc = procByID[acc.id]
+            let mp = CloudDriveMountSupport.mountPointURL(
+                forFolderName: acc.mountFolderName,
+                baseDirectory: mountsRootDirectory
+            )
+            let mounted = mp.map { isPathNFSMountedNonBlocking($0.path) } ?? false
+            guard proc != nil || mounted else { continue }
+
+            group.enter()
+            mountQueue.async { [weak self] in
+                defer { group.leave() }
+                guard let self else { return }
+                // Bounded per-account shutdown (1.6s + 1.5s + 1.5s + 0.5s <= 5.1s < 6.0s total wait).
+                if let proc, proc.isRunning {
+                    proc.terminate()
+                    let d = Date().addingTimeInterval(1.6)
+                    while proc.isRunning && Date() < d {
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                }
+                if let mp, self.isPathNFSMountedNonBlocking(mp.path) {
+                    _ = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [mp.path], timeout: 1.5, captureOutput: false)
+                    if self.isPathNFSMountedNonBlocking(mp.path) {
+                        _ = TailscaleDiscovery.runCLISync(executable: "/usr/sbin/diskutil", arguments: ["unmount", "force", mp.path], timeout: 1.5, captureOutput: false)
+                    }
+                }
+                if let proc, proc.isRunning {
+                    Self.terminateProcessCleanly(proc, graceSeconds: 0.5)
                 }
             }
-            for (_, proc) in pairs where proc.isRunning {
-                Self.terminateProcessCleanly(proc)
-            }
         }
-        _ = sem.wait(timeout: .now() + timeoutSeconds)
+
+        _ = group.wait(timeout: .now() + timeoutSeconds)
     }
 
-    /// Scans `getfsstat` on startup to clean up only MacSuite-owned orphaned NFS mounts under
-    /// `~/CloudDrives/*` left behind after an abrupt crash or power loss so Finder never hangs on stale mounts.
+    // MARK: - Health Watchdog, Sleep/Wake & Network Recovery
+
+    private func installSystemObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        if sleepObserver == nil {
+            sleepObserver = nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.lock.withLock {
+                    let active = Set(self.mountedProcesses.keys)
+                    self.accountsMountedBeforeSleep = active.union(self.offlineRecoverableIDs)
+                }
+            }
+        }
+        if wakeObserver == nil {
+            wakeObserver = nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.monitorQueue.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                    self?.recoverAfterWakeOrNetworkChange(fromWake: true)
+                }
+            }
+        }
+        if pathMonitor == nil {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                guard let self else { return }
+                let online = (path.status == .satisfied)
+                let transitionedToOnline: Bool = self.lock.withLock {
+                    let prevOffline = self.wasNetworkOffline
+                    self.wasNetworkOffline = !online
+                    return prevOffline && online
+                }
+                if transitionedToOnline {
+                    self.monitorQueue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                        self?.recoverAfterWakeOrNetworkChange(fromWake: false)
+                    }
+                }
+            }
+            monitor.start(queue: monitorQueue)
+            pathMonitor = monitor
+        }
+    }
+
+    private func stopSystemObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        if let obs = sleepObserver { nc.removeObserver(obs); sleepObserver = nil }
+        if let obs = wakeObserver { nc.removeObserver(obs); wakeObserver = nil }
+        if let monitor = pathMonitor {
+            monitor.cancel()
+            pathMonitor = nil
+        }
+    }
+
+    private func reconcileWatchdog() {
+        monitorQueue.async { [weak self] in
+            guard let self else { return }
+            let hasMounts = self.lock.withLock { !self.mountedProcesses.isEmpty }
+            if hasMounts && self.watchdogTimer == nil {
+                let timer = DispatchSource.makeTimerSource(queue: self.monitorQueue)
+                timer.schedule(deadline: .now() + 15.0, repeating: 15.0, leeway: .seconds(2))
+                timer.setEventHandler { [weak self] in
+                    self?.runHealthCheckTick()
+                }
+                timer.resume()
+                self.watchdogTimer = timer
+            } else if !hasMounts, let timer = self.watchdogTimer {
+                timer.cancel()
+                self.watchdogTimer = nil
+            }
+        }
+    }
+
+    private func stopWatchdog() {
+        monitorQueue.async { [weak self] in
+            self?.watchdogTimer?.cancel()
+            self?.watchdogTimer = nil
+        }
+    }
+
+    /// 100% non-blocking periodic check: detects external Finder ejects or dropped mounts immediately.
+    private func runHealthCheckTick() {
+        let mountedPaths = currentMountedNFSPaths()
+        let snapshot: [(CloudDriveAccount, Process)] = lock.withLock {
+            lockedAccounts.compactMap { acc in
+                guard let proc = mountedProcesses[acc.id] else { return nil }
+                return (acc, proc)
+            }
+        }
+        guard !snapshot.isEmpty else {
+            reconcileWatchdog()
+            return
+        }
+
+        for (acc, proc) in snapshot {
+            guard let mp = CloudDriveMountSupport.mountPointURL(
+                forFolderName: acc.mountFolderName,
+                baseDirectory: mountsRootDirectory
+            ) else { continue }
+            let normPath = CloudDriveMountSupport.canonicalNormalizedPath(mp.path)
+            let isStillMounted = mountedPaths.contains(normPath)
+            let connectedSince = lock.withLock { mountedAt[acc.id] }
+
+            // Never touch mounts that are still in their startup window (mountedAt not yet recorded).
+            guard let since = connectedSince else { continue }
+            let elapsed = Date().timeIntervalSince(since)
+
+            if isStillMounted && proc.isRunning,
+               elapsed >= CloudDriveMountSupport.stableConnectionResetSeconds {
+                lock.withLock { reconnectAttempts[acc.id] = 0 }
+            }
+
+            if !isStillMounted && proc.isRunning && elapsed > 5.0 {
+                lock.withLock {
+                    if mountedProcesses[acc.id] === proc {
+                        mountedProcesses.removeValue(forKey: acc.id)
+                    }
+                    mountedAt.removeValue(forKey: acc.id)
+                }
+                Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
+                setState(.disconnected, for: acc.id)
+            }
+        }
+        reconcileWatchdog()
+    }
+
+    private func recoverAfterWakeOrNetworkChange(fromWake: Bool) {
+        let (gen, candidates): (UInt64?, [CloudDriveAccount]) = lock.withLock {
+            guard isStarted else { return (nil, []) }
+            let targetIDs = fromWake ? accountsMountedBeforeSleep.union(offlineRecoverableIDs) : offlineRecoverableIDs
+            if fromWake { accountsMountedBeforeSleep.removeAll() }
+            let list = lockedAccounts.filter { acc in
+                targetIDs.contains(acc.id) && !intentionalUnmountIDs.contains(acc.id)
+            }
+            return (lifecycleGeneration, list)
+        }
+        guard let gen, !candidates.isEmpty else { return }
+
+        let liveMountedPaths = currentMountedNFSPaths()
+        for acc in candidates {
+            let isRunning = lock.withLock { mountedProcesses[acc.id]?.isRunning == true }
+            let mp = CloudDriveMountSupport.mountPointURL(forFolderName: acc.mountFolderName, baseDirectory: mountsRootDirectory)
+            let isMounted = mp.map { liveMountedPaths.contains(CloudDriveMountSupport.canonicalNormalizedPath($0.path)) } ?? false
+            if isRunning && isMounted {
+                continue
+            }
+            serialQueue(for: acc.id).async { [weak self] in
+                guard let self, self.isLifecycleCurrent(gen) else { return }
+                if isRunning || isMounted {
+                    self.lock.withLock { _ = self.intentionalUnmountIDs.insert(acc.id) }
+                    _ = self.unmountSync(account: acc)
+                    self.lock.withLock { _ = self.intentionalUnmountIDs.remove(acc.id) }
+                }
+                self.lock.withLock { self.reconnectAttempts[acc.id] = 0 }
+                self.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen)
+            }
+        }
+    }
+
+    private func scheduleAutoReconnectIfEligible(
+        account: CloudDriveAccount,
+        classified: CloudDriveClassifiedError,
+        resetBackoff: Bool
+    ) {
+        let decision: (attempt: Int, shouldRetry: Bool, gen: UInt64) = lock.withLock {
+            guard isStarted,
+                  !intentionalUnmountIDs.contains(account.id),
+                  lockedAccounts.contains(where: { $0.id == account.id }) else {
+                return (0, false, lifecycleGeneration)
+            }
+            let nextAttempt = (resetBackoff ? 0 : (reconnectAttempts[account.id] ?? 0)) + 1
+            if nextAttempt > CloudDriveMountSupport.maxAutoReconnectAttempts {
+                if classified.isTransientNetwork {
+                    offlineRecoverableIDs.insert(account.id)
+                }
+                return (nextAttempt, false, lifecycleGeneration)
+            }
+            reconnectAttempts[account.id] = nextAttempt
+            cancelPendingReconnectLocked(for: account.id)
+            return (nextAttempt, true, lifecycleGeneration)
+        }
+
+        guard decision.shouldRetry else {
+            setState(.error(classified.message, needsReauth: classified.needsReauth), for: account.id)
+            return
+        }
+
+        let delay = CloudDriveMountSupport.reconnectBackoffSeconds(attempt: decision.attempt)
+        setState(.reconnecting(attempt: decision.attempt, maxAttempts: CloudDriveMountSupport.maxAutoReconnectAttempts), for: account.id)
+
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let latestAcc: CloudDriveAccount? = self.lock.withLock {
+                self.pendingReconnectItems.removeValue(forKey: account.id)
+                guard self.isStarted,
+                      self.lifecycleGeneration == decision.gen,
+                      !self.intentionalUnmountIDs.contains(account.id) else { return nil }
+                return self.lockedAccounts.first(where: { $0.id == account.id })
+            }
+            guard let latestAcc else { return }
+            self.mountSync(account: latestAcc, isAutoReconnect: true, expectedGeneration: decision.gen)
+        }
+        lock.withLock { pendingReconnectItems[account.id] = item }
+        serialQueue(for: account.id).asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func cancelPendingReconnectLocked(for id: UUID) {
+        pendingReconnectItems.removeValue(forKey: id)?.cancel()
+    }
+
+    // MARK: - Dirty VFS Cache Check, Non-Blocking getfsstat & Safe Mountpoint Prep
+
+    /// Scans rclone's `vfsMeta` directory strictly fail-closed for any JSON metadata entry with
+    /// `"Dirty": true` (or any stat/enumeration/read failure) so MacSuite NEVER deletes pending uploads.
+    private func hasDirtyVFSCacheEntries(at vfsDir: URL) -> Bool {
+        let fm = FileManager.default
+        let metaRoot = vfsDir.appendingPathComponent("vfsMeta", isDirectory: true)
+        var rootSt = stat()
+        if lstat(metaRoot.path, &rootSt) != 0 {
+            return errno != ENOENT // Only missing directory is clean; permission/I/O errors fail closed.
+        }
+        guard (rootSt.st_mode & S_IFMT) == S_IFDIR else {
+            return true
+        }
+        var enumerationFailed = false
+        guard let enumerator = fm.enumerator(
+            at: metaRoot,
+            includingPropertiesForKeys: nil,
+            options: [],
+            errorHandler: { _, _ in
+                enumerationFailed = true
+                return false
+            }
+        ) else {
+            return true
+        }
+        for case let fileURL as URL in enumerator {
+            if enumerationFailed { return true }
+            var st = stat()
+            guard lstat(fileURL.path, &st) == 0 else { return true }
+            let ftype = st.st_mode & S_IFMT
+            if ftype == S_IFDIR { continue }
+            guard ftype == S_IFREG else { return true }
+            guard let data = try? Data(contentsOf: fileURL) else { return true }
+            if CloudDriveMountSupport.isVFSMetaDirty(data) {
+                return true
+            }
+        }
+        return enumerationFailed
+    }
+
+    private func currentMountedNFSPaths() -> Set<String> {
+        let count = getfsstat(nil, 0, MNT_NOWAIT)
+        guard count > 0 else { return [] }
+        var stats = Array<Darwin.statfs>(repeating: Darwin.statfs(), count: Int(count) + 8)
+        let actual = stats.withUnsafeMutableBufferPointer { buf in
+            getfsstat(buf.baseAddress, Int32(buf.count * MemoryLayout<Darwin.statfs>.stride), MNT_NOWAIT)
+        }
+        guard actual > 0 else { return [] }
+        var mounted: Set<String> = []
+        for i in 0..<Int(actual) {
+            let fsType = withUnsafePointer(to: stats[i].f_fstypename) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
+            }
+            guard fsType == "nfs" else { continue }
+            let mntOn = withUnsafePointer(to: stats[i].f_mntonname) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+            }
+            mounted.insert(CloudDriveMountSupport.canonicalNormalizedPath(mntOn))
+        }
+        return mounted
+    }
+
+    private func isPathNFSMountedNonBlocking(_ path: String) -> Bool {
+        let target = CloudDriveMountSupport.canonicalNormalizedPath(path)
+        return currentMountedNFSPaths().contains(target)
+    }
+
+    /// Scans `getfsstat(..., MNT_NOWAIT)` on startup to clean up ONLY MacSuite-owned orphaned
+    /// loopback NFS mounts directly under `~/CloudDrives/` belonging to known accounts or `gdrive_` exports.
     private func cleanupOrphanedMountsSync() {
-        let rootPath = mountsRootDirectory.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let rootPath = mountsRootDirectory.path
         let currentUID = getuid()
         let knownMountPaths: Set<String> = Set(
             lock.withLock { lockedAccounts }.compactMap { acc in
                 CloudDriveMountSupport.mountPointURL(
                     forFolderName: acc.mountFolderName,
                     baseDirectory: mountsRootDirectory
-                )?.resolvingSymlinksInPath().standardizedFileURL.path
+                ).map { CloudDriveMountSupport.canonicalNormalizedPath($0.path) }
             }
         )
         let count = getfsstat(nil, 0, MNT_NOWAIT)
@@ -637,34 +1815,65 @@ final class CloudDriveMountService: ObservableObject {
             let mntFrom = withUnsafePointer(to: stats[i].f_mntfromname) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
-            let canonicalMntOn = URL(fileURLWithPath: mntOn).resolvingSymlinksInPath().standardizedFileURL.path
-            let isMacSuiteLoopbackNFS = fsType == "nfs"
-                && mntFrom.hasPrefix("localhost:")
-                && mntOn.hasPrefix(prefix)
-                && (knownMountPaths.contains(canonicalMntOn) || mntFrom.contains("gdrive_"))
-            if isMacSuiteLoopbackNFS {
+            let normMntOn = CloudDriveMountSupport.canonicalNormalizedPath(mntOn)
+            let ownedByMacSuite = knownMountPaths.contains(normMntOn) || mntFrom.contains("gdrive_")
+            if ownedByMacSuite && CloudDriveMountSupport.isLoopbackNFSMount(
+                fsType: fsType,
+                mntFrom: mntFrom,
+                mntOn: mntOn,
+                mountsRoot: rootPath
+            ) {
                 unmountPathSync(mntOn)
             }
         }
     }
 
-    private func isPathNFSMounted(_ path: String) -> Bool {
-        var st = statfs()
-        guard statfs(path, &st) == 0 else { return false }
-        let fsType = withUnsafePointer(to: st.f_fstypename) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
+    /// Unlinks ONLY `lstat`-verified regular files whose names are in the harmless Finder metadata whitelist.
+    /// Never follows symlinks and never recursively deletes directories.
+    private func sweepHarmlessMountPointArtifacts(at mountPoint: URL) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: mountPoint.path) else { return }
+        for entry in entries where CloudDriveMountSupport.isHarmlessMountPointArtifact(entry) {
+            let candidatePath = mountPoint.appendingPathComponent(entry).path
+            var st = stat()
+            if lstat(candidatePath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG {
+                _ = Darwin.unlink(candidatePath)
+            }
         }
-        let mntOn = withUnsafePointer(to: st.f_mntonname) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+    }
+
+    private func prepareEmptyMountPoint(at mountPoint: URL, korean: Bool) -> String? {
+        let fm = FileManager.default
+        var st = stat()
+        if lstat(mountPoint.path, &st) == 0 {
+            let fileType = st.st_mode & S_IFMT
+            if fileType == S_IFLNK {
+                return korean
+                    ? "마운트 경로가 심볼릭 링크이므로 보안상 마운트를 중단했습니다."
+                    : "Mount path is a symbolic link; refusing to mount for safety."
+            }
+            guard fileType == S_IFDIR else {
+                return korean ? "동일한 이름의 파일이 마운트 경로에 있습니다." : "A non-directory file exists at the mount path."
+            }
+            sweepHarmlessMountPointArtifacts(at: mountPoint)
+            if let remaining = try? fm.contentsOfDirectory(atPath: mountPoint.path), !remaining.isEmpty {
+                return korean
+                    ? "마운트 폴더(\(mountPoint.lastPathComponent))에 기존 항목 \(remaining.count)개가 남아 있어 마운트를 중단했습니다. 해당 폴더를 비운 뒤 다시 시도해 주세요."
+                    : "Mount folder ‘\(mountPoint.lastPathComponent)’ contains \(remaining.count) local item(s). Move them out before mounting."
+            }
+            return nil
         }
-        let targetCanonical = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-        let mntCanonical = URL(fileURLWithPath: mntOn).resolvingSymlinksInPath().standardizedFileURL.path
-        return fsType == "nfs" && mntCanonical == targetCanonical
+        do {
+            try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     private func unmountPathSync(_ path: String) {
         let r1 = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [path], timeout: 3.0, captureOutput: false)
-        if r1?.exitCode == 0 && !isPathNFSMounted(path) { return }
+        if r1?.exitCode == 0 && !isPathNFSMountedNonBlocking(path) { return }
         _ = TailscaleDiscovery.runCLISync(executable: "/usr/sbin/diskutil", arguments: ["unmount", "force", path], timeout: 4.0, captureOutput: false)
     }
 
@@ -673,7 +1882,8 @@ final class CloudDriveMountService: ObservableObject {
         let pass = loadExistingConfigPassphrase()
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: rcloneBin)
-        proc.arguments = ["about", "\(account.remoteName):", "--json", "--config", rcloneConfigURL.path]
+        proc.arguments = ["about", "\(account.remoteName):", "--json", "--config", rcloneConfigURL.path, "--ask-password=false", "--timeout", "15s"]
+        proc.standardInput = FileHandle.nullDevice
         proc.environment = rcloneEnvironment(passphrase: pass, remoteName: account.remoteName)
         let pipe = Pipe()
         proc.standardOutput = pipe
@@ -683,8 +1893,8 @@ final class CloudDriveMountService: ObservableObject {
         do {
             try proc.run()
         } catch { return }
-        guard sem.wait(timeout: .now() + 10) == .success, proc.terminationStatus == 0 else {
-            Self.terminateProcessCleanly(proc)
+        guard sem.wait(timeout: .now() + 15) == .success, proc.terminationStatus == 0 else {
+            Self.terminateProcessCleanly(proc, graceSeconds: 1.0)
             return
         }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -702,7 +1912,8 @@ final class CloudDriveMountService: ObservableObject {
               FileManager.default.fileExists(atPath: rcloneConfigURL.path) else { return true }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: rcloneBin)
-        proc.arguments = ["config", "delete", remoteName, "--config", rcloneConfigURL.path]
+        proc.arguments = ["config", "delete", remoteName, "--config", rcloneConfigURL.path, "--ask-password=false"]
+        proc.standardInput = FileHandle.nullDevice
         proc.environment = rcloneEnvironment(passphrase: passphrase)
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
@@ -710,7 +1921,7 @@ final class CloudDriveMountService: ObservableObject {
         proc.terminationHandler = { _ in sem.signal() }
         guard (try? proc.run()) != nil,
               sem.wait(timeout: .now() + 5) == .success else {
-            Self.terminateProcessCleanly(proc)
+            Self.terminateProcessCleanly(proc, graceSeconds: 1.0)
             return false
         }
         return proc.terminationStatus == 0
@@ -720,6 +1931,10 @@ final class CloudDriveMountService: ObservableObject {
 
     private func rcloneEnvironment(passphrase: String?, remoteName: String? = nil) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
+        let existingPath = env["PATH"] ?? ""
+        env["PATH"] = existingPath.isEmpty
+            ? CloudDriveMountSupport.safeCLIPath
+            : "\(CloudDriveMountSupport.safeCLIPath):\(existingPath)"
         if let passphrase, !passphrase.isEmpty {
             env["RCLONE_CONFIG_PASS"] = passphrase
         }
@@ -729,7 +1944,7 @@ final class CloudDriveMountService: ObservableObject {
         return env
     }
 
-    private func saveCustomClientSecret(_ secret: String, forRemote remoteName: String) {
+    private func saveCustomClientSecret(_ secret: String, forRemote remoteName: String) -> Bool {
         let acct = "client-secret-\(remoteName)"
         let deleteQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -744,7 +1959,7 @@ final class CloudDriveMountService: ObservableObject {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             kSecValueData as String: Data(secret.utf8),
         ]
-        _ = SecItemAdd(addQuery as CFDictionary, nil)
+        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
     }
 
     private func loadCustomClientSecret(forRemote remoteName: String) -> String? {
@@ -777,7 +1992,8 @@ final class CloudDriveMountService: ObservableObject {
     private func checkConfigEncryptedSync(rcloneBin: String, passphrase: String) -> Bool {
         let checkProc = Process()
         checkProc.executableURL = URL(fileURLWithPath: rcloneBin)
-        checkProc.arguments = ["config", "encryption", "check", "--config", rcloneConfigURL.path]
+        checkProc.arguments = ["config", "encryption", "check", "--config", rcloneConfigURL.path, "--ask-password=false"]
+        checkProc.standardInput = FileHandle.nullDevice
         checkProc.environment = rcloneEnvironment(passphrase: passphrase)
         checkProc.standardOutput = FileHandle.nullDevice
         checkProc.standardError = FileHandle.nullDevice
@@ -785,7 +2001,7 @@ final class CloudDriveMountService: ObservableObject {
         checkProc.terminationHandler = { _ in checkSem.signal() }
         guard (try? checkProc.run()) != nil,
               checkSem.wait(timeout: .now() + 5) == .success else {
-            Self.terminateProcessCleanly(checkProc)
+            Self.terminateProcessCleanly(checkProc, graceSeconds: 1.0)
             return false
         }
         return checkProc.terminationStatus == 0
@@ -797,8 +2013,6 @@ final class CloudDriveMountService: ObservableObject {
             return true
         }
 
-        // Encrypt using rclone's built-in --password-command reading the Keychain passphrase
-        // strictly from the child process environment (zero passphrase in argv, zero PTY timing races).
         let encProc = Process()
         encProc.executableURL = URL(fileURLWithPath: rcloneBin)
         encProc.arguments = [
@@ -806,6 +2020,7 @@ final class CloudDriveMountService: ObservableObject {
             "--config", rcloneConfigURL.path,
             "--password-command", "/usr/bin/printenv RCLONE_CONFIG_PASS",
         ]
+        encProc.standardInput = FileHandle.nullDevice
         encProc.environment = rcloneEnvironment(passphrase: passphrase)
         encProc.standardOutput = FileHandle.nullDevice
         encProc.standardError = FileHandle.nullDevice
@@ -813,7 +2028,7 @@ final class CloudDriveMountService: ObservableObject {
         encProc.terminationHandler = { _ in encSem.signal() }
         guard (try? encProc.run()) != nil,
               encSem.wait(timeout: .now() + 10) == .success else {
-            Self.terminateProcessCleanly(encProc)
+            Self.terminateProcessCleanly(encProc, graceSeconds: 1.0)
             return false
         }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: rcloneConfigURL.path)
@@ -864,7 +2079,6 @@ final class CloudDriveMountService: ObservableObject {
             return generated
         }
         if status == errSecDuplicateItem {
-            // Never return an unstored generated passphrase; re-read the existing Keychain item or fail closed.
             return loadExistingConfigPassphrase()
         }
         return nil
@@ -885,18 +2099,17 @@ final class CloudDriveMountService: ObservableObject {
         if !fm.fileExists(atPath: mountsRootDirectory.path) {
             try? fm.createDirectory(at: mountsRootDirectory, withIntermediateDirectories: true)
         }
-        // Prevent macOS Spotlight from mass-indexing mounted Google Drives.
         let noIndex = mountsRootDirectory.appendingPathComponent(".metadata_never_index")
         if !fm.fileExists(atPath: noIndex.path) {
             fm.createFile(atPath: noIndex.path, contents: Data())
         }
     }
 
-    private static func terminateProcessCleanly(_ proc: Process) {
+    private static func terminateProcessCleanly(_ proc: Process, graceSeconds: TimeInterval = 2.0) {
         guard proc.isRunning else { return }
         let pid = proc.processIdentifier
         proc.terminate()
-        let deadline = Date().addingTimeInterval(1.5)
+        let deadline = Date().addingTimeInterval(graceSeconds)
         while proc.isRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
         }

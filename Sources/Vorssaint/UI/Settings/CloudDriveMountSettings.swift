@@ -20,6 +20,9 @@ struct CloudDriveMountSettings: View {
     @State private var customClientSecret: String = ""
     @State private var copiedBrewCmd: Bool = false
     @State private var pendingRemovalAccount: CloudDriveAccount?
+    @State private var editingAccountID: UUID?
+    @State private var editDraftName: String = ""
+    @State private var editDraftTeamDriveID: String = ""
 
     private var strings: CloudDriveMountStrings { FeatureStrings.cloudDriveMount(l10n.language) }
     private var isKo: Bool { l10n.language == .ko }
@@ -75,6 +78,13 @@ struct CloudDriveMountSettings: View {
         .onAppear {
             service.refreshEnvironment()
         }
+        .onChange(of: service.lastAddedAccountID) { _, newID in
+            guard newID != nil else { return }
+            displayName = ""
+            teamDriveID = ""
+            customClientID = ""
+            customClientSecret = ""
+        }
         .onDisappear {
             customClientSecret = ""
         }
@@ -111,6 +121,8 @@ struct CloudDriveMountSettings: View {
         let state = service.states[account.id] ?? .disconnected
         let quota = service.quotas[account.id]
         let mountPreview = "~/\(CloudDriveMountSupport.defaultMountsFolderName)/\(account.mountFolderName)"
+        let isEditing = (editingAccountID == account.id)
+        let isReauthing = (service.isAuthorizing && service.reauthorizingAccountID == account.id)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -149,7 +161,7 @@ struct CloudDriveMountSettings: View {
                             service.unmount(accountID: account.id)
                         }
                         .controlSize(.small)
-                    } else if state == .connecting || state == .unmounting {
+                    } else if state.isBusy || isReauthing {
                         ProgressView().controlSize(.small)
                     } else {
                         Button(isKo ? "연결" : "Mount") {
@@ -158,6 +170,21 @@ struct CloudDriveMountSettings: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                     }
+
+                    Button {
+                        if isEditing {
+                            editingAccountID = nil
+                        } else {
+                            editingAccountID = account.id
+                            editDraftName = account.displayName
+                            editDraftTeamDriveID = account.teamDriveID
+                        }
+                    } label: {
+                        Image(systemName: isEditing ? "chevron.up.circle.fill" : "slider.horizontal.3")
+                            .foregroundStyle(isEditing ? Color.accentColor : .secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(isKo ? "드라이브 설정 편집" : "Edit Drive Options")
 
                     Button {
                         pendingRemovalAccount = account
@@ -203,15 +230,123 @@ struct CloudDriveMountSettings: View {
                 }
             }
 
-            if case .error(let msg) = state {
-                Text(msg)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+            if case .error(let msg, let needsReauth) = state {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(msg)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if needsReauth {
+                        Button(isKo ? "Google 재인증" : "Re-authenticate") {
+                            service.reauthorizeAccount(accountID: account.id)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        .disabled(service.isAuthorizing)
+                    }
+                }
+            }
+
+            if isEditing {
+                Divider()
+                accountOptionsEditor(account)
             }
         }
         .padding(10)
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func accountOptionsEditor(_ account: CloudDriveAccount) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(strings.displayNameLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TextField("", text: $editDraftName)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .frame(width: 190)
+                Button(isKo ? "이름 적용" : "Apply") {
+                    var updated = account
+                    updated.displayName = editDraftName
+                    updated.teamDriveID = editDraftTeamDriveID
+                    service.updateAccount(updated)
+                }
+                .controlSize(.small)
+                .disabled(editDraftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            HStack(spacing: 8) {
+                Text(strings.cacheModeLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { account.cacheMode },
+                    set: { newVal in
+                        var updated = account
+                        updated.cacheMode = newVal
+                        service.updateAccount(updated)
+                    }
+                )) {
+                    ForEach(CloudDriveCacheMode.allCases) { m in
+                        Text(m.label(korean: isKo)).tag(m)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 210)
+            }
+
+            HStack(spacing: 14) {
+                Toggle(isKo ? "읽기 전용" : "Read-Only", isOn: Binding(
+                    get: { account.readOnly },
+                    set: { newVal in
+                        var updated = account
+                        updated.readOnly = newVal
+                        service.updateAccount(updated)
+                    }
+                ))
+                Toggle(isKo ? "자동 연결" : "Auto-Mount", isOn: Binding(
+                    get: { account.autoMount },
+                    set: { newVal in
+                        var updated = account
+                        updated.autoMount = newVal
+                        service.updateAccount(updated)
+                    }
+                ))
+                Toggle(isKo ? "공유 문서함" : "Shared", isOn: Binding(
+                    get: { account.sharedWithMe },
+                    set: { newVal in
+                        var updated = account
+                        updated.sharedWithMe = newVal
+                        service.updateAccount(updated)
+                    }
+                ))
+            }
+            .font(.caption)
+
+            HStack(spacing: 8) {
+                Button(isKo ? "Google 재인증" : "Re-authenticate") {
+                    service.reauthorizeAccount(accountID: account.id)
+                }
+                .controlSize(.small)
+                .disabled(service.isAuthorizing)
+
+                Button(isKo ? "용량 새로고침" : "Refresh Quota") {
+                    service.refreshQuota(accountID: account.id)
+                }
+                .controlSize(.small)
+
+                Button(isKo ? "캐시 비우기" : "Clear Cache") {
+                    service.clearAccountCache(accountID: account.id)
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.top, 2)
     }
 
     // MARK: - Add New Google Drive Account Card
@@ -234,8 +369,8 @@ struct CloudDriveMountSettings: View {
                 symbol: "internaldrive",
                 title: strings.cacheModeLabel,
                 caption: isKo
-                    ? "전체 캐시(2GB 상한)는 영상·PDF·오피스 편집 호환성이 가장 높습니다."
-                    : "Full cache (2 GB cap) gives best compatibility for apps, PDFs, and media."
+                    ? "전체 캐시(4GB 상한 · 디스크 NFS 핸들 캐시)는 영상·MP3·PDF·오피스 편집 호환성이 가장 높습니다."
+                    : "Full cache (4 GB cap + disk NFS handle cache) gives best compatibility for media, PDFs, and apps."
             ) {
                 Picker("", selection: $cacheMode) {
                     ForEach(CloudDriveCacheMode.allCases) { m in
@@ -297,8 +432,8 @@ struct CloudDriveMountSettings: View {
             ) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(isKo
-                         ? "대용량 전송이 잦을 때 개인 Google Cloud OAuth ID를 넣으면 공유 한도 제한을 피할 수 있습니다. (암호화된 rclone.conf에만 저장)"
-                         : "Optional custom Google Cloud OAuth credentials avoid shared rate limits (stored encrypted inside rclone.conf only).")
+                         ? "대용량 전송이 잦을 때 개인 Google Cloud OAuth ID를 넣으면 공유 한도 제한을 피할 수 있습니다. (암호화된 rclone.conf 및 Keychain에만 저장)"
+                         : "Optional custom Google Cloud OAuth credentials avoid shared rate limits (stored encrypted inside rclone.conf & Keychain only).")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 8) {
@@ -340,12 +475,9 @@ struct CloudDriveMountSettings: View {
                             customClientID: customClientID,
                             customClientSecret: secretCopy
                         )
-                        displayName = ""
-                        teamDriveID = ""
-                        customClientID = ""
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(service.rclonePath == nil)
+                    .disabled(service.rclonePath == nil || service.isInstallingRclone)
                 }
             }
         }
@@ -361,30 +493,43 @@ struct CloudDriveMountSettings: View {
                     .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(service.rclonePath != nil
-                         ? (isKo ? "rclone + macOS 내장 NFS 엔진 준비됨" : "rclone + macOS native NFS engine ready")
-                         : (isKo ? "rclone 설치 필요 (macFUSE 불필요)" : "rclone required (no macFUSE kext needed)"))
+                         ? (isKo ? "rclone + macOS 내장 NFS 엔진 준비됨 (절전/네트워크 자동 복구 활성)" : "rclone + macOS native NFS engine ready (wake & network auto-recovery active)")
+                         : (isKo ? "rclone 설치 필요 (macFUSE·Homebrew 불필요)" : "rclone required (no macFUSE or Homebrew needed)"))
                         .font(.callout.weight(.medium))
                     if let path = service.rclonePath {
-                        Text(path)
+                        let ver = service.rcloneVersion.map { " · \($0)" } ?? ""
+                        Text("\(path)\(ver)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     } else {
                         Text(isKo
-                             ? "터미널에서 `brew install rclone` 한 줄만 실행하면 Apple Silicon에서 커널 확장 없이 바로 동작합니다."
-                             : "Install via `brew install rclone` — works natively on Apple Silicon with zero kernel extensions.")
+                             ? "‘자동 설치’를 누르면 공식 rclone 바이너리를 SHA-256 검증 후 안전하게 설치합니다. (또는 `brew install rclone`)"
+                             : "Click ‘Install Automatically’ to fetch & SHA-256 verify official rclone (or run `brew install rclone`).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if service.rclonePath == nil {
-                    Button(copiedBrewCmd ? (isKo ? "복사됨" : "Copied") : (isKo ? "설치 명령 복사" : "Copy cmd")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("brew install rclone", forType: .string)
-                        copiedBrewCmd = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedBrewCmd = false }
+                    if service.isInstallingRclone {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        HStack(spacing: 6) {
+                            Button(isKo ? "rclone 자동 설치" : "Install Automatically") {
+                                service.installRcloneAutomatically()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button(copiedBrewCmd ? (isKo ? "복사됨" : "Copied") : (isKo ? "brew 복사" : "Copy brew")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString("brew install rclone", forType: .string)
+                                copiedBrewCmd = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedBrewCmd = false }
+                            }
+                            .controlSize(.small)
+                        }
                     }
-                    .controlSize(.small)
                 }
             }
         }
@@ -404,7 +549,7 @@ struct CloudDriveMountSettings: View {
     private func statusColor(_ state: CloudDriveConnectionState) -> Color {
         switch state {
         case .connected: return .green
-        case .connecting, .unmounting: return .accentColor
+        case .connecting, .reconnecting, .unmounting: return .accentColor
         case .disconnected: return .secondary.opacity(0.45)
         case .error: return .orange
         }
@@ -414,9 +559,12 @@ struct CloudDriveMountSettings: View {
         switch state {
         case .connected: return isKo ? "연결됨" : "Mounted"
         case .connecting: return isKo ? "연결 중…" : "Mounting…"
+        case .reconnecting(let attempt, let maxAttempts):
+            return isKo ? "재연결 중… (\(attempt)/\(maxAttempts))" : "Reconnecting… (\(attempt)/\(maxAttempts))"
         case .unmounting: return isKo ? "해제 중…" : "Unmounting…"
         case .disconnected: return isKo ? "연결 끊김" : "Disconnected"
-        case .error: return isKo ? "오류" : "Error"
+        case .error(_, let needsReauth):
+            return needsReauth ? (isKo ? "재인증 필요" : "Re-auth needed") : (isKo ? "오류" : "Error")
         }
     }
 }
