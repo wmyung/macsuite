@@ -41,6 +41,12 @@ All notable changes to this project are documented here. The format follows
     - Replaced the legacy `.pickerStyle(.segmented)` rotation control in `DisplayModeSettings` with a pure-SwiftUI `DisplaySegmentedChoice` pill selector to prevent macOS 26 `SystemSegmentedControl` `ObservationRegistrar` leaks.
 
 ### Fixed & Improved
+- MacSuite v1.8.6:
+  - **Eliminated Recurring macOS `"서버 연결이 중단되었습니다."` (`KernelEventAgent`) Alerts on Cloud Drive Mount (`CloudDriveMountSupport` / `CloudDriveMountService`)**:
+    - Passed macOS-tuned `mount_nfs` `-o` options to `rclone nfsmount` (`soft`, `intr`, `locallocks`, `noquota`, `timeo=100`, `retrans=6`, `deadtimeout=30`, `mutejukebox`) so slow Google Drive API calls no longer trip XNU's 1-second hard-mount `VQ_NOTRESP` alarm, dead `lockd`/`rquotad` RPCs are eliminated, and any crashed mount auto-cleans in 30 seconds instead of wedging until reboot.
+    - Cleanly unmounts active localhost NFS drives in ~15 ms on `NSWorkspace.willSleepNotification` BEFORE macOS freezes `rclone`, then silently remounts them on `didWakeNotification` (eliminating sleep/DarkWake disconnect popups on MacBooks).
+    - Holds a `.userInitiatedAllowingIdleSystemSleep` `ProcessInfo` activity token strictly while mounts are active so macOS App Nap never throttles background `rclone` NFS responses while still allowing normal Mac sleep.
+    - Automatically expires `EBUSY` path blocks after 60s (and on wake) once `getfsstat` confirms the primary folder is free, allowing drives to return cleanly from `<name> (2)` back to `<name>`.
 - MacSuite v1.8.5:
   - **Independent First-Tab Customizable Favorites (`즐겨찾기`) & Cleaner Menu Panel Header (`PanelLayout` / `MenuPanelView` / `MacSuiteQuickStrip` / `QuickStripSupport`)**:
     - Promoted `MacSuiteQuickStrip` into its own independent first tab (`PanelSectionID.favorites`, `star.fill`) right before Keep Awake & Volume Mixer so the first screen shows only your pinned favorites, while Keep Awake / Volume Mixer / System tabs each get the full popover height cleanly.

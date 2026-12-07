@@ -103,6 +103,7 @@ enum CloudDriveMountSupport {
     static let nfsCacheHandleLimit = "1000000"
     static let maxAutoReconnectAttempts = 3
     static let stableConnectionResetSeconds: TimeInterval = 60.0
+    static let ebusyBlockExpirySeconds: TimeInterval = 60.0
 
     /// Trusted PATH guaranteeing `/sbin/mount_nfs` & `/sbin/umount` resolve even when launched from LaunchServices.
     static let safeCLIPath = "/sbin:/usr/sbin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
@@ -419,6 +420,19 @@ enum CloudDriveMountSupport {
             "--dir-cache-time", "5m",
             "--poll-interval", "30s",
             "--nfs-cache-handle-limit", nfsCacheHandleLimit,
+            // macOS mount_nfs reliability flags:
+            // - soft + intr + deadtimeout=30: prevent indefinite Finder hangs & orphaned wedged mounts
+            // - locallocks + noquota: avoid dead RPCs to nonexistent lockd/rquotad on localhost rclone
+            // - timeo=100 (10s) + retrans=6 + mutejukebox: tolerate slow Google Drive API calls without
+            //   prematurely triggering Apple KernelEventAgent's "Server connection was interrupted" alert.
+            "-o", "soft",
+            "-o", "intr",
+            "-o", "locallocks",
+            "-o", "noquota",
+            "-o", "timeo=100",
+            "-o", "retrans=6",
+            "-o", "deadtimeout=30",
+            "-o", "mutejukebox",
             "--noappledouble",
             "--noapplexattr",
             "--drive-chunk-size", "32M",

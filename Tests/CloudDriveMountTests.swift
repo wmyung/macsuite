@@ -113,6 +113,13 @@ enum CloudDriveMountTests {
                      && mountArgs?.contains("--drive-team-drive") == true
                      && mountArgs?.contains("--non-interactive") == false,
                      "nfsmountArguments builds hardened macOS rclone nfsmount flags with disk NFS handle cache and valid global flags")
+        let requiredMountOpts = ["soft", "intr", "locallocks", "noquota", "timeo=100", "retrans=6", "deadtimeout=30", "mutejukebox"]
+        let argsArr = mountArgs ?? []
+        let hasAllMacNFSOpts = requiredMountOpts.allSatisfy { opt in
+            zip(argsArr, argsArr.dropFirst()).contains { $0.0 == "-o" && $0.1 == opt }
+        }
+        suite.expect(hasAllMacNFSOpts,
+                     "nfsmountArguments passes tuned macOS mount_nfs -o flags (soft/intr/locallocks/noquota/timeo=100/retrans=6/deadtimeout=30/mutejukebox) to suppress KernelEventAgent alerts")
         suite.expect(CloudDriveMountSupport.nfsmountArguments(
             configPath: "/tmp/c", remoteName: "-bad", mountPoint: mp!, cacheDir: cache,
             readOnly: false, cacheMode: .full, sharedWithMe: false, teamDriveID: ""

@@ -89,7 +89,7 @@ final class CloudDriveMountService: ObservableObject {
     private var lockedDesktopShortcuts: [UUID: String] = [:]
     private var lockedShowDesktopShortcuts: Bool = false
     private var desktopShortcutsEverEnabled: Bool = false
-    private var ebusyBlockedPaths: Set<String> = []
+    private var ebusyBlockedAt: [String: Date] = [:]
     private var intentionalUnmountIDs: Set<UUID> = []
     private var reconnectAttempts: [UUID: Int] = [:]
     private var pendingReconnectItems: [UUID: DispatchWorkItem] = [:]
@@ -102,11 +102,16 @@ final class CloudDriveMountService: ObservableObject {
     private var lifecycleGeneration: UInt64 = 0
 
     private var watchdogTimer: DispatchSourceTimer?
+    private var activeMountActivityToken: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
     private var pathMonitor: NWPathMonitor?
     private var wasNetworkOffline: Bool = false
     private var accountsMountedBeforeSleep: Set<UUID> = []
+    private var sleepSuspendedIDs: Set<UUID> = []
+    private var pendingWakeWorkItem: DispatchWorkItem?
+    private var isSystemSleeping: Bool = false
+    private var sleepEpoch: UInt64 = 0
 
     private static let keychainService = "com.wmyung.macsuite.cloud-drive"
     private static let keychainAccount = "rclone-config-passphrase"
@@ -184,6 +189,13 @@ final class CloudDriveMountService: ObservableObject {
 
     deinit {
         stopSystemObservers()
+        if let token = lock.withLock({ () -> NSObjectProtocol? in
+            let t = activeMountActivityToken
+            activeMountActivityToken = nil
+            return t
+        }) {
+            ProcessInfo.processInfo.endActivity(token)
+        }
     }
 
     private func serialQueue(for accountID: UUID) -> DispatchQueue {
@@ -235,17 +247,20 @@ final class CloudDriveMountService: ObservableObject {
             lifecycleGeneration &+= 1
             for (_, item) in pendingReconnectItems { item.cancel() }
             pendingReconnectItems.removeAll()
+            pendingWakeWorkItem?.cancel()
+            pendingWakeWorkItem = nil
             reconnectAttempts.removeAll()
             offlineRecoverableIDs.removeAll()
             accountsMountedBeforeSleep.removeAll()
+            sleepSuspendedIDs.removeAll()
             return prev || !mountedProcesses.isEmpty
         }
         stopSystemObservers()
-        stopWatchdog()
         cancelAuthorization()
         if shouldUnmount {
             unmountAllSynchronously(timeoutSeconds: 6.0)
         }
+        stopWatchdog()
     }
 
     private func isLifecycleCurrent(_ expectedGeneration: UInt64?) -> Bool {
@@ -1142,6 +1157,8 @@ final class CloudDriveMountService: ObservableObject {
             cancelPendingReconnectLocked(for: accountID)
             reconnectAttempts[accountID] = 0
             offlineRecoverableIDs.remove(accountID)
+            accountsMountedBeforeSleep.remove(accountID)
+            sleepSuspendedIDs.remove(accountID)
             _ = intentionalUnmountIDs.insert(accountID)
         }
         serialQueue(for: accountID).async { [weak self] in
@@ -1363,6 +1380,7 @@ final class CloudDriveMountService: ObservableObject {
         isAutoReconnect: Bool,
         expectedGeneration: UInt64?,
         openFinderOnSuccess: Bool = false,
+        silentStatusBanner: Bool = false,
         ebusyRetryCount: Int = 0
     ) {
         let isKo = L10n.shared.language == .ko
@@ -1373,6 +1391,11 @@ final class CloudDriveMountService: ObservableObject {
                 return false
             }
             if intentionalUnmountIDs.contains(account.id) {
+                return false
+            }
+            if isSystemSleeping {
+                accountsMountedBeforeSleep.insert(account.id)
+                sleepSuspendedIDs.insert(account.id)
                 return false
             }
             if mountedProcesses[account.id]?.isRunning == true {
@@ -1439,7 +1462,12 @@ final class CloudDriveMountService: ObservableObject {
             setState(.error(isKo ? "시스템 마운트 목록(getfsstat)을 조회하지 못했습니다. 잠시 후 다시 시도해 주세요." : "Could not inspect system mount table (getfsstat). Please retry."), for: account.id)
             return
         }
+        let now = Date()
         let reserved: (url: URL, usedFallback: Bool)? = lock.withLock {
+            // Expire previously blocked EBUSY paths once they are no longer mounted and cooldown elapsed.
+            ebusyBlockedAt = ebusyBlockedAt.filter { (path, blockedSince) in
+                liveMountedLower.contains(path) || now.timeIntervalSince(blockedSince) < CloudDriveMountSupport.ebusyBlockExpirySeconds
+            }
             var reservedByOthers: Set<String> = []
             for other in lockedAccounts where other.id != account.id {
                 if let otherPrimary = CloudDriveMountSupport.mountPointURL(forFolderName: other.mountFolderName, baseDirectory: mountsRootDirectory) {
@@ -1451,7 +1479,7 @@ final class CloudDriveMountService: ObservableObject {
             }
             let primaryBlocked = liveMountedLower.contains(preferredNormLower)
                 || reservedByOthers.contains(preferredNormLower)
-                || ebusyBlockedPaths.contains(preferredNormLower)
+                || ebusyBlockedAt[preferredNormLower] != nil
             if !primaryBlocked {
                 lockedActiveMountPoints[account.id] = preferredMP
                 return (preferredMP, false)
@@ -1463,7 +1491,7 @@ final class CloudDriveMountService: ObservableObject {
                     let normLower = CloudDriveMountSupport.canonicalNormalizedPath(candidate.path).lowercased()
                     if liveMountedLower.contains(normLower)
                         || reservedByOthers.contains(normLower)
-                        || self.ebusyBlockedPaths.contains(normLower) {
+                        || self.ebusyBlockedAt[normLower] != nil {
                         return true
                     }
                     return self.hasBlockingLocalItem(at: candidate)
@@ -1612,12 +1640,17 @@ final class CloudDriveMountService: ObservableObject {
             )
         }
 
-        // Register BEFORE proc.run() under lock after re-verifying lifecycle generation so stop() & terminationHandler never race.
+        // Register BEFORE proc.run() under lock after re-verifying lifecycle generation & sleep state so stop()/sleep & terminationHandler never race.
         let registered: Bool = lock.withLock {
             if let expected = expectedGeneration, (!isStarted || lifecycleGeneration != expected) {
                 return false
             }
             if intentionalUnmountIDs.contains(account.id) {
+                return false
+            }
+            if isSystemSleeping {
+                accountsMountedBeforeSleep.insert(account.id)
+                sleepSuspendedIDs.insert(account.id)
                 return false
             }
             mountedProcesses[account.id] = proc
@@ -1645,8 +1678,12 @@ final class CloudDriveMountService: ObservableObject {
             return
         }
 
-        // Re-check lifecycle generation right after proc.run() in case stop() ran concurrently during launch.
-        if let expected = expectedGeneration, !isLifecycleCurrent(expected) {
+        // Re-check lifecycle generation & sleep state right after proc.run() in case stop() or sleep ran concurrently during launch.
+        let abortedAtLaunch: Bool = lock.withLock {
+            let staleGen = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
+            return staleGen || isSystemSleeping || intentionalUnmountIDs.contains(account.id)
+        }
+        if abortedAtLaunch {
             if mountCheckState(mountPoint.path) == .mounted {
                 unmountPathSync(mountPoint.path)
             }
@@ -1668,7 +1705,7 @@ final class CloudDriveMountService: ObservableObject {
         var mounted = false
         while Date() < deadline {
             if let expected = expectedGeneration, !isLifecycleCurrent(expected) { break }
-            if lock.withLock({ intentionalUnmountIDs.contains(account.id) }) { break }
+            if lock.withLock({ isSystemSleeping || intentionalUnmountIDs.contains(account.id) }) { break }
             if !proc.isRunning { break }
             let serverReady = errBufLock.withLock { nfsServerStarted }
             if serverReady && mountCheckState(mountPoint.path) == .mounted {
@@ -1684,7 +1721,7 @@ final class CloudDriveMountService: ObservableObject {
         if mounted {
             let abortedDuringMount: Bool = lock.withLock {
                 let stopped = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
-                return stopped || intentionalUnmountIDs.contains(account.id)
+                return stopped || isSystemSleeping || intentionalUnmountIDs.contains(account.id)
             }
             if abortedDuringMount {
                 if mountCheckState(mountPoint.path) == .mounted {
@@ -1737,14 +1774,16 @@ final class CloudDriveMountService: ObservableObject {
             DispatchQueue.main.async {
                 self.errorMessage = nil
                 self.lastMountedURL = mountPoint
-                if usedFallbackMount {
-                    self.statusMessage = isKo
-                        ? "이전 폴더가 macOS에 잠겨 있어 ‘\(account.displayName)’ 드라이브를 \(mountPoint.path)에 안전하게 연결했습니다."
-                        : "Previous folder was locked by macOS; mounted ‘\(account.displayName)’ cleanly at \(mountPoint.path)."
-                } else {
-                    self.statusMessage = isKo
-                        ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
-                        : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
+                if !silentStatusBanner {
+                    if usedFallbackMount {
+                        self.statusMessage = isKo
+                            ? "이전 폴더가 macOS에 잠겨 있어 ‘\(account.displayName)’ 드라이브를 \(mountPoint.path)에 안전하게 연결했습니다."
+                            : "Previous folder was locked by macOS; mounted ‘\(account.displayName)’ cleanly at \(mountPoint.path)."
+                    } else {
+                        self.statusMessage = isKo
+                            ? "‘\(account.displayName)’ 드라이브가 \(mountPoint.path)에 연결되었습니다."
+                            : "Mounted ‘\(account.displayName)’ at \(mountPoint.path)."
+                    }
                 }
                 if shouldOpenFinder {
                     NSWorkspace.shared.open(mountPoint)
@@ -1807,7 +1846,7 @@ final class CloudDriveMountService: ObservableObject {
 
             let aborted: Bool = lock.withLock {
                 let stopped = expectedGeneration.map { !isStarted || lifecycleGeneration != $0 } ?? false
-                return stopped || intentionalUnmountIDs.contains(account.id)
+                return stopped || isSystemSleeping || intentionalUnmountIDs.contains(account.id)
             }
             if aborted {
                 if detachedCleanly {
@@ -1818,7 +1857,7 @@ final class CloudDriveMountService: ObservableObject {
 
             if finalError.isMountPointBusy {
                 let blockedLower = CloudDriveMountSupport.canonicalNormalizedPath(mountPoint.path).lowercased()
-                lock.withLock { _ = ebusyBlockedPaths.insert(blockedLower) }
+                lock.withLock { ebusyBlockedAt[blockedLower] = Date() }
                 // Automatically recover onto the next clean sibling folder (`<name> (2)`) within the
                 // same click (up to 2 automatic retries) so users never hit a manual EBUSY 16 failure.
                 if canUntrack && ebusyRetryCount < 2 {
@@ -1828,6 +1867,7 @@ final class CloudDriveMountService: ObservableObject {
                         isAutoReconnect: isAutoReconnect,
                         expectedGeneration: expectedGeneration,
                         openFinderOnSuccess: openFinderOnSuccess,
+                        silentStatusBanner: silentStatusBanner,
                         ebusyRetryCount: ebusyRetryCount + 1
                     )
                     return
@@ -1892,12 +1932,25 @@ final class CloudDriveMountService: ObservableObject {
         return false
     }
 
-    private func unmountAllSynchronously(timeoutSeconds: TimeInterval) {
+    private func unmountAllSynchronously(
+        timeoutSeconds: TimeInterval,
+        onlyAccountIDs: Set<UUID>? = nil,
+        expectedSleepEpoch: UInt64? = nil
+    ) {
         let (pairs, currentAccounts, activeMap): ([(UUID, Process)], [CloudDriveAccount], [UUID: URL]) = lock.withLock {
-            for acc in lockedAccounts { intentionalUnmountIDs.insert(acc.id) }
-            return (Array(mountedProcesses), lockedAccounts, lockedActiveMountPoints)
+            let targetAccounts: [CloudDriveAccount]
+            if let onlyAccountIDs {
+                targetAccounts = lockedAccounts.filter { onlyAccountIDs.contains($0.id) }
+            } else {
+                targetAccounts = lockedAccounts
+            }
+            for acc in targetAccounts { intentionalUnmountIDs.insert(acc.id) }
+            return (Array(mountedProcesses), targetAccounts, lockedActiveMountPoints)
         }
 
+        let softTimeout = min(1.5, max(0.6, timeoutSeconds * 0.35))
+        let forceTimeout = min(2.0, max(0.8, timeoutSeconds * 0.45))
+        let termGrace = min(1.5, max(0.4, timeoutSeconds * 0.2))
         let group = DispatchGroup()
         let procByID = Dictionary(uniqueKeysWithValues: pairs)
 
@@ -1914,12 +1967,21 @@ final class CloudDriveMountService: ObservableObject {
             mountQueue.async { [weak self] in
                 defer { group.leave() }
                 guard let self else { return }
+                if let expectedSleepEpoch, self.lock.withLock({ self.sleepEpoch != expectedSleepEpoch }) {
+                    return
+                }
                 // Unmount WHILE rclone is still alive (`umount` -> `umount -f`), then ONLY terminate & untrack if confirmed detached.
                 if let mp, self.mountCheckState(mp.path) == .mounted {
-                    let r1 = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [mp.path], timeout: 1.5, captureOutput: false)
+                    let r1 = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: [mp.path], timeout: softTimeout, captureOutput: false)
                     if r1?.exitCode != 0 || self.mountCheckState(mp.path) != .notMounted {
-                        _ = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: ["-f", mp.path], timeout: 2.0, captureOutput: false)
+                        if let expectedSleepEpoch, self.lock.withLock({ self.sleepEpoch != expectedSleepEpoch }) {
+                            return
+                        }
+                        _ = TailscaleDiscovery.runCLISync(executable: "/sbin/umount", arguments: ["-f", mp.path], timeout: forceTimeout, captureOutput: false)
                     }
+                }
+                if let expectedSleepEpoch, self.lock.withLock({ self.sleepEpoch != expectedSleepEpoch }) {
+                    return
                 }
                 let detached = mp.map { self.mountCheckState($0.path) == .notMounted } ?? true
                 if detached {
@@ -1931,7 +1993,7 @@ final class CloudDriveMountService: ObservableObject {
                     }
                     self.setActiveMountPoint(nil, for: acc.id)
                     if let proc, proc.isRunning {
-                        Self.terminateProcessCleanly(proc, graceSeconds: 1.5)
+                        Self.terminateProcessCleanly(proc, graceSeconds: termGrace)
                     }
                     self.setState(.disconnected, for: acc.id)
                 }
@@ -1956,18 +2018,55 @@ final class CloudDriveMountService: ObservableObject {
         if sleepObserver == nil {
             sleepObserver = nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.lock.withLock {
+                let (sleepTargets, epoch): (Set<UUID>, UInt64) = self.lock.withLock {
+                    guard self.isStarted else { return ([], self.sleepEpoch) }
+                    self.isSystemSleeping = true
+                    self.sleepEpoch &+= 1
+                    self.pendingWakeWorkItem?.cancel()
+                    self.pendingWakeWorkItem = nil
+                    let pendingReconnectIDs = Set(self.pendingReconnectItems.keys)
+                    for (_, item) in self.pendingReconnectItems { item.cancel() }
+                    self.pendingReconnectItems.removeAll()
                     let active = Set(self.mountedProcesses.keys)
-                    self.accountsMountedBeforeSleep = active.union(self.offlineRecoverableIDs)
+                    let busyIDs = Set(self.lockedStates.compactMap { $0.value.isBusy ? $0.key : nil })
+                    // Preserve active, in-flight, pending-reconnect, offline-recoverable, and prior wake-pending IDs across rapid re-sleep.
+                    let combined = active
+                        .union(busyIDs)
+                        .union(pendingReconnectIDs)
+                        .union(self.offlineRecoverableIDs)
+                        .union(self.sleepSuspendedIDs)
+                        .union(self.accountsMountedBeforeSleep)
+                        .subtracting(self.intentionalUnmountIDs)
+                    self.accountsMountedBeforeSleep = combined
+                    self.sleepSuspendedIDs = combined
+                    return (active.union(busyIDs), self.sleepEpoch)
+                }
+                // CRITICAL for macOS laptops: cleanly unmount localhost NFS BEFORE sleep freezes
+                // user-space `rclone` (~15 ms per drive). Otherwise macOS kernel NFS hits a stalled
+                // localhost socket during sleep/DarkWake and KernelEventAgent pops up
+                // "서버 연결이 중단되었습니다." ("There was a problem connecting to the server").
+                if !sleepTargets.isEmpty {
+                    self.unmountAllSynchronously(timeoutSeconds: 2.5, onlyAccountIDs: sleepTargets, expectedSleepEpoch: epoch)
+                    self.reconcileWatchdog()
                 }
             }
         }
         if wakeObserver == nil {
             wakeObserver = nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.monitorQueue.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                let wakeItem = DispatchWorkItem { [weak self] in
                     self?.recoverAfterWakeOrNetworkChange(fromWake: true)
                 }
+                self.lock.withLock {
+                    self.isSystemSleeping = false
+                    self.sleepEpoch &+= 1
+                    self.pendingWakeWorkItem?.cancel()
+                    self.pendingWakeWorkItem = wakeItem
+                    self.intentionalUnmountIDs.subtract(self.sleepSuspendedIDs)
+                    self.accountsMountedBeforeSleep.formUnion(self.sleepSuspendedIDs)
+                    self.sleepSuspendedIDs.removeAll()
+                }
+                self.monitorQueue.asyncAfter(deadline: .now() + 3.0, execute: wakeItem)
             }
         }
         if pathMonitor == nil {
@@ -2001,10 +2100,43 @@ final class CloudDriveMountService: ObservableObject {
         }
     }
 
+    private func updateAppNapExemption(hasMounts: Bool) {
+        if hasMounts {
+            let needsToken = lock.withLock { activeMountActivityToken == nil }
+            guard needsToken else { return }
+            // Prevent macOS App Nap from throttling MacSuite / child `rclone` NFS servers
+            // while allowing normal system idle sleep (zero wake-lock).
+            let token = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .suddenTerminationDisabled, .automaticTerminationDisabled],
+                reason: "Serving active Cloud Drive local NFS mounts"
+            )
+            let duplicateToEnd: NSObjectProtocol? = lock.withLock {
+                guard !mountedProcesses.isEmpty, activeMountActivityToken == nil else {
+                    return token
+                }
+                activeMountActivityToken = token
+                return nil
+            }
+            if let duplicateToEnd {
+                ProcessInfo.processInfo.endActivity(duplicateToEnd)
+            }
+        } else {
+            let existing: NSObjectProtocol? = lock.withLock {
+                let t = activeMountActivityToken
+                activeMountActivityToken = nil
+                return t
+            }
+            if let existing {
+                ProcessInfo.processInfo.endActivity(existing)
+            }
+        }
+    }
+
     private func reconcileWatchdog() {
         monitorQueue.async { [weak self] in
             guard let self else { return }
             let hasMounts = self.lock.withLock { !self.mountedProcesses.isEmpty }
+            self.updateAppNapExemption(hasMounts: hasMounts)
             if hasMounts && self.watchdogTimer == nil {
                 let timer = DispatchSource.makeTimerSource(queue: self.monitorQueue)
                 timer.schedule(deadline: .now() + 15.0, repeating: 15.0, leeway: .seconds(2))
@@ -2022,8 +2154,11 @@ final class CloudDriveMountService: ObservableObject {
 
     private func stopWatchdog() {
         monitorQueue.async { [weak self] in
-            self?.watchdogTimer?.cancel()
-            self?.watchdogTimer = nil
+            guard let self else { return }
+            self.watchdogTimer?.cancel()
+            self.watchdogTimer = nil
+            let hasMounts = self.lock.withLock { !self.mountedProcesses.isEmpty }
+            self.updateAppNapExemption(hasMounts: hasMounts)
         }
     }
 
@@ -2066,40 +2201,49 @@ final class CloudDriveMountService: ObservableObject {
                 setActiveMountPoint(nil, for: acc.id)
                 Self.terminateProcessCleanly(proc, graceSeconds: 2.0)
                 setState(.disconnected, for: acc.id)
+                scheduleDesktopShortcutReconcile()
             }
         }
         reconcileWatchdog()
     }
 
     private func recoverAfterWakeOrNetworkChange(fromWake: Bool) {
+        guard let liveMountedPaths = currentMountedNFSPaths() else { return }
         let (gen, candidates): (UInt64?, [CloudDriveAccount]) = lock.withLock {
-            guard isStarted else { return (nil, []) }
+            guard isStarted, !isSystemSleeping else { return (nil, []) }
+            if fromWake { pendingWakeWorkItem = nil }
             let targetIDs = fromWake ? accountsMountedBeforeSleep.union(offlineRecoverableIDs) : offlineRecoverableIDs
-            if fromWake { accountsMountedBeforeSleep.removeAll() }
             let list = lockedAccounts.filter { acc in
                 targetIDs.contains(acc.id) && !intentionalUnmountIDs.contains(acc.id)
+            }
+            if fromWake {
+                // Clear stale EBUSY blocks for paths no longer mounted so accounts return cleanly to their primary folder.
+                ebusyBlockedAt = ebusyBlockedAt.filter { liveMountedPaths.contains($0.key) }
             }
             return (lifecycleGeneration, list)
         }
         guard let gen, !candidates.isEmpty else { return }
 
-        guard let liveMountedPaths = currentMountedNFSPaths() else { return }
         for acc in candidates {
             let isRunning = lock.withLock { mountedProcesses[acc.id]?.isRunning == true }
             let mp = effectiveMountPoint(for: acc)
             let isMounted = mp.map { liveMountedPaths.contains(CloudDriveMountSupport.canonicalNormalizedPath($0.path).lowercased()) } ?? false
             if isRunning && isMounted {
+                if fromWake { lock.withLock { _ = accountsMountedBeforeSleep.remove(acc.id) } }
                 continue
             }
             serialQueue(for: acc.id).async { [weak self] in
                 guard let self, self.isLifecycleCurrent(gen) else { return }
+                let sleepingNow = self.lock.withLock { self.isSystemSleeping }
+                guard !sleepingNow else { return }
+                if fromWake { self.lock.withLock { _ = self.accountsMountedBeforeSleep.remove(acc.id) } }
                 if isRunning || isMounted {
                     self.lock.withLock { _ = self.intentionalUnmountIDs.insert(acc.id) }
                     _ = self.unmountSync(account: acc)
                     self.lock.withLock { _ = self.intentionalUnmountIDs.remove(acc.id) }
                 }
                 self.lock.withLock { self.reconnectAttempts[acc.id] = 0 }
-                self.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen)
+                self.mountSync(account: acc, isAutoReconnect: false, expectedGeneration: gen, openFinderOnSuccess: false, silentStatusBanner: true)
             }
         }
     }
@@ -2145,7 +2289,7 @@ final class CloudDriveMountService: ObservableObject {
                 return self.lockedAccounts.first(where: { $0.id == account.id })
             }
             guard let latestAcc else { return }
-            self.mountSync(account: latestAcc, isAutoReconnect: true, expectedGeneration: decision.gen)
+            self.mountSync(account: latestAcc, isAutoReconnect: true, expectedGeneration: decision.gen, openFinderOnSuccess: false, silentStatusBanner: true)
         }
         lock.withLock { pendingReconnectItems[account.id] = item }
         serialQueue(for: account.id).asyncAfter(deadline: .now() + delay, execute: item)
