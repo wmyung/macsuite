@@ -46,8 +46,11 @@ struct MacSuiteQuickStrip: View {
     }
 
     private var shouldShowCloudDriveQuickBar: Bool {
-        guard AppFeature.cloudDriveMount.isAvailable && !cloudDrive.accounts.isEmpty else { return false }
+        guard AppFeature.cloudDriveMount.isAvailable else { return false }
+        let hasAny = !cloudDrive.accounts.isEmpty || !cloudDrive.officialGoogleDrives.isEmpty
+        guard hasAny else { return false }
         let anyMounted = cloudDrive.accounts.contains { cloudDrive.states[$0.id]?.isMounted == true }
+            || !cloudDrive.officialGoogleDrives.isEmpty
         return partitioned.pinned.contains(.cloudDriveMount) || anyMounted
     }
 
@@ -1032,13 +1035,27 @@ struct MacSuiteQuickStrip: View {
 
     private var cloudDriveChip: some View {
         let isKo = l10n.language == .ko
-        let connectedCount = cloudDrive.accounts.filter {
+        let connectedAccounts = cloudDrive.accounts.filter {
             cloudDrive.states[$0.id]?.isMounted == true
-        }.count
+        }
+        let connectedCount = connectedAccounts.count
+        let officialCount = cloudDrive.officialGoogleDrives.count
+        let totalActive = connectedCount + officialCount
         return HStack(spacing: 5) {
             Button {
-                if connectedCount > 0 {
-                    cloudDrive.openMountsRootInFinder()
+                if totalActive == 1 {
+                    if let single = connectedAccounts.first {
+                        cloudDrive.openAccountInFinder(single)
+                    } else if let singleOfficial = cloudDrive.officialGoogleDrives.first {
+                        cloudDrive.openOfficialGoogleDrive(singleOfficial)
+                    }
+                } else if totalActive > 1 {
+                    let allInsideCloudDrives = (officialCount == 0) && !connectedAccounts.contains { $0.provider == .smb }
+                    if allInsideCloudDrives {
+                        cloudDrive.openMountsRootInFinder()
+                    } else {
+                        appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
+                    }
                 } else {
                     appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
                 }
@@ -1046,16 +1063,16 @@ struct MacSuiteQuickStrip: View {
                 HStack(spacing: 5) {
                     Image(systemName: "externaldrive.connected.to.line.below.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(connectedCount > 0 ? Color.green : Color.accentColor)
+                        .foregroundStyle(totalActive > 0 ? Color.green : Color.accentColor)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(isKo ? "클라우드 드라이브" : "Cloud Drive")
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
-                        Text(connectedCount > 0
-                             ? (isKo ? "\(connectedCount)개 연결됨 · 클릭해 열기" : "\(connectedCount) mounted · Open")
-                             : (isKo ? "Google Drive 마운트" : "Google Drive Mount"))
+                        Text(totalActive > 0
+                             ? (isKo ? "\(totalActive)개 연결됨 · 클릭해 열기" : "\(totalActive) ready · Open")
+                             : (isKo ? "SMB · SFTP · WebDAV · S3" : "SMB · SFTP · WebDAV · S3"))
                             .font(.system(size: 9))
-                            .foregroundStyle(connectedCount > 0 ? Color.green : .secondary)
+                            .foregroundStyle(totalActive > 0 ? Color.green : .secondary)
                             .lineLimit(1)
                     }
                 }
@@ -1071,7 +1088,7 @@ struct MacSuiteQuickStrip: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help(isKo ? "클라우드 드라이브 설정" : "Cloud Drive Settings")
+            .help(isKo ? "클라우드 · 네트워크 드라이브 설정" : "Cloud & Network Drive Settings")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -1083,6 +1100,29 @@ struct MacSuiteQuickStrip: View {
         let isKo = l10n.language == .ko
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
+                ForEach(cloudDrive.officialGoogleDrives) { drive in
+                    Button {
+                        cloudDrive.openOfficialGoogleDrive(drive)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "icloud.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(Color.green)
+                            Text(drive.label.split(separator: "@").first.map(String.init) ?? drive.label)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Color.green.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isKo ? "공식 Google Drive(\(drive.label)) Finder에서 열기" : "Open Official Google Drive (\(drive.label)) in Finder")
+                }
+
                 ForEach(cloudDrive.accounts) { account in
                     let state = cloudDrive.states[account.id] ?? .disconnected
                     let isMounted = state.isMounted

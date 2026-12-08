@@ -1187,10 +1187,11 @@ enum DefaultsKey {
     static let winampWindowX = "winampWindowX"               // machine-local frame origin
     static let winampWindowY = "winampWindowY"
 
-    // Cloud Drive Mount (RaiDrive-style Multi-Account Google Drive via rclone NFS)
+    // Cloud Drive Mount (Official Google Drive Hub + Tailscale SMB + SFTP/WebDAV/S3/Google Drive)
     static let cloudDriveAccounts = "cloudDriveAccounts"     // machine-local Data (no tokens)
     static let cloudDriveOpenFinderOnConnect = "cloudDriveOpenFinderOnConnect"
     static let cloudDriveShowDesktopShortcuts = "cloudDriveShowDesktopShortcuts"
+    static let cloudDriveGoogleClientID = "cloudDriveGoogleClientID" // non-secret OAuth Client ID (secret stays in Keychain)
 
     // Sky Observatory Live Wallpaper & Screen Saver
     static let skyObservatoryConfig = "skyObservatoryConfig"

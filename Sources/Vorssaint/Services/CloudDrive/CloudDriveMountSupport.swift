@@ -3,6 +3,117 @@
 
 import Foundation
 
+enum CloudDriveProvider: String, CaseIterable, Identifiable, Codable {
+    case smb
+    case sftp
+    case webdav
+    case s3
+    case googleDrive
+
+    var id: String { rawValue }
+
+    var usesRclone: Bool { self != .smb }
+
+    var remotePrefix: String {
+        switch self {
+        case .smb: return "smb_"
+        case .sftp: return "sftp_"
+        case .webdav: return "webdav_"
+        case .s3: return "s3_"
+        case .googleDrive: return "gdrive_"
+        }
+    }
+
+    var sfSymbol: String {
+        switch self {
+        case .smb: return "network"
+        case .sftp: return "terminal"
+        case .webdav: return "server.rack"
+        case .s3: return "externaldrive.connected.to.line.below"
+        case .googleDrive: return "icloud"
+        }
+    }
+
+    func tabLabel(korean: Bool) -> String {
+        switch self {
+        case .smb: return korean ? "SMB (Tailscale)" : "SMB (Tailscale)"
+        case .sftp: return korean ? "SFTP (서버)" : "SFTP"
+        case .webdav: return korean ? "WebDAV (NAS)" : "WebDAV"
+        case .s3: return korean ? "S3 (R2)" : "S3 (R2)"
+        case .googleDrive: return "Google Drive"
+        }
+    }
+
+    func shortBadge(korean: Bool) -> String {
+        switch self {
+        case .smb: return "SMB"
+        case .sftp: return "SFTP"
+        case .webdav: return "WebDAV"
+        case .s3: return "S3"
+        case .googleDrive: return "GDrive"
+        }
+    }
+
+    var supportsQuota: Bool {
+        switch self {
+        case .googleDrive, .sftp, .webdav: return true
+        case .smb, .s3: return false
+        }
+    }
+}
+
+enum CloudDriveWebDAVVendor: String, CaseIterable, Identifiable, Codable {
+    case other
+    case nextcloud
+    case owncloud
+    case sharepoint
+    case fastmail
+
+    var id: String { rawValue }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .other: return korean ? "Synology · Koofr · 일반 WebDAV" : "Synology · Koofr · Generic WebDAV"
+        case .nextcloud: return "Nextcloud"
+        case .owncloud: return "ownCloud"
+        case .sharepoint: return "SharePoint"
+        case .fastmail: return "Fastmail"
+        }
+    }
+}
+
+enum CloudDriveS3Provider: String, CaseIterable, Identifiable, Codable {
+    case cloudflare = "Cloudflare"
+    case aws = "AWS"
+    case minio = "Minio"
+    case other = "Other"
+
+    var id: String { rawValue }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .cloudflare: return "Cloudflare R2"
+        case .aws: return "AWS S3"
+        case .minio: return "MinIO"
+        case .other: return korean ? "기타 S3 호환 (B2 · Wasabi 등)" : "Other S3-Compatible (B2 · Wasabi)"
+        }
+    }
+
+    var defaultRegion: String {
+        switch self {
+        case .cloudflare: return "auto"
+        case .aws: return "ap-northeast-2"
+        case .minio, .other: return "us-east-1"
+        }
+    }
+}
+
+struct OfficialGoogleDriveItem: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let url: URL
+}
+
 enum CloudDriveCacheMode: String, CaseIterable, Identifiable, Codable {
     case full
     case writes
@@ -21,11 +132,11 @@ enum CloudDriveCacheMode: String, CaseIterable, Identifiable, Codable {
 
 struct CloudDriveAccount: Identifiable, Codable, Equatable {
     let id: UUID
-    /// Deterministic safe ASCII rclone remote name (`gdrive_<10hex>`).
+    /// Deterministic safe ASCII rclone remote name (e.g. `gdrive_<10hex>`, `sftp_<10hex>`, `s3_<10hex>`).
     let remoteName: String
     /// User-chosen display label (NFC-normalized).
     var displayName: String
-    /// Sanitized local folder name inside `~/CloudDrives/`.
+    /// Sanitized local folder name inside `~/CloudDrives/` (for rclone NFS) or label for SMB.
     var mountFolderName: String
     var readOnly: Bool
     var cacheMode: CloudDriveCacheMode
@@ -33,6 +144,72 @@ struct CloudDriveAccount: Identifiable, Codable, Equatable {
     var sharedWithMe: Bool
     var teamDriveID: String
     let createdAt: Date
+    /// Storage backend provider (defaults to `.googleDrive` when decoding legacy v1.8.x accounts).
+    var provider: CloudDriveProvider
+    /// Optional remote subpath or S3 bucket name (`<remote>:<remoteSubpath>`).
+    var remoteSubpath: String
+    /// Native macOS SMB target fields (non-secret; passwords handled strictly by macOS Keychain via NetFS).
+    var smbHost: String
+    var smbShare: String
+    var smbUsername: String
+    /// Non-secret human-readable target summary shown in Settings (e.g. `100.92.212.68 · SFTP`).
+    var endpointSummary: String
+
+    init(
+        id: UUID,
+        remoteName: String,
+        displayName: String,
+        mountFolderName: String,
+        readOnly: Bool,
+        cacheMode: CloudDriveCacheMode,
+        autoMount: Bool,
+        sharedWithMe: Bool = false,
+        teamDriveID: String = "",
+        createdAt: Date = Date(),
+        provider: CloudDriveProvider = .googleDrive,
+        remoteSubpath: String = "",
+        smbHost: String = "",
+        smbShare: String = "",
+        smbUsername: String = "",
+        endpointSummary: String = ""
+    ) {
+        self.id = id
+        self.remoteName = remoteName
+        self.displayName = displayName
+        self.mountFolderName = mountFolderName
+        self.readOnly = readOnly
+        self.cacheMode = cacheMode
+        self.autoMount = autoMount
+        self.sharedWithMe = sharedWithMe
+        self.teamDriveID = teamDriveID
+        self.createdAt = createdAt
+        self.provider = provider
+        self.remoteSubpath = remoteSubpath
+        self.smbHost = smbHost
+        self.smbShare = smbShare
+        self.smbUsername = smbUsername
+        self.endpointSummary = endpointSummary
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        remoteName = try c.decode(String.self, forKey: .remoteName)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        mountFolderName = try c.decode(String.self, forKey: .mountFolderName)
+        readOnly = try c.decode(Bool.self, forKey: .readOnly)
+        cacheMode = try c.decode(CloudDriveCacheMode.self, forKey: .cacheMode)
+        autoMount = try c.decode(Bool.self, forKey: .autoMount)
+        sharedWithMe = try c.decodeIfPresent(Bool.self, forKey: .sharedWithMe) ?? false
+        teamDriveID = try c.decodeIfPresent(String.self, forKey: .teamDriveID) ?? ""
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        provider = try c.decodeIfPresent(CloudDriveProvider.self, forKey: .provider) ?? .googleDrive
+        remoteSubpath = try c.decodeIfPresent(String.self, forKey: .remoteSubpath) ?? ""
+        smbHost = try c.decodeIfPresent(String.self, forKey: .smbHost) ?? ""
+        smbShare = try c.decodeIfPresent(String.self, forKey: .smbShare) ?? ""
+        smbUsername = try c.decodeIfPresent(String.self, forKey: .smbUsername) ?? ""
+        endpointSummary = try c.decodeIfPresent(String.self, forKey: .endpointSummary) ?? ""
+    }
 }
 
 struct CloudDriveQuota: Equatable {
@@ -128,9 +305,243 @@ enum CloudDriveMountSupport {
     }
 
     /// Generates a safe, option-injection-proof ASCII rclone remote identifier.
-    static func makeRemoteName(id: UUID) -> String {
+    static func makeRemoteName(id: UUID, provider: CloudDriveProvider = .googleDrive) -> String {
         let hex = id.uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(10)
-        return "gdrive_\(hex)"
+        return "\(provider.remotePrefix)\(hex)"
+    }
+
+    /// Returns true ONLY if an NFS `mntFrom` export name strictly matches a MacSuite-generated
+    /// loopback remote identifier (`(localhost|127.0.0.1|[::1]):/?(gdrive|sftp|webdav|s3)_[0-9a-f]{10}(/|$)`),
+    /// preventing false positives on third-party exports containing substrings like `s3_`.
+    static func isMacSuiteRemoteExport(_ mntFrom: String) -> Bool {
+        let hostPrefixes = ["localhost:", "127.0.0.1:", "[::1]:"]
+        let lowerPrefixCheck = mntFrom.lowercased()
+        guard let matchedHost = hostPrefixes.first(where: { lowerPrefixCheck.hasPrefix($0) }) else {
+            return false
+        }
+        var rest = mntFrom.dropFirst(matchedHost.count)
+        if rest.hasPrefix("/") {
+            rest = rest.dropFirst()
+        }
+        let firstSeg = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        for provider in CloudDriveProvider.allCases where provider.usesRclone {
+            let prefix = provider.remotePrefix
+            guard firstSeg.hasPrefix(prefix) else { continue }
+            let hexPart = firstSeg.dropFirst(prefix.count)
+            if hexPart.count == 10 && hexPart.unicodeScalars.allSatisfy({
+                ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66)
+            }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Parses the user-facing label from an Official Google Drive for Desktop CloudStorage folder
+    /// (e.g. `GoogleDrive-wmresearchagent@gmail.com` -> `wmresearchagent@gmail.com`).
+    static func parseOfficialGoogleDriveLabel(folderName: String) -> String? {
+        let trimmed = folderName.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("GoogleDrive-") else { return nil }
+        let suffix = String(trimmed.dropFirst("GoogleDrive-".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return suffix.isEmpty ? "Google Drive" : suffix
+    }
+
+    /// Validates a hostname or IPv4/IPv6 literal (rejects whitespace, flags, credentials, and path separators).
+    static func sanitizeHost(_ raw: String) -> String? {
+        var host = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.hasPrefix("[") && host.hasSuffix("]") && host.count > 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        guard !host.isEmpty,
+              host.count <= 253,
+              !host.hasPrefix("-"),
+              !host.contains(".."),
+              !host.contains("@"),
+              !host.contains("/"),
+              !host.contains("\\"),
+              !host.contains("?"),
+              !host.contains("#"),
+              !host.contains("\0") else {
+            return nil
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-:"))
+        guard host.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        return host
+    }
+
+    /// Validates a TCP port string (`1...65535`, or empty -> `defaultPort`).
+    static func sanitizePort(_ raw: String, defaultPort: Int = 22) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return defaultPort }
+        guard let port = Int(trimmed), (1...65535).contains(port) else { return nil }
+        return port
+    }
+
+    /// Validates an optional remote subpath (e.g. S3 bucket name or SFTP start path).
+    /// Returns `""` for empty/whitespace-only input (explicit root), or `nil` for invalid non-empty input
+    /// containing traversal (`.`/`..`), control chars, NUL, colons, backslashes, or leading option flags (`-`).
+    static func validateOptionalRemoteSubpath(_ raw: String, preserveLeadingSlash: Bool = false) -> String? {
+        let s = raw.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return "" }
+        guard !s.contains("\0"),
+              !s.contains("\n"),
+              !s.contains("\r"),
+              !s.contains(":"),
+              !s.contains("\\"),
+              !s.hasPrefix("-"),
+              s.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }) else {
+            return nil
+        }
+        let parts = s.split(separator: "/").map(String.init)
+        if parts.contains("..") || parts.contains(".") {
+            return nil
+        }
+        let joined = parts.joined(separator: "/")
+        if joined.isEmpty {
+            return preserveLeadingSlash && s.hasPrefix("/") ? "/" : nil
+        }
+        if preserveLeadingSlash && s.hasPrefix("/") {
+            return "/" + joined
+        }
+        return joined
+    }
+
+    enum GoogleOAuthResolution: Equatable {
+        case resolved(clientID: String?, clientSecret: String?)
+        case missingMatchingSecret
+        case missingClientID
+    }
+
+    /// Resolves effective Google OAuth Client ID & Secret from explicit UI fields + saved defaults.
+    /// Reuses the saved Keychain secret when the explicit ID is blank OR matches the saved default ID;
+    /// rejects mismatched partial credentials so users never create half-configured OAuth remotes.
+    static func resolveGoogleOAuthCredentials(
+        explicitID: String?,
+        explicitSecret: String?,
+        savedID: String,
+        savedSecret: String?
+    ) -> GoogleOAuthResolution {
+        let trimmedID = explicitID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedSecret = explicitSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanSavedID = savedID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSavedSecret = savedSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if trimmedID.isEmpty && trimmedSecret.isEmpty {
+            if !cleanSavedID.isEmpty {
+                guard !cleanSavedSecret.isEmpty else {
+                    return .missingMatchingSecret
+                }
+                return .resolved(
+                    clientID: cleanSavedID,
+                    clientSecret: cleanSavedSecret
+                )
+            }
+            return .resolved(clientID: nil, clientSecret: nil)
+        }
+        if !trimmedID.isEmpty && !trimmedSecret.isEmpty {
+            return .resolved(clientID: trimmedID, clientSecret: trimmedSecret)
+        }
+        if !trimmedID.isEmpty && trimmedSecret.isEmpty {
+            if !cleanSavedID.isEmpty && trimmedID == cleanSavedID && !cleanSavedSecret.isEmpty {
+                return .resolved(clientID: trimmedID, clientSecret: cleanSavedSecret)
+            }
+            return .missingMatchingSecret
+        }
+        // trimmedID.isEmpty && !trimmedSecret.isEmpty
+        if !cleanSavedID.isEmpty {
+            return .resolved(clientID: cleanSavedID, clientSecret: trimmedSecret)
+        }
+        return .missingClientID
+    }
+
+    /// Builds a validated native macOS `smb://[user@]host[/share]` URL (never embeds passwords).
+    static func buildSMBURL(host: String, share: String = "", username: String = "") -> URL? {
+        guard let cleanHost = sanitizeHost(host) else { return nil }
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUser.contains(":"),
+              !cleanUser.contains("@"),
+              !cleanUser.contains("/"),
+              !cleanUser.contains("\0"),
+              !cleanUser.contains("\n") else {
+            return nil
+        }
+        var cleanShare = share.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleanShare.hasPrefix("/") { cleanShare.removeFirst() }
+        while cleanShare.hasSuffix("/") { cleanShare.removeLast() }
+        guard !cleanShare.contains(".."),
+              !cleanShare.contains("\0"),
+              !cleanShare.contains("\n"),
+              !cleanShare.contains("\\") else {
+            return nil
+        }
+        var comps = URLComponents()
+        comps.scheme = "smb"
+        comps.host = cleanHost
+        if !cleanUser.isEmpty {
+            comps.user = cleanUser
+        }
+        if !cleanShare.isEmpty {
+            comps.path = "/" + cleanShare
+        }
+        guard let url = comps.url, url.scheme == "smb", url.host != nil else { return nil }
+        return url
+    }
+
+    /// Returns true if `host` is a Tailscale CGNAT (`100.64.0.0/10`), loopback, or private RFC1918 LAN address.
+    static func isPrivateOrTailscaleHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        if lower == "localhost" || lower == "127.0.0.1" || lower == "::1" || lower.hasSuffix(".local") || lower.hasSuffix(".ts.net") {
+            return true
+        }
+        let octets = lower.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
+        if octets[0] == 10 { return true }
+        if octets[0] == 127 { return true }
+        if octets[0] == 192 && octets[1] == 168 { return true }
+        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
+        if octets[0] == 100 && (64...127).contains(octets[1]) { return true } // Tailscale CGNAT 100.64.0.0/10
+        return false
+    }
+
+    /// Validates a WebDAV server URL (`https://` everywhere; `http://` permitted strictly for Tailscale/LAN/loopback).
+    /// Rejects embedded credentials (`user:pass@`), query strings (`?...`), and fragments (`#...`)
+    /// so tokens or secrets can never leak into process argv.
+    static func validateWebDAVURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
+              !trimmed.contains("?"),
+              !trimmed.contains("#"),
+              let comps = URLComponents(string: trimmed),
+              comps.user == nil,
+              comps.password == nil,
+              comps.query == nil,
+              comps.fragment == nil,
+              let url = comps.url,
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else {
+            return nil
+        }
+        if scheme == "https" {
+            return url
+        }
+        if scheme == "http" && isPrivateOrTailscaleHost(host) {
+            return url
+        }
+        return nil
+    }
+
+    /// Validates an S3 / Cloudflare R2 endpoint URL (`https://`, or Tailscale/LAN `http://` for local MinIO).
+    static func validateS3EndpointURL(_ raw: String, provider: CloudDriveS3Provider) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return provider == .aws ? "" : nil
+        }
+        // Allow entering bare Cloudflare host like `<id>.r2.cloudflarestorage.com` by prepending https://.
+        let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let url = validateWebDAVURL(normalized) else { return nil }
+        return url.absoluteString
     }
 
     /// Validates that a remote name contains only safe ASCII alphanumerics/underscores
@@ -322,8 +733,9 @@ enum CloudDriveMountSupport {
     }
 
     /// Returns true ONLY when a Desktop symlink target (`readlink`) is an absolute path pointing
-    /// strictly to a direct child inside `mountsRoot` (`~/CloudDrives/<name>`), guaranteeing MacSuite
-    /// can never overwrite or unlink unrelated Desktop files or symlinks.
+    /// strictly to a direct child inside `mountsRoot` (`~/CloudDrives/<name>`) OR a direct child of
+    /// `/Volumes` (`/Volumes/<name>` for native SMB shares), guaranteeing MacSuite can never overwrite
+    /// or unlink unrelated Desktop files or symlinks (combined with exclusive MacSuite xattr ownership).
     static func isSafeDesktopShortcutTarget(_ rawTarget: String, mountsRoot: String) -> Bool {
         guard rawTarget.hasPrefix("/"),
               !rawTarget.contains("\0") else {
@@ -333,12 +745,18 @@ enum CloudDriveMountSupport {
         if components.contains("..") || components.contains(".") {
             return false
         }
-        let rootNorm = canonicalNormalizedPath(mountsRoot).lowercased()
-        let prefix = rootNorm.hasSuffix("/") ? rootNorm : rootNorm + "/"
         let targetNorm = canonicalNormalizedPath(rawTarget).lowercased()
-        guard targetNorm.hasPrefix(prefix) else { return false }
-        let remainder = targetNorm.dropFirst(prefix.count)
-        return !remainder.isEmpty && !remainder.contains("/")
+        let allowedRoots = [canonicalNormalizedPath(mountsRoot).lowercased(), "/volumes"]
+        for rootNorm in allowedRoots {
+            let prefix = rootNorm.hasSuffix("/") ? rootNorm : rootNorm + "/"
+            if targetNorm.hasPrefix(prefix) {
+                let remainder = targetNorm.dropFirst(prefix.count)
+                if !remainder.isEmpty && !remainder.contains("/") {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Trusted HTTPS hosts permitted during official rclone archive download & redirects.
@@ -397,13 +815,19 @@ enum CloudDriveMountSupport {
         sharedWithMe: Bool,
         teamDriveID: String,
         nfsCacheDir: URL? = nil,
-        volumeName: String? = nil
+        volumeName: String? = nil,
+        provider: CloudDriveProvider = .googleDrive,
+        remoteSubpath: String = ""
     ) -> [String]? {
-        guard isValidRemoteName(remoteName) else { return nil }
+        guard isValidRemoteName(remoteName), provider.usesRclone else { return nil }
         let cleanVol = sanitizeMountFolderName(volumeName ?? mountPoint.lastPathComponent, fallback: remoteName)
+        guard let cleanSub = validateOptionalRemoteSubpath(remoteSubpath, preserveLeadingSlash: provider == .sftp) else {
+            return nil
+        }
+        let remoteSpec = cleanSub.isEmpty ? "\(remoteName):" : "\(remoteName):\(cleanSub)"
         var args = [
             "nfsmount",
-            "\(remoteName):",
+            remoteSpec,
             mountPoint.path,
             "--config", configPath,
             "--ask-password=false",
@@ -418,12 +842,11 @@ enum CloudDriveMountSupport {
             "--buffer-size", "16M",
             "--cache-dir", cacheDir.path,
             "--dir-cache-time", "5m",
-            "--poll-interval", "30s",
             "--nfs-cache-handle-limit", nfsCacheHandleLimit,
             // macOS mount_nfs reliability flags:
             // - soft + intr + deadtimeout=30: prevent indefinite Finder hangs & orphaned wedged mounts
             // - locallocks + noquota: avoid dead RPCs to nonexistent lockd/rquotad on localhost rclone
-            // - timeo=100 (10s) + retrans=6 + mutejukebox: tolerate slow Google Drive API calls without
+            // - timeo=100 (10s) + retrans=6 + mutejukebox: tolerate slow cloud API calls without
             //   prematurely triggering Apple KernelEventAgent's "Server connection was interrupted" alert.
             "-o", "soft",
             "-o", "intr",
@@ -435,25 +858,151 @@ enum CloudDriveMountSupport {
             "-o", "mutejukebox",
             "--noappledouble",
             "--noapplexattr",
-            "--drive-chunk-size", "32M",
             "--timeout", "30s",
             "--contimeout", "15s",
             "--low-level-retries", "5",
             "--retries", "3",
             "--log-level", "NOTICE",
         ]
+        if provider == .googleDrive {
+            args.append(contentsOf: ["--poll-interval", "30s", "--drive-chunk-size", "32M"])
+        }
+        if provider == .sftp {
+            // Always enforce OpenSSH known_hosts host-key verification to block MITM attacks.
+            args.append(contentsOf: ["--sftp-known-hosts-file", "~/.ssh/known_hosts"])
+        }
         if let nfsCacheDir {
             args.append(contentsOf: ["--nfs-cache-type", "disk", "--nfs-cache-dir", nfsCacheDir.path])
         }
         if readOnly {
             args.append("--read-only")
         }
-        if sharedWithMe {
-            args.append("--drive-shared-with-me")
+        if provider == .googleDrive {
+            if sharedWithMe {
+                args.append("--drive-shared-with-me")
+            }
+            let cleanTeamID = sanitizeTeamDriveID(teamDriveID)
+            if !cleanTeamID.isEmpty {
+                args.append(contentsOf: ["--drive-team-drive", cleanTeamID])
+            }
         }
-        let cleanTeamID = sanitizeTeamDriveID(teamDriveID)
-        if !cleanTeamID.isEmpty {
-            args.append(contentsOf: ["--drive-team-drive", cleanTeamID])
+        return args
+    }
+
+    /// Zero-shell, zero-secret-in-argv argument array for non-interactive SFTP remote creation.
+    /// Passwords (if used instead of SSH keys) are injected strictly via Keychain env var `RCLONE_CONFIG_<REMOTE>_PASS`.
+    /// Always sets `known_hosts_file=~/.ssh/known_hosts` so SSH host keys are verified against OpenSSH known_hosts.
+    static func configCreateSFTPArguments(
+        configPath: String,
+        remoteName: String,
+        host: String,
+        port: Int,
+        username: String,
+        keyFilePath: String,
+        knownHostsFile: String = "~/.ssh/known_hosts"
+    ) -> [String]? {
+        guard isValidRemoteName(remoteName),
+              let cleanHost = sanitizeHost(host),
+              (1...65535).contains(port) else { return nil }
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanKnownHosts = knownHostsFile.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUser.isEmpty,
+              !cleanUser.hasPrefix("-"),
+              !cleanUser.contains("\n"),
+              !cleanUser.contains("\0"),
+              !cleanKnownHosts.isEmpty,
+              !cleanKnownHosts.hasPrefix("-"),
+              !cleanKnownHosts.contains("\n"),
+              !cleanKnownHosts.contains("\0") else { return nil }
+        var args = [
+            "config", "create",
+            remoteName,
+            "sftp",
+            "host=\(cleanHost)",
+            "port=\(port)",
+            "user=\(cleanUser)",
+            "known_hosts_file=\(cleanKnownHosts)",
+            "shell_type=unix",
+            "--config", configPath,
+            "--ask-password=false",
+            "--non-interactive",
+            "--log-level", "ERROR",
+        ]
+        let cleanKey = keyFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanKey.isEmpty && !cleanKey.hasPrefix("-") && !cleanKey.contains("\0") && !cleanKey.contains("\n") {
+            let expanded = (cleanKey as NSString).expandingTildeInPath
+            args.insert("key_file=\(expanded)", at: 8)
+        }
+        return args
+    }
+
+    /// Zero-shell, zero-secret-in-argv argument array for non-interactive WebDAV remote creation.
+    /// Passwords are obscured via stdin pipe and injected strictly via Keychain env var `RCLONE_CONFIG_<REMOTE>_PASS`.
+    static func configCreateWebDAVArguments(
+        configPath: String,
+        remoteName: String,
+        url: String,
+        vendor: CloudDriveWebDAVVendor,
+        username: String
+    ) -> [String]? {
+        guard isValidRemoteName(remoteName),
+              let validURL = validateWebDAVURL(url) else { return nil }
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUser.hasPrefix("-"),
+              !cleanUser.contains("\n"),
+              !cleanUser.contains("\0") else { return nil }
+        var args = [
+            "config", "create",
+            remoteName,
+            "webdav",
+            "url=\(validURL.absoluteString)",
+            "vendor=\(vendor.rawValue)",
+            "--config", configPath,
+            "--ask-password=false",
+            "--non-interactive",
+            "--log-level", "ERROR",
+        ]
+        if !cleanUser.isEmpty {
+            args.insert("user=\(cleanUser)", at: 6)
+        }
+        return args
+    }
+
+    /// Zero-shell, zero-secret-in-argv argument array for non-interactive S3 / Cloudflare R2 remote creation.
+    /// Access Key ID and Secret Access Key are stored strictly in Keychain and injected via environment variables.
+    static func configCreateS3Arguments(
+        configPath: String,
+        remoteName: String,
+        provider: CloudDriveS3Provider,
+        endpoint: String,
+        region: String
+    ) -> [String]? {
+        guard isValidRemoteName(remoteName),
+              let cleanEndpoint = validateS3EndpointURL(endpoint, provider: provider) else { return nil }
+        let rawRegion = region.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRegion = rawRegion.isEmpty ? provider.defaultRegion : rawRegion
+        guard !cleanRegion.hasPrefix("-"),
+              cleanRegion.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_")).contains($0) }) else {
+            return nil
+        }
+        var args = [
+            "config", "create",
+            remoteName,
+            "s3",
+            "provider=\(provider.rawValue)",
+            "env_auth=false",
+            "region=\(cleanRegion)",
+            "--config", configPath,
+            "--ask-password=false",
+            "--non-interactive",
+            "--log-level", "ERROR",
+        ]
+        if !cleanEndpoint.isEmpty {
+            args.insert("endpoint=\(cleanEndpoint)", at: 7)
+        }
+        if provider == .cloudflare {
+            // Cloudflare R2 does not support S3 ACLs; disable to avoid 501/400 errors on writes.
+            args.insert("no_check_bucket=true", at: 7)
         }
         return args
     }
@@ -525,6 +1074,46 @@ enum CloudDriveMountSupport {
                     ? "Google 인증 토큰이 만료되었거나 취소되었습니다. ‘재인증’ 버튼을 눌러 다시 로그인해 주세요."
                     : "Google authorization token expired or was revoked. Click ‘Re-authenticate’ to sign in again.",
                 needsReauth: true,
+                isTransientNetwork: false
+            )
+        }
+
+        if lower.contains("knownhosts:")
+            || lower.contains("known_hosts")
+            || lower.contains("key is unknown")
+            || lower.contains("key mismatch")
+            || lower.contains("host key") {
+            return CloudDriveClassifiedError(
+                message: korean
+                    ? "SFTP 서버 호스트 키 검증에 실패했습니다(~/.ssh/known_hosts). 터미널에서 해당 서버에 1회 ssh 접속해 호스트 키를 확인·등록하거나 키 변경 여부를 점검해 주세요."
+                    : "SFTP host key verification failed (~/.ssh/known_hosts). Verify the server fingerprint via ssh once or check for host key changes.",
+                needsReauth: false,
+                isTransientNetwork: false
+            )
+        }
+
+        if lower.contains("unable to authenticate")
+            || lower.contains("ssh: handshake failed")
+            || lower.contains("permission denied (publickey")
+            || lower.contains("no supported methods remain") {
+            return CloudDriveClassifiedError(
+                message: korean
+                    ? "SFTP SSH 인증에 실패했습니다. 사용자명·SSH 키 파일(~/.ssh/id_ed25519) 또는 암호를 확인해 주세요."
+                    : "SFTP SSH authentication failed. Verify username, SSH key file, or password.",
+                needsReauth: false,
+                isTransientNetwork: false
+            )
+        }
+
+        if lower.contains("signaturedoesnotmatch")
+            || lower.contains("invalidaccesskeyid")
+            || lower.contains("accessdenied")
+            || lower.contains("nosuchbucket") {
+            return CloudDriveClassifiedError(
+                message: korean
+                    ? "S3/R2 접근이 거부되었거나 버킷을 찾을 수 없습니다. Endpoint, Access Key ID, Secret Key, 버킷 이름을 확인해 주세요."
+                    : "S3/R2 access denied or bucket not found. Check Endpoint, Access Key ID, Secret Key, and bucket name.",
+                needsReauth: false,
                 isTransientNetwork: false
             )
         }
@@ -678,14 +1267,19 @@ enum CloudDriveMountSupport {
     static func redactSecrets(from raw: String) -> String {
         var text = raw
         let patterns = [
-            #"["']?(access_token|refresh_token|client_secret|id_token|password|token)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}"']+)"#,
+            #"["']?(access_token|refresh_token|client_secret|id_token|secret_access_key|access_key_id|password|pass|token)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}"']+)"#,
             #"Bearer\s+[A-Za-z0-9\-._~+/]+=*"#,
             #"([?&](?:code|token|access_token|refresh_token|client_secret)=)[^&\s]+"#,
+            #"(smb://[^:@/\s]+:)[^@/\s]+@"#,
         ]
         for (idx, pat) in patterns.enumerated() {
             if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]) {
                 let ns = text as NSString
-                let template = idx == 2 ? "$1[REDACTED]" : "[REDACTED]"
+                let template: String = {
+                    if idx == 2 { return "$1[REDACTED]" }
+                    if idx == 3 { return "$1[REDACTED]@" }
+                    return "[REDACTED]"
+                }()
                 text = regex.stringByReplacingMatches(
                     in: text,
                     range: NSRange(location: 0, length: ns.length),

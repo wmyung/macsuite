@@ -291,7 +291,159 @@ enum CloudDriveMountTests {
                      && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("relative/path", mountsRoot: "/Users/test/CloudDrives"),
                      "isSafeDesktopShortcutTarget accepts only direct children of mountsRoot and rejects traversal/outside paths")
 
-        // 12. Localization & machine-local backup isolation
+        // 12. Multi-protocol support (Official Google Drive, native SMB, SFTP, WebDAV, S3/Cloudflare R2, legacy decode)
+        suite.expect(CloudDriveMountSupport.parseOfficialGoogleDriveLabel(folderName: "GoogleDrive-wmresearchagent@gmail.com") == "wmresearchagent@gmail.com"
+                     && CloudDriveMountSupport.parseOfficialGoogleDriveLabel(folderName: "GoogleDrive-") == "Google Drive"
+                     && CloudDriveMountSupport.parseOfficialGoogleDriveLabel(folderName: "Dropbox") == nil,
+                     "parseOfficialGoogleDriveLabel extracts email label from Apple CloudStorage GoogleDrive folders")
+
+        let legacyJSON = Data("""
+        {"id":"11111111-1111-1111-1111-111111111111","remoteName":"gdrive_1111111111","displayName":"Legacy","mountFolderName":"Legacy","readOnly":false,"cacheMode":"full","autoMount":true,"sharedWithMe":false,"teamDriveID":"","createdAt":0}
+        """.utf8)
+        let decodedLegacy = try? JSONDecoder().decode(CloudDriveAccount.self, from: legacyJSON)
+        suite.expect(decodedLegacy?.provider == .googleDrive && decodedLegacy?.remoteSubpath == "" && decodedLegacy?.smbHost == "",
+                     "CloudDriveAccount decodes legacy v1.8.x JSON cleanly defaulting provider to .googleDrive")
+
+        let smbURL = CloudDriveMountSupport.buildSMBURL(host: "100.92.212.68", share: "Mac Data", username: "hongisu")
+        suite.expect(smbURL?.absoluteString == "smb://hongisu@100.92.212.68/Mac%20Data"
+                     && CloudDriveMountSupport.buildSMBURL(host: "-bad", share: "s", username: "") == nil
+                     && CloudDriveMountSupport.buildSMBURL(host: "100.92.212.68", share: "../etc", username: "") == nil
+                     && CloudDriveMountSupport.buildSMBURL(host: "100.92.212.68", share: "Data", username: "user:pass") == nil,
+                     "buildSMBURL builds percent-encoded smb:// URLs and rejects flags, traversal, and embedded passwords")
+
+        suite.expect(CloudDriveMountSupport.validateWebDAVURL("https://nas.example.com:5006/dav") != nil
+                     && CloudDriveMountSupport.validateWebDAVURL("http://100.92.212.68:5005") != nil
+                     && CloudDriveMountSupport.validateWebDAVURL("http://192.168.1.50:5005") != nil
+                     && CloudDriveMountSupport.validateWebDAVURL("http://public.example.com/dav") == nil
+                     && CloudDriveMountSupport.validateWebDAVURL("https://user:secret@nas.example.com/dav") == nil,
+                     "validateWebDAVURL enforces HTTPS on public hosts, allows Tailscale/LAN HTTP, and blocks embedded credentials")
+
+        let r2Endpoint = CloudDriveMountSupport.validateS3EndpointURL("abc123.r2.cloudflarestorage.com", provider: .cloudflare)
+        suite.expect(r2Endpoint == "https://abc123.r2.cloudflarestorage.com"
+                     && CloudDriveMountSupport.validateS3EndpointURL("", provider: .aws) == ""
+                     && CloudDriveMountSupport.validateS3EndpointURL("", provider: .cloudflare) == nil,
+                     "validateS3EndpointURL normalizes Cloudflare R2 HTTPS endpoints and validates provider requirements")
+
+        let sftpArgs = CloudDriveMountSupport.configCreateSFTPArguments(
+            configPath: "/Users/test/rclone.conf", remoteName: "sftp_1234567890",
+            host: "100.96.114.23", port: 22, username: "ubuntu", keyFilePath: "~/.ssh/id_ed25519"
+        )
+        suite.expect(sftpArgs != nil
+                     && sftpArgs?.contains("sftp") == true
+                     && sftpArgs?.contains("host=100.96.114.23") == true
+                     && sftpArgs?.contains("user=ubuntu") == true
+                     && sftpArgs?.contains(where: { $0.hasPrefix("pass=") }) == false,
+                     "configCreateSFTPArguments builds non-interactive SFTP args with zero passwords in argv")
+
+        let webdavArgs = CloudDriveMountSupport.configCreateWebDAVArguments(
+            configPath: "/Users/test/rclone.conf", remoteName: "webdav_1234567890",
+            url: "https://nas.example.com:5006", vendor: .nextcloud, username: "alice"
+        )
+        suite.expect(webdavArgs != nil
+                     && webdavArgs?.contains("webdav") == true
+                     && webdavArgs?.contains("vendor=nextcloud") == true
+                     && webdavArgs?.contains(where: { $0.hasPrefix("pass=") }) == false,
+                     "configCreateWebDAVArguments builds non-interactive WebDAV args with zero passwords in argv")
+
+        let r2Args = CloudDriveMountSupport.configCreateS3Arguments(
+            configPath: "/Users/test/rclone.conf", remoteName: "s3_1234567890",
+            provider: .cloudflare, endpoint: "https://abc123.r2.cloudflarestorage.com", region: ""
+        )
+        suite.expect(r2Args != nil
+                     && r2Args?.contains("provider=Cloudflare") == true
+                     && r2Args?.contains("region=auto") == true
+                     && r2Args?.contains("no_check_bucket=true") == true
+                     && r2Args?.contains(where: { $0.contains("secret_access_key") || $0.contains("access_key_id") }) == false,
+                     "configCreateS3Arguments configures Cloudflare R2 with auto region, no_check_bucket, and zero keys in argv")
+
+        let r2MountArgs = CloudDriveMountSupport.nfsmountArguments(
+            configPath: "/Users/test/rclone.conf", remoteName: "s3_1234567890",
+            mountPoint: mp!, cacheDir: cache, readOnly: false, cacheMode: .full,
+            sharedWithMe: false, teamDriveID: "", nfsCacheDir: nfsCache,
+            volumeName: "R2Bucket", provider: .s3, remoteSubpath: "my-bucket"
+        )
+        suite.expect(r2MountArgs != nil
+                     && r2MountArgs?.contains("s3_1234567890:my-bucket") == true
+                     && r2MountArgs?.contains("--drive-chunk-size") == false
+                     && CloudDriveMountSupport.nfsmountArguments(
+                        configPath: "/tmp/c", remoteName: "smb_1234567890",
+                        mountPoint: mp!, cacheDir: cache, readOnly: false, cacheMode: .full,
+                        sharedWithMe: false, teamDriveID: "", provider: .smb
+                     ) == nil,
+                     "nfsmountArguments targets S3 bucket subpaths cleanly without Google-only flags and rejects native SMB")
+
+        suite.expect(CloudDriveMountSupport.isMacSuiteRemoteExport("localhost:sftp_1234567890")
+                     && CloudDriveMountSupport.isMacSuiteRemoteExport("127.0.0.1:/webdav_abcdef1234")
+                     && CloudDriveMountSupport.isMacSuiteRemoteExport("[::1]:s3_1234567890/my-bucket")
+                     && !CloudDriveMountSupport.isMacSuiteRemoteExport("localhost:my_s3_bucket")
+                     && !CloudDriveMountSupport.isMacSuiteRemoteExport("localhost:S3_ABCDEF1234")
+                     && !CloudDriveMountSupport.isMacSuiteRemoteExport("localhost:s3_short")
+                     && !CloudDriveMountSupport.isMacSuiteRemoteExport("10.0.0.5:s3_1234567890")
+                     && !CloudDriveMountSupport.isMacSuiteRemoteExport("localhost:other_mount"),
+                     "isMacSuiteRemoteExport strictly matches loopback MacSuite 10-hex remote exports only")
+
+        let s3Leaky = #"Error: secret_access_key="SUPERSECRET99" access_key_id=AKIA12345 smb://hongisu:MYPASS@100.92.212.68/Data"#
+        let s3Redacted = CloudDriveMountSupport.redactSecrets(from: s3Leaky)
+        suite.expect(!s3Redacted.contains("SUPERSECRET99")
+                     && !s3Redacted.contains("AKIA12345")
+                     && !s3Redacted.contains("MYPASS"),
+                     "redactSecrets strips S3 keys and SMB inline passwords")
+
+        // 12b. Security & validation hardening (known_hosts, URL query/fragment rejection, OAuth resolution, subpath validation, SMB Desktop shortcut safety)
+        let cfgPath = "/Users/test/rclone.conf"
+        let mountsRootPath = "/Users/test/CloudDrives"
+        let sftpArgsCheck = CloudDriveMountSupport.configCreateSFTPArguments(
+            configPath: cfgPath, remoteName: "sftp_abc1234567", host: "100.96.114.23", port: 22, username: "ubuntu", keyFilePath: "~/.ssh/id_ed25519"
+        )
+        suite.expect(sftpArgsCheck?.contains("known_hosts_file=~/.ssh/known_hosts") == true,
+                     "configCreateSFTPArguments enforces OpenSSH known_hosts_file verification")
+        let sftpMountArgs = CloudDriveMountSupport.nfsmountArguments(
+            configPath: cfgPath, remoteName: "sftp_abc1234567",
+            mountPoint: mp!, cacheDir: cache, readOnly: false, cacheMode: .full,
+            sharedWithMe: false, teamDriveID: "", provider: .sftp, remoteSubpath: "/home/ubuntu"
+        )
+        suite.expect(sftpMountArgs?.contains("--sftp-known-hosts-file") == true
+                     && sftpMountArgs?.contains("~/.ssh/known_hosts") == true
+                     && sftpMountArgs?[1] == "sftp_abc1234567:/home/ubuntu",
+                     "nfsmountArguments enforces --sftp-known-hosts-file and preserves SFTP remote subpath")
+        suite.expect(CloudDriveMountSupport.classifyRcloneError("knownhosts: key is unknown", exitCode: 1, korean: true).message.contains("known_hosts"),
+                     "classifyRcloneError surfaces actionable host-key guidance on known_hosts failures")
+
+        suite.expect(CloudDriveMountSupport.validateWebDAVURL("https://nas.example.com/dav?token=secret123") == nil
+                     && CloudDriveMountSupport.validateWebDAVURL("https://nas.example.com/dav#frag") == nil
+                     && CloudDriveMountSupport.validateS3EndpointURL("https://acct.r2.cloudflarestorage.com?key=secret", provider: .cloudflare) == nil,
+                     "validateWebDAVURL and validateS3EndpointURL reject query strings and fragments to prevent argv token leaks")
+
+        suite.expect(CloudDriveMountSupport.resolveGoogleOAuthCredentials(explicitID: "", explicitSecret: "", savedID: "id1.apps", savedSecret: "sec1")
+                     == .resolved(clientID: "id1.apps", clientSecret: "sec1")
+                     && CloudDriveMountSupport.resolveGoogleOAuthCredentials(explicitID: "id1.apps", explicitSecret: "", savedID: "id1.apps", savedSecret: "sec1")
+                     == .resolved(clientID: "id1.apps", clientSecret: "sec1")
+                     && CloudDriveMountSupport.resolveGoogleOAuthCredentials(explicitID: "other.apps", explicitSecret: "", savedID: "id1.apps", savedSecret: "sec1")
+                     == .missingMatchingSecret
+                     && CloudDriveMountSupport.resolveGoogleOAuthCredentials(explicitID: "", explicitSecret: "orphanSec", savedID: "", savedSecret: nil)
+                     == .missingClientID
+                     && CloudDriveMountSupport.resolveGoogleOAuthCredentials(explicitID: "", explicitSecret: "", savedID: "id1.apps", savedSecret: nil)
+                     == .missingMatchingSecret,
+                     "resolveGoogleOAuthCredentials reuses saved Keychain secret when UI pre-fills saved ID and rejects partial mismatched credentials")
+
+        suite.expect(CloudDriveMountSupport.validateOptionalRemoteSubpath("", preserveLeadingSlash: false) == ""
+                     && CloudDriveMountSupport.validateOptionalRemoteSubpath("/home/ubuntu", preserveLeadingSlash: true) == "/home/ubuntu"
+                     && CloudDriveMountSupport.validateOptionalRemoteSubpath("../etc/passwd", preserveLeadingSlash: true) == nil
+                     && CloudDriveMountSupport.validateOptionalRemoteSubpath("bucket:evil", preserveLeadingSlash: false) == nil
+                     && CloudDriveMountSupport.nfsmountArguments(
+                        configPath: cfgPath, remoteName: "s3_abc1234567",
+                        mountPoint: mp!, cacheDir: cache, readOnly: false, cacheMode: .full,
+                        sharedWithMe: false, teamDriveID: "", provider: .s3, remoteSubpath: "../escape"
+                     ) == nil,
+                     "validateOptionalRemoteSubpath rejects invalid non-empty paths instead of silently coercing to root")
+
+        suite.expect(CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Volumes/MacProData", mountsRoot: mountsRootPath)
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Volumes", mountsRoot: mountsRootPath)
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Volumes/MacProData/nested", mountsRoot: mountsRootPath)
+                     && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Volumes/../etc", mountsRoot: mountsRootPath),
+                     "isSafeDesktopShortcutTarget safely allows direct /Volumes/<share> SMB targets while blocking escapes")
+
+        // 13. Localization & machine-local backup isolation
         for lang in AppLanguage.allCases {
             let s = FeatureStrings.cloudDriveMount(lang)
             suite.expect(!s.pageTitle.isEmpty && !s.accountsSection.isEmpty && !s.addAccountSection.isEmpty,
