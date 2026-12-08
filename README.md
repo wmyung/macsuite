@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-97%20tools-blue)](#key-modules-in-detail)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.10.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.10.0)
+[![Download](https://img.shields.io/badge/Release-v1.10.1-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.10.1)
 
 ---
 
@@ -19,18 +19,18 @@ Setting up a productive Mac usually means installing 10 to 15 separate menu bar 
 
 ---
 
-## Direct Download (`v1.10.0`)
+## Direct Download (`v1.10.1`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 | Package | Direct Download | Size | SHA-256 |
 |---|---|---|---|
-| **Disk Image (Recommended)** | **[MacSuite-1.10.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.10.0/MacSuite-1.10.0.dmg)** | `33.3 MB` | `3882a4fe1e52c5ed3e9f17c8b907c568cd3cc614e155a00dff6637c20f0cff30` |
-| **Portable Archive** | **[MacSuite-1.10.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.10.0/MacSuite-1.10.0-arm64.zip)** | `33.2 MB` | `ebb74c68d491e0dd54134370e7aab8fad6b0bca3db99376e578926c01ad4cf15` |
-| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.10.0/SHA256SUMS.txt)** | `178 B` | [Release v1.10.0 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.10.0) |
+| **Disk Image (Recommended)** | **[MacSuite-1.10.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.10.1/MacSuite-1.10.1.dmg)** | `33.3 MB` | `b332db50bffbf8849f0d013b8b2a16ec5a28ff607592f3b37c11b03876c1a860` |
+| **Portable Archive** | **[MacSuite-1.10.1-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.10.1/MacSuite-1.10.1-arm64.zip)** | `33.2 MB` | `0ce2dd15fdedf3ed61ba3f524a4e3331a3edde6bd219e423cfe55e16930b8183` |
+| **Checksums** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.10.1/SHA256SUMS.txt)** | `178 B` | [Release v1.10.1 Notes](https://github.com/wmyung/macsuite/releases/tag/v1.10.1) |
 
 ### 3-Step Install & In-Place Updates
-1. Download **[MacSuite-1.10.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.10.0/MacSuite-1.10.0.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
+1. Download **[MacSuite-1.10.1.dmg](https://github.com/wmyung/macsuite/releases/download/v1.10.1/MacSuite-1.10.1.dmg)**, open it, and drag **`MacSuite.app`** into **`/Applications`**.
 2. Open **MacSuite** from Applications (runs cleanly in the menu bar with zero Dock clutter).
 3. Use the built-in **Update** button in the Menu Panel footer to update in place while preserving your settings, TailIME identity, and macOS permissions.
 
@@ -74,7 +74,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma or newer · 15 languages supported
 
 ## Comparison with Running 10–15 Separate Apps
 
-| Metric | **MacSuite (`v1.10.0`)** | Separate Paid / OSS Apps |
+| Metric | **MacSuite (`v1.10.1`)** | Separate Paid / OSS Apps |
 |---|---|---|
 | **Price & license** | **Free, GNU GPL-3.0-or-later** | Multiple licenses & subscriptions |
 | **Menu bar footprint** | **Unified panel + optional AI Token Bar** | 10+ icons hidden behind the notch |

@@ -65,6 +65,35 @@ enum UpdateInstallerSupport {
             /bin/mv -f "$RESULT.progress" "$RESULT" 2>/dev/null
         }
         cleanup_script() { case "$SCRIPT" in /*) /bin/rm -f "$SCRIPT";; esac; }
+        run_pluginkit() {
+            if running_as_root && [ -n "$ASUSER" ]; then
+                /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit "$@" 2>/dev/null
+            else
+                /usr/bin/pluginkit "$@" 2>/dev/null
+            fi
+        }
+        kill_ext_exec() {
+            [ -n "$1" ] || return 0
+            for ext_pid in $(/bin/ps -ww -axo pid=,command= | /usr/bin/awk -v p="$1" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+                [ -n "$ext_pid" ] && /bin/kill "$ext_pid" 2>/dev/null || true
+            done
+        }
+        FINDER_EXT_WAS_ACTIVE=0
+        FINDER_EXT_PAUSED=0
+        FINDER_EXT_RESTORED=0
+        FINDER_EXT_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/Info.plist" 2>/dev/null || echo 'com.wmyung.macsuite.finder-sync')"
+        pause_finder_ext() {
+            [ -x /usr/bin/pluginkit ] || return 0
+            # Fail closed: only pause FinderSync if pluginkit query succeeds so we never lose its enabled state.
+            if PK_BEFORE="$(run_pluginkit -m -v -A -D -i "$FINDER_EXT_ID")"; then
+                if printf '%s\\n' "$PK_BEFORE" | /usr/bin/grep -Eq '^[[:space:]]*[+][[:space:]]'; then
+                    FINDER_EXT_WAS_ACTIVE=1
+                fi
+                run_pluginkit -e ignore -i "$FINDER_EXT_ID" >/dev/null || true
+                FINDER_EXT_PAUSED=1
+                kill_ext_exec "$APP/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync"
+            fi
+        }
         register_bundle() {
             LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
             if [ -x "$LSREG" ]; then
@@ -77,23 +106,50 @@ enum UpdateInstallerSupport {
             FINDER_EXT="$1/Contents/PlugIns/MacSuiteFinderSync.appex"
             FINDER_EXT_EXEC="$FINDER_EXT/Contents/MacOS/MacSuiteFinderSync"
             if [ -d "$FINDER_EXT" ] && [ -x /usr/bin/pluginkit ]; then
-                if running_as_root && [ -n "$ASUSER" ]; then
-                    /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit -a "$FINDER_EXT" >/dev/null 2>&1 || true
-                else
-                    /usr/bin/pluginkit -a "$FINDER_EXT" >/dev/null 2>&1 || true
+                NEW_EXT_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$FINDER_EXT/Contents/Info.plist" 2>/dev/null || echo "$FINDER_EXT_ID")"
+                if PK_LIST="$(run_pluginkit -m -v -A -D -i "$NEW_EXT_ID")"; then
+                    if [ "$FINDER_EXT_PAUSED" = "0" ]; then
+                        if printf '%s\\n' "$PK_LIST" | /usr/bin/grep -Eq '^[[:space:]]*[+][[:space:]]'; then
+                            FINDER_EXT_WAS_ACTIVE=1
+                        fi
+                    fi
+                    run_pluginkit -e ignore -i "$NEW_EXT_ID" >/dev/null || true
+                    # Unregister any stale duplicate paths (mounted DMG, .update-new, .update-old) and terminate their processes.
+                    printf '%s\\n' "$PK_LIST" | /usr/bin/awk -F'\\t' -v keep="$FINDER_EXT" '{ p=$NF; gsub(/^[[:space:]]+|[[:space:]]+$/, "", p); if (substr(p, 1, 1) == "/" && p != keep) print p }' | while IFS= read -r stale_ext; do
+                        if [ -n "$stale_ext" ]; then
+                            run_pluginkit -r "$stale_ext" >/dev/null || true
+                            kill_ext_exec "$stale_ext/Contents/MacOS/MacSuiteFinderSync"
+                        fi
+                    done
+                    kill_ext_exec "$FINDER_EXT_EXEC"
+                    w=0
+                    while [ "$w" -lt 10 ]; do
+                        REMAINING="$(/bin/ps -ww -axo pid=,command= | /usr/bin/awk -v p="$FINDER_EXT_EXEC" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }')"
+                        [ -z "$REMAINING" ] && break
+                        /bin/sleep 0.1
+                        w=$((w + 1))
+                    done
+                    if run_pluginkit -a "$FINDER_EXT" >/dev/null; then
+                        if [ "$FINDER_EXT_WAS_ACTIVE" = "1" ]; then
+                            run_pluginkit -e use -i "$NEW_EXT_ID" >/dev/null && FINDER_EXT_RESTORED=1 || true
+                        else
+                            FINDER_EXT_RESTORED=1
+                        fi
+                    fi
                 fi
-                for ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$FINDER_EXT_EXEC" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
-                    [ -n "$ext_pid" ] && /bin/kill "$ext_pid" 2>/dev/null || true
-                done
             fi
         }
         relaunch() {
+            if [ "$FINDER_EXT_WAS_ACTIVE" = "1" ] && [ "$FINDER_EXT_RESTORED" = "0" ] && [ -x /usr/bin/pluginkit ]; then
+                run_pluginkit -e use -i "$FINDER_EXT_ID" >/dev/null && FINDER_EXT_RESTORED=1 || true
+            fi
             if [ -n "$ASUSER" ] && [ "$(/usr/bin/id -u)" = "0" ]; then
                 /bin/launchctl asuser "$ASUSER" /usr/bin/open -g "$1" && return
             fi
             /usr/bin/open -g "$1"
         }
         while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
+        pause_finder_ext
         note fail-tempdir
         DMG_WORK="$(/usr/bin/mktemp -d)" || { /bin/rm -f "$DMG"; finalize; relaunch "$APP"; cleanup_script; exit 1; }
         /bin/chmod 700 "$DMG_WORK" 2>/dev/null || true
@@ -224,10 +280,6 @@ enum UpdateInstallerSupport {
                             # If the bundle was renamed, remove the old-named one.
                             # This happens only after the new bundle is in place.
                             [ "$DEST" != "$APP" ] && /bin/rm -rf "$APP"
-                            # Re-register the atomically replaced bundle and give LaunchServices
-                            # a brief settle before relaunching so menu bar placement stays intact.
-                            register_bundle "$LAUNCH"
-                            /bin/sleep 0.3
                         else
                             [ -d "$BACKUP" ] && [ ! -d "$DEST" ] && /bin/mv "$BACKUP" "$DEST"
                         fi
@@ -242,6 +294,12 @@ enum UpdateInstallerSupport {
         /bin/rmdir "$MNT" 2>/dev/null
         /bin/rm -rf "$DMG_WORK"
         /bin/rm -f "$DMG"
+        # Re-register FinderSync ONLY after DMG is detached and $STAGE/$BACKUP are deleted
+        # so pkd/Finder never discovers or duplicates extension proxies from temporary paths.
+        if [ "$LAUNCH" = "$DEST" ] && [ -d "$LAUNCH" ]; then
+            register_bundle "$LAUNCH"
+            /bin/sleep 0.3
+        fi
         finalize
         relaunch "$LAUNCH"
         cleanup_script

@@ -356,6 +356,61 @@ enum FinderContextMenuTests {
             "pluginkit status parser accurately distinguishes active, disabledBySystem, and notRegistered"
         )
 
+        // 5b. pluginkit duplicate path parser & running extension deduplication analyzer
+        let multiPluginOut = """
+        +    com.wmyung.macsuite.finder-sync(1.10.0)\tUUID1\t2026-12-08\t/Applications/MacSuite.app/Contents/PlugIns/MacSuiteFinderSync.appex
+        +    com.wmyung.macsuite.finder-sync(1.9.0)\tUUID2\t2026-12-07\t/Volumes/MacSuite/MacSuite.app/Contents/PlugIns/MacSuiteFinderSync.appex
+        +    com.wmyung.macsuite.dev.finder-sync(1.10.0)\tUUID3\t2026-12-08\t/Applications/MacSuite (Developer).app/Contents/PlugIns/MacSuiteFinderSync.appex
+        """
+        let parsedPaths = FinderContextMenuExtensionStatus.parsePluginKitRegisteredPaths(
+            multiPluginOut,
+            extensionBundleID: "com.wmyung.macsuite.finder-sync"
+        )
+        suite.expect(parsedPaths == [
+            "/Applications/MacSuite.app/Contents/PlugIns/MacSuiteFinderSync.appex",
+            "/Volumes/MacSuite/MacSuite.app/Contents/PlugIns/MacSuiteFinderSync.appex",
+        ], "parsePluginKitRegisteredPaths extracts exact bundle ID paths while ignoring .dev.finder-sync")
+
+        let canonicalExec = "/Applications/MacSuite.app/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync"
+        let healthyPS = """
+         96071 \(canonicalExec) -AppleLanguages ("ko", "ko-KR")
+         96072 \(canonicalExec) -AppleLanguages ("ko-KR")
+         96099 /Applications/MacSuite (Developer).app/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync -AppleLanguages ("ko-KR")
+        """
+        let healthySnap = FinderContextMenuExtensionStatus.analyzeRunningExtensionProcesses(
+            psOutput: healthyPS,
+            canonicalExecutablePath: canonicalExec
+        )
+        suite.expect(healthySnap.matchingPIDs == [96071, 96072] && !healthySnap.hasDuplicates,
+                     "healthy Finder + Open/Save pair is not flagged as duplicate and ignores Developer build")
+
+        let dup3PairsPS = """
+         85817 \(canonicalExec) -AppleLanguages ("ko", "ko-KR")
+         85821 \(canonicalExec) -AppleLanguages ("ko-KR")
+         85822 \(canonicalExec) -AppleLanguages ("ko", "ko-KR")
+         85823 \(canonicalExec) -AppleLanguages ("ko-KR")
+         85839 \(canonicalExec) -AppleLanguages ("ko", "ko-KR")
+         85841 \(canonicalExec) -AppleLanguages ("ko-KR")
+        """
+        let dupSnap = FinderContextMenuExtensionStatus.analyzeRunningExtensionProcesses(
+            psOutput: dup3PairsPS,
+            canonicalExecutablePath: canonicalExec
+        )
+        suite.expect(dupSnap.matchingPIDs.count == 6 && dupSnap.hasDuplicates,
+                     "3 duplicate FinderSync pairs are detected and all 6 PIDs collected for clean teardown")
+
+        let staleSiblingPS = """
+         70001 \(canonicalExec) -AppleLanguages ("ko-KR")
+         70002 /Applications/MacSuite.app.update-old.1234/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync -AppleLanguages ("ko-KR")
+         70003 /Applications/MacSuite (Developer).app/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync -AppleLanguages ("ko-KR")
+        """
+        let staleSnap = FinderContextMenuExtensionStatus.analyzeRunningExtensionProcesses(
+            psOutput: staleSiblingPS,
+            canonicalExecutablePath: canonicalExec
+        )
+        suite.expect(staleSnap.matchingPIDs == [70001, 70002] && staleSnap.hasDuplicates,
+                     "orphaned update-old sibling extension process is flagged without touching Developer build")
+
         // 6. Settings backup exports all 10 Finder context menu preferences
         let exported = SettingsBackupSupport.exportKeys()
         let finderKeys = [

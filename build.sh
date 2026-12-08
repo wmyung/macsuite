@@ -232,13 +232,25 @@ finalize_installed_bundle_after_child() {
     [[ -f "$adapter" ]] && /usr/bin/codesign --verify --strict "$adapter"
     [[ -d "$finder_ext" ]] && /usr/bin/codesign --verify --strict "$finder_ext"
     /usr/bin/codesign --verify --deep --strict "$bundle"
-    if [[ -d "$finder_ext" ]]; then
-        /usr/bin/pluginkit -a "$finder_ext" >/dev/null 2>&1 || true
-        local _ext_exec="$finder_ext/Contents/MacOS/MacSuiteFinderSync"
-        local _ext_pid
-        for _ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
-            [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
-        done
+    if [[ -d "$finder_ext" && "${MACSUITE_SKIP_FINDER_SYNC_REG:-0}" != "1" ]]; then
+        local _ext_was_active=0
+        local _pk_out
+        if _pk_out="$(/usr/bin/pluginkit -m -v -A -D -i "$FINDER_SYNC_EXT_ID" 2>/dev/null)"; then
+            if printf '%s\n' "$_pk_out" | /usr/bin/grep -Eq '^[[:space:]]*[+][[:space:]]'; then
+                _ext_was_active=1
+            fi
+            /usr/bin/pluginkit -e ignore -i "$FINDER_SYNC_EXT_ID" >/dev/null 2>&1 || true
+            local _ext_exec="$finder_ext/Contents/MacOS/MacSuiteFinderSync"
+            local _ext_pid
+            for _ext_pid in $(/bin/ps -ww -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+                [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
+            done
+            sleep 0.3
+            /usr/bin/pluginkit -a "$finder_ext" >/dev/null 2>&1 || true
+            if (( _ext_was_active )); then
+                /usr/bin/pluginkit -e use -i "$FINDER_SYNC_EXT_ID" >/dev/null 2>&1 || true
+            fi
+        fi
     fi
     echo "✓ Signature ready: $bundle"
 }
@@ -1216,21 +1228,45 @@ if (( INSTALL )); then
     echo "▸ Installing into /Applications…"
     stop_process "$EXECUTABLE"
     INSTALL_DEST="/Applications/$APP_NAME.app"
+    _install_ext_active=0
+    _install_pk_ok=0
+    if _install_pk_out="$(/usr/bin/pluginkit -m -v -A -D -i "$FINDER_SYNC_EXT_ID" 2>/dev/null)"; then
+        _install_pk_ok=1
+        if printf '%s\n' "$_install_pk_out" | /usr/bin/grep -Eq '^[[:space:]]*[+][[:space:]]'; then
+            _install_ext_active=1
+        fi
+        # Pause FinderSync BEFORE deleting/replacing /Applications/MacSuite.app so pkd never spawns duplicates.
+        /usr/bin/pluginkit -e ignore -i "$FINDER_SYNC_EXT_ID" >/dev/null 2>&1 || true
+    fi
+    _ext_exec="$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX/Contents/MacOS/MacSuiteFinderSync"
+    for _ext_pid in $(/bin/ps -ww -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+        [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
+    done
     rm -rf "$INSTALL_DEST"
     ditto --noextattr --noqtn "$STAGE" "$INSTALL_DEST"
-    sign_installed_bundle "$INSTALL_DEST"
-    # Ensure pluginkit registers the installed /Applications copy rather than build/stage*.
-    for stage_dir in "$PWD/build/stage" "$PWD/build/stage.noindex"; do
-        if [[ -d "$stage_dir/$APP_NAME.app/Contents/PlugIns/$FINDER_SYNC_APPEX" ]]; then
-            /usr/bin/pluginkit -r "$stage_dir/$APP_NAME.app/Contents/PlugIns/$FINDER_SYNC_APPEX" >/dev/null 2>&1 || true
-        fi
-    done
-    if [[ -d "$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX" ]]; then
-        /usr/bin/pluginkit -a "$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX" >/dev/null 2>&1 || true
-        _ext_exec="$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX/Contents/MacOS/MacSuiteFinderSync"
-        for _ext_pid in $(/bin/ps -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+    MACSUITE_SKIP_FINDER_SYNC_REG=1 sign_installed_bundle "$INSTALL_DEST"
+    # Unregister ALL stale/non-canonical paths (including stage dirs and deleted copies) before re-enabling.
+    _keep_ext="$INSTALL_DEST/Contents/PlugIns/$FINDER_SYNC_APPEX"
+    if _post_pk_out="$(/usr/bin/pluginkit -m -v -A -D -i "$FINDER_SYNC_EXT_ID" 2>/dev/null)"; then
+        printf '%s\n' "$_post_pk_out" | /usr/bin/awk -F'\t' -v keep="$_keep_ext" '{ p=$NF; gsub(/^[[:space:]]+|[[:space:]]+$/, "", p); if (substr(p, 1, 1) == "/" && p != keep) print p }' | while IFS= read -r _stale_ext; do
+            if [[ -n "$_stale_ext" ]]; then
+                /usr/bin/pluginkit -r "$_stale_ext" >/dev/null 2>&1 || true
+                _stale_exec="$_stale_ext/Contents/MacOS/MacSuiteFinderSync"
+                for _ext_pid in $(/bin/ps -ww -axo pid=,command= | /usr/bin/awk -v p="$_stale_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
+                    [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
+                done
+            fi
+        done
+    fi
+    if [[ -d "$_keep_ext" ]]; then
+        for _ext_pid in $(/bin/ps -ww -axo pid=,command= | /usr/bin/awk -v p="$_ext_exec" '{ sub(/^[[:space:]]+/, ""); pid=$1; sub(/^[0-9]+[[:space:]]+/, ""); if ($0 == p || index($0, p " ") == 1) print pid }'); do
             [[ -n "$_ext_pid" ]] && /bin/kill "$_ext_pid" 2>/dev/null || true
         done
+        sleep 0.3
+        /usr/bin/pluginkit -a "$_keep_ext" >/dev/null 2>&1 || true
+        if (( _install_pk_ok && _install_ext_active )); then
+            /usr/bin/pluginkit -e use -i "$FINDER_SYNC_EXT_ID" >/dev/null 2>&1 || true
+        fi
     fi
     echo "✓ Installed: $INSTALL_DEST"
 fi

@@ -137,15 +137,18 @@ final class FinderContextMenuService: ObservableObject {
         let shouldAutoRegister = autoRegisterIfEnabled
             && UserDefaults.standard.bool(forKey: DefaultsKey.finderContextMenuEnabled)
         workQueue.async { [weak self] in
-            let current = Self.queryPluginKitStatus(extensionBundleID: extID)
-            if current == .notRegistered && shouldAutoRegister {
-                _ = Self.runTool("/usr/bin/pluginkit", ["-a", appexURL.path], timeout: 5)
-                _ = Self.runTool("/usr/bin/pluginkit", ["-e", "use", "-i", extID], timeout: 5)
-                let after = Self.queryPluginKitStatus(extensionBundleID: extID)
-                DispatchQueue.main.async { self?.extensionStatus = after }
+            let status: ExtensionStatus
+            if shouldAutoRegister {
+                status = Self.reconcileExtensionRegistrationSync(
+                    appexURL: appexURL,
+                    extensionBundleID: extID,
+                    desiredEnabled: true,
+                    forceReset: false
+                )
             } else {
-                DispatchQueue.main.async { self?.extensionStatus = current }
+                status = Self.queryPluginKitStatus(extensionBundleID: extID)
             }
+            DispatchQueue.main.async { self?.extensionStatus = status }
         }
     }
 
@@ -158,11 +161,12 @@ final class FinderContextMenuService: ObservableObject {
         isUpdatingRegistration = true
         syncConfig()
         workQueue.async { [weak self] in
-            _ = Self.runTool("/usr/bin/pluginkit", ["-a", appexURL.path], timeout: 5)
-            _ = Self.runTool("/usr/bin/pluginkit", ["-e", "use", "-i", extID], timeout: 5)
-            // Terminate ONLY this bundle's extension process (exact path match, no regex).
-            Self.terminateExtensionProcess(appexURL: appexURL, extensionBundleID: extID)
-            let updated = Self.queryPluginKitStatus(extensionBundleID: extID)
+            let updated = Self.reconcileExtensionRegistrationSync(
+                appexURL: appexURL,
+                extensionBundleID: extID,
+                desiredEnabled: true,
+                forceReset: true
+            )
             DispatchQueue.main.async {
                 self?.extensionStatus = updated
                 self?.isUpdatingRegistration = false
@@ -175,9 +179,12 @@ final class FinderContextMenuService: ObservableObject {
         let extID = extensionBundleID
         isUpdatingRegistration = true
         workQueue.async { [weak self] in
-            _ = Self.runTool("/usr/bin/pluginkit", ["-e", "ignore", "-i", extID], timeout: 5)
-            Self.terminateExtensionProcess(appexURL: appexURL, extensionBundleID: extID)
-            let updated = Self.queryPluginKitStatus(extensionBundleID: extID)
+            let updated = Self.reconcileExtensionRegistrationSync(
+                appexURL: appexURL,
+                extensionBundleID: extID,
+                desiredEnabled: false,
+                forceReset: true
+            )
             DispatchQueue.main.async {
                 self?.extensionStatus = updated
                 self?.isUpdatingRegistration = false
@@ -199,42 +206,205 @@ final class FinderContextMenuService: ObservableObject {
             .appendingPathComponent("Contents", isDirectory: true)
             .appendingPathComponent("PlugIns", isDirectory: true)
             .appendingPathComponent("MacSuiteFinderSync.appex", isDirectory: true)
+        let query = runTool("/usr/bin/pluginkit", ["-m", "-v", "-A", "-D", "-i", extID], timeout: 4)
+        let registeredPaths = FinderContextMenuExtensionStatus.parsePluginKitRegisteredPaths(query.output, extensionBundleID: extID)
         _ = runTool("/usr/bin/pluginkit", ["-e", "ignore", "-i", extID], timeout: 4)
+        for path in registeredPaths {
+            _ = runTool("/usr/bin/pluginkit", ["-r", path], timeout: 4)
+        }
         if FileManager.default.fileExists(atPath: appex.path) {
             _ = runTool("/usr/bin/pluginkit", ["-r", appex.path], timeout: 4)
         }
-        terminateExtensionProcess(appexURL: appex, extensionBundleID: extID)
+        terminateExtensionProcesses(appexURL: appex, extensionBundleID: extID, staleRegisteredAppexPaths: registeredPaths)
         let dir = FinderContextMenuIPC.ipcDirectory(hostBundleID: hostBundleID)
         try? FileManager.default.removeItem(at: dir)
     }
 
-    /// Terminates ONLY running processes whose bundle ID matches `extensionBundleID`
-    /// and whose executable path matches `appexURL` verbatim (immune to regex metacharacters
-    /// like parentheses in `MacSuite (Developer).app`).
-    private static func terminateExtensionProcess(appexURL: URL, extensionBundleID: String) {
+    /// Reconciles `pluginkit` registration and running `MacSuiteFinderSync` extension instances.
+    /// Automatically detects and heals duplicate Finder context menu entries (`MacSuite >` appearing 2-3x)
+    /// caused by stale non-canonical registrations or duplicated FinderSync XPC processes after an update
+    /// using the clean `ignore -> unregister stale -> terminate all -> add -> use` cycle.
+    private static func reconcileExtensionRegistrationSync(
+        appexURL: URL,
+        extensionBundleID: String,
+        desiredEnabled: Bool,
+        forceReset: Bool
+    ) -> ExtensionStatus {
+        let canonicalAppex = appexURL.standardizedFileURL.path
+        let canonicalExec = appexURL
+            .appendingPathComponent("Contents/MacOS/MacSuiteFinderSync")
+            .standardizedFileURL.path
+        let appBundleName = appexURL
+            .deletingLastPathComponent() // PlugIns
+            .deletingLastPathComponent() // Contents
+            .deletingLastPathComponent() // MacSuite.app
+            .lastPathComponent
+
+        let listResult = runTool("/usr/bin/pluginkit", ["-m", "-v", "-A", "-D", "-i", extensionBundleID], timeout: 5)
+        // Fail closed on pluginkit query error/timeout when not explicitly forced by user action,
+        // so transient pluginkit errors never overwrite a user's System Settings disable state.
+        if listResult.status != 0 && !forceReset {
+            return .notRegistered
+        }
+        let registeredPaths = listResult.status == 0
+            ? FinderContextMenuExtensionStatus.parsePluginKitRegisteredPaths(
+                listResult.output,
+                extensionBundleID: extensionBundleID
+            )
+            : []
+        let stalePaths = registeredPaths.filter { $0 != canonicalAppex }
+        let currentStatus = listResult.status == 0
+            ? parsePluginKitStatus(listResult.output, extensionBundleID: extensionBundleID)
+            : .notRegistered
+
+        let staleExecs = stalePaths.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+                .appendingPathComponent("Contents/MacOS/MacSuiteFinderSync")
+                .standardizedFileURL.path
+        }
+        let procSnapshot = FinderContextMenuExtensionStatus.analyzeLiveExtensionProcesses(
+            processes: enumerateLiveProcesses(),
+            canonicalExecutablePath: canonicalExec,
+            extraTargetExecutables: staleExecs,
+            bundleName: appBundleName
+        )
+
+        let hasMissingCanonical = !registeredPaths.contains(canonicalAppex)
+        let needsRegistration = desiredEnabled && (currentStatus == .notRegistered || hasMissingCanonical)
+        let needsDeduplication = !stalePaths.isEmpty || procSnapshot.hasDuplicates
+
+        guard forceReset || needsRegistration || needsDeduplication else {
+            return currentStatus
+        }
+
+        // Clean macOS FinderSync reset sequence:
+        // 1. Disable (`ignore`) FIRST so pkd/Finder stops respawning duplicates while old proxies exit.
+        _ = runTool("/usr/bin/pluginkit", ["-e", "ignore", "-i", extensionBundleID], timeout: 5)
+
+        // 2. Unregister any stale duplicate registrations pointing to old/stage/DMG bundles.
+        for stalePath in stalePaths {
+            _ = runTool("/usr/bin/pluginkit", ["-r", stalePath], timeout: 4)
+        }
+
+        // 3. Terminate all running extension processes for this bundle ID (verifying exact executable path
+        //    via proc_pidpath before every signal to eliminate PID-reuse risk).
+        terminateExtensionProcesses(
+            appexURL: appexURL,
+            extensionBundleID: extensionBundleID,
+            staleRegisteredAppexPaths: stalePaths
+        )
+
+        // 4. Register canonical bundle and re-enable only when desired (respecting explicit user disable in System Settings).
+        if desiredEnabled {
+            let addResult = runTool("/usr/bin/pluginkit", ["-a", canonicalAppex], timeout: 5)
+            if addResult.status == 0 && (forceReset || currentStatus != .disabledBySystem) {
+                _ = runTool("/usr/bin/pluginkit", ["-e", "use", "-i", extensionBundleID], timeout: 5)
+            }
+        }
+
+        return queryPluginKitStatus(extensionBundleID: extensionBundleID)
+    }
+
+    /// Queries the live executable path of `pid` via Darwin `proc_pidpath` to guarantee zero PID-reuse mis-signals.
+    private static func liveExecutablePath(for pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let len = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard len > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// Enumerates live user processes natively via Darwin `proc_listallpids` + `proc_pidpath`
+    /// (zero subprocess overhead, immune to `ps` 64 KB pipe deadlocks and 79-column TTY truncation).
+    private static func enumerateLiveProcesses() -> [(pid: pid_t, executablePath: String)] {
+        let estimatedBytes = proc_listallpids(nil, 0)
+        guard estimatedBytes > 0 else { return [] }
+        let capacity = Int(estimatedBytes) / MemoryLayout<pid_t>.stride + 128
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let actualBytes = pids.withUnsafeMutableBytes { buf in
+            proc_listallpids(buf.baseAddress, Int32(buf.count))
+        }
+        guard actualBytes > 0 else { return [] }
+        let count = min(capacity, Int(actualBytes) / MemoryLayout<pid_t>.stride)
+        var result: [(pid: pid_t, executablePath: String)] = []
+        result.reserveCapacity(count)
+        for i in 0..<count {
+            let pid = pids[i]
+            guard pid > 1, let path = liveExecutablePath(for: pid) else { continue }
+            result.append((pid, path))
+        }
+        return result
+    }
+
+    /// Terminates running processes belonging strictly to `extensionBundleID` (canonical path +
+    /// stale/update-swap sibling paths, never colliding with Developer builds) and verifies live
+    /// `proc_pidpath` immediately before every `SIGTERM` and `SIGKILL`.
+    private static func terminateExtensionProcesses(
+        appexURL: URL,
+        extensionBundleID: String,
+        staleRegisteredAppexPaths: [String]
+    ) {
         let targetExec = appexURL
             .appendingPathComponent("Contents/MacOS/MacSuiteFinderSync")
             .standardizedFileURL.path
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: extensionBundleID)
-        for app in running {
-            guard let execPath = app.executableURL?.standardizedFileURL.path,
-                  execPath == targetExec else { continue }
-            if !app.terminate() {
+        let appBundleName = appexURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .lastPathComponent
+        let extraExecs = staleRegisteredAppexPaths.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+                .appendingPathComponent("Contents/MacOS/MacSuiteFinderSync")
+                .standardizedFileURL.path
+        }
+        let extraExecSet = Set(extraExecs)
+
+        func isVerifiedOwnedPID(_ pid: pid_t) -> Bool {
+            guard pid > 1, let livePath = liveExecutablePath(for: pid) else { return false }
+            return FinderContextMenuExtensionStatus.isOwnedExtensionExecutablePath(
+                livePath,
+                canonicalExecutablePath: targetExec,
+                extraTargetExecutables: extraExecSet,
+                bundleName: appBundleName
+            )
+        }
+
+        var pidsToKill = Set<pid_t>()
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: extensionBundleID) {
+            let pid = app.processIdentifier
+            guard isVerifiedOwnedPID(pid) else { continue }
+            pidsToKill.insert(pid)
+            if !app.terminate(), isVerifiedOwnedPID(pid) {
                 app.forceTerminate()
             }
         }
-        // Fallback for XPC extension processes not listed in NSRunningApplication:
-        // inspect `ps -axo pid=,command=` with exact string prefix match (zero regex).
-        let ps = runTool("/bin/ps", ["-axo", "pid=,command="], timeout: 3)
-        guard ps.status == 0 else { return }
-        for line in ps.output.split(whereSeparator: \.isNewline) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard let spaceIdx = trimmed.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
-            let pidStr = String(trimmed[..<spaceIdx])
-            let cmd = trimmed[spaceIdx...].trimmingCharacters(in: .whitespaces)
-            guard cmd == targetExec || cmd.hasPrefix(targetExec + " "),
-                  let pid = pid_t(pidStr), pid > 1 else { continue }
+
+        let snap = FinderContextMenuExtensionStatus.analyzeLiveExtensionProcesses(
+            processes: enumerateLiveProcesses(),
+            canonicalExecutablePath: targetExec,
+            extraTargetExecutables: extraExecs,
+            bundleName: appBundleName
+        )
+        for pid in snap.matchingPIDs where isVerifiedOwnedPID(pid) {
+            pidsToKill.insert(pid)
             _ = kill(pid, SIGTERM)
+        }
+
+        guard !pidsToKill.isEmpty else { return }
+        // Wait up to 0.8s for clean exit, then SIGKILL ONLY PIDs still verified by live proc_pidpath.
+        let termDeadline = Date().addingTimeInterval(0.8)
+        while Date() < termDeadline {
+            pidsToKill = pidsToKill.filter { isVerifiedOwnedPID($0) }
+            if pidsToKill.isEmpty { return }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        for pid in pidsToKill where isVerifiedOwnedPID(pid) {
+            _ = kill(pid, SIGKILL)
+        }
+        let killDeadline = Date().addingTimeInterval(0.4)
+        while Date() < killDeadline {
+            pidsToKill = pidsToKill.filter { isVerifiedOwnedPID($0) }
+            if pidsToKill.isEmpty { return }
+            Thread.sleep(forTimeInterval: 0.05)
         }
     }
 
@@ -649,7 +819,7 @@ final class FinderContextMenuService: ObservableObject {
     // MARK: - Subprocess helpers
 
     private static func queryPluginKitStatus(extensionBundleID: String) -> ExtensionStatus {
-        let result = runTool("/usr/bin/pluginkit", ["-m", "-v", "-i", extensionBundleID], timeout: 5)
+        let result = runTool("/usr/bin/pluginkit", ["-m", "-v", "-A", "-D", "-i", extensionBundleID], timeout: 5)
         guard result.status == 0 else { return .notRegistered }
         return parsePluginKitStatus(result.output, extensionBundleID: extensionBundleID)
     }
@@ -669,12 +839,22 @@ final class FinderContextMenuService: ObservableObject {
         } catch {
             return (-1, "")
         }
+        // Drain pipe concurrently while process runs so >64 KB output can never deadlock.
+        var outputData = Data()
+        let readGroup = DispatchGroup()
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+            try? pipe.fileHandleForReading.close()
+            readGroup.leave()
+        }
         if sem.wait(timeout: .now() + timeout) != .success {
             proc.terminate()
             _ = sem.wait(timeout: .now() + 0.5)
+            _ = readGroup.wait(timeout: .now() + 0.5)
             return (-1, "")
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+        _ = readGroup.wait(timeout: .now() + 1.0)
+        return (proc.terminationStatus, String(data: outputData, encoding: .utf8) ?? "")
     }
 }

@@ -626,22 +626,183 @@ enum FinderContextMenuPlanner {
     }
 }
 
+struct FinderExtensionProcessSnapshot: Equatable {
+    let matchingPIDs: [pid_t]
+    let hasDuplicates: Bool
+}
+
 enum FinderContextMenuExtensionStatus: Equatable {
     case active
     case disabledBySystem
     case notRegistered
     case bundleMissing
 
+    private static func lineMatchesBundleID(_ line: String, extensionBundleID: String) -> Bool {
+        guard let range = line.range(of: extensionBundleID) else { return false }
+        if range.lowerBound > line.startIndex {
+            let prev = line[line.index(before: range.lowerBound)]
+            if !prev.isWhitespace { return false }
+        }
+        if range.upperBound < line.endIndex {
+            let next = line[range.upperBound]
+            if next != "(" && !next.isWhitespace { return false }
+        }
+        return true
+    }
+
     static func parsePluginKitOutput(_ output: String, extensionBundleID: String) -> Self {
+        var sawDisabled = false
         for rawLine in output.split(whereSeparator: \.isNewline) {
             let line = String(rawLine)
-            guard line.contains(extensionBundleID) else { continue }
+            guard lineMatchesBundleID(line, extensionBundleID: extensionBundleID) else { continue }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("+") { return .active }
-            if trimmed.hasPrefix("-") { return .disabledBySystem }
-            return .notRegistered
+            if trimmed.hasPrefix("-") { sawDisabled = true }
         }
-        return .notRegistered
+        return sawDisabled ? .disabledBySystem : .notRegistered
+    }
+
+    /// Extracts all registered `.appex` paths for `extensionBundleID` from `pluginkit -m -v -A -D -i <id>` output.
+    static func parsePluginKitRegisteredPaths(_ output: String, extensionBundleID: String) -> [String] {
+        var seen = Set<String>()
+        var paths: [String] = []
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            guard lineMatchesBundleID(line, extensionBundleID: extensionBundleID) else { continue }
+            let columns = line.split(separator: "\t").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let path = columns.last(where: { $0.hasPrefix("/") }), !path.isEmpty {
+                let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
+                if seen.insert(normalized).inserted {
+                    paths.append(normalized)
+                }
+            }
+        }
+        return paths
+    }
+
+    /// Returns true if `execPath` belongs strictly to this app's `MacSuiteFinderSync` executable
+    /// (canonical path, stale registered path, update-swap sibling in the same install dir, or mounted DMG copy),
+    /// while isolating Developer builds (`MacSuite (Developer).app`).
+    static func isOwnedExtensionExecutablePath(
+        _ execPath: String,
+        canonicalExecutablePath: String,
+        extraTargetExecutables: Set<String> = [],
+        bundleName: String = "MacSuite.app"
+    ) -> Bool {
+        let normalized = URL(fileURLWithPath: execPath).standardizedFileURL.path
+        let canonical = URL(fileURLWithPath: canonicalExecutablePath).standardizedFileURL.path
+        if normalized == canonical || extraTargetExecutables.contains(normalized) {
+            return true
+        }
+        let appexTail = "/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync"
+        guard normalized.hasSuffix(appexTail) else { return false }
+        let appPath = String(normalized.dropLast(appexTail.count))
+        let appURL = URL(fileURLWithPath: appPath).standardizedFileURL
+        let canonicalAppDir = URL(fileURLWithPath: canonical)
+            .deletingLastPathComponent() // MacOS
+            .deletingLastPathComponent() // Contents
+            .deletingLastPathComponent() // MacSuiteFinderSync.appex
+            .deletingLastPathComponent() // PlugIns
+            .deletingLastPathComponent() // Contents
+            .deletingLastPathComponent() // MacSuite.app
+            .deletingLastPathComponent() // /Applications
+            .standardizedFileURL.path
+        let parentDir = appURL.deletingLastPathComponent().path
+        let candidateName = appURL.lastPathComponent
+        let isSiblingSwap = (parentDir == canonicalAppDir) && (
+            candidateName == ".\(bundleName).update-new"
+            || candidateName == "\(bundleName).update-new"
+            || candidateName == "\(bundleName).new"
+            || candidateName == "\(bundleName).old"
+            || candidateName.hasPrefix("\(bundleName).update-old")
+        )
+        let isMountedDMGCopy = appPath.hasPrefix("/Volumes/") && candidateName == bundleName
+        return isSiblingSwap || isMountedDMGCopy
+    }
+
+    /// Pure classifier for enumerated `(pid, liveExecutablePath)` pairs (from Darwin `proc_listallpids` + `proc_pidpath`).
+    /// Flags `hasDuplicates == true` whenever any process runs from a non-canonical/stale bundle path OR
+    /// more than 2 canonical instances are alive (macOS normally runs at most 1 Finder + 1 Open/Save panel instance).
+    static func analyzeLiveExtensionProcesses(
+        processes: [(pid: pid_t, executablePath: String)],
+        canonicalExecutablePath: String,
+        extraTargetExecutables: [String] = [],
+        bundleName: String = "MacSuite.app"
+    ) -> FinderExtensionProcessSnapshot {
+        let canonical = URL(fileURLWithPath: canonicalExecutablePath).standardizedFileURL.path
+        let extras = Set(extraTargetExecutables.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+
+        var matchingPIDs: [pid_t] = []
+        var canonicalCount = 0
+        var hasStalePathProcess = false
+
+        for entry in processes where entry.pid > 1 {
+            let normPath = URL(fileURLWithPath: entry.executablePath).standardizedFileURL.path
+            if normPath == canonical {
+                matchingPIDs.append(entry.pid)
+                canonicalCount += 1
+                continue
+            }
+            if isOwnedExtensionExecutablePath(
+                normPath,
+                canonicalExecutablePath: canonical,
+                extraTargetExecutables: extras,
+                bundleName: bundleName
+            ) {
+                matchingPIDs.append(entry.pid)
+                hasStalePathProcess = true
+            }
+        }
+
+        return FinderExtensionProcessSnapshot(
+            matchingPIDs: matchingPIDs,
+            hasDuplicates: hasStalePathProcess || canonicalCount > 2
+        )
+    }
+
+    /// Analyzes `ps -ww -axo pid=,command=` output for running `MacSuiteFinderSync` extension processes.
+    static func analyzeRunningExtensionProcesses(
+        psOutput: String,
+        canonicalExecutablePath: String,
+        extraTargetExecutables: [String] = [],
+        bundleName: String = "MacSuite.app"
+    ) -> FinderExtensionProcessSnapshot {
+        let canonical = URL(fileURLWithPath: canonicalExecutablePath).standardizedFileURL.path
+        let extras = Set(extraTargetExecutables.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        let appexTail = "/Contents/PlugIns/MacSuiteFinderSync.appex/Contents/MacOS/MacSuiteFinderSync"
+
+        var processes: [(pid: pid_t, executablePath: String)] = []
+
+        for rawLine in psOutput.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard let spaceIdx = trimmed.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
+            let pidStr = String(trimmed[..<spaceIdx])
+            let cmd = trimmed[spaceIdx...].trimmingCharacters(in: .whitespaces)
+            guard let pid = pid_t(pidStr), pid > 1 else { continue }
+
+            if cmd == canonical || cmd.hasPrefix(canonical + " ") {
+                processes.append((pid, canonical))
+                continue
+            }
+            if let matchedExtra = extras.first(where: { cmd == $0 || cmd.hasPrefix($0 + " ") }) {
+                processes.append((pid, matchedExtra))
+                continue
+            }
+            if let tailRange = cmd.range(of: appexTail) {
+                let execEnd = tailRange.upperBound
+                let nextIsBoundary = (execEnd == cmd.endIndex) || cmd[execEnd] == " "
+                if nextIsBoundary {
+                    processes.append((pid, String(cmd[..<execEnd])))
+                }
+            }
+        }
+
+        return analyzeLiveExtensionProcesses(
+            processes: processes,
+            canonicalExecutablePath: canonical,
+            extraTargetExecutables: Array(extras),
+            bundleName: bundleName
+        )
     }
 }
 

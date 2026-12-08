@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.10.1:
+  - **Eliminated Duplicate `MacSuite >` Submenus in Finder Right-Click Menu (`FinderContextMenuProtocol` / `FinderContextMenuService` / `UpdateInstallerSupport` / `build.sh`)**:
+    - Fixed an issue where updating or replacing `MacSuite.app` while `MacSuiteFinderSync.appex` was enabled caused macOS `pkd`/Finder to spawn multiple duplicate `MacSuiteFinderSync` XPC pairs (rendering `MacSuite >` 2–3 times in Finder's context menu).
+    - `FinderContextMenuService` now automatically inspects `pluginkit -m -v -A -D` and running extension processes on startup (and on manual re-register), unregisters stale non-canonical paths, and runs a clean `pluginkit -e ignore` → terminate & wait → `pluginkit -a` → `pluginkit -e use` reset whenever duplicates are detected.
+    - `UpdateInstallerSupport` and `build.sh` now pause FinderSync (`ignore` + terminate) before mounting/staging/swapping the bundle and re-enable it cleanly only after the DMG is detached and temporary `.update-new`/`.update-old` copies are removed.
 - MacSuite v1.10.0:
   - **PDF Chapter Splitter — Embedded Bookmarks, Visual Page Split Picker, Text Heading Auto-Detection & Batch PDF/ZIP Export (`PDFChapterSplitSupport` / `PDFFileToolsService` / `PDFChapterSplitView` / `PDFFileToolsSettings`)**:
     - Added a dedicated **챕터별 분할 (Chapter Split)** workspace tab inside **PDF · 파일 변환 · 압축 관리** running 100% locally on macOS (zero uploads, lossless `PDFKit` page copy with per-chapter `autoreleasepool` for large textbooks, academic proceedings, and manuals).
