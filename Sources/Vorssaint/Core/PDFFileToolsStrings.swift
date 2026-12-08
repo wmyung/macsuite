@@ -9,6 +9,7 @@ struct PDFFileToolsStrings {
     let hubDescription: String
     let modeSection: String
     let tabVisualEditPDF: String
+    let tabChapterSplitPDF: String
     let tabMergePDF: String
     let tabSplitEditPDF: String
     let tabPDFImages: String
@@ -99,6 +100,7 @@ extension PDFFileToolsStrings {
         hubDescription: "Visually edit PDF pages, convert documents/images/data/media, and compress or extract ZIP/7Z/TAR/RAR archives with password protection and Korean CP949 filename repair.",
         modeSection: "Workspace",
         tabVisualEditPDF: "Visual Pages",
+        tabChapterSplitPDF: "Chapter Split",
         tabMergePDF: "Merge PDF",
         tabSplitEditPDF: "Split & Range",
         tabPDFImages: "PDF ↔ Images",
@@ -167,6 +169,7 @@ extension PDFFileToolsStrings {
         hubDescription: "PDF 페이지 미리보기 편집, 주요 파일 상호 변환과 함께 Keka·반디집처럼 암호 압축, 스마트 압축 풀기, 미리보기 선택 해제, 한글 CP949 깨짐 복구를 로컬에서 처리합니다.",
         modeSection: "작업 선택",
         tabVisualEditPDF: "페이지 미리보기 편집",
+        tabChapterSplitPDF: "챕터별 분할",
         tabMergePDF: "PDF 합치기",
         tabSplitEditPDF: "범위 분할 · 자르기",
         tabPDFImages: "PDF ↔ 이미지",
@@ -235,6 +238,7 @@ extension PDFFileToolsStrings {
         hubDescription: "PDF ページをプレビューしながらドラッグ並び替え・削除・回転・結合し、PDF↔画像変換や主要ファイル変換をローカルで実行します。",
         modeSection: "ワークスペース",
         tabVisualEditPDF: "プレビュー編集",
+        tabChapterSplitPDF: "章ごとに分割",
         tabMergePDF: "PDF 結合",
         tabSplitEditPDF: "範囲分割・編集",
         tabPDFImages: "PDF ↔ 画像",
@@ -303,6 +307,7 @@ extension PDFFileToolsStrings {
         hubDescription: "通过页面预览拖拽重排、删除、旋转和合并 PDF 页面，支持 PDF 与图片互转及常见文档、图片、数据和媒体格式转换。",
         modeSection: "工作区",
         tabVisualEditPDF: "页面预览编辑",
+        tabChapterSplitPDF: "按章节拆分",
         tabMergePDF: "合并 PDF",
         tabSplitEditPDF: "范围拆分",
         tabPDFImages: "PDF ↔ 图片",
@@ -371,6 +376,7 @@ extension PDFFileToolsStrings {
         hubDescription: "透過頁面預覽拖曳重排、刪除、旋轉與合併 PDF 頁面，支援 PDF 與圖片互轉及常見文件、圖片、資料與媒體格式轉換。",
         modeSection: "工作區",
         tabVisualEditPDF: "頁面預覽編輯",
+        tabChapterSplitPDF: "依章節分割",
         tabMergePDF: "合併 PDF",
         tabSplitEditPDF: "範圍分割",
         tabPDFImages: "PDF ↔ 圖片",

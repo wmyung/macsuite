@@ -268,6 +268,7 @@ struct MetricsTests {
             ("youtube-downloader", { YouTubeDownloaderTests.run(suite) }),
             ("pdf-file-tools", { PDFFileToolsTests.run(suite) }),
             ("pdf-visual-editor", { PDFVisualEditorTests.run(suite) }),
+            ("pdf-chapter-split", { PDFChapterSplitTests.run(suite) }),
             ("tailscale-file-share", { TailscaleFileShareTests.run(suite) }),
             ("ai-token-bar", { AITokenBarTests.run(suite) }),
             ("world-radio", { WorldRadioTests.run(suite) }),

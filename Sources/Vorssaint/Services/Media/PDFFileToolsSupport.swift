@@ -5,6 +5,7 @@ import Foundation
 
 enum PDFFileToolTab: String, CaseIterable, Identifiable {
     case visualEditPDF
+    case chapterSplitPDF
     case mergePDF
     case splitEditPDF
     case pdfImages

@@ -785,6 +785,7 @@ enum SettingsDirectory {
                                       keywords: [pdfFileTools.modeSection,
                                                  pdfFileTools.outputFolderLabel,
                                                  pdfFileTools.tabVisualEditPDF,
+                                                 pdfFileTools.tabChapterSplitPDF,
                                                  pdfFileTools.tabMergePDF,
                                                  pdfFileTools.tabSplitEditPDF,
                                                  pdfFileTools.splitActionLabel,

@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-97%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.9.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.9.0)
+[![Download](https://img.shields.io/badge/Release-v1.10.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.10.0)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.9.0`)
+## 설치파일 바로 다운로드 (`v1.10.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.9.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.9.0/MacSuite-1.9.0.dmg)** | `33.1 MB` | `161b5d19dec78f737f0bf1dec96a5393221ac82b1c9941ac84c211558f8dba6d` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.9.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.9.0/MacSuite-1.9.0-arm64.zip)** | `33.0 MB` | `7d9086526efaff2d626be9c93c68336b120c358493aa12709ae8cf777683908f` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.9.0/SHA256SUMS.txt)** | `176 B` | [v1.9.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.9.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.10.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.10.0/MacSuite-1.10.0.dmg)** | `33.3 MB` | `3882a4fe1e52c5ed3e9f17c8b907c568cd3cc614e155a00dff6637c20f0cff30` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.10.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.10.0/MacSuite-1.10.0-arm64.zip)** | `33.2 MB` | `ebb74c68d491e0dd54134370e7aab8fad6b0bca3db99376e578926c01ad4cf15` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.10.0/SHA256SUMS.txt)** | `178 B` | [v1.10.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.10.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.9.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.9.0/MacSuite-1.9.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.10.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.10.0/MacSuite-1.10.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 
@@ -74,7 +74,7 @@ Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언�
 
 ## 개별 앱 10~15개 조합과의 비교
 
-| 항목 | **MacSuite (`v1.9.0`)** | 개별 유료·무료 유틸리티 조합 |
+| 항목 | **MacSuite (`v1.10.0`)** | 개별 유료·무료 유틸리티 조합 |
 |---|---|---|
 | **비용 / 라이선스** | **무료, GNU GPL-3.0-or-later** | 유료 앱 다수 구매 및 월간 구독 |
 | **메뉴바 혼잡도** | **통합 패널 + 선택적 AI 토큰 바** | 아이콘 10개 이상이 노치 뒤로 숨음 |

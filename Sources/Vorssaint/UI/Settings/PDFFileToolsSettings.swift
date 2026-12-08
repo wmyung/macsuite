@@ -15,6 +15,9 @@ struct PDFFileToolsSettings: View {
     @State private var visualDeck = PDFPageDeck()
     @State private var draggingPageID: UUID?
 
+    // Chapter Split incoming PDF state
+    @State private var chapterSplitExternalURL: URL?
+
     // Merge PDF state
     @State private var mergeURLs: [URL] = []
 
@@ -57,6 +60,7 @@ struct PDFFileToolsSettings: View {
                     ) {
                         tabPill(.archiveManager, title: strings.tabArchiveManager, symbol: "archivebox.fill")
                         tabPill(.visualEditPDF, title: strings.tabVisualEditPDF, symbol: "rectangle.grid.2x2")
+                        tabPill(.chapterSplitPDF, title: strings.tabChapterSplitPDF, symbol: "book.pages")
                         tabPill(.mergePDF, title: strings.tabMergePDF, symbol: "doc.on.doc")
                         tabPill(.splitEditPDF, title: strings.tabSplitEditPDF, symbol: "scissors")
                         tabPill(.pdfImages, title: strings.tabPDFImages, symbol: "photo.on.rectangle")
@@ -80,6 +84,11 @@ struct PDFFileToolsSettings: View {
                 switch activeTab {
                 case .visualEditPDF:
                     visualEditPDFCard
+                case .chapterSplitPDF:
+                    PDFChapterSplitView(
+                        externalPDFURL: chapterSplitExternalURL,
+                        onClearExternalURL: { chapterSplitExternalURL = nil }
+                    )
                 case .mergePDF:
                     mergePDFCard
                 case .splitEditPDF:
@@ -126,6 +135,10 @@ struct PDFFileToolsSettings: View {
         case .visualEditPDF:
             let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
             if !pdfs.isEmpty { loadVisualPDFs(pdfs, replace: true) }
+        case .chapterSplitPDF:
+            if let pdf = req.urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
+                chapterSplitExternalURL = pdf
+            }
         case .mergePDF:
             let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
             if !pdfs.isEmpty { mergeURLs = pdfs }

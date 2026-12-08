@@ -57,6 +57,12 @@ final class PDFFileToolsService: ObservableObject {
         cache.countLimit = 256
         return cache
     }()
+    /// Single-document cache owned strictly by `thumbQueue` so scrolling thumbnails on 500+ page textbooks
+    /// avoids re-parsing the PDF on every single page card while capping RAM to at most 1 open document.
+    private var cachedThumbDocURL: URL?
+    private var cachedThumbDocMTime: Date?
+    private var cachedThumbDocInode: UInt64?
+    private var cachedThumbDoc: PDFDocument?
     private let processLock = NSLock()
     private var activeProcess: Process?
     private var jobGeneration: UInt64 = 0
@@ -122,31 +128,528 @@ final class PDFFileToolsService: ObservableObject {
 
     // MARK: - Visual Page-by-Page Editor (Thumbnails & Export)
 
+    /// Releases the single cached thumbnail `PDFDocument` and image cache so large textbooks return RAM immediately when cleared.
+    func releaseThumbnailDocumentCache() {
+        thumbnailCache.removeAllObjects()
+        thumbQueue.async { [weak self] in
+            self?.cachedThumbDocURL = nil
+            self?.cachedThumbDocMTime = nil
+            self?.cachedThumbDocInode = nil
+            self?.cachedThumbDoc = nil
+        }
+    }
+
     /// Asynchronously renders a cached thumbnail for a single PDF page without blocking the UI.
+    /// Validates file inode & modification time on `thumbQueue` before cache lookup so modified PDFs never serve stale thumbnails.
     func loadThumbnail(for url: URL,
                        pageIndex: Int,
                        maxSize: CGSize = CGSize(width: 240, height: 320),
                        completion: @escaping (NSImage?) -> Void) {
-        let cacheKey = "\(url.path)#\(pageIndex)#\(Int(maxSize.width))x\(Int(maxSize.height))" as NSString
-        if let cached = thumbnailCache.object(forKey: cacheKey) {
-            DispatchQueue.main.async { completion(cached) }
-            return
-        }
         thumbQueue.async { [weak self] in
             guard let self else { return }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let currentMTime = attrs?[.modificationDate] as? Date
+            let currentInode = (attrs?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+            let mtimeNs = Int64((currentMTime?.timeIntervalSince1970 ?? 0) * 1_000_000)
+            let cacheKey = "\(url.path)#\(currentInode)#\(mtimeNs)#\(pageIndex)#\(Int(maxSize.width))x\(Int(maxSize.height))" as NSString
             if let cached = self.thumbnailCache.object(forKey: cacheKey) {
                 DispatchQueue.main.async { completion(cached) }
                 return
             }
-            guard let doc = PDFDocument(url: url),
-                  pageIndex >= 0, pageIndex < doc.pageCount,
+            let doc: PDFDocument
+            if self.cachedThumbDocURL == url,
+               self.cachedThumbDocMTime == currentMTime,
+               self.cachedThumbDocInode == currentInode,
+               let existing = self.cachedThumbDoc {
+                doc = existing
+            } else if let opened = PDFDocument(url: url) {
+                self.cachedThumbDocURL = url
+                self.cachedThumbDocMTime = currentMTime
+                self.cachedThumbDocInode = currentInode
+                self.cachedThumbDoc = opened
+                doc = opened
+            } else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            guard pageIndex >= 0, pageIndex < doc.pageCount,
                   let page = doc.page(at: pageIndex) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            let image = page.thumbnail(of: maxSize, for: .mediaBox)
+            let image: NSImage = autoreleasepool {
+                page.thumbnail(of: maxSize, for: .mediaBox)
+            }
             self.thumbnailCache.setObject(image, forKey: cacheKey)
             DispatchQueue.main.async { completion(image) }
+        }
+    }
+
+    // MARK: - PDF Chapter Splitting (Embedded Outline, Text Heading Detection, Individual PDF & ZIP Export)
+
+    /// Iteratively extracts all valid embedded bookmarks (`PDFOutline`) from a `PDFDocument` with cycle & entry-count guards
+    /// (supports arbitrary nesting depth without stack overflow).
+    static func extractOutlineEntries(from doc: PDFDocument, maxEntries: Int = 10_000, maxVisitedNodes: Int = 50_000) -> [PDFOutlineEntry] {
+        guard let root = doc.outlineRoot, doc.pageCount > 0 else { return [] }
+        var entries: [PDFOutlineEntry] = []
+        var visited = Set<ObjectIdentifier>()
+        visited.insert(ObjectIdentifier(root))
+        var visitedCount = 0
+
+        var stack: [(node: PDFOutline, depth: Int)] = []
+        for idx in stride(from: root.numberOfChildren - 1, through: 0, by: -1) {
+            if let child = root.child(at: idx) {
+                stack.append((child, 1))
+            }
+        }
+
+        while let (node, depth) = stack.popLast() {
+            visitedCount += 1
+            if visitedCount > maxVisitedNodes { break }
+            let oid = ObjectIdentifier(node)
+            guard visited.insert(oid).inserted else { continue }
+
+            let label = (node.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetPage = node.destination?.page
+                ?? (node.action as? PDFActionGoTo)?.destination.page
+            if !label.isEmpty, let page = targetPage {
+                let pageIndex = doc.index(for: page)
+                if pageIndex != NSNotFound && pageIndex >= 0 && pageIndex < doc.pageCount {
+                    entries.append(PDFOutlineEntry(title: label, pageIndex: pageIndex, depth: depth))
+                    if entries.count >= maxEntries {
+                        break
+                    }
+                }
+            }
+
+            if node.numberOfChildren > 0 {
+                for idx in stride(from: node.numberOfChildren - 1, through: 0, by: -1) {
+                    if let child = node.child(at: idx) {
+                        stack.append((child, depth + 1))
+                    }
+                }
+            }
+        }
+        return entries
+    }
+
+    /// Asynchronously analyzes a PDF's page count, file size, and embedded outline/bookmarks off the main thread.
+    func analyzePDFForChapters(url: URL, completion: @escaping (Result<PDFChapterAnalysis, Error>) -> Void) {
+        let isKo = L10n.shared.language == .ko
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                let err = self.simpleError(isKo ? "PDF 파일을 찾을 수 없습니다." : "PDF file not found.")
+                DispatchQueue.main.async { completion(.failure(err)) }
+                return
+            }
+            guard let doc = PDFDocument(url: url) else {
+                let err = self.simpleError(isKo ? "PDF 파일을 열 수 없습니다. 손상되었거나 지원되지 않는 형식입니다." : "Could not open PDF file.")
+                DispatchQueue.main.async { completion(.failure(err)) }
+                return
+            }
+            if doc.isLocked {
+                let err = self.simpleError(isKo ? "암호로 보호된 PDF는 먼저 잠금을 해제한 뒤 분할할 수 있습니다." : "Password-protected PDFs must be unlocked before splitting.")
+                DispatchQueue.main.async { completion(.failure(err)) }
+                return
+            }
+            guard doc.pageCount > 0 else {
+                let err = self.simpleError(isKo ? "페이지가 없는 빈 PDF 파일입니다." : "This PDF has no pages.")
+                DispatchQueue.main.async { completion(.failure(err)) }
+                return
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+            let outline = Self.extractOutlineEntries(from: doc)
+            let maxDepth = outline.map(\.depth).max() ?? 0
+            let analysis = PDFChapterAnalysis(
+                sourceURL: url,
+                fileName: url.lastPathComponent,
+                fileSizeBytes: size,
+                pageCount: doc.pageCount,
+                outlineEntries: outline,
+                maxOutlineDepth: maxDepth
+            )
+            DispatchQueue.main.async { completion(.success(analysis)) }
+        }
+    }
+
+    /// Scans page text off the main thread to auto-detect chapter headings when a PDF lacks embedded bookmarks.
+    func detectTextHeadingsForChapters(
+        url: URL,
+        completion: @escaping (Result<[(pageIndex: Int, title: String?)], Error>) -> Void
+    ) {
+        let isKo = L10n.shared.language == .ko
+        beginJob(isKo ? "PDF 본문에서 챕터 제목을 탐지하는 중…" : "Scanning PDF pages for chapter headings…") { [weak self] gen in
+            guard let self, !self.isStale(gen) else { return }
+            guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else {
+                let msg = isKo ? "PDF 페이지를 읽을 수 없습니다." : "Could not read PDF pages."
+                self.fail(msg, gen: gen)
+                DispatchQueue.main.async { completion(.failure(self.simpleError(msg))) }
+                return
+            }
+            let total = doc.pageCount
+            var detected: [(pageIndex: Int, title: String?)] = []
+            for idx in 0..<total {
+                if self.isStale(gen) { return }
+                let heading: String? = autoreleasepool {
+                    guard let text = doc.page(at: idx)?.string, !text.isEmpty else { return nil }
+                    return PDFChapterSplitSupport.detectChapterHeading(inPageText: text)
+                }
+                if let heading {
+                    detected.append((idx, heading))
+                }
+                if idx == total - 1 || idx % 8 == 0 {
+                    self.updateProgress(Double(idx + 1) / Double(total), gen: gen)
+                }
+            }
+            if self.isStale(gen) { return }
+            DispatchQueue.main.async {
+                guard !self.isStale(gen) else { return }
+                self.state = .idle
+                completion(.success(detected))
+            }
+        }
+    }
+
+    private struct CommittedArtifact {
+        let url: URL
+        let dev: dev_t
+        let ino: ino_t
+    }
+
+    /// Removes `artifact.url` ONLY if `lstat` confirms it still refers to the exact `(st_dev, st_ino)`
+    /// originally committed by this job, preventing accidental deletion if another process replaced the path.
+    private static func removeIfMatchingIdentity(_ artifact: CommittedArtifact) {
+        var st = stat()
+        guard lstat(artifact.url.path, &st) == 0,
+              st.st_dev == artifact.dev,
+              st.st_ino == artifact.ino else {
+            return
+        }
+        try? FileManager.default.removeItem(at: artifact.url)
+    }
+
+    /// Atomically publishes a staged file or directory into `directory` using `renamex_np(..., RENAME_EXCL)`
+    /// with collision retry (`name`, `name (2)`, ...) so existing user files/folders are never overwritten.
+    /// Falls back cleanly to non-overwriting `FileManager.moveItem` when `renamex_np` returns `ENOTSUP`
+    /// (e.g. exFAT USB volumes or SMB/NFS network shares).
+    private static func commitAtomicallyExclusive(
+        from stagedURL: URL,
+        into directory: URL,
+        preferredBaseName: String,
+        fileExtension: String?,
+        alreadySanitized: Bool = false
+    ) -> CommittedArtifact? {
+        var stagedStat = stat()
+        guard lstat(stagedURL.path, &stagedStat) == 0 else { return nil }
+        let safeBase: String = {
+            if alreadySanitized && !preferredBaseName.isEmpty
+                && !preferredBaseName.contains("/")
+                && !preferredBaseName.contains("\\")
+                && !preferredBaseName.contains("\0")
+                && !preferredBaseName.contains("..") {
+                return preferredBaseName
+            }
+            return PDFChapterSplitSupport.sanitizeChapterFilenameComponent(preferredBaseName, fallback: "output")
+        }()
+        let cleanExt = fileExtension?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let isDir = (fileExtension == nil)
+        let fm = FileManager.default
+
+        for suffix in 1...1000 {
+            let nameBase = suffix == 1 ? safeBase : "\(safeBase) (\(suffix))"
+            let fileName = (cleanExt != nil && !cleanExt!.isEmpty) ? "\(nameBase).\(cleanExt!)" : nameBase
+            let candidate = directory.appendingPathComponent(fileName, isDirectory: isDir)
+            let rc = renamex_np(stagedURL.path, candidate.path, UInt32(RENAME_EXCL))
+            if rc == 0 {
+                return CommittedArtifact(url: candidate, dev: stagedStat.st_dev, ino: stagedStat.st_ino)
+            }
+            let err = errno
+            if err == EEXIST {
+                continue
+            }
+            if err == ENOTSUP {
+                if fm.fileExists(atPath: candidate.path) {
+                    continue
+                }
+                do {
+                    try fm.moveItem(at: stagedURL, to: candidate)
+                    var movedStat = stat()
+                    if lstat(candidate.path, &movedStat) == 0 {
+                        return CommittedArtifact(url: candidate, dev: movedStat.st_dev, ino: movedStat.st_ino)
+                    }
+                    return CommittedArtifact(url: candidate, dev: stagedStat.st_dev, ino: stagedStat.st_ino)
+                } catch {
+                    if fm.fileExists(atPath: candidate.path) {
+                        continue
+                    }
+                    return nil
+                }
+            }
+            return nil
+        }
+        return nil
+    }
+
+    /// Losslessly splits a PDF into selected chapters inside a private job-owned staging directory
+    /// and atomically commits individual PDFs, a clean UTF-8 ZIP archive, or both (zero partial output on cancel/failure).
+    func exportChapters(
+        sourceURL: URL,
+        chapters: [PDFChapterSegment],
+        exportMode: PDFChapterExportMode,
+        includeNumberPrefix: Bool
+    ) {
+        let isKo = L10n.shared.language == .ko
+        let selectedPreview = chapters.filter(\.isSelected)
+        guard !selectedPreview.isEmpty else {
+            state = .failed(isKo ? "저장할 챕터를 1개 이상 선택해 주세요." : "Select at least 1 chapter to export.")
+            return
+        }
+
+        beginJob(isKo ? "챕터별 PDF 분할 저장 중…" : "Splitting PDF into chapters…") { [weak self] gen in
+            guard let self, !self.isStale(gen) else { return }
+            guard let doc = PDFDocument(url: sourceURL), !doc.isLocked, doc.pageCount > 0 else {
+                self.fail(isKo ? "원본 PDF 파일을 읽을 수 없습니다." : "Could not open source PDF file.", gen: gen)
+                return
+            }
+            guard let exportPlan = PDFChapterSplitSupport.buildExportPlan(
+                for: chapters,
+                totalPages: doc.pageCount,
+                includeNumberPrefix: includeNumberPrefix
+            ) else {
+                self.fail(isKo ? "유효하지 않은 챕터 페이지 범위가 포함되어 있습니다." : "One or more chapter page ranges are out of bounds.", gen: gen)
+                return
+            }
+
+            let outRoot = self.ensuredOutputDirectory()
+            let stem = sourceURL.deletingPathExtension().lastPathComponent
+            let fm = FileManager.default
+
+            // Create a private job-owned staging directory inside `outRoot` so final commits are
+            // guaranteed same-filesystem atomic `renamex_np(RENAME_EXCL)` and partial output is always cleaned up.
+            let jobRoot = outRoot.appendingPathComponent(".macsuite-chapters-tmp-\(UUID().uuidString)", isDirectory: true)
+            let pdfStageDir = jobRoot.appendingPathComponent("chapters", isDirectory: true)
+            defer {
+                try? fm.removeItem(at: jobRoot)
+            }
+
+            do {
+                try fm.createDirectory(at: pdfStageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            } catch {
+                self.fail(isKo ? "임시 작업 폴더를 생성하지 못했습니다: \(error.localizedDescription)" : "Failed to create staging folder: \(error.localizedDescription)", gen: gen)
+                return
+            }
+
+            let totalSteps = Double(exportPlan.count) + (exportMode == .individualPDFs ? 0.0 : 1.0)
+
+            for (idx, item) in exportPlan.enumerated() {
+                if self.isStale(gen) { return }
+                let destURL = pdfStageDir.appendingPathComponent(item.filename, isDirectory: false)
+                let writeOK: Bool = autoreleasepool {
+                    let chapterDoc = PDFDocument()
+                    for pageIdx in item.segment.startPage...item.segment.endPage {
+                        if self.isStale(gen) { return false }
+                        guard let rawPage = doc.page(at: pageIdx),
+                              let pageCopy = rawPage.copy() as? PDFPage else {
+                            return false
+                        }
+                        chapterDoc.insert(pageCopy, at: chapterDoc.pageCount)
+                    }
+                    guard chapterDoc.pageCount > 0 else { return false }
+                    return chapterDoc.write(to: destURL)
+                }
+                if self.isStale(gen) { return }
+                guard writeOK else {
+                    self.fail(isKo
+                              ? "챕터 PDF 저장에 실패했습니다: \(item.filename)"
+                              : "Failed to write chapter PDF: \(item.filename)", gen: gen)
+                    return
+                }
+                self.updateProgress(Double(idx + 1) / totalSteps, gen: gen)
+            }
+
+            if self.isStale(gen) { return }
+
+            // Build ZIP inside staging directory before committing any final outputs.
+            let stagedZipURL = jobRoot.appendingPathComponent("chapters.zip", isDirectory: false)
+            if exportMode == .zipArchive || exportMode == .both {
+                do {
+                    // Use Apple's native ditto with --norsrc so ZIP contains clean UTF-8 PDFs without __MACOSX junk.
+                    try self.runAllowlistedProcess(
+                        executable: "/usr/bin/ditto",
+                        arguments: ["-c", "-k", "--norsrc", pdfStageDir.path, stagedZipURL.path],
+                        gen: gen
+                    )
+                } catch {
+                    if self.isStale(gen) { return }
+                    self.fail(isKo ? "ZIP 압축 생성에 실패했습니다: \(error.localizedDescription)" : "Failed to create ZIP archive: \(error.localizedDescription)", gen: gen)
+                    return
+                }
+                if self.isStale(gen) { return }
+                self.updateProgress(1.0, gen: gen)
+            }
+
+            // Serialize final exclusive rename with cancel() via processLock so cancel cannot race between
+            // commit and finish(), and roll back using (st_dev, st_ino) identity verification on partial failure.
+            if exportMode == .individualPDFs || exportMode == .both {
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pdfStageDir.path)
+            }
+
+            enum CommitOutcome {
+                case cancelled
+                case failed(String)
+                case committed([CommittedArtifact])
+            }
+
+            let outcome: CommitOutcome = self.processLock.withLock {
+                guard self.jobGeneration == gen else { return .cancelled }
+                var artifacts: [CommittedArtifact] = []
+                if exportMode == .zipArchive || exportMode == .both {
+                    guard let zipArtifact = Self.commitAtomicallyExclusive(
+                        from: stagedZipURL,
+                        into: outRoot,
+                        preferredBaseName: "\(stem)_chapters",
+                        fileExtension: "zip"
+                    ) else {
+                        return .failed(isKo ? "ZIP 파일을 출력 폴더에 저장하지 못했습니다." : "Failed to publish ZIP archive to output folder.")
+                    }
+                    artifacts.append(zipArtifact)
+                }
+                if exportMode == .individualPDFs || exportMode == .both {
+                    guard let dirArtifact = Self.commitAtomicallyExclusive(
+                        from: pdfStageDir,
+                        into: outRoot,
+                        preferredBaseName: "\(stem)_chapters",
+                        fileExtension: nil
+                    ) else {
+                        for a in artifacts { Self.removeIfMatchingIdentity(a) }
+                        return .failed(isKo ? "챕터 폴더를 출력 폴더에 저장하지 못했습니다." : "Failed to publish chapters folder to output folder.")
+                    }
+                    artifacts.append(dirArtifact)
+                }
+                return .committed(artifacts)
+            }
+
+            let committedArtifacts: [CommittedArtifact]
+            switch outcome {
+            case .cancelled:
+                return
+            case .failed(let msg):
+                self.fail(msg, gen: gen)
+                return
+            case .committed(let artifacts):
+                committedArtifacts = artifacts
+            }
+
+            let finalPaths = committedArtifacts.map(\.url.path)
+            let summary: String = {
+                switch exportMode {
+                case .individualPDFs:
+                    let folderName = committedArtifacts.first?.url.lastPathComponent ?? "\(stem)_chapters"
+                    return isKo
+                        ? "\(exportPlan.count)개 챕터 PDF 저장 완료 (\(folderName))"
+                        : "Saved \(exportPlan.count) chapter PDFs in \(folderName)"
+                case .zipArchive:
+                    return isKo
+                        ? "\(exportPlan.count)개 챕터 ZIP 저장 완료"
+                        : "Saved \(exportPlan.count) chapters as ZIP"
+                case .both:
+                    return isKo
+                        ? "\(exportPlan.count)개 챕터 개별 PDF + ZIP 저장 완료"
+                        : "Saved \(exportPlan.count) chapters (PDFs + ZIP)"
+                }
+            }()
+            self.finish(summary: summary, paths: finalPaths, gen: gen)
+        }
+    }
+
+    /// Exports a single chapter atomically as a standalone PDF inside `outputDirectory` (zero partial file on cancel/failure),
+    /// using the exact deduplicated `preferredFileName` shown in the UI preview.
+    func exportSingleChapter(
+        sourceURL: URL,
+        chapter: PDFChapterSegment,
+        preferredFileName: String
+    ) {
+        let isKo = L10n.shared.language == .ko
+        beginJob(isKo ? "선택한 챕터 PDF 저장 중…" : "Saving chapter PDF…") { [weak self] gen in
+            guard let self, !self.isStale(gen) else { return }
+            guard let doc = PDFDocument(url: sourceURL), !doc.isLocked, doc.pageCount > 0 else {
+                self.fail(isKo ? "원본 PDF 파일을 읽을 수 없습니다." : "Could not open source PDF file.", gen: gen)
+                return
+            }
+            guard chapter.startPage >= 0, chapter.endPage >= chapter.startPage, chapter.endPage < doc.pageCount else {
+                self.fail(isKo ? "유효하지 않은 챕터 페이지 범위입니다." : "Invalid chapter page range.", gen: gen)
+                return
+            }
+            let outRoot = self.ensuredOutputDirectory()
+            let fm = FileManager.default
+            let jobRoot = outRoot.appendingPathComponent(".macsuite-chapter-tmp-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: jobRoot) }
+            do {
+                try fm.createDirectory(at: jobRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            } catch {
+                self.fail(isKo ? "임시 작업 폴더를 생성하지 못했습니다." : "Failed to create staging folder.", gen: gen)
+                return
+            }
+
+            let baseStem: String = {
+                let name = preferredFileName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if name.lowercased().hasSuffix(".pdf") {
+                    return String(name.dropLast(4))
+                }
+                return name
+            }()
+            let stagedPDF = jobRoot.appendingPathComponent("chapter.pdf", isDirectory: false)
+
+            let ok: Bool = autoreleasepool {
+                let outDoc = PDFDocument()
+                let total = chapter.endPage - chapter.startPage + 1
+                for (offset, p) in (chapter.startPage...chapter.endPage).enumerated() {
+                    if self.isStale(gen) { return false }
+                    guard let raw = doc.page(at: p), let copy = raw.copy() as? PDFPage else { return false }
+                    outDoc.insert(copy, at: outDoc.pageCount)
+                    self.updateProgress(Double(offset + 1) / Double(max(1, total)), gen: gen)
+                }
+                return outDoc.pageCount > 0 && outDoc.write(to: stagedPDF)
+            }
+            if self.isStale(gen) { return }
+            guard ok else {
+                self.fail(isKo ? "챕터 PDF 저장에 실패했습니다." : "Failed to save chapter PDF.", gen: gen)
+                return
+            }
+
+            enum SingleCommitOutcome {
+                case cancelled
+                case failed
+                case committed(CommittedArtifact)
+            }
+            let outcome: SingleCommitOutcome = self.processLock.withLock {
+                guard self.jobGeneration == gen else { return .cancelled }
+                guard let artifact = Self.commitAtomicallyExclusive(
+                    from: stagedPDF,
+                    into: outRoot,
+                    preferredBaseName: baseStem,
+                    fileExtension: "pdf",
+                    alreadySanitized: true
+                ) else {
+                    return .failed
+                }
+                return .committed(artifact)
+            }
+            let committed: CommittedArtifact
+            switch outcome {
+            case .cancelled:
+                return
+            case .failed:
+                self.fail(isKo ? "출력 폴더에 PDF를 저장하지 못했습니다." : "Failed to publish chapter PDF to output folder.", gen: gen)
+                return
+            case .committed(let artifact):
+                committed = artifact
+            }
+            let summary = isKo
+                ? "‘\(chapter.title)’ 저장 완료 (\(chapter.pageCount)쪽)"
+                : "Saved ‘\(chapter.title)’ (\(chapter.pageCount) pages)"
+            self.finish(summary: summary, paths: [committed.url.path], gen: gen)
         }
     }
 

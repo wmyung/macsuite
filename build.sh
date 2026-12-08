@@ -700,6 +700,7 @@ if (( TEST )); then
         Sources/Vorssaint/Core/YouTubeDownloaderStrings.swift
         Sources/Vorssaint/Services/Media/PDFFileToolsSupport.swift
         Sources/Vorssaint/Services/Media/PDFVisualEditorSupport.swift
+        Sources/Vorssaint/Services/Media/PDFChapterSplitSupport.swift
         Sources/Vorssaint/Services/Media/HWPDocumentSupport.swift
         Sources/Vorssaint/Core/PDFFileToolsStrings.swift
         Sources/Vorssaint/Services/AgentUsage/AITokenBarSupport.swift

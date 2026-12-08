@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.10.0:
+  - **PDF Chapter Splitter — Embedded Bookmarks, Visual Page Split Picker, Text Heading Auto-Detection & Batch PDF/ZIP Export (`PDFChapterSplitSupport` / `PDFFileToolsService` / `PDFChapterSplitView` / `PDFFileToolsSettings`)**:
+    - Added a dedicated **챕터별 분할 (Chapter Split)** workspace tab inside **PDF · 파일 변환 · 압축 관리** running 100% locally on macOS (zero uploads, lossless `PDFKit` page copy with per-chapter `autoreleasepool` for large textbooks, academic proceedings, and manuals).
+    - **Automatic Embedded Bookmark (`PDFOutline`) Recognition**: Extracts embedded PDF Table of Contents with selectable outline depth (`Level 1` / `Level 2` / `Level 3` / `All`), automatic front-matter (`표지 및 앞부분`) inclusion toggle, and same-page deduplication preferring shallower headings.
+    - **Bookmark-less Text Heading Auto-Detection & Even Split**: Scans page text off the main thread for standard Korean/English headings (`Chapter N`, `Part N`, `Appendix`, `제N장`, `부록`) while filtering out TOC dot-leader lines, plus quick even N-page splitting and manual page-number split entry.
+    - **Interactive Visual Page Browser**: Paginated 12-page thumbnail strip + large page previewer with slider scrubbing and 1-click scissors (`✂`) chapter boundary toggles on any page, backed by a single-document cached thumbnail renderer on `thumbQueue`.
+    - **Inline Chapter Editing & Flexible Export**: Rename chapters inline with live zero-padded sanitized filename previews (`01_...pdf`), check/uncheck specific chapters, merge with previous chapter, export a single chapter in 1 click, or batch export as **Individual PDFs Folder**, **Clean UTF-8 ZIP (`ditto --norsrc`, zero `__MACOSX` clutter)**, or **PDFs + ZIP**.
 - MacSuite v1.9.0:
   - **Unified Cloud & Network Drive Hub — Official Google Drive Quick Hub, Native Tailscale SMB, SFTP, WebDAV & S3/Cloudflare R2 (`CloudDriveMountSupport` / `CloudDriveMountService` / `CloudDriveMountSettings` / `MacSuiteQuickStrip`)**:
     - **Official Google Drive for Desktop Hub (Recommended for <=4 Accounts)**: Automatically detects `/Applications/Google Drive.app` and every connected `~/Library/CloudStorage/GoogleDrive-*` account, surfacing 1-click **Open in Finder** actions right inside Settings and the Menu Bar **Favorites** Quick Bar (zero OAuth `403 rate_limit_exceeded` blocks, native Apple File Provider sleep/wake).
