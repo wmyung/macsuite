@@ -286,8 +286,11 @@ struct MenuPanelView: View {
     }
 
     private var navigableChromeHeight: CGFloat {
-        let bannerHeight = updates.state.showsMenuPanelBanner(manualFeedbackVisible: updates.manualFeedbackVisible)
-            ? (max(updateBannerHeight, 48) + 12)
+        let showsPrimary = updates.state.showsMenuPanelBanner(manualFeedbackVisible: updates.manualFeedbackVisible)
+        let showsFailure = updates.lastInstallFailureCode != nil
+        let minBannerHeight: CGFloat = (showsPrimary && showsFailure) ? 132 : (showsFailure ? 84 : 48)
+        let bannerHeight = (showsPrimary || showsFailure)
+            ? (max(updateBannerHeight, minBannerHeight) + 12)
             : 0
         return 132 + bannerHeight
     }
@@ -2660,6 +2663,16 @@ struct UpdateBanner: View {
     @ObservedObject private var updates = UpdateService.shared
 
     var body: some View {
+        VStack(spacing: 6) {
+            primaryBanner
+            if let failureCode = updates.lastInstallFailureCode {
+                installFailureNotice(code: failureCode)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var primaryBanner: some View {
         switch updates.state {
         case let .available(version):
             let isBeta = UpdateServiceSupport.SemanticVersion(raw: version)?.isPrerelease ?? false
@@ -2735,6 +2748,48 @@ struct UpdateBanner: View {
         default:
             EmptyView()
         }
+    }
+
+    private func installFailureNotice(code: String) -> some View {
+        let isKo = l10n.language == .ko
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isKo ? "이전 업데이트 설치 실패 (\(code))" : "Previous update failed (\(code))")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(UpdateInstallerSupport.failureReason(for: code, language: l10n.language))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    updates.dismissInstallFailure()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            HStack(spacing: 8) {
+                Button(isKo ? "GitHub에서 직접 다운로드" : "Download from GitHub") {
+                    updates.openReleasesPage()
+                }
+                .controlSize(.mini)
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.orange.opacity(0.12))
+        )
     }
 
     /// With a known fraction the row shows a real bar and percentage; while

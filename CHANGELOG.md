@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.11.1:
+  - **Fixed Infinite In-App Self-Update Loop & Enforced Signed Release DMG Packaging (`build.sh` / `UpdateInstallerSupport` / `UpdateService` / `MenuPanelView` / `SettingsView`)**:
+    - Fixed the root cause where an unsigned `MacSuite-1.11.0.dmg` failed the in-app updater's strict leaf-certificate verification (`fail-dmg-verify`), silently relaunching the previous version and re-offering the same update indefinitely whenever notifications were muted.
+    - Added `./build.sh --package` which always signs the release DMG with the exact same signing identity as `MacSuite.app`, cryptographically self-verifies `codesign -v --strict -R="certificate leaf = H\"<app-leaf-sha1>\""` against the staged bundle before outputting assets (hard-failing on any unsigned or mismatched DMG), and builds `SHA256SUMS.txt`.
+    - Surfaced post-quit installer failure markers (`UpdateService.lastInstallFailureCode`) visibly inside both the Menu Panel `UpdateBanner` and Settings Update card with localized failure explanations (`UpdateInstallerSupport.failureReason`) and a direct **GitHub에서 직접 다운로드 / Download from GitHub** fallback button so users are never stuck in a silent retry loop.
+    - Cleaned up `run_pluginkit` inside `UpdateInstallerSupport.installerScript()` to use explicit positional dispatch instead of `"$@"`, fixing the elevated installer script argument-reuse invariant (`UpdateFeatureTests` 100% pass).
 - MacSuite v1.11.0:
   - **Settings Discoverability, Updated Feature Descriptions & Searchable Features Hub (`SettingsDiscoverySupport` / `SettingsSearchSupport` / `SettingsDirectory` / `SettingsView` / `FeatureHubSettings` / `CutPasteSettings`)**:
     - **Renamed `잘라내기 및 붙여넣기` to `Finder 우클릭 메뉴` (`Finder Right-Click Menu`) & Indexed All Right-Click Actions**: Renamed the sidebar & Features Hub entry from `잘라내기 및 붙여넣기` (`Cut & paste`) to **`Finder 우클릭 메뉴` / `Finder Right-Click Menu`** with a Finder menu icon (`filemenu.and.selection`), updated the combined page header to **`Finder 우클릭 · 단축키` / `Finder Menu & Shortcuts`**, added an overview header & explicit section headers on `CutPasteSettings`, and indexed all 9 Finder context-menu toggles (`압축 관리`, `임시 파일 전송`, `빠른 원클릭 변환`, `파일 변환기`, `PDF 도구`, `미디어 압축`, `이미지 OCR`, `앱 완전 제거`, `선반에 담기`) directly to the `.finderContextMenu` section anchor.

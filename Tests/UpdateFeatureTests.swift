@@ -1045,6 +1045,14 @@ enum UpdateFeatureTests {
                && elevated.components(separatedBy: "\"$@\"").count == 3,
                "elevated installer names its arguments once and reuses them for the fallback")
 
+        for code in ["fail-dmg-verify", "fail-verify", "fail-copy", "fail-swap", "fail-mount", "fail-version", "fail-no-app-in-dmg", "fail-tempdir"] {
+            for lang in [AppLanguage.ko, .enUS] {
+                let reason = UpdateInstallerSupport.failureReason(for: code, language: lang)
+                suite.expect(!reason.isEmpty && !reason.contains("\u{2014}") && !reason.contains("..."),
+                             "failureReason(\(code), \(lang.rawValue)) is clear and obeys string hygiene")
+            }
+        }
+
         // The fallback branch has to be chosen on whether perl is there, never
         // on an exit code: perl execs the payload, so the status the shell sees
         // is the payload's own. Every `exit 1` inside the installer script would

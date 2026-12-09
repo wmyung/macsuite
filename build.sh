@@ -32,17 +32,23 @@ trap 'exit 1' INT TERM HUP
 # bundle id, so it coexists with the official app); --install puts it in /Applications.
 DEV=0
 INSTALL=0
+PACKAGE=0
 TEST=0
 TEST_ARGS=()
 for arg in "$@"; do
     case "$arg" in
         --dev)     DEV=1 ;;
         --install) INSTALL=1 ;;
+        --package) PACKAGE=1 ;;
         --test)    TEST=1 ;;
         --test-suite=*) TEST=1; TEST_ARGS+=("--suite=${arg#*=}") ;;
         --list-tests) TEST=1; TEST_ARGS+=(--list) ;;
     esac
 done
+if (( DEV && PACKAGE )); then
+    echo "✗ --package cannot be combined with --dev" >&2
+    exit 1
+fi
 
 if (( DEV )); then
     APP_NAME="MacSuite (Developer)"
@@ -1270,4 +1276,69 @@ if (( INSTALL )); then
         fi
     fi
     echo "✓ Installed: $INSTALL_DEST"
+fi
+
+if (( PACKAGE )); then
+    echo "▸ Packaging signed release DMG & ZIP…"
+    APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$STAGE/Contents/Info.plist")"
+    if [[ -z "$APP_VERSION" ]]; then
+        echo "✗ Missing CFBundleShortVersionString in staged bundle" >&2
+        exit 1
+    fi
+    REPO_ROOT="$PWD"
+    DMG_OUT="dist/MacSuite-${APP_VERSION}.dmg"
+    ZIP_OUT="dist/MacSuite-${APP_VERSION}-arm64.zip"
+    PKG_TMP="$(mktemp -d)"
+    trap 'rm -rf "$PKG_TMP"; cleanup' EXIT
+    mkdir -p "$PKG_TMP/dmg" "$PKG_TMP/out" "$PKG_TMP/certs"
+    DMG_STAGE_OUT="$PKG_TMP/out/MacSuite-${APP_VERSION}.dmg"
+    ZIP_STAGE_OUT="$PKG_TMP/out/MacSuite-${APP_VERSION}-arm64.zip"
+    SUMS_STAGE_OUT="$PKG_TMP/out/SHA256SUMS.txt"
+
+    ditto --noextattr --noqtn "$STAGE" "$PKG_TMP/dmg/$APP_NAME.app"
+    ln -s /Applications "$PKG_TMP/dmg/Applications"
+    hdiutil create -volname "MacSuite ${APP_VERSION}" -srcfolder "$PKG_TMP/dmg" -ov -format UDZO "$DMG_STAGE_OUT"
+
+    # Sign the staged DMG with the exact same identity used to sign MacSuite.app.
+    # In-app self-updates verify the downloaded DMG against the running app's
+    # leaf certificate before mounting (`UpdateInstallerSupport.installerScript`).
+    if [[ -n "$DEVID" ]]; then
+        codesign_with_timestamp_retry --force --timestamp --sign "$DEVID" "$DMG_STAGE_OUT"
+    elif legacy_identity_installed; then
+        codesign --force --sign "$LEGACY_IDENTITY" "$DMG_STAGE_OUT"
+    else
+        echo "✗ Refusing to package unsigned release DMG: no signing identity available" >&2
+        exit 1
+    fi
+
+    # Cryptographically self-verify the staged DMG using the exact leaf-certificate
+    # requirement that UpdateInstallerSupport enforces during in-place updates.
+    codesign -d --extract-certificates="$PKG_TMP/certs/cert" "$STAGE" >/dev/null 2>&1
+    if [[ ! -s "$PKG_TMP/certs/cert0" ]]; then
+        echo "✗ Failed to extract leaf certificate from staged MacSuite.app" >&2
+        exit 1
+    fi
+    LEAF_SHA1="$(openssl x509 -inform DER -in "$PKG_TMP/certs/cert0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr '[:upper:]' '[:lower:]')"
+    if [[ ! "$LEAF_SHA1" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "✗ Invalid leaf certificate fingerprint: $LEAF_SHA1" >&2
+        exit 1
+    fi
+    if ! codesign -v --strict -R="certificate leaf = H\"$LEAF_SHA1\"" "$DMG_STAGE_OUT" >/dev/null 2>&1; then
+        echo "✗ Packaged DMG failed leaf-certificate verification (H\"$LEAF_SHA1\")" >&2
+        exit 1
+    fi
+    echo "✓ Verified signed DMG: MacSuite-${APP_VERSION}.dmg (leaf H\"$LEAF_SHA1\")"
+
+    (cd "$PKG_TMP/dmg" && ditto -c -k --sequesterRsrc --keepParent "$APP_NAME.app" "$ZIP_STAGE_OUT")
+    (cd "$PKG_TMP/out" && shasum -a 256 "MacSuite-${APP_VERSION}.dmg" "MacSuite-${APP_VERSION}-arm64.zip" > "$SUMS_STAGE_OUT")
+
+    # Promote verified release artifacts into dist/ only after all checks pass.
+    mkdir -p "$REPO_ROOT/dist"
+    mv -f "$DMG_STAGE_OUT" "$REPO_ROOT/$DMG_OUT"
+    mv -f "$ZIP_STAGE_OUT" "$REPO_ROOT/$ZIP_OUT"
+    mv -f "$SUMS_STAGE_OUT" "$REPO_ROOT/dist/SHA256SUMS.txt"
+    rm -rf "$PKG_TMP"
+    trap cleanup EXIT
+    echo "✓ Release assets ready:"
+    cat dist/SHA256SUMS.txt
 fi

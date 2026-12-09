@@ -775,6 +775,39 @@ struct UpdatesView: View {
                 }
             }
 
+            if let failureCode = updates.lastInstallFailureCode {
+                let isKo = l10n.language == .ko
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(isKo ? "이전 업데이트 설치 실패 (\(failureCode))" : "Previous update failed (\(failureCode))")
+                            .font(.callout.weight(.medium))
+                        Text(UpdateInstallerSupport.failureReason(for: failureCode, language: l10n.language))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(isKo ? "GitHub에서 직접 다운로드" : "Download from GitHub") {
+                            updates.openReleasesPage()
+                        }
+                        .controlSize(.small)
+                    }
+                    Spacer()
+                    Button {
+                        updates.dismissInstallFailure()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
             if let lastChecked = updates.lastChecked {
                 Text("\(l10n.s.updateLastChecked) \(Self.format(lastChecked))")
                     .font(.caption)

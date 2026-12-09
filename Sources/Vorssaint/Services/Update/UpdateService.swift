@@ -29,13 +29,22 @@ final class UpdateService: ObservableObject {
     /// Markdown release notes for the available update, shown in the pre-install
     /// preview. Set alongside `.available`; cleared otherwise.
     @Published private(set) var availableNotes: String?
+    /// Failure marker from the most recent post-quit installer attempt (e.g.
+    /// `fail-dmg-verify`, `fail-swap`), surfaced inline in the UI so users are
+    /// never caught in a silent update loop when notifications are muted.
+    @Published private(set) var lastInstallFailureCode: String?
     /// Invoked on the main thread right before preferences are flushed and the
     /// installer swaps the bundle, so AppDelegate can snapshot live menu bar
     /// visibility and preferred positions.
     var beforeUpdateTerminate: ((String) -> Void)?
 
+    static let latestReleasePageURL = URL(string: "https://github.com/wmyung/macsuite/releases/latest")!
+    private static let visibleFailureBannerKey = "updateVisibleInstallFailureCode"
+    private static let visibleFailureURLKey = "updateVisibleInstallFailureURL"
+
     private let repository = "wmyung/macsuite"
     private var downloadURL: URL?
+    private var releasePageURL: URL?
     /// Size the release advertises for the asset, used to bound the download.
     private var downloadExpectedBytes: Int64?
     private var refreshTimer: Timer?
@@ -181,6 +190,7 @@ final class UpdateService: ObservableObject {
                 ) {
                     let versionClean = chosen.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
                     self.downloadURL = chosen.dmgURL
+                    self.releasePageURL = releases.first(where: { $0.tagName == chosen.tagName })?.htmlURL
                     self.downloadExpectedBytes = chosen.dmgExpectedBytes
                     self.availableNotes = ReleaseNotes.inAppUpdateNotes(from: chosen.body)
                     self.manualFeedbackClearWork?.cancel()
@@ -349,6 +359,11 @@ final class UpdateService: ObservableObject {
         try? fm.removeItem(at: resultURL)
         try? fm.removeItem(at: resultURL.appendingPathExtension("progress"))
 
+        // Remember the offered release URL so a post-quit failure still links
+        // directly to the exact release page (including beta releases).
+        if let pageURL = releasePageURL?.absoluteString {
+            UserDefaults.standard.set(pageURL, forKey: Self.visibleFailureURLKey)
+        }
         // Snapshot live menu bar visibility & positions and flush all user
         // preferences (feature choices, TailIME peers/rules, battery limits,
         // menu bar rules, etc.) to disk before handing off to the installer.
@@ -480,23 +495,41 @@ final class UpdateService: ObservableObject {
     }
 
     private func consumeInstallResult() {
-        guard let url = Self.installResultURL else { return }
+        let defaults = UserDefaults.standard
+        guard let url = Self.installResultURL else {
+            lastInstallFailureCode = defaults.string(forKey: Self.visibleFailureBannerKey)
+            return
+        }
         // A leftover progress file means an installer died mid-run (or is
         // still running right now); it is never a finished verdict.
         try? FileManager.default.removeItem(at: url.appendingPathExtension("progress"))
-        guard let marker = try? String(contentsOf: url, encoding: .utf8) else { return }
+        guard let marker = try? String(contentsOf: url, encoding: .utf8) else {
+            lastInstallFailureCode = defaults.string(forKey: Self.visibleFailureBannerKey)
+            return
+        }
         try? FileManager.default.removeItem(at: url)
-        guard let code = UpdateInstallerSupport.installFailureCode(fromMarker: marker) else {
+        let trimmedMarker = marker.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedMarker == "ok" {
             // The swap finished: this launch IS the new version, so any
             // remembered failure no longer applies.
-            UserDefaults.standard.removeObject(forKey: DefaultsKey.updateLastInstallFailure)
+            defaults.removeObject(forKey: DefaultsKey.updateLastInstallFailure)
+            defaults.removeObject(forKey: Self.visibleFailureBannerKey)
+            defaults.removeObject(forKey: Self.visibleFailureURLKey)
+            lastInstallFailureCode = nil
+            return
+        }
+        guard let code = UpdateInstallerSupport.installFailureCode(fromMarker: trimmedMarker) else {
+            // Ignore corrupted/unknown markers without wiping an existing failure state.
+            lastInstallFailureCode = defaults.string(forKey: Self.visibleFailureBannerKey)
             return
         }
         // Remember the failing step so the next attempt can route around it
-        // (copy/swap failures retry through the admin prompt), and check
-        // again soon so the update offer comes right back instead of
-        // looking silently dropped.
-        UserDefaults.standard.set(code, forKey: DefaultsKey.updateLastInstallFailure)
+        // (copy/swap failures retry through the admin prompt), surface it
+        // visibly in the app UI across restarts until dismissed or resolved,
+        // and check again soon so the update offer comes right back.
+        defaults.set(code, forKey: DefaultsKey.updateLastInstallFailure)
+        defaults.set(code, forKey: Self.visibleFailureBannerKey)
+        lastInstallFailureCode = code
         let s = L10n.shared.s
         Notifier.post(title: s.updateNotifyTitle,
                       body: "\(s.updateInstallFailedBody) (\(code))")
@@ -505,6 +538,17 @@ final class UpdateService: ObservableObject {
                 self?.check(manual: false)
             }
         }
+    }
+
+    func dismissInstallFailure() {
+        UserDefaults.standard.removeObject(forKey: Self.visibleFailureBannerKey)
+        UserDefaults.standard.removeObject(forKey: Self.visibleFailureURLKey)
+        lastInstallFailureCode = nil
+    }
+
+    func openReleasesPage() {
+        let savedURL = UserDefaults.standard.string(forKey: Self.visibleFailureURLKey).flatMap(URL.init(string:))
+        NSWorkspace.shared.open(releasePageURL ?? savedURL ?? Self.latestReleasePageURL)
     }
 
     // MARK: - Version compare
@@ -622,6 +666,7 @@ final class BoundedUpdateDownloadDelegate: NSObject, URLSessionDataDelegate {
 
 private struct GitHubRelease: Decodable {
     let tagName: String
+    let htmlURL: URL?
     let prerelease: Bool?
     let draft: Bool?
     let assets: [Asset]
@@ -629,6 +674,7 @@ private struct GitHubRelease: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
+        case htmlURL = "html_url"
         case prerelease
         case draft
         case assets

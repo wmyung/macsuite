@@ -67,9 +67,21 @@ enum UpdateInstallerSupport {
         cleanup_script() { case "$SCRIPT" in /*) /bin/rm -f "$SCRIPT";; esac; }
         run_pluginkit() {
             if running_as_root && [ -n "$ASUSER" ]; then
-                /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit "$@" 2>/dev/null
+                case "$#" in
+                    2) /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit "$1" "$2" 2>/dev/null ;;
+                    3) /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit "$1" "$2" "$3" 2>/dev/null ;;
+                    4) /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit "$1" "$2" "$3" "$4" 2>/dev/null ;;
+                    6) /usr/bin/sudo -n -u "#$ASUSER" /usr/bin/pluginkit "$1" "$2" "$3" "$4" "$5" "$6" 2>/dev/null ;;
+                    *) return 1 ;;
+                esac
             else
-                /usr/bin/pluginkit "$@" 2>/dev/null
+                case "$#" in
+                    2) /usr/bin/pluginkit "$1" "$2" 2>/dev/null ;;
+                    3) /usr/bin/pluginkit "$1" "$2" "$3" 2>/dev/null ;;
+                    4) /usr/bin/pluginkit "$1" "$2" "$3" "$4" 2>/dev/null ;;
+                    6) /usr/bin/pluginkit "$1" "$2" "$3" "$4" "$5" "$6" 2>/dev/null ;;
+                    *) return 1 ;;
+                esac
             fi
         }
         kill_ext_exec() {
@@ -339,6 +351,42 @@ enum UpdateInstallerSupport {
     /// elevating would just add a password prompt to the same failure.
     static func shouldForceAdminInstall(afterFailureCode code: String?) -> Bool {
         code == "fail-copy" || code == "fail-swap"
+    }
+
+    /// Human-readable explanation for an installer failure marker so failed
+    /// in-place updates surface clearly in the UI instead of looping silently.
+    static func failureReason(for code: String, language: AppLanguage) -> String {
+        let isKo = language == .ko
+        switch code {
+        case "fail-dmg-verify":
+            return isKo
+                ? "다운로드한 업데이트 DMG의 서명 검증에 실패했습니다."
+                : "Signature verification failed for the downloaded update DMG."
+        case "fail-verify":
+            return isKo
+                ? "새 앱 번들의 코드 서명 또는 Gatekeeper 검증에 실패했습니다."
+                : "Code signature or Gatekeeper verification failed for the new app bundle."
+        case "fail-copy", "fail-swap":
+            return isKo
+                ? "응용 프로그램 폴더 쓰기 권한이 부족하거나 기존 앱이 사용 중입니다."
+                : "Missing write permission in Applications or the existing app bundle is busy."
+        case "fail-mount":
+            return isKo
+                ? "업데이트 DMG 디스크 이미지를 마운트할 수 없습니다."
+                : "Could not mount the update DMG disk image."
+        case "fail-version":
+            return isKo
+                ? "다운로드한 앱 버전이 릴리스 버전과 일치하지 않습니다."
+                : "The downloaded app version did not match the release tag."
+        case "fail-no-app-in-dmg":
+            return isKo
+                ? "업데이트 DMG 안에서 MacSuite.app을 찾을 수 없습니다."
+                : "MacSuite.app was not found inside the update DMG."
+        default:
+            return isKo
+                ? "업데이트 설치 중 오류가 발생했습니다."
+                : "An error occurred while installing the update."
+        }
     }
 
     /// Whether a new download fraction crossed into the next whole percent,
