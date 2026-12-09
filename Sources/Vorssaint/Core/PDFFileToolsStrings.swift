@@ -73,7 +73,21 @@ struct PDFFileToolsStrings {
     let ffmpegNotice: String
 }
 
+struct PDFChapterSplitStrings {
+    let heroCardTitle: String
+    let documentToolsCardTitle: String
+    let pageBrowserCardTitle: String
+    let chaptersExportCardTitle: String
+}
+
 extension FeatureStrings {
+    static func pdfChapterSplit(_ language: AppLanguage) -> PDFChapterSplitStrings {
+        switch language {
+        case .ko: return .ko
+        default: return .enUS
+        }
+    }
+
     static func pdfFileTools(_ language: AppLanguage) -> PDFFileToolsStrings {
         switch language {
         case .ko: return .ko
@@ -94,10 +108,26 @@ extension FeatureStrings {
     }
 }
 
+extension PDFChapterSplitStrings {
+    static let ko = PDFChapterSplitStrings(
+        heroCardTitle: "PDF 챕터별 분할",
+        documentToolsCardTitle: "문서 분석 및 자동 분할 도구",
+        pageBrowserCardTitle: "페이지 미리보기 · 직접 챕터 나누기",
+        chaptersExportCardTitle: "챕터 목록 및 저장"
+    )
+
+    static let enUS = PDFChapterSplitStrings(
+        heroCardTitle: "Split PDF by Chapters",
+        documentToolsCardTitle: "Document & Auto-Split Tools",
+        pageBrowserCardTitle: "Visual Page Browser & Split Picker",
+        chaptersExportCardTitle: "Chapters & Export"
+    )
+}
+
 extension PDFFileToolsStrings {
     static let enUS = PDFFileToolsStrings(
         pageTitle: "PDF, File & Archive Tools",
-        hubDescription: "Visually edit PDF pages, convert documents/images/data/media, and compress or extract ZIP/7Z/TAR/RAR archives with password protection and Korean CP949 filename repair.",
+        hubDescription: "Visually edit PDF pages, split PDFs by chapters/bookmarks, convert HWP/documents/images/media, and compress or extract ZIP/7Z/TAR/RAR archives with password protection and Korean CP949 filename repair.",
         modeSection: "Workspace",
         tabVisualEditPDF: "Visual Pages",
         tabChapterSplitPDF: "Chapter Split",
@@ -166,7 +196,7 @@ extension PDFFileToolsStrings {
 
     static let ko = PDFFileToolsStrings(
         pageTitle: "PDF · 파일 변환 · 압축 관리",
-        hubDescription: "PDF 페이지 미리보기 편집, 주요 파일 상호 변환과 함께 Keka·반디집처럼 암호 압축, 스마트 압축 풀기, 미리보기 선택 해제, 한글 CP949 깨짐 복구를 로컬에서 처리합니다.",
+        hubDescription: "PDF 페이지 미리보기 편집·챕터별 분할(목차·북마크), HWP·문서·이미지·미디어 상호 변환과 함께 Keka·반디집처럼 암호 압축, 스마트 풀기, 미리보기 선택 해제, 한글 CP949 깨짐 복구를 로컬에서 처리합니다.",
         modeSection: "작업 선택",
         tabVisualEditPDF: "페이지 미리보기 편집",
         tabChapterSplitPDF: "챕터별 분할",

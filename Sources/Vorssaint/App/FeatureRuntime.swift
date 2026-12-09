@@ -305,7 +305,10 @@ final class FeatureRuntime: ObservableObject {
             ScreenRecorderService.shared.closeEditors(ownedBy: .mediaTools)
         },
         .pastePlain: { PastePlainService.shared.syncWithPreferences() },
-        .finderCutPaste: { FinderCutPaste.shared.syncWithPreferences() },
+        .finderCutPaste: {
+            FinderCutPaste.shared.syncWithPreferences()
+            FinderContextMenuService.shared.syncWithPreferences()
+        },
         .finderRename: { FinderRenameService.shared.syncWithPreferences() },
         .shelf: {
             ShelfService.shared.syncWithPreferences()

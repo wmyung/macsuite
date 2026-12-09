@@ -185,7 +185,7 @@ struct CloudDriveMountSettings: View {
     // MARK: - Official Google Drive for Desktop Hub (Recommended for <=4 accounts)
 
     private var officialGoogleDriveCard: some View {
-        SettingsCard(title: isKo ? "공식 Google Drive (권장 · 최대 4계정)" : "Official Google Drive (Recommended · Up to 4 Accounts)") {
+        SettingsCard(title: strings.officialGoogleDriveSection) {
             HStack(spacing: 10) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.title3)
@@ -725,7 +725,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "network",
-                title: isKo ? "호스트 / Tailscale IP" : "Host / Tailscale IP",
+                title: strings.smbHostLabel,
                 caption: isKo ? "예: 100.92.212.68 (Mac Pro) 또는 nas.local" : "e.g. 100.92.212.68 or nas.local"
             ) {
                 TextField("100.92.212.68", text: $smbHost)
@@ -735,7 +735,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "folder.badge.person.crop",
-                title: isKo ? "공유 폴더명 (필수)" : "Share Name (Required)",
+                title: strings.smbShareLabel,
                 caption: isKo ? "예: hongisu, Public, Data — 이름을 모르면 아래 ‘공유 목록 보기’로 Finder에서 확인할 수 있습니다." : "e.g. hongisu, Public, Data — click ‘Browse Shares’ below if unsure."
             ) {
                 TextField(isKo ? "예: hongisu" : "e.g. Data", text: $smbShare)
@@ -745,7 +745,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "person",
-                title: isKo ? "사용자명 (선택)" : "Username (Optional)",
+                title: strings.smbUsernameLabel,
                 caption: isKo ? "암호는 최초 연결 시 macOS 키체인 팝업에서 안전하게 입력·저장됩니다." : "Password is requested & saved natively by macOS Keychain on first connect."
             ) {
                 TextField(isKo ? "예: hongisu" : "e.g. user", text: $smbUsername)
@@ -824,7 +824,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "network",
-                title: isKo ? "호스트 / 포트" : "Host & Port",
+                title: strings.sftpHostPortLabel,
                 caption: isKo ? "Tailscale IP 또는 도메인과 SSH 포트(기본 22)" : "Tailscale IP or hostname and SSH port (default 22)"
             ) {
                 HStack(spacing: 6) {
@@ -839,7 +839,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "person",
-                title: isKo ? "SSH 사용자명" : "SSH Username",
+                title: strings.sftpUsernameLabel,
                 caption: isKo ? "예: hongisu, ubuntu, root" : "e.g. hongisu, ubuntu, root"
             ) {
                 TextField("ubuntu", text: $sftpUsername)
@@ -849,7 +849,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "key",
-                title: isKo ? "SSH 개인키 파일 (권장)" : "SSH Key File (Recommended)",
+                title: strings.sftpKeyFileLabel,
                 caption: isKo ? "비밀번호 없이 SSH 키로 안전하게 연결합니다." : "Passwordless auth using your SSH private key."
             ) {
                 HStack(spacing: 6) {
@@ -865,7 +865,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "lock.rectangle",
-                title: isKo ? "SSH 암호 (선택)" : "SSH Password (Optional)",
+                title: strings.sftpPasswordLabel,
                 caption: isKo ? "키 대신 암호 로그인 시에만 입력 (Keychain 암호화 저장)" : "Only if not using SSH key (stored encrypted in Keychain)"
             ) {
                 SecureField(isKo ? "비워두면 SSH 키 사용" : "Leave empty for SSH key", text: $sftpPassword)
@@ -875,7 +875,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "folder",
-                title: isKo ? "원격 시작 경로 (선택)" : "Remote Path (Optional)",
+                title: strings.sftpRemotePathLabel,
                 caption: isKo ? "예: /home/ubuntu 또는 /Users/hongisu (비우면 홈 디렉터리)" : "e.g. /home/ubuntu or /Users/hongisu (empty = home)"
             ) {
                 TextField("/home/ubuntu", text: $sftpRemotePath)
@@ -935,7 +935,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "link",
-                title: isKo ? "WebDAV 서버 주소" : "WebDAV Server URL",
+                title: strings.webdavURLLabel,
                 caption: isKo ? "예: https://nas.example.com:5006 또는 http://100.x.y.z:5005" : "e.g. https://nas.example.com:5006"
             ) {
                 TextField("https://nas.example.com:5006", text: $webdavURL)
@@ -945,7 +945,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "server.rack",
-                title: isKo ? "서버 종류" : "WebDAV Vendor",
+                title: strings.webdavVendorLabel,
                 caption: isKo ? "Synology·Koofr·pCloud는 ‘일반 WebDAV’를 선택하세요." : "Choose Generic WebDAV for Synology, Koofr, and pCloud."
             ) {
                 Picker("", selection: $webdavVendor) {
@@ -959,7 +959,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "person",
-                title: isKo ? "사용자명" : "Username",
+                title: strings.webdavUsernameLabel,
                 caption: isKo ? "WebDAV 계정 아이디" : "WebDAV account username"
             ) {
                 TextField("username", text: $webdavUsername)
@@ -969,7 +969,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "lock.rectangle",
-                title: isKo ? "암호 / 앱 비밀번호" : "Password / App Password",
+                title: strings.webdavPasswordLabel,
                 caption: isKo ? "Keychain에만 암호화 저장되며 설정·로그에 남지 않습니다." : "Stored encrypted in Keychain only."
             ) {
                 SecureField("••••••••", text: $webdavPassword)
@@ -1016,7 +1016,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "cloud",
-                title: isKo ? "S3 제공자" : "S3 Provider",
+                title: strings.s3ProviderLabel,
                 caption: isKo ? "Cloudflare R2 선택 시 Region ‘auto’와 R2 호환 옵션이 자동 적용됩니다." : "Cloudflare R2 automatically sets region ‘auto’ and R2 compatibility."
             ) {
                 Picker("", selection: $s3Provider) {
@@ -1043,7 +1043,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "link",
-                title: isKo ? "Endpoint URL" : "Endpoint URL",
+                title: strings.s3EndpointLabel,
                 caption: s3Provider == .cloudflare
                     ? (isKo ? "Cloudflare 대시보드 R2 › S3 API 주소 (https://<account_id>.r2.cloudflarestorage.com)" : "From Cloudflare R2 dashboard: https://<account_id>.r2.cloudflarestorage.com")
                     : (isKo ? "AWS S3는 비워둘 수 있으며, MinIO/기타 S3는 전체 HTTPS 주소 입력" : "Optional for AWS S3; required for MinIO / S3-compatible hosts")
@@ -1058,7 +1058,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "tray.full",
-                title: isKo ? "버킷 이름 & Region" : "Bucket & Region",
+                title: strings.s3BucketRegionLabel,
                 caption: isKo ? "버킷을 입력하면 해당 버킷 내부로 바로 마운트됩니다(비우면 전체 버킷 목록)." : "Optional bucket mounts directly inside that bucket (empty = all buckets)."
             ) {
                 HStack(spacing: 6) {
@@ -1073,7 +1073,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "key",
-                title: "Access Key ID",
+                title: strings.s3AccessKeyIDLabel,
                 caption: isKo ? "Keychain에만 안전하게 저장됩니다." : "Stored securely in macOS Keychain only."
             ) {
                 TextField("Access Key ID", text: $s3AccessKeyID)
@@ -1083,7 +1083,7 @@ struct CloudDriveMountSettings: View {
 
             SettingsRow(
                 symbol: "lock.shield",
-                title: "Secret Access Key",
+                title: strings.s3SecretAccessKeyLabel,
                 caption: isKo ? "Keychain에만 안전하게 저장됩니다." : "Stored securely in macOS Keychain only."
             ) {
                 SecureField("Secret Access Key", text: $s3SecretAccessKey)

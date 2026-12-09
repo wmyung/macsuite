@@ -65,7 +65,7 @@ extension FeatureStrings {
 extension MenuBarOrganizerStrings {
     static let enUS = MenuBarOrganizerStrings(
         pageTitle: "Menu Bar Organizer",
-        hubDescription: "Hides crowded menu bar icons behind a collapsible divider or an Enhanced Mode floating popup bar.",
+        hubDescription: "Like Bartender or Ice, hide crowded menu bar icons behind a collapsible divider with ⌘-drag or view them in an Enhanced Mode floating popup bar.",
         enable: "Organize menu bar icons",
         enableCaption: "Command-drag icons to the left of the divider in the menu bar to hide them.",
         modeLabel: "Display mode",
@@ -94,7 +94,7 @@ extension MenuBarOrganizerStrings {
 
     static let ko = MenuBarOrganizerStrings(
         pageTitle: "메뉴바 아이콘 정리",
-        hubDescription: "복잡한 메뉴바 아이콘을 구분자 뒤로 숨기거나 인핸스드 모드 플로팅 팝업 바로 깔끔하게 정리해 보여줍니다.",
+        hubDescription: "바텐더(Bartender)·Ice처럼 복잡한 메뉴바 아이콘을 ⌘+드래그로 구분자 뒤로 숨기거나 인핸스드 모드 플로팅 팝업 바로 깔끔하게 정리해 보여줍니다.",
         enable: "메뉴바 아이콘 정리 활성화",
         enableCaption: "메뉴바에서 Command 키를 누른 채 아이콘을 구분자 왼쪽으로 드래그해 숨깁니다.",
         modeLabel: "표시 모드",

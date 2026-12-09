@@ -160,7 +160,7 @@ extension AppFeature {
         case .keyboardMapper: return "keyboard.badge.ellipsis"
         case .clipboardHistory: return "doc.on.clipboard"
         case .pastePlain: return "doc.plaintext"
-        case .finderCutPaste: return "scissors"
+        case .finderCutPaste: return "filemenu.and.selection"
         case .finderRename: return "pencil"
         case .shelf: return "tray.full"
         case .urlCleaner: return "link"

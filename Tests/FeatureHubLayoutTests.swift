@@ -37,6 +37,9 @@ enum FeatureHubLayoutTests {
             Text("Dynamic Island").frame(height: 900).id(FeatureGroup.dynamicIsland)
         }
         var presetsCard: some View { Text("Presets").frame(height: 180) }
+        var isFilteringHub: Bool { false }
+        var visibleGroups: [FeatureGroup] { FeatureGroup.allCases.filter { $0 != .dynamicIsland } }
+        var emptySearchCard: some View { EmptyView() }
         func groupCard(_ group: FeatureGroup) -> some View {
             SettingsCard {
                 Text(group.rawValue)

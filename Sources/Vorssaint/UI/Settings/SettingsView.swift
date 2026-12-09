@@ -131,7 +131,10 @@ struct SettingsView: View {
             feature = nil
         }
         navigationFromSidebar = true
-        router.request(item.destination, sidebarFeature: feature)
+        let destination = feature == .finderCutPaste
+            ? FeatureSettingsDestination(.cutPaste, sectionAnchor: .finderContextMenu)
+            : item.destination
+        router.request(destination, sidebarFeature: feature)
     }
 
     var body: some View {
@@ -363,7 +366,7 @@ struct SettingsView: View {
                         }
                         .tag(item.id)
                         .id(item.id)
-                        .help(item.title)
+                        .help(sidebarTooltip(for: item))
                     }
                 }
             } header: {
@@ -388,10 +391,32 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func searchResultRows(_ searchResults: SearchResultsSnapshot) -> some View {
-        ForEach(searchResults.groups, id: \.parentSuggestion.id) { group in
-            searchPageRow(group, searchResults: searchResults)
-            ForEach(group.suggestions) { suggestion in
-                searchSuggestionRow(suggestion, searchResults: searchResults)
+        if searchResults.groups.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(l10n.language == .ko ? "일치하는 설정이 없습니다" : "No matching settings")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text(l10n.language == .ko
+                     ? "기능 허브에서 꺼져 있는 기능을 포함한 전체 기능을 검색하거나 둘러볼 수 있습니다."
+                     : "Browse or filter all installed and off features in the Features hub.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(l10n.language == .ko ? "기능 허브 열기" : "Open Features") {
+                    searchQuery = ""
+                    activeSearchIndex = nil
+                    router.request(FeatureSettingsDestination(.features))
+                }
+                .controlSize(.small)
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 4)
+        } else {
+            ForEach(searchResults.groups, id: \.parentSuggestion.id) { group in
+                searchPageRow(group, searchResults: searchResults)
+                ForEach(group.suggestions) { suggestion in
+                    searchSuggestionRow(suggestion, searchResults: searchResults)
+                }
             }
         }
     }
@@ -409,6 +434,7 @@ struct SettingsView: View {
                 .searchResultRowStyle(isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .help(searchTooltip(for: suggestion))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(suggestion.id)
     }
@@ -420,13 +446,66 @@ struct SettingsView: View {
         return Button {
             requestSearchItem(suggestion)
         } label: {
-            Label(suggestion.title, systemImage: suggestion.icon)
-                .searchResultRowStyle(isSelected: isSelected)
-                .padding(.leading, 18)
+            HStack(spacing: 6) {
+                Label(suggestion.title, systemImage: suggestion.icon)
+                    .foregroundStyle(suggestion.isUnavailableFeature ? .secondary : .primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if suggestion.isUnavailableFeature {
+                    Text(l10n.language == .ko ? "꺼짐" : "Off")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                }
+            }
+            .searchResultRowStyle(isSelected: isSelected)
+            .padding(.leading, 18)
         }
         .buttonStyle(.plain)
+        .help(searchTooltip(for: suggestion))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .id(suggestion.id)
+    }
+
+    private func sidebarTooltip(for item: SettingsSidebarItem) -> String {
+        let hub = FeatureStrings.hub(l10n.language)
+        switch item.id {
+        case .feature(let feature):
+            return feature.hubDescription(hub)
+        case .setting(.finderContextMenu):
+            return FeatureStrings.finderContextMenu(l10n.language).caption
+        case .page(let page):
+            let pageFeatures = FeatureVisibilitySupport.features(for: page)
+            if pageFeatures.count == 1, let only = pageFeatures.first {
+                return only.hubDescription(hub)
+            }
+            return item.title
+        default:
+            return item.title
+        }
+    }
+
+    private func searchTooltip(for suggestion: SettingsSearchSuggestion) -> String {
+        let hub = FeatureStrings.hub(l10n.language)
+        let detail: String? = {
+            if let feature = suggestion.featureHubTarget ?? suggestion.item.feature {
+                return feature.hubDescription(hub)
+            }
+            if case .setting(.finderContextMenu) = suggestion.item.id {
+                return FeatureStrings.finderContextMenu(l10n.language).caption
+            }
+            return nil
+        }()
+        if suggestion.isUnavailableFeature {
+            let suffix = l10n.language == .ko
+                ? "현재 꺼져 있는 기능입니다. 클릭하면 기능 허브에서 바로 켤 수 있습니다."
+                : "Currently off. Click to enable in Features."
+            if let detail { return "\(detail)\n\(suffix)" }
+            return suffix
+        }
+        return detail ?? suggestion.title
     }
 
     private func handleSearchKey(_ keyCode: UInt16,
@@ -540,7 +619,14 @@ struct SettingsView: View {
     private func requestSearchItem(_ suggestion: SettingsSearchSuggestion) {
         activeSearchIndex = nil
         let routed = SettingsSearchSupport.route(for: suggestion)
-        router.request(routed.destination, targetFeature: routed.targetFeature,
+        let destination: FeatureSettingsDestination = {
+            if case .item(_, .feature(.finderCutPaste)) = suggestion.id,
+               routed.targetFeature == nil {
+                return FeatureSettingsDestination(.cutPaste, sectionAnchor: .finderContextMenu)
+            }
+            return routed.destination
+        }()
+        router.request(destination, targetFeature: routed.targetFeature,
                        sidebarFeature: suggestion.item.feature)
     }
 

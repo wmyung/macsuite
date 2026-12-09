@@ -33,6 +33,8 @@ struct FeatureHubSettings: View {
     @State private var neverUsed: [AppFeature] = []
     /// The batch just uninstalled from that card, kept for its Undo.
     @State private var recentlyUninstalled: [AppFeature] = []
+    @State private var hubSearchQuery = ""
+    @State private var hubFilter: FeatureHubFilter = .all
 
     /// Below this, the offer would be more to read than it saves.
     private static let neverUsedMinimum = 3
@@ -89,10 +91,15 @@ struct FeatureHubSettings: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background { FeatureHubScrollAnchor() }
                 if tab == .features {
-                    dynamicIslandCard
-                    presetsCard
-                    ForEach(FeatureGroup.allCases.filter { $0 != .dynamicIsland }, id: \.self) { group in
+                    if !isFilteringHub {
+                        dynamicIslandCard
+                        presetsCard
+                    }
+                    ForEach(visibleGroups, id: \.self) { group in
                         groupCard(group)
+                    }
+                    if isFilteringHub && visibleGroups.isEmpty {
+                        emptySearchCard
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(hub.footerNote)
@@ -143,6 +150,8 @@ struct FeatureHubSettings: View {
         router.consumeFeatureTarget(id: request.id)
         revealID = request.id
         if tab == .permissions { tab = .features }
+        if !hubSearchQuery.isEmpty { hubSearchQuery = "" }
+        if hubFilter != .all { hubFilter = .all }
         if request.feature.group == .dynamicIsland {
             if request.feature != .notch { islandExtensionsExpanded = true }
         } else {
@@ -207,9 +216,71 @@ struct FeatureHubSettings: View {
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    /// The tally as a bar, with the two bulk actions beside it.
-    private var summaryCard: some View {
+    private var isFilteringHub: Bool {
+        !hubSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hubFilter != .all
+    }
+
+    private var visibleGroups: [FeatureGroup] {
+        if isFilteringHub {
+            return FeatureGroup.allCases.filter { !filteredMembers(in: $0).isEmpty }
+        }
+        return FeatureGroup.allCases.filter { $0 != .dynamicIsland }
+    }
+
+    private func filteredMembers(in group: FeatureGroup) -> [AppFeature] {
+        let members = AppFeature.features(in: group)
+        guard isFilteringHub else { return members }
+        return members.filter { feature in
+            switch hubFilter {
+            case .all: break
+            case .installed: guard feature.isAvailable else { return false }
+            case .available: guard !feature.isAvailable else { return false }
+            }
+            return FeatureDiscoverySupport.matchesHub(
+                query: hubSearchQuery,
+                title: feature.hubTitle(l10n.s, hub: hub, language: l10n.language),
+                description: feature.hubDescription(hub),
+                feature: feature,
+                language: l10n.language,
+                extraTitles: [
+                    feature.hubTitle(.enUS, hub: .enUS, language: .enUS),
+                    feature.hubTitle(.ko, hub: .ko, language: .ko),
+                ]
+            )
+        }
+    }
+
+    private var filteredMatchCount: Int {
+        FeatureGroup.allCases.reduce(0) { $0 + filteredMembers(in: $1).count }
+    }
+
+    private var emptySearchCard: some View {
         SettingsCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(l10n.language == .ko ? "조건에 맞는 기능이 없습니다" : "No matching features")
+                    .font(.headline)
+                Text(l10n.language == .ko
+                     ? "다른 키워드(예: 압축, 우클릭, 바텐더, SMB, PDF 챕터)로 검색하거나 필터를 초기화해 보세요."
+                     : "Try another keyword (e.g. archive, right-click, Bartender, SMB, chapter) or clear the filter.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(l10n.language == .ko ? "검색 · 필터 초기화" : "Clear Search & Filter") {
+                    hubSearchQuery = ""
+                    hubFilter = .all
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    /// The tally as a bar, with the two bulk actions beside it, plus instant
+    /// feature search & installed/off filter so nothing stays hidden.
+    private var summaryCard: some View {
+        let isKo = l10n.language == .ko
+        let totalCount = AppFeature.allCases.count
+        let installedCount = AppFeature.allCases.filter(\.isAvailable).count
+        let offCount = max(0, totalCount - installedCount)
+        return SettingsCard {
             HStack(spacing: 12) {
                 Text(String(format: hub.activeCountFormat,
                             features.availableCount, features.installableCount))
@@ -225,7 +296,67 @@ struct FeatureHubSettings: View {
                 .disabled(features.availableCount == 0)
             }
             InstalledShareBar(installed: features.availableCount, total: features.installableCount)
+
+            Divider().padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        isKo
+                            ? "기능·설명·키워드 검색 (예: 우클릭, 압축, 전송, 바텐더, SMB, PDF 챕터…)"
+                            : "Search features, descriptions, or keywords (e.g. archive, Bartender, SMB)…",
+                        text: $hubSearchQuery
+                    )
+                    .textFieldStyle(.plain)
+                    if !hubSearchQuery.isEmpty {
+                        Button {
+                            hubSearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isKo ? "검색 지우기" : "Clear search")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                HStack(spacing: 8) {
+                    hubFilterPill(.all, label: isKo ? "전체 (\(totalCount))" : "All (\(totalCount))")
+                    hubFilterPill(.installed, label: isKo ? "설치됨 (\(installedCount))" : "Installed (\(installedCount))")
+                    hubFilterPill(.available, label: isKo ? "미설치 · 꺼짐 (\(offCount))" : "Off (\(offCount))")
+                    Spacer(minLength: 8)
+                    if isFilteringHub {
+                        Text(isKo ? "\(filteredMatchCount)개 일치" : "\(filteredMatchCount) matching")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
+    }
+
+    private func hubFilterPill(_ filter: FeatureHubFilter, label: String) -> some View {
+        let active = hubFilter == filter
+        return Button {
+            hubFilter = filter
+        } label: {
+            Text(label)
+                .font(.caption.weight(active ? .semibold : .regular))
+                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     /// Installed switches that were never once turned on, offered as one
@@ -377,44 +508,55 @@ struct FeatureHubSettings: View {
 
     /// Groups start open and are measured before scrolling begins.
     /// Closing a group removes its feature rows until the user reopens it.
+    /// While filtering, results render directly without a non-functional collapse chevron.
     private func groupCard(_ group: FeatureGroup) -> some View {
-        let members = AppFeature.features(in: group)
-        let installed = members.filter(\.isAvailable).count
+        let allMembers = AppFeature.features(in: group)
+        let members = filteredMembers(in: group)
+        let installed = allMembers.filter(\.isAvailable).count
         return SettingsCard {
-            DisclosureGroup(isExpanded: Binding(
-                get: { expandedGroups.contains(group) },
-                set: { expanded in
-                    if expanded { expandedGroups.insert(group) }
-                    else { expandedGroups.remove(group) }
-                }
-            )) {
-                if expandedGroups.contains(group) {
-                    VStack(spacing: 0) {
-                        ForEach(members, id: \.self) { feature in
-                            FeatureHubRow(
-                                feature: feature,
-                                hub: hub,
-                                isHighlighted: highlightedFeature == feature
-                            )
-                            .id(feature)
-                            if feature != members.last {
-                                Divider().padding(.leading, 8)
-                            }
+            if isFilteringHub {
+                groupHeader(group, installed: installed, total: allMembers.count)
+                groupRows(members)
+            } else {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { expandedGroups.contains(group) },
+                    set: { expanded in
+                        if expanded { expandedGroups.insert(group) }
+                        else { expandedGroups.remove(group) }
+                    }
+                )) {
+                    if expandedGroups.contains(group) {
+                        groupRows(members)
+                        if group == .monitor,
+                           !FeatureVisibilitySupport.monitorFeatures.contains(where: \.isAvailable) {
+                            Text(hub.monitorAllOffNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    if group == .monitor,
-                       !FeatureVisibilitySupport.monitorFeatures.contains(where: \.isAvailable) {
-                        Text(hub.monitorAllOffNote)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                } label: {
+                    groupHeader(group, installed: installed, total: allMembers.count)
                 }
-            } label: {
-                groupHeader(group, installed: installed, total: members.count)
             }
         }
         .id(group)
+    }
+
+    private func groupRows(_ members: [AppFeature]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(members, id: \.self) { feature in
+                FeatureHubRow(
+                    feature: feature,
+                    hub: hub,
+                    isHighlighted: highlightedFeature == feature
+                )
+                .id(feature)
+                if feature != members.last {
+                    Divider().padding(.leading, 8)
+                }
+            }
+        }
     }
 
     private func groupHeader(_ group: FeatureGroup, installed: Int, total: Int) -> some View {
@@ -721,8 +863,10 @@ private struct FeatureHubRow: View {
         HStack(spacing: 12) {
             if opensSettings {
                 Button {
-                    SettingsRouter.shared.request(feature.settingsDestination,
-                                                  sidebarFeature: feature)
+                    let destination = feature == .finderCutPaste
+                        ? FeatureSettingsDestination(.cutPaste, sectionAnchor: .finderContextMenu)
+                        : feature.settingsDestination
+                    SettingsRouter.shared.request(destination, sidebarFeature: feature)
                 } label: {
                     rowContent(showsChevron: true)
                 }
@@ -1203,7 +1347,7 @@ extension AppFeature {
             return FeatureStrings.mouseClickDebounce(language).title
         case .clipboardHistory: return FeatureStrings.clipboard(language).title
         case .pastePlain: return s.pastePlainName
-        case .finderCutPaste: return s.cutPasteName
+        case .finderCutPaste: return FeatureStrings.finderContextMenu(language).sidebarTitle
         case .finderRename: return FeatureStrings.finderRename(language).hubTitle
         case .shelf: return s.shelfName
         case .urlCleaner: return s.urlCleanerName

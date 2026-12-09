@@ -4,6 +4,8 @@
 import Foundation
 
 struct FinderContextMenuStrings {
+    let sidebarTitle: String
+    let pageIntro: String
     let sectionTitle: String
     let enableLabel: String
     let caption: String
@@ -48,6 +50,8 @@ extension FeatureStrings {
 
 extension FinderContextMenuStrings {
     static let ko = FinderContextMenuStrings(
+        sidebarTitle: "Finder 우클릭 메뉴",
+        pageIntro: "Finder 우클릭 MacSuite 메뉴(ZIP·7Z 압축, 임시 전송, 빠른 변환, PDF, OCR, 앱 제거, 선반)와 ⌘X/⌘V 잘라내기, F2 이름 바꾸기를 한곳에서 관리합니다.",
         sectionTitle: "Finder 우클릭 메뉴 (MacSuite >)",
         enableLabel: "Finder 우클릭 메뉴에 MacSuite 하위 메뉴 표시",
         caption: "Finder나 바탕화면에서 파일·폴더를 우클릭하면 선택한 형식에 맞는 MacSuite 기능만 자동으로 모아서 보여줍니다.",
@@ -82,6 +86,8 @@ extension FinderContextMenuStrings {
     )
 
     static let enUS = FinderContextMenuStrings(
+        sidebarTitle: "Finder Right-Click Menu",
+        pageIntro: "Manage the Finder right-click MacSuite menu (ZIP/7Z archive, file share, quick convert, PDF, OCR, uninstall, shelf), ⌘X/⌘V cut & paste, and F2 rename in one place.",
         sectionTitle: "Finder right-click menu (MacSuite >)",
         enableLabel: "Show MacSuite submenu in Finder right-click menu",
         caption: "Right-clicking files or folders in Finder or on the Desktop reveals a MacSuite submenu tailored to the selected file types.",

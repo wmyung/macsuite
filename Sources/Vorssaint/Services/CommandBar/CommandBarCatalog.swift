@@ -944,7 +944,8 @@ enum CommandBarCatalog {
             .general: "action.openSettings", .cleaner: "action.cleaner", .uninstaller: "action.uninstaller",
         ]
         return rows.compactMap { item in
-            let keywords = SettingsSearchSupport.commandKeywords([item.title] + (labels[item.id] ?? []))
+            let keywords = SettingsSearchSupport.commandKeywords(
+                [item.title] + (labels[item.id] ?? []) + item.discoveryKeywords)
             let id: String
             switch item.id {
             case .page(let page):
@@ -964,7 +965,10 @@ enum CommandBarCatalog {
                 keywords: keywords, icon: .symbol(item.icon),
                 run: { _ in
                     let routed = SettingsSearchSupport.route(for: item, isAvailable: isAvailable)
-                    openSettings(at: routed.destination, targetFeature: routed.targetFeature,
+                    let destination = (item.id == .feature(.finderCutPaste) && routed.targetFeature == nil)
+                        ? FeatureSettingsDestination(.cutPaste, sectionAnchor: .finderContextMenu)
+                        : routed.destination
+                    openSettings(at: destination, targetFeature: routed.targetFeature,
                                  sidebarFeature: item.feature)
                 })
         }

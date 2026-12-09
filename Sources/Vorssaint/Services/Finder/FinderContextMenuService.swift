@@ -68,10 +68,15 @@ final class FinderContextMenuService: ObservableObject {
         drainPendingLaunchRequests()
     }
 
+    private var isFeatureEnabled: Bool {
+        AppFeature.finderCutPaste.isAvailable
+            && UserDefaults.standard.bool(forKey: DefaultsKey.finderContextMenuEnabled)
+    }
+
     func syncConfig() {
         let defaults = UserDefaults.standard
         let config = FinderContextMenuConfig(
-            enabled: defaults.bool(forKey: DefaultsKey.finderContextMenuEnabled),
+            enabled: isFeatureEnabled,
             languageCode: L10n.shared.language.rawValue,
             showArchiveTools: defaults.bool(forKey: DefaultsKey.finderContextMenuShowArchiveTools),
             showShelf: defaults.bool(forKey: DefaultsKey.finderContextMenuShowShelf),
@@ -98,10 +103,19 @@ final class FinderContextMenuService: ObservableObject {
         }
     }
 
+    func syncWithPreferences() {
+        syncConfig()
+        if isFeatureEnabled {
+            refreshExtensionStatus(autoRegisterIfEnabled: true)
+        } else {
+            disableExtension()
+        }
+    }
+
     func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: DefaultsKey.finderContextMenuEnabled)
         syncConfig()
-        if enabled {
+        if isFeatureEnabled {
             registerAndEnableExtension()
         } else {
             disableExtension()
@@ -134,8 +148,7 @@ final class FinderContextMenuService: ObservableObject {
             return
         }
         let extID = extensionBundleID
-        let shouldAutoRegister = autoRegisterIfEnabled
-            && UserDefaults.standard.bool(forKey: DefaultsKey.finderContextMenuEnabled)
+        let shouldAutoRegister = autoRegisterIfEnabled && isFeatureEnabled
         workQueue.async { [weak self] in
             let status: ExtensionStatus
             if shouldAutoRegister {
@@ -466,6 +479,7 @@ final class FinderContextMenuService: ObservableObject {
     // MARK: - Action Execution (Main Thread)
 
     private func execute(_ request: FinderContextMenuRequest) {
+        guard isFeatureEnabled else { return }
         let fm = FileManager.default
         let isKo = L10n.shared.language == .ko
         let urls: [URL] = request.paths.compactMap { rawPath in

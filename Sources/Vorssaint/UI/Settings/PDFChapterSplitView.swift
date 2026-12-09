@@ -43,6 +43,9 @@ struct PDFChapterSplitView: View {
     private let thumbsPerStripPage = 12
 
     private var isKo: Bool { l10n.language == .ko }
+    private var chapterStrings: PDFChapterSplitStrings {
+        FeatureStrings.pdfChapterSplit(l10n.language)
+    }
 
     private static let chapterPalette: [Color] = [
         .blue, .purple, .teal, .orange, .pink, .indigo, .green, .brown,
@@ -73,7 +76,7 @@ struct PDFChapterSplitView: View {
     // MARK: - Empty Hero Drop Zone
 
     private var emptyHeroCard: some View {
-        SettingsCard(title: isKo ? "PDF 챕터별 분할" : "Split PDF by Chapters") {
+        SettingsCard(title: chapterStrings.heroCardTitle) {
             VStack(spacing: 14) {
                 VStack(spacing: 6) {
                     Text(isKo ? "PDF 문서를 챕터별로 깔끔하게 분할하세요" : "Split PDF Documents Cleanly by Chapter")
@@ -172,7 +175,7 @@ struct PDFChapterSplitView: View {
     }
 
     private func documentHeaderCard(analysis: PDFChapterAnalysis) -> some View {
-        SettingsCard(title: isKo ? "문서 분석 및 자동 분할 도구" : "Document & Auto-Split Tools") {
+        SettingsCard(title: chapterStrings.documentToolsCardTitle) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: "doc.richtext.fill")
@@ -365,7 +368,7 @@ struct PDFChapterSplitView: View {
         let ownerChapterIdx = PDFChapterSplitSupport.chapterIndex(containing: currentPreviewPage, in: chapters)
         let isSplitHere = splitStarts.contains(currentPreviewPage)
 
-        return SettingsCard(title: isKo ? "페이지 미리보기 · 직접 챕터 나누기" : "Visual Page Browser & Split Picker") {
+        return SettingsCard(title: chapterStrings.pageBrowserCardTitle) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text(isKo
@@ -563,7 +566,7 @@ struct PDFChapterSplitView: View {
             includeNumberPrefix: includeNumberPrefix
         )
 
-        return SettingsCard(title: isKo ? "챕터 목록 및 저장" : "Chapters & Export") {
+        return SettingsCard(title: chapterStrings.chaptersExportCardTitle) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text(isKo

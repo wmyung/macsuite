@@ -285,6 +285,111 @@ enum SettingsFeatureTests {
                shown: false, without: [.brightness])
         suite.expect(pages(of: keys, without: [.brightness]).isEmpty,
                      "a missing utility has a Features row but its shortcut control has none")
+
+        // MARK: Discoverability, Finder right-click menu search, and disabled-feature search
+        let koItems = SettingsDirectory.searchItems(.ko, language: .ko, state: state())
+        let allOn: (AppFeature) -> Bool = { _ in true }
+        for query in ["우클릭", "우클릭메뉴", "우클릭 압축", "임시 파일 전송", "빠른 원클릭 변환", "이미지 텍스트 추출", "선반에 담기", "앱(.app) 완전 제거"] {
+            let groups = SettingsSearchSupport.groupedMatchingItems(
+                query: query, items: koItems, isAvailable: allOn)
+            let cutPasteGroup = groups.first { $0.id == .cutPaste }
+            let reachesContextMenu = cutPasteGroup?.suggestions.contains { suggestion in
+                SettingsSearchSupport.route(for: suggestion, isAvailable: allOn).destination
+                    == FeatureSettingsDestination(.cutPaste, sectionAnchor: .finderContextMenu)
+            } == true
+            suite.expect(reachesContextMenu,
+                         "Korean Settings search for \"\(query)\" reaches the Finder right-click menu anchor")
+        }
+
+        for (query, expectedPage) in [
+            ("챕터", SettingsPage.pdfFileTools),
+            ("챕터분할", SettingsPage.pdfFileTools),
+            ("pdf 챕터", SettingsPage.pdfFileTools),
+            ("북마크", SettingsPage.pdfFileTools),
+            ("HWP", SettingsPage.pdfFileTools),
+            ("반디집", SettingsPage.pdfFileTools),
+            ("SMB", SettingsPage.cloudDriveMount),
+            ("SFTP", SettingsPage.cloudDriveMount),
+            ("WebDAV", SettingsPage.cloudDriveMount),
+            ("Cloudflare R2", SettingsPage.cloudDriveMount),
+            ("구글드라이브", SettingsPage.cloudDriveMount),
+            ("바텐더", SettingsPage.menuBarOrganizer),
+            ("아이콘숨기기", SettingsPage.menuBarOrganizer),
+            ("윈앰프", SettingsPage.winampPlayer),
+        ] {
+            let groups = SettingsSearchSupport.groupedMatchingItems(
+                query: query, items: koItems, isAvailable: allOn)
+            suite.expect(groups.contains { $0.id == expectedPage },
+                         "Korean Settings search for \"\(query)\" surfaces \(expectedPage)")
+        }
+
+        // Disabled features remain discoverable via bilingual/app-name aliases and route to Features.
+        let withoutMenuBarOrganizer: (AppFeature) -> Bool = { $0 != .menuBarOrganizer }
+        for query in ["바텐더", "Bartender", "아이콘 숨기기"] {
+            let groups = SettingsSearchSupport.groupedMatchingItems(
+                query: query, items: koItems, isAvailable: withoutMenuBarOrganizer)
+            let hubGroup = groups.first { $0.id == .features }
+            let offMatch = hubGroup?.suggestions.first { suggestion in
+                let routed = SettingsSearchSupport.route(for: suggestion, isAvailable: withoutMenuBarOrganizer)
+                return routed.destination == FeatureSettingsDestination(.features)
+                    && routed.targetFeature == .menuBarOrganizer
+                    && suggestion.isUnavailableFeature
+            }
+            suite.expect(offMatch != nil,
+                         "searching \"\(query)\" while menuBarOrganizer is off surfaces it under Features as off")
+        }
+
+        // Feature Hub search helper matches by title, description, and bilingual aliases.
+        let koHub = FeatureStrings.hub(.ko)
+        let pdfDesc = FeatureStrings.pdfFileTools(.ko).hubDescription
+        suite.expect(
+            FeatureDiscoverySupport.matchesHub(
+                query: "북마크", title: FeatureStrings.pdfFileTools(.ko).pageTitle,
+                description: pdfDesc, feature: .pdfFileTools, language: .ko)
+            && FeatureDiscoverySupport.matchesHub(
+                query: "우클릭 압축", title: FeatureStrings.finderContextMenu(.ko).sidebarTitle,
+                description: koHub.descFinderCutPaste, feature: .finderCutPaste, language: .ko)
+            && AppFeature.finderCutPaste.hubTitle(.ko, hub: koHub, language: .ko) == "Finder 우클릭 메뉴"
+            && FeatureDiscoverySupport.matchesHub(
+                query: "바텐더", title: FeatureStrings.menuBarOrganizer(.ko).pageTitle,
+                description: FeatureStrings.menuBarOrganizer(.ko).hubDescription,
+                feature: .menuBarOrganizer, language: .ko)
+            && FeatureDiscoverySupport.matchesHub(
+                query: "Timer", title: FeatureStrings.notchActivities(.ko).timer,
+                description: FeatureStrings.notchActivities(.ko).timerDescription,
+                feature: .notchTimer, language: .ko)
+            && FeatureDiscoverySupport.matchesHub(
+                query: "타이머", title: FeatureStrings.notchActivities(.enUS).timer,
+                description: FeatureStrings.notchActivities(.enUS).timerDescription,
+                feature: .notchTimer, language: .enUS),
+            "Feature Hub search matches by title, description, and bilingual aliases")
+
+        // Bilingual Settings search finds Timer in Korean and 타이머 in English,
+        // and Command Bar keywords match space-removed Korean queries like 우클릭메뉴.
+        let enItems = SettingsDirectory.searchItems(.enUS, language: .enUS, state: state())
+        suite.expect(
+            SettingsSearchSupport.groupedMatchingItems(query: "Timer", items: koItems, isAvailable: allOn)
+                .contains { $0.id == .notch }
+            && SettingsSearchSupport.groupedMatchingItems(query: "타이머", items: enItems, isAvailable: allOn)
+                .contains { $0.id == .notch },
+            "bilingual Settings search finds Notch Timer across Korean and English")
+
+        let withoutCutPasteOrRename: (AppFeature) -> Bool = { $0 != .finderCutPaste && $0 != .finderRename }
+        let offRightClickGroups = SettingsSearchSupport.groupedMatchingItems(
+            query: "우클릭", items: koItems, isAvailable: withoutCutPasteOrRename)
+        suite.expect(
+            !offRightClickGroups.contains { $0.id == .cutPaste }
+            && offRightClickGroups.first { $0.id == .features }?.suggestions.contains {
+                let routed = SettingsSearchSupport.route(for: $0, isAvailable: withoutCutPasteOrRename)
+                return routed.targetFeature == .finderCutPaste && $0.isUnavailableFeature
+            } == true,
+            "when both Finder shortcuts are off, right-click search routes cleanly to Features")
+
+        let compactCommandKeywords = SettingsSearchSupport.commandKeywords(["Finder 우클릭 메뉴", "구글 드라이브"])
+        suite.expect(
+            CommandBarSearch.matches(title: "Finder 우클릭 메뉴", keywords: compactCommandKeywords, query: "우클릭메뉴")
+            && CommandBarSearch.matches(title: "클라우드 드라이브", keywords: compactCommandKeywords, query: "구글드라이브"),
+            "Command Bar matches space-removed Korean queries via compact command keywords")
     }
 
     static func run(_ suite: TestSuite) {

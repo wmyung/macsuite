@@ -57,6 +57,10 @@ struct SettingsSearchItem: Identifiable {
     let title: String
     let icon: String
     var terms: [SettingsSearchTerms]
+    /// Hidden bilingual/app-name discovery aliases (never shown as raw keyword
+    /// rows, and preserved when a feature is turned off so users can still
+    /// discover and re-enable it via Settings search).
+    var discoveryKeywords: [String]
     var keywords: [String] { terms.filter(\.shown).flatMap(\.titles) }
     /// The hub feature this result represents, when it corresponds to exactly
     /// one `AppFeature` — including a dedicated page result such as Homebrew,
@@ -65,12 +69,14 @@ struct SettingsSearchItem: Identifiable {
     var feature: AppFeature?
 
     init(id: ID, destination: FeatureSettingsDestination, title: String, icon: String,
-         keywords: [String] = [], terms: [SettingsSearchTerms] = [], feature: AppFeature? = nil) {
+         keywords: [String] = [], terms: [SettingsSearchTerms] = [],
+         discoveryKeywords: [String] = [], feature: AppFeature? = nil) {
         self.id = id
         self.destination = destination
         self.title = title
         self.icon = icon
         self.terms = [SettingsSearchTerms(keywords)] + terms
+        self.discoveryKeywords = discoveryKeywords
         self.feature = feature
     }
 }
@@ -92,6 +98,9 @@ struct SettingsSearchSuggestion: Identifiable {
     /// Features-page keyword rows use this to reveal the exact utility rather
     /// than opening the hub at an unrelated scroll position.
     var featureHubTarget: AppFeature? = nil
+    /// True when the matching feature is currently uninstalled/off and clicking
+    /// this row routes to Features so the user can turn it on.
+    var isUnavailableFeature: Bool = false
 }
 
 /// macOS Settings-style search group: the main page is shown once, followed
@@ -122,7 +131,8 @@ enum SettingsSearchSupport {
     /// destination. Clipboard History uses its section name so it stays
     /// distinguishable from the containing Clipboard page.
     static func featureItems(language: AppLanguage,
-                             title: (AppFeature) -> String) -> [SettingsSearchItem] {
+                             title: (AppFeature) -> String,
+                             discoveryKeywords: (AppFeature) -> [String] = { _ in [] }) -> [SettingsSearchItem] {
         AppFeature.allCases.map { feature in
             SettingsSearchItem(id: .feature(feature),
                                destination: feature.settingsDestination,
@@ -130,6 +140,7 @@ enum SettingsSearchSupport {
                                    ? FeatureStrings.commandBar(language).sourceClipboard
                                    : title(feature),
                                icon: feature.symbolName,
+                               discoveryKeywords: discoveryKeywords(feature),
                                feature: feature)
         }
     }
@@ -170,6 +181,9 @@ enum SettingsSearchSupport {
             }) else { return pageItem }
             var merged = pageItem
             merged.feature = match.feature
+            if !match.discoveryKeywords.isEmpty {
+                merged.discoveryKeywords += match.discoveryKeywords
+            }
             return merged
         }
         let dedupedFeatureItems = featureItems.filter { featureItem in
@@ -259,7 +273,8 @@ enum SettingsSearchSupport {
         for item in items {
             switch matchRank(foldedQuery: foldedQuery,
                              title: item.title,
-                             keywords: item.keywords) {
+                             keywords: item.keywords,
+                             discoveryKeywords: item.discoveryKeywords) {
             case .exactTitle: exactTitleMatches.append(item)
             case .title: titleMatches.append(item)
             case .keyword: keywordMatches.append(item)
@@ -318,25 +333,51 @@ enum SettingsSearchSupport {
             guard var builder = builders[page] else { continue }
 
             let isPage = item.id == .page(page)
+            let isUnavailable = item.feature.map { !isAvailable($0) } ?? false
+            let visibleTermTitles = item.terms
+                .filter { $0.isVisible(isAvailable) }
+                .flatMap(\.titles)
             if isPage {
-                if matchRank(foldedQuery: foldedQuery, title: item.title, keywords: []) != nil {
+                if matchRank(foldedQuery: foldedQuery, title: item.title, keywords: [],
+                             discoveryKeywords: item.discoveryKeywords) != nil {
                     builder.parentMatches = true
                 }
-            } else if matches(query: query, title: item.title) {
+            } else if matches(query: query, title: item.title, keywords: item.discoveryKeywords) {
                 appendSuggestion(
                     SettingsSearchSuggestion(id: .item(page, item.id),
                                              title: item.title,
                                              icon: item.icon,
-                                             item: item),
+                                             item: item,
+                                             isUnavailableFeature: isUnavailable),
                     to: &builder)
             }
+            var addedTermSuggestion = false
             for (groupIndex, group) in item.terms.enumerated() where group.isVisible(isAvailable) {
                 for (index, keyword) in group.titles.enumerated()
                     where keywordMatches(keyword, foldedQuery: foldedQuery) {
+                    addedTermSuggestion = true
                     appendSuggestion(SettingsSearchSuggestion(
                         id: .keyword(item.id, groupIndex, index), title: keyword, icon: item.icon,
                         item: group.item(on: item),
                         featureHubTarget: page == .features ? group.feature : nil), to: &builder)
+                }
+            }
+            // Multi-word queries (e.g. "pdf 챕터", "우클릭 압축") may span a
+            // title and a keyword/alias without matching any single label.
+            if !addedTermSuggestion && matchesAllTokens(
+                foldedQuery: foldedQuery,
+                candidates: [item.title] + visibleTermTitles + item.discoveryKeywords
+            ) {
+                if isPage {
+                    builder.parentMatches = true
+                } else {
+                    appendSuggestion(
+                        SettingsSearchSuggestion(id: .item(page, item.id),
+                                                 title: item.title,
+                                                 icon: item.icon,
+                                                 item: item,
+                                                 isUnavailableFeature: isUnavailable),
+                        to: &builder)
                 }
             }
             builders[page] = builder
@@ -422,14 +463,27 @@ enum SettingsSearchSupport {
         "jiggle": "pointer slightly", "interval": "update every",
     ]
 
-    /// The command bar ranks its own catalog, including English aliases.
+    /// The command bar ranks its own catalog, including English aliases and
+    /// compact (whitespace-removed) forms for Korean/multi-word phrases.
     static func commandKeywords(_ labels: [String]) -> String {
         let folded = labels.map(fold)
         let aliases = synonyms.keys.sorted().filter { alias in
             guard let word = synonyms[alias] else { return false }
             return folded.contains { $0.contains(word) }
         }
-        return (labels + aliases).joined(separator: " ")
+        var seen = Set<String>()
+        var compactForms: [String] = []
+        for label in labels {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.contains(where: \.isWhitespace) else { continue }
+            let joined = String(trimmed.unicodeScalars.filter {
+                !CharacterSet.whitespacesAndNewlines.contains($0)
+            })
+            if joined.count >= 2, seen.insert(fold(joined)).inserted {
+                compactForms.append(joined)
+            }
+        }
+        return (labels + aliases + compactForms).joined(separator: " ")
     }
 
     /// The query itself, then the query with each synonym word replaced.
@@ -440,17 +494,43 @@ enum SettingsSearchSupport {
         return [foldedQuery, replaced.joined(separator: " ")]
     }
 
+    private static func compact(_ folded: String) -> String {
+        String(folded.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+    }
+
     private static func keywordMatches(_ keyword: String, foldedQuery: String) -> Bool {
         let foldedKeyword = fold(keyword)
-        return queryVariants(foldedQuery).contains { foldedKeyword.contains($0) }
+        if queryVariants(foldedQuery).contains(where: { foldedKeyword.contains($0) }) {
+            return true
+        }
+        let compactQuery = compact(foldedQuery)
+        if compactQuery.count >= 2 && compact(foldedKeyword).contains(compactQuery) {
+            return true
+        }
+        return false
+    }
+
+    /// True when a multi-word query has every token matched by at least one
+    /// string in `candidates` (e.g. "pdf 챕터" or "우클릭 압축").
+    private static func matchesAllTokens(foldedQuery: String, candidates: [String]) -> Bool {
+        let tokens = foldedQuery.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard tokens.count >= 2 else { return false }
+        return tokens.allSatisfy { token in
+            candidates.contains { keywordMatches($0, foldedQuery: token) }
+        }
     }
 
     private static func matchRank(foldedQuery: String,
                                    title: String,
-                                   keywords: [String]) -> MatchRank? {
+                                   keywords: [String],
+                                   discoveryKeywords: [String] = []) -> MatchRank? {
         if fold(title) == foldedQuery { return .exactTitle }
         if keywordMatches(title, foldedQuery: foldedQuery) { return .title }
         if keywords.contains(where: { keywordMatches($0, foldedQuery: foldedQuery) }) { return .keyword }
+        if discoveryKeywords.contains(where: { keywordMatches($0, foldedQuery: foldedQuery) }) { return .keyword }
+        if matchesAllTokens(foldedQuery: foldedQuery, candidates: [title] + keywords + discoveryKeywords) {
+            return .keyword
+        }
         return nil
     }
 

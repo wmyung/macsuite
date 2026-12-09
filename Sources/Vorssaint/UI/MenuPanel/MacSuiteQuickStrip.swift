@@ -744,7 +744,7 @@ struct MacSuiteQuickStrip: View {
             case let .working(label, _): return label
             case .finished: return isKo ? "완료 · 파일 보기" : "Done · Reveal"
             case .failed: return isKo ? "오류 · 확인" : "Error · Check"
-            case .idle: return isKo ? "PDF 합치기·자르기 · 파일 변환" : "Merge/Split PDF · File Converter"
+            case .idle: return isKo ? "편집·챕터 분할 · 압축·변환" : "Edit/Chapters · Archive · Convert"
             }
         }()
         return Button {
@@ -759,7 +759,7 @@ struct MacSuiteQuickStrip: View {
                     .font(.system(size: 11))
                     .foregroundStyle(pdfTools.state.isBusy ? Color.orange : Color.accentColor)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(isKo ? "PDF 편집 · 파일 변환" : "PDF & File Converter")
+                    Text(isKo ? "PDF 편집 · 변환 · 압축" : "PDF, Convert & Archive")
                         .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                     Text(subtitle)

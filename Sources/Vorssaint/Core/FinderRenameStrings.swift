@@ -36,7 +36,7 @@ extension FeatureStrings {
 
 extension FinderRenameFeatureStrings {
     static let enUS = FinderRenameFeatureStrings(
-        pageTitle: "Finder shortcuts",
+        pageTitle: "Finder Menu & Shortcuts",
         hubTitle: "Rename shortcut",
         hubDescription: "Rename the selected file or folder with a shortcut you choose.",
         enableLabel: "Use a shortcut to rename",
@@ -126,7 +126,7 @@ extension FinderRenameFeatureStrings {
     )
 
     static let ko = FinderRenameFeatureStrings(
-        pageTitle: "Finder 단축키",
+        pageTitle: "Finder 우클릭 · 단축키",
         hubTitle: "이름 변경 단축키",
         hubDescription: "선택한 파일이나 폴더의 이름을 원하는 단축키로 변경합니다.",
         enableLabel: "단축키로 이름 변경",

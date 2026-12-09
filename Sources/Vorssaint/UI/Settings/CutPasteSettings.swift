@@ -47,6 +47,31 @@ struct CutPasteSettings: View {
     var body: some View {
         Form {
             Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(renameText.pageTitle)
+                        .font(.headline)
+                    Text(AppFeature.finderCutPaste.isAvailable
+                         ? contextMenuText.pageIntro
+                         : renameText.hubDescription)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        if AppFeature.finderCutPaste.isAvailable {
+                            overviewChip(contextMenuText.sidebarTitle, systemImage: "filemenu.and.selection")
+                            overviewChip("⌘X / ⌘V", systemImage: "scissors")
+                        }
+                        if AppFeature.finderRename.isAvailable {
+                            overviewChip(renameShortcut.displayString, systemImage: "pencil")
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.vertical, 2)
+            }
+
+            if AppFeature.finderCutPaste.isAvailable {
+                Section {
                 Toggle(contextMenuText.enableLabel, isOn: $contextMenuEnabled)
                     .onChange(of: contextMenuEnabled) { _, newValue in
                         contextMenu.setEnabled(newValue)
@@ -120,10 +145,11 @@ struct CutPasteSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                Text(contextMenuText.sectionTitle)
+                } header: {
+                    Text(contextMenuText.sectionTitle)
+                }
+                .settingsFormSectionAnchor(.finderContextMenu)
             }
-            .settingsFormSectionAnchor(.finderContextMenu)
 
             if AppFeature.finderCutPaste.isAvailable {
                 Section {
@@ -148,6 +174,8 @@ struct CutPasteSettings: View {
                             .font(.caption)
                             .foregroundStyle(.green)
                     }
+                } header: {
+                    Text(l10n.s.cutPasteName)
                 }
                 .settingsFormSectionAnchor(.finderCutPaste)
 
@@ -278,6 +306,15 @@ struct CutPasteSettings: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func overviewChip(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.primary.opacity(0.06), in: Capsule())
     }
 
     private func howRow(keys: [String], text: String) -> some View {

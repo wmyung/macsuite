@@ -195,11 +195,42 @@ enum SettingsDirectory {
                                    terms: item.terms)
             }
         let hub = FeatureStrings.hub(language)
-        let featureItems = SettingsSearchSupport.featureItems(language: language) { feature in
-            feature.hubTitle(s, hub: hub, language: language)
-        }
+        let enHub = FeatureStrings.hub(.enUS)
+        let koHub = FeatureStrings.hub(.ko)
+        let featureItems = SettingsSearchSupport.featureItems(
+            language: language,
+            title: { feature in
+                feature.hubTitle(s, hub: hub, language: language)
+            },
+            discoveryKeywords: { feature in
+                FeatureDiscoverySupport.discoveryKeywords(for: feature, language: language) + [
+                    feature.hubTitle(.enUS, hub: enHub, language: .enUS),
+                    feature.hubTitle(.ko, hub: koHub, language: .ko),
+                ]
+            })
         var items = SettingsSearchSupport.combinedItems(pageItems: pageItems,
                                                         featureItems: featureItems)
+        let finderContextMenu = FeatureStrings.finderContextMenu(language)
+        items.append(SettingsSearchItem(
+            id: .setting(.finderContextMenu),
+            destination: FeatureSettingsDestination(
+                .cutPaste, sectionAnchor: .finderContextMenu),
+            title: finderContextMenu.sectionTitle,
+            icon: "filemenu.and.selection",
+            keywords: [
+                finderContextMenu.enableLabel,
+                finderContextMenu.showArchiveToolsLabel,
+                finderContextMenu.showShelfLabel,
+                finderContextMenu.showFileShareLabel,
+                finderContextMenu.showQuickConvertLabel,
+                finderContextMenu.showFileConverterLabel,
+                finderContextMenu.showPDFToolsLabel,
+                finderContextMenu.showMediaToolsLabel,
+                finderContextMenu.showImageOCRLabel,
+                finderContextMenu.showAppUninstallerLabel,
+            ],
+            discoveryKeywords: FeatureDiscoverySupport.finderContextMenuDiscoveryKeywords,
+            feature: .finderCutPaste))
         items.append(SettingsSearchItem(
             id: .setting(.panelConfiguration),
             destination: FeatureSettingsDestination(
@@ -248,6 +279,7 @@ enum SettingsDirectory {
         let qrCodeGenerator = FeatureStrings.qrCodeGenerator(language)
         let youtubeDownloader = FeatureStrings.youtubeDownloader(language)
         let pdfFileTools = FeatureStrings.pdfFileTools(language)
+        let pdfChapterSplit = FeatureStrings.pdfChapterSplit(language)
         let aiTokenBar = FeatureStrings.aiTokenBar(language)
         let worldRadio = FeatureStrings.worldRadio(language)
         let aiPlaylistDJ = FeatureStrings.aiPlaylistDJ(language)
@@ -533,15 +565,8 @@ enum SettingsDirectory {
                 SettingsDirectoryItem(page: .cutPaste,
                                        title: FeatureStrings.finderRename(language).pageTitle,
                                        icon: "filemenu.and.selection",
-                                       keywords: [
-                                        FeatureStrings.finderContextMenu(language).sectionTitle,
-                                        FeatureStrings.finderContextMenu(language).enableLabel,
-                                        FeatureStrings.finderContextMenu(language).showArchiveToolsLabel,
-                                        "Finder", "우클릭", "컨텍스트", "확장", "압축", "ZIP", "Keka",
-                                        "right-click", "context menu", "submenu", "archive",
-                                       ],
                                        featureKeywords: [
-                                        (.finderCutPaste, [s.cutPasteEnable]),
+                                        (.finderCutPaste, [s.cutPasteName, s.cutPasteEnable]),
                                         (.finderRename,
                                          [FeatureStrings.finderRename(language).enableLabel]),
                                        ]),
@@ -567,7 +592,7 @@ enum SettingsDirectory {
                                                  tailscaleFileShare.downloadFolderLabel,
                                                  tailscaleFileShare.downloadConcurrencyLabel,
                                                  "Cloudflare", "Tailscale", "Funnel", "Serve", "LAN", "QR",
-                                                 "파일 공유", "임시 공유", "임시 주소", "임시 링크", "무제한",
+                                                 "파일 공유", "임시 파일 전송", "파일 전송", "임시 공유", "임시 주소", "임시 링크", "무제한",
                                                  "분할 다운로드", "이어받기", "대용량", "Resumable", "Chunked"]),
                 SettingsDirectoryItem(page: .cloudDriveMount,
                                       title: cloudDriveMount.pageTitle,
@@ -581,8 +606,27 @@ enum SettingsDirectory {
                                                  cloudDriveMount.sharedWithMeLabel,
                                                  cloudDriveMount.teamDriveLabel,
                                                  cloudDriveMount.engineSection,
+                                                 cloudDriveMount.officialGoogleDriveSection,
+                                                 cloudDriveMount.smbHostLabel,
+                                                 cloudDriveMount.smbShareLabel,
+                                                 cloudDriveMount.smbUsernameLabel,
+                                                 cloudDriveMount.sftpHostPortLabel,
+                                                 cloudDriveMount.sftpUsernameLabel,
+                                                 cloudDriveMount.sftpKeyFileLabel,
+                                                 cloudDriveMount.sftpPasswordLabel,
+                                                 cloudDriveMount.sftpRemotePathLabel,
+                                                 cloudDriveMount.webdavURLLabel,
+                                                 cloudDriveMount.webdavVendorLabel,
+                                                 cloudDriveMount.webdavUsernameLabel,
+                                                 cloudDriveMount.webdavPasswordLabel,
+                                                 cloudDriveMount.s3ProviderLabel,
+                                                 cloudDriveMount.s3EndpointLabel,
+                                                 cloudDriveMount.s3BucketRegionLabel,
+                                                 cloudDriveMount.s3AccessKeyIDLabel,
+                                                 cloudDriveMount.s3SecretAccessKeyLabel,
                                                  "RaiDrive", "Google Drive", "Cloud Drive", "rclone", "NFS", "Mount",
-                                                 "구글드라이브", "구글 드라이브", "클라우드 드라이브", "로컬 드라이브", "마운트", "다중 계정"]),
+                                                 "SMB", "SFTP", "WebDAV", "S3", "Cloudflare R2", "R2", "NAS", "Tailscale",
+                                                 "구글드라이브", "구글 드라이브", "클라우드 드라이브", "네트워크 드라이브", "로컬 드라이브", "마운트", "다중 계정"]),
                 SettingsDirectoryItem(page: .qrCodeGenerator,
                                       title: qrCodeGenerator.pageTitle,
                                       icon: "qrcode",
@@ -710,7 +754,7 @@ enum SettingsDirectory {
                                                  menuBarOrganizer.autoExpandExternalTitle,
                                                  "Hidden Bar", "Enhanced Mode", "Bartender", "Ice",
                                                  "NSStatusItemSpacing", "Notch",
-                                                 "히든", "히든바", "숨김", "메뉴바", "메뉴바 숨기기",
+                                                 "바텐더", "히든", "히든바", "숨김", "아이콘 숨기기", "메뉴바", "메뉴바 숨기기", "메뉴바 정리",
                                                  "인핸스드", "노치", "아이콘 간격"]),
                 SettingsDirectoryItem(page: .displayMode,
                                       title: displayMode.pageTitle,
@@ -786,6 +830,10 @@ enum SettingsDirectory {
                                                  pdfFileTools.outputFolderLabel,
                                                  pdfFileTools.tabVisualEditPDF,
                                                  pdfFileTools.tabChapterSplitPDF,
+                                                 pdfChapterSplit.heroCardTitle,
+                                                 pdfChapterSplit.documentToolsCardTitle,
+                                                 pdfChapterSplit.pageBrowserCardTitle,
+                                                 pdfChapterSplit.chaptersExportCardTitle,
                                                  pdfFileTools.tabMergePDF,
                                                  pdfFileTools.tabSplitEditPDF,
                                                  pdfFileTools.splitActionLabel,
@@ -812,8 +860,9 @@ enum SettingsDirectory {
                                                  pdfFileTools.archiveRecentSection,
                                                  pdfFileTools.recentSection,
                                                  "PDF", "합치기", "병합", "자르기", "분할", "추출",
+                                                 "챕터", "챕터 분할", "북마크", "목차", "Chapter", "Bookmark", "TOC",
                                                  "미리보기", "배열", "순서 변경",
-                                                 "회전", "파일 변환", "DOCX", "RTF", "HTML", "Markdown",
+                                                 "회전", "파일 변환", "HWP", "HWPX", "한글", "DOCX", "RTF", "HTML", "Markdown",
                                                  "PNG", "JPG", "HEIC", "CSV", "JSON", "TSV", "PLIST", "MP3", "MP4",
                                                  "압축", "압축 풀기", "해제", "암호 압축", "ZIP", "7Z", "RAR", "TAR", "ZST",
                                                  "Keka", "케카", "반디집", "Bandizip", "CP949", "Archive", "Unzip"]),
