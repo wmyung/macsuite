@@ -907,6 +907,8 @@ enum SettingsDirectory {
                                                  aiPlaylistDJ.voiceDuoModeLabel,
                                                  aiPlaylistDJ.voiceOpeningIntroLabel,
                                                  aiPlaylistDJ.voiceBetweenTracksLabel,
+                                                 aiPlaylistDJ.voiceCommentaryIntervalLabel,
+                                                 aiPlaylistDJ.directURLSection,
                                                  aiPlaylistDJ.voiceHost1Label,
                                                  aiPlaylistDJ.voiceHost2Label,
                                                  aiPlaylistDJ.voiceStyleCatalogLabel,

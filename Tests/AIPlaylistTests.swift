@@ -750,12 +750,120 @@ enum AIPlaylistTests {
 
         for lang in [AppLanguage.ko, .enUS] {
             let s = FeatureStrings.aiPlaylistDJ(lang)
-            let combined = [s.djModeToggleLabel, s.djModeOffCaption, s.djModeOnCaption].joined(separator: " ")
+            let combined = [s.djModeToggleLabel, s.djModeOffCaption, s.djModeOnCaption,
+                            s.voiceCommentaryIntervalLabel, s.voiceCommentaryIntervalCaption,
+                            s.directURLSection, s.directURLPlaceholder, s.directURLPlayNowButton, s.directURLAddButton]
+                .joined(separator: " ")
             suite.expect(!s.djModeToggleLabel.isEmpty
                          && !s.djModeOffCaption.isEmpty
                          && !s.djModeOnCaption.isEmpty
+                         && !s.voiceCommentaryIntervalLabel.isEmpty
+                         && !s.directURLSection.isEmpty
                          && !combined.contains("\u{2014}"),
-                         "djMode toggle strings localized cleanly without em-dashes for \(lang.rawValue)")
+                         "djMode, commentary interval, and direct URL strings localized cleanly without em-dashes for \(lang.rawValue)")
         }
+
+        // 11. v1.14.0 Commentary interval (every X songs), style->name sync, direct YouTube URLs, & YouTube clutter removal
+        var intervalCast = AIDJVoiceCastConfig.default
+        intervalCast.commentaryIntervalTracks = 3
+        suite.expect(!AIDJVoiceSupport.shouldSpeakTransition(cast: intervalCast, tracksCompletedSinceLastTalk: 1)
+                     && !AIDJVoiceSupport.shouldSpeakTransition(cast: intervalCast, tracksCompletedSinceLastTalk: 2)
+                     && AIDJVoiceSupport.shouldSpeakTransition(cast: intervalCast, tracksCompletedSinceLastTalk: 3),
+                     "shouldSpeakTransition triggers only once tracksCompletedSinceLastTalk reaches commentaryIntervalTracks")
+
+        let legacyCastNoInterval = Data(#"{"duoMode":false,"host1":{"displayName":"태성","supertonicPreset":"midnight-fm-baritone","speed":0.95,"consentAttested":false},"host2":{"displayName":"서연","supertonicPreset":"dawn-ballad-velvet","speed":0.95,"consentAttested":false},"speakOpeningIntro":true,"speakBetweenTracks":true}"#.utf8)
+        let decodedLegacyCast = AIDJVoiceSupport.decodeCastConfig(legacyCastNoInterval)
+        suite.expect(decodedLegacyCast.clampedCommentaryInterval == 1,
+                     "legacy AIDJVoiceCastConfig without commentaryIntervalTracks defaults cleanly to 1")
+
+        let track3 = AIPlaylistTrack(
+            id: "trk00000003", title: "사건의 지평선", artist: "윤하", channel: "YOUNHA - Topic",
+            durationSeconds: 300, thumbnailURL: nil, reason: "시원한 록 사운드가 인상적이에요."
+        )
+        let multiRecapKo = AIDJVoiceSupport.buildTransitionClips(
+            recentTracks: [sampleTrack1, sampleTrack2],
+            nextTrack: track3,
+            trackNumber: 3,
+            cast: intervalCast,
+            korean: true,
+            hour: 22
+        )
+        suite.expect(multiRecapKo.count == 1
+                     && multiRecapKo[0].text.contains("Almost Blue")
+                     && multiRecapKo[0].text.contains("밤편지")
+                     && multiRecapKo[0].text.contains("연달아")
+                     && multiRecapKo[0].text.contains("사건의 지평선"),
+                     "multi-track commentary interval summarizes recent songs cleanly before introducing the next track")
+
+        // Explicit style pick updates host name even after previous custom name (while keeping text field editable)
+        suite.expect(AIDJVoiceStyleCatalog.resolvedDisplayName(
+            currentName: "내 커스텀 이름", hasCustomDisplayName: true, for: velvetPreset, korean: true, forcePresetDefault: true
+        ) == velvetPreset.defaultNameKo,
+                     "explicit voice style selection updates host display name to match the newly chosen style")
+
+        // Direct YouTube URL parser
+        suite.expect(AIPlaylistSupport.parseYouTubeURL("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == .video(videoID: "dQw4w9WgXcQ")
+                     && AIPlaylistSupport.parseYouTubeURL("https://youtu.be/dQw4w9WgXcQ?t=42") == .video(videoID: "dQw4w9WgXcQ")
+                     && AIPlaylistSupport.parseYouTubeURL("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PL46lv8oCcVbi6hCyo6") == .videoInPlaylist(videoID: "dQw4w9WgXcQ", playlistID: "PL46lv8oCcVbi6hCyo6")
+                     && AIPlaylistSupport.parseYouTubeURL("https://www.youtube.com/playlist?list=PL46lv8oCcVbi6hCyo6") == .playlist(playlistID: "PL46lv8oCcVbi6hCyo6")
+                     && AIPlaylistSupport.parseYouTubeURL("https://evil.example/watch?v=dQw4w9WgXcQ") == nil
+                     && AIPlaylistSupport.parseYouTubeURL("비 오는 밤 재즈") == nil,
+                     "parseYouTubeURL recognizes video, playlist, and video+playlist YouTube URLs while rejecting non-YouTube hosts and plain keywords")
+
+        let oembedJSON = Data(#"{"title":"[MV] 윤하(YOUNHA) - 사건의 지평선 | Official Video #윤하 🎵","author_name":"YOUNHA Official","thumbnail_url":"https://i.ytimg.com/vi/BBdC1rl5sKY/hqdefault.jpg"}"#.utf8)
+        let oembedCand = AIPlaylistSupport.parseYouTubeOEmbed(oembedJSON, videoID: "BBdC1rl5sKY")
+        suite.expect(oembedCand?.videoID == "BBdC1rl5sKY" && oembedCand?.uploader == "YOUNHA Official",
+                     "parseYouTubeOEmbed extracts single-video metadata cleanly")
+
+        let urlPlJSON = """
+        {"contents":{"playlistPanelRenderer":{"title":"Late Night Mix","contents":[
+          {"playlistPanelVideoRenderer":{"videoId":"6744glqD6lk","title":{"simpleText":"Through the Night"},"shortBylineText":{"runs":[{"text":"아이유 - 주제"}]},"lengthText":{"simpleText":"4:14"}}}
+        ]}}}
+        """
+        let parsedURLPl = AIPlaylistSupport.parseInnerTubePlaylistCandidates(Data(urlPlJSON.utf8))
+        suite.expect(parsedURLPl.playlistTitle == "Late Night Mix" && parsedURLPl.candidates.count == 1 && parsedURLPl.candidates[0].videoID == "6744glqD6lk",
+                     "parseInnerTubePlaylistCandidates extracts playlist title and tracks for direct URL imports")
+
+        // Anti-YouTube-clutter DJ speech & prompt hardening
+        let noisyMeta = AIPlaylistSupport.cleanTrackDisplayMetadata(
+            videoTitle: "[MV] 윤하 - 사건의 지평선 [가사/Lyrics/Eng Sub] | 구독과 좋아요 부탁드려요! #윤하 #발라드 🎵",
+            uploader: "YOUNHA Official"
+        )
+        suite.expect(noisyMeta.artist == "윤하"
+                     && noisyMeta.title == "사건의 지평선"
+                     && !noisyMeta.title.contains("구독")
+                     && !noisyMeta.title.contains("#")
+                     && !noisyMeta.title.contains("🎵"),
+                     "cleanTrackDisplayMetadata strips pipe promo tails, hashtags, emojis, and lyrics/sub tags")
+
+        let acdcMeta = AIPlaylistSupport.cleanTrackDisplayMetadata(
+            videoTitle: "AC/DC - Back In Black (Official 4K Video)",
+            uploader: "AC/DC - Topic"
+        )
+        suite.expect(acdcMeta.artist == "AC/DC" && acdcMeta.title.contains("Back In Black"),
+                     "display noise stripper preserves legitimate slashes like AC/DC")
+
+        let noisyTrack = AIPlaylistTrack(
+            id: "noisy123456",
+            title: "윤하 - 사건의 지평선 [가사/Lyrics] | 구독과 좋아요 03:45 #발라드 ✨",
+            artist: "윤하 - 주제",
+            channel: "윤하 - 주제",
+            durationSeconds: 300,
+            thumbnailURL: nil,
+            reason: nil
+        )
+        let spokenCleanTitle = AIDJVoiceSupport.spokenTitle(for: noisyTrack, korean: true)
+        let spokenCleanArtist = AIDJVoiceSupport.spokenArtist(for: noisyTrack, korean: true)
+        suite.expect(spokenCleanArtist == "윤하"
+                     && spokenCleanTitle == "사건의 지평선"
+                     && !spokenCleanTitle.contains("구독")
+                     && !spokenCleanTitle.contains("03:45")
+                     && !spokenCleanTitle.contains("윤하"),
+                     "spokenTitle and spokenArtist strip channel suffixes, duplicate artist prefixes, timestamps, hashtags, and YouTube promo clutter")
+
+        let songFocusedPrompt = AIPlaylistSupport.buildCurationPrompt(keyword: "새벽 발라드", count: 10, korean: true, includeDJ: true)
+        suite.expect(songFocusedPrompt.contains("SONG-CENTERED DJ COMMENTARY")
+                     && songFocusedPrompt.contains("NEVER mention YouTube"),
+                     "curation prompt enforces song-centered DJ commentary free of YouTube upload chatter")
     }
 }

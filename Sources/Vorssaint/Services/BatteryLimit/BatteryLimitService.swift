@@ -22,11 +22,14 @@ final class BatteryLimitService: ObservableObject {
     @Published private(set) var accessState: AccessState = .notRegistered
     @Published private(set) var snapshot: BatteryLimitSnapshot = .empty
     @Published private(set) var lastError: BatteryLimitErrorCode?
+    @Published private(set) var lastRegistrationMessage: String?
+    @Published private(set) var usingFallbackDaemon = false
     @Published private(set) var isWorking = false
     @Published private(set) var detectedConflicts: [String] = []
 
     private static let log = Logger(subsystem: BatteryLimitIdentifiers.appBundleID, category: "BatteryLimit")
     private let probeQueue = DispatchQueue(label: BatteryLimitIdentifiers.appBundleID + ".battery-limit.probe", qos: .utility)
+    private let registrationQueue = DispatchQueue(label: BatteryLimitIdentifiers.appBundleID + ".battery-limit.register", qos: .userInitiated)
     private var connection: NSXPCConnection?
     private var timer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -37,6 +40,31 @@ final class BatteryLimitService: ObservableObject {
 
     private static var appService: SMAppService {
         SMAppService.daemon(plistName: BatteryLimitIdentifiers.plistName)
+    }
+
+    private static var bundledHelperURL: URL {
+        Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchServices", isDirectory: true)
+            .appendingPathComponent(BatteryLimitIdentifiers.helperID, isDirectory: false)
+    }
+
+    private static var fallbackPlistURL: URL {
+        URL(fileURLWithPath: BatteryLimitHelperSupport.fallbackPlistPath(plistName: BatteryLimitIdentifiers.plistName))
+    }
+
+    private static func mapSMStatus(_ status: SMAppService.Status) -> BatteryLimitHelperRegistrationStatus {
+        switch status {
+        case .enabled: return .enabled
+        case .requiresApproval: return .requiresApproval
+        case .notRegistered: return .notRegistered
+        case .notFound: return .notFound
+        @unknown default: return .notFound
+        }
+    }
+
+    private static func isLaunchdJobLoaded() -> Bool {
+        let res = Shell.run("/bin/launchctl", ["print", "system/\(BatteryLimitIdentifiers.helperID)"], timeout: 2.0)
+        return res.status == 0
     }
 
     private static var helperVersion: String {
@@ -128,7 +156,16 @@ final class BatteryLimitService: ObservableObject {
     }
 
     func authorize() {
+        lastRegistrationMessage = nil
         refreshAccessState()
+        let strings = FeatureStrings.batteryLimit(L10n.shared.language)
+
+        if BatteryLimitHelperSupport.isUnstableInstallLocation(Bundle.main.bundlePath) {
+            lastError = .helperUnavailable
+            lastRegistrationMessage = strings.helperUnstableLocationMessage
+            return
+        }
+
         switch accessState {
         case .requiresApproval:
             SMAppService.openSystemSettingsLoginItems()
@@ -136,29 +173,267 @@ final class BatteryLimitService: ObservableObject {
             applyCurrentConfiguration()
         case .unavailable:
             lastError = .helperUnavailable
+            lastRegistrationMessage = strings.helperAdminFallbackFailedMessage
         case .notRegistered:
+            guard !isWorking else { return }
             isWorking = true
-            do {
-                try Self.appService.register()
-                UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
-                refreshAccessState()
-                isWorking = false
-                if accessState == .requiresApproval {
-                    SMAppService.openSystemSettingsLoginItems()
-                } else if accessState == .enabled {
-                    applyCurrentConfiguration()
+            lastError = nil
+
+            // Run SMAppService.register() on a concurrent utility queue with a bounded 5-second watchdog
+            // so a wedged macOS backgroundtaskmanagementd (BTM) can never freeze the UI or block fallback.
+            let completionLock = NSLock()
+            var handled = false
+            var timedOutFallbackStarted = false
+            let finishAttempt: (_ timedOut: Bool, _ nativeError: Error?) -> Void = { [weak self] timedOut, nativeError in
+                completionLock.lock()
+                if handled {
+                    let shouldCleanupLateNative = (!timedOut && timedOutFallbackStarted)
+                    completionLock.unlock()
+                    if shouldCleanupLateNative {
+                        // A slow native register() finished after fallback took over: unregister it
+                        // cleanly so native and fallback daemons never coexist.
+                        let st = Self.appService.status
+                        if st == .enabled || st == .requiresApproval {
+                            Self.appService.unregister { _ in }
+                        }
+                    }
+                    return
                 }
-            } catch {
-                isWorking = false
-                refreshAccessState()
-                if accessState == .requiresApproval {
-                    SMAppService.openSystemSettingsLoginItems()
-                } else {
-                    lastError = .helperUnavailable
+                handled = true
+                if timedOut {
+                    timedOutFallbackStarted = true
+                }
+                completionLock.unlock()
+
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.refreshAccessState()
+                    if !timedOut && self.accessState == .enabled {
+                        self.isWorking = false
+                        self.lastRegistrationMessage = nil
+                        self.applyCurrentConfiguration()
+                        self.startTimerIfNeeded()
+                        return
+                    }
+                    if !timedOut && self.accessState == .requiresApproval {
+                        self.isWorking = false
+                        SMAppService.openSystemSettingsLoginItems()
+                        self.startTimerIfNeeded()
+                        return
+                    }
+                    if timedOut {
+                        Self.log.notice("Native SMAppService battery-limit register timed out; falling back to LaunchDaemon install.")
+                    } else if let nativeError {
+                        Self.log.notice("Native SMAppService battery-limit register failed (\(nativeError.localizedDescription, privacy: .public)); falling back to LaunchDaemon install.")
+                    }
+                    self.installWithAdminFallback(forceWhenWorking: true)
+                }
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                var nativeError: Error?
+                do {
+                    try Self.appService.register()
+                    UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
+                } catch {
+                    nativeError = error
+                    // One clean reset retry only if unregister finishes cleanly without timeout/error
+                    // and the watchdog has not already fallen back.
+                    completionLock.lock()
+                    let alreadyTimedOut = handled
+                    completionLock.unlock()
+                    if !alreadyTimedOut && Self.appService.status == .notRegistered {
+                        let resetSem = DispatchSemaphore(value: 0)
+                        var unregError: Error?
+                        Self.appService.unregister { err in
+                            unregError = err
+                            resetSem.signal()
+                        }
+                        let waitResult = resetSem.wait(timeout: .now() + 2.0)
+                        completionLock.lock()
+                        let stillActive = !handled
+                        completionLock.unlock()
+                        if stillActive && waitResult == .success && unregError == nil {
+                            do {
+                                try Self.appService.register()
+                                UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
+                                nativeError = nil
+                            } catch {
+                                nativeError = error
+                            }
+                        }
+                    }
+                }
+                finishAttempt(false, nativeError)
+            }
+
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 5.0) {
+                finishAttempt(true, nil)
+            }
+            return
+        }
+        startTimerIfNeeded()
+    }
+
+    /// Directly installs & bootstraps the bundled signed helper into `/Library/PrivilegedHelperTools`
+    /// and `/Library/LaunchDaemons` via a single macOS administrator password prompt.
+    /// Verifies the root-owned helper binary's code signature as root before installation, and
+    /// safely restores normal charging before detaching any existing enabled native daemon.
+    func installWithAdminFallback(forceWhenWorking: Bool = false) {
+        guard forceWhenWorking || !isWorking else { return }
+        let strings = FeatureStrings.batteryLimit(L10n.shared.language)
+        if BatteryLimitHelperSupport.isUnstableInstallLocation(Bundle.main.bundlePath) {
+            isWorking = false
+            lastError = .helperUnavailable
+            lastRegistrationMessage = strings.helperUnstableLocationMessage
+            return
+        }
+        let bundledHelperPath = Self.bundledHelperURL.path
+        guard FileManager.default.isExecutableFile(atPath: bundledHelperPath) else {
+            isWorking = false
+            lastError = .helperUnavailable
+            lastRegistrationMessage = strings.helperAdminFallbackFailedMessage
+            return
+        }
+        guard let command = BatteryLimitHelperSupport.buildAdminInstallCommand(
+            helperID: BatteryLimitIdentifiers.helperID,
+            plistName: BatteryLimitIdentifiers.plistName,
+            bundledHelperPath: bundledHelperPath,
+            helperCodeRequirement: BatteryLimitIdentifiers.helperCodeRequirement
+        ) else {
+            isWorking = false
+            lastError = .helperUnavailable
+            lastRegistrationMessage = strings.helperAdminFallbackFailedMessage
+            return
+        }
+
+        isWorking = true
+        lastError = nil
+        lastRegistrationMessage = nil
+
+        let runElevatedInstall = { [weak self] in
+            AdminShell.run(command, prompt: strings.helperAdminInstallPrompt) { [weak self] ok in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.connection?.invalidate()
+                    self.connection = nil
+                    self.refreshAccessState()
+                    self.isWorking = false
+                    if ok && self.accessState == .enabled {
+                        UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
+                        self.lastError = nil
+                        self.lastRegistrationMessage = nil
+                        self.applyCurrentConfiguration()
+                        self.startTimerIfNeeded()
+                    } else if ok && self.accessState == .requiresApproval {
+                        SMAppService.openSystemSettingsLoginItems()
+                        self.startTimerIfNeeded()
+                    } else {
+                        self.lastError = .helperUnavailable
+                        self.lastRegistrationMessage = strings.helperAdminFallbackFailedMessage
+                    }
                 }
             }
         }
-        startTimerIfNeeded()
+
+        let failSafeAbort = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isWorking = false
+                self.refreshAccessState()
+                self.lastError = .helperUnavailable
+                self.lastRegistrationMessage = strings.helperAdminFallbackFailedMessage
+            }
+        }
+
+        // Safe handoff order:
+        // 1. If an enabled native SMAppService daemon is running, ask it to restore normal charging
+        //    first (with a bounded 2.5s timeout if it is wedged), then unregister it and confirm
+        //    unregister succeeded so two daemons never coexist or leave charging inhibited on cancel.
+        // 2. If native status is `.requiresApproval`, unregister it cleanly before proceeding.
+        let nativeStatus = Self.appService.status
+        if nativeStatus == .enabled {
+            registrationQueue.async { [weak self] in
+                guard let self else { return }
+                let restoreLock = NSLock()
+                let restoreSem = DispatchSemaphore(value: 0)
+                var restoreResponded = false
+                var restoreSucceeded = false
+                let conn = NSXPCConnection(machServiceName: BatteryLimitIdentifiers.helperID, options: .privileged)
+                conn.setCodeSigningRequirement(BatteryLimitIdentifiers.helperCodeRequirement)
+                conn.remoteObjectInterface = NSXPCInterface(with: BatteryLimitXPCProtocol.self)
+                conn.resume()
+                if let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in restoreSem.signal() }) as? BatteryLimitXPCProtocol {
+                    proxy.prepareForUnregister { data in
+                        let ok: Bool
+                        if let resp = BatteryLimitIPC.decodeResponse(data) {
+                            ok = resp.succeeded || !resp.snapshot.hasBattery
+                        } else {
+                            ok = false
+                        }
+                        restoreLock.lock()
+                        restoreResponded = true
+                        restoreSucceeded = ok
+                        restoreLock.unlock()
+                        restoreSem.signal()
+                    }
+                    _ = restoreSem.wait(timeout: .now() + 2.5)
+                }
+                conn.invalidate()
+
+                restoreLock.lock()
+                let responded = restoreResponded
+                let restored = restoreSucceeded
+                restoreLock.unlock()
+
+                // If the native daemon answered but explicitly failed hardware restore, abort safely.
+                if responded && !restored {
+                    Self.log.error("Aborting fallback install: active native daemon failed to restore normal charging.")
+                    failSafeAbort()
+                    return
+                }
+
+                let unregSem = DispatchSemaphore(value: 0)
+                let unregLock = NSLock()
+                var unregOK = false
+                Self.appService.unregister { error in
+                    unregLock.lock()
+                    unregOK = (error == nil)
+                    unregLock.unlock()
+                    unregSem.signal()
+                }
+                let waited = unregSem.wait(timeout: .now() + 4.0)
+                unregLock.lock()
+                let didUnreg = unregOK
+                unregLock.unlock()
+                let detached = (waited == .success && didUnreg)
+                    || Self.appService.status == .notRegistered
+                    || Self.appService.status == .notFound
+                guard detached else {
+                    Self.log.error("Aborting fallback install: failed to detach existing native SMAppService daemon.")
+                    failSafeAbort()
+                    return
+                }
+                DispatchQueue.main.async {
+                    self.connection?.invalidate()
+                    self.connection = nil
+                    runElevatedInstall()
+                }
+            }
+        } else if nativeStatus == .requiresApproval {
+            Self.appService.unregister { error in
+                let detached = (error == nil)
+                    || Self.appService.status == .notRegistered
+                    || Self.appService.status == .notFound
+                guard detached else {
+                    failSafeAbort()
+                    return
+                }
+                runElevatedInstall()
+            }
+        } else {
+            runElevatedInstall()
+        }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -335,9 +610,14 @@ final class BatteryLimitService: ObservableObject {
     /// restores normal charging and removes the root LaunchDaemon registration ONLY
     /// after verifying restore succeeded (or no internal battery exists).
     static func restoreAndUnregisterForRemoval() -> Bool {
-        let status = appService.status
-        guard status == .enabled || status == .requiresApproval else { return true }
-        if status == .enabled {
+        let nativeStatus = appService.status
+        let legacyExists = FileManager.default.fileExists(atPath: fallbackPlistURL.path)
+        let legacyStatus: SMAppService.Status? = legacyExists ? SMAppService.statusForLegacyPlist(at: fallbackPlistURL) : nil
+        let isEnabled = (nativeStatus == .enabled) || (legacyExists && (legacyStatus == .enabled || isLaunchdJobLoaded()))
+        let needsTeardown = isEnabled || nativeStatus == .requiresApproval || legacyExists
+        guard needsTeardown else { return true }
+
+        if isEnabled {
             let sem = DispatchSemaphore(value: 0)
             var restoredOK = false
             let conn = NSXPCConnection(machServiceName: BatteryLimitIdentifiers.helperID, options: .privileged)
@@ -362,30 +642,76 @@ final class BatteryLimitService: ObservableObject {
                 return false
             }
         }
-        let unregSem = DispatchSemaphore(value: 0)
-        var unregOK = false
-        appService.unregister { error in
-            unregOK = (error == nil)
-            unregSem.signal()
+
+        var nativeOK = true
+        if nativeStatus == .enabled || nativeStatus == .requiresApproval {
+            let unregSem = DispatchSemaphore(value: 0)
+            var unregOK = false
+            appService.unregister { error in
+                unregOK = (error == nil)
+                unregSem.signal()
+            }
+            let unregWaited = unregSem.wait(timeout: .now() + 5.0)
+            nativeOK = (unregWaited == .success && unregOK) || appService.status == .notRegistered || appService.status == .notFound
         }
-        let unregWaited = unregSem.wait(timeout: .now() + 5.0)
-        return (unregWaited == .success && unregOK) || appService.status == .notRegistered || appService.status == .notFound
+
+        var legacyOK = true
+        if legacyExists,
+           let cmd = BatteryLimitHelperSupport.buildAdminUninstallCommand(
+               helperID: BatteryLimitIdentifiers.helperID,
+               plistName: BatteryLimitIdentifiers.plistName
+           ) {
+            let strings = FeatureStrings.batteryLimit(L10n.shared.language)
+            legacyOK = AdminShell.runSync(cmd, prompt: strings.helperAdminInstallPrompt)
+                || !FileManager.default.fileExists(atPath: fallbackPlistURL.path)
+        }
+        return nativeOK && legacyOK
     }
 
     // MARK: - Private helpers
 
     private func unregisterDaemon(completion: ((Bool) -> Void)?) {
-        Self.appService.unregister { [weak self] error in
-            DispatchQueue.main.async {
-                self?.refreshAccessState()
-                completion?(error == nil)
+        let nativeStatus = Self.appService.status
+        let needsNativeUnreg = (nativeStatus == .enabled || nativeStatus == .requiresApproval)
+        let hadLegacy = FileManager.default.fileExists(atPath: Self.fallbackPlistURL.path)
+
+        let finishLegacy: (_ nativeOK: Bool) -> Void = { [weak self] nativeOK in
+            if hadLegacy,
+               let cmd = BatteryLimitHelperSupport.buildAdminUninstallCommand(
+                   helperID: BatteryLimitIdentifiers.helperID,
+                   plistName: BatteryLimitIdentifiers.plistName
+               ) {
+                let strings = FeatureStrings.batteryLimit(L10n.shared.language)
+                AdminShell.run(cmd, prompt: strings.helperAdminInstallPrompt) { legacyOK in
+                    let removed = legacyOK || !FileManager.default.fileExists(atPath: Self.fallbackPlistURL.path)
+                    DispatchQueue.main.async {
+                        self?.refreshAccessState()
+                        completion?(nativeOK && removed)
+                    }
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self?.refreshAccessState()
+                    completion?(nativeOK)
+                }
             }
+        }
+
+        if needsNativeUnreg {
+            Self.appService.unregister { error in
+                let detached = (error == nil)
+                    || Self.appService.status == .notRegistered
+                    || Self.appService.status == .notFound
+                finishLegacy(detached)
+            }
+        } else {
+            finishLegacy(true)
         }
     }
 
     private func ensureHelperVersionCurrentAndApply() {
         let installedVersion = UserDefaults.standard.string(forKey: DefaultsKey.batteryLimitHelperVersion)
-        if installedVersion != Self.helperVersion {
+        if installedVersion != Self.helperVersion, !usingFallbackDaemon {
             try? Self.appService.register()
             UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
             refreshAccessState()
@@ -396,7 +722,22 @@ final class BatteryLimitService: ObservableObject {
     }
 
     private func refreshAccessState() {
-        switch Self.appService.status {
+        let native = Self.mapSMStatus(Self.appService.status)
+        let legacyExists = FileManager.default.fileExists(atPath: Self.fallbackPlistURL.path)
+        let legacyStatus: BatteryLimitHelperRegistrationStatus? = legacyExists
+            ? Self.mapSMStatus(SMAppService.statusForLegacyPlist(at: Self.fallbackPlistURL))
+            : nil
+        let loaded = legacyExists && (legacyStatus != .enabled) ? Self.isLaunchdJobLoaded() : false
+        let bundledExists = FileManager.default.isExecutableFile(atPath: Self.bundledHelperURL.path)
+        let resolved = BatteryLimitHelperSupport.resolveEffectiveStatus(
+            native: native,
+            legacyPlistExists: legacyExists,
+            legacyStatus: legacyStatus,
+            launchdJobLoaded: loaded,
+            bundledHelperExists: bundledExists
+        )
+        usingFallbackDaemon = resolved.usesFallback
+        switch resolved.status {
         case .enabled:
             accessState = .enabled
         case .requiresApproval:
@@ -404,8 +745,6 @@ final class BatteryLimitService: ObservableObject {
         case .notRegistered:
             accessState = .notRegistered
         case .notFound:
-            accessState = .unavailable
-        @unknown default:
             accessState = .unavailable
         }
     }

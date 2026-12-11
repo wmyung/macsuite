@@ -26,20 +26,24 @@ struct MacSuiteQuickStrip: View {
     @ObservedObject private var skyObservatory = SkyObservatoryService.shared
 
     @AppStorage(DefaultsKey.panelQuickStripHiddenIDs) private var hiddenIDsRaw = ""
+    @AppStorage(DefaultsKey.panelQuickStripAddedIDs) private var addedIDsRaw = ""
     @AppStorage(DefaultsKey.panelQuickStripOrder) private var customOrderRaw = ""
     @State private var isEditingQuickStrip = false
+    @State private var favoriteSearchQuery = ""
 
-    private var availableItems: Set<QuickStripItemID> {
-        Set(QuickStripItemID.allCases.filter { $0.feature.isAvailable })
+    private var availableFeatures: Set<AppFeature> {
+        _ = features.revision
+        return Set(AppFeature.allCases.filter(\.isAvailable))
     }
 
     private var hasAnyItem: Bool {
-        !availableItems.isEmpty
+        true
     }
 
-    private var partitioned: (pinned: [QuickStripItemID], overflow: [QuickStripItemID]) {
-        QuickStripSupport.partitionItems(
-            available: availableItems,
+    private var partitionedFavorites: (pinned: [QuickStripFavoriteID], overflow: [QuickStripFavoriteID]) {
+        QuickStripSupport.partitionFavorites(
+            availableFeatures: availableFeatures,
+            addedRaw: addedIDsRaw,
             hiddenRaw: hiddenIDsRaw,
             customOrderRaw: customOrderRaw
         )
@@ -51,7 +55,7 @@ struct MacSuiteQuickStrip: View {
         guard hasAny else { return false }
         let anyMounted = cloudDrive.accounts.contains { cloudDrive.states[$0.id]?.isMounted == true }
             || !cloudDrive.officialGoogleDrives.isEmpty
-        return partitioned.pinned.contains(.cloudDriveMount) || anyMounted
+        return partitionedFavorites.pinned.contains(.feature(.cloudDriveMount)) || anyMounted
     }
 
     var body: some View {
@@ -141,11 +145,22 @@ struct MacSuiteQuickStrip: View {
                     quickStripCustomizerCard
                 }
 
-                let rows = QuickStripSupport.pairRows(partitioned.pinned)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 6) {
-                        ForEach(row) { item in
-                            chipView(for: item)
+                let rows = QuickStripSupport.pairRows(partitionedFavorites.pinned)
+                if rows.isEmpty && !isEditingQuickStrip {
+                    Text(l10n.language == .ko
+                         ? "등록된 즐겨찾기가 없습니다. 오른쪽 ‘편집’을 눌러 원하는 메뉴를 추가하세요."
+                         : "No pinned favorites yet. Click ‘Edit’ to add any menu.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 6) {
+                            ForEach(row) { favorite in
+                                favoriteTileView(for: favorite)
+                            }
                         }
                     }
                 }
@@ -159,7 +174,7 @@ struct MacSuiteQuickStrip: View {
 
     private var quickStripHeaderBar: some View {
         let isKo = l10n.language == .ko
-        let overflow = partitioned.overflow
+        let overflow = partitionedFavorites.overflow
         return HStack(spacing: 6) {
             Text(isKo ? "즐겨찾기" : "Favorites")
                 .font(.system(size: 10, weight: .semibold))
@@ -167,18 +182,18 @@ struct MacSuiteQuickStrip: View {
             Spacer()
             if !overflow.isEmpty {
                 Menu {
-                    ForEach(overflow) { item in
+                    ForEach(overflow) { favorite in
                         Button {
-                            openFeature(for: item)
+                            openFavorite(favorite)
                         } label: {
-                            Label(item.label(korean: isKo), systemImage: item.sfSymbol)
+                            Label(favorite.label(s: l10n.s, language: l10n.language), systemImage: favorite.sfSymbol)
                         }
                     }
                     Divider()
                     Button {
                         isEditingQuickStrip = true
                     } label: {
-                        Label(isKo ? "빠른 메뉴 구성 편집…" : "Customize Quick Menu…", systemImage: "slider.horizontal.3")
+                        Label(isKo ? "빠른 메뉴 구성 편집…" : "Customize Favorites…", systemImage: "slider.horizontal.3")
                     }
                 } label: {
                     HStack(spacing: 3) {
@@ -200,6 +215,7 @@ struct MacSuiteQuickStrip: View {
 
             Button {
                 isEditingQuickStrip.toggle()
+                if !isEditingQuickStrip { favoriteSearchQuery = "" }
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: isEditingQuickStrip ? "checkmark" : "slider.horizontal.3")
@@ -216,111 +232,215 @@ struct MacSuiteQuickStrip: View {
                 )
             }
             .buttonStyle(.plain)
-            .help(isKo ? "빠른 메뉴에 올릴 항목 선택 및 순서 변경" : "Choose which tiles appear in Quick Menu and reorder")
+            .help(isKo ? "즐겨찾기에 올릴 메뉴 선택·추가 및 순서 변경" : "Choose, search, and reorder favorite menus")
+        }
+    }
+
+    private func favoriteMatchesSearch(_ favorite: QuickStripFavoriteID, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return true }
+        let titleKo = favorite.label(s: .ko, language: .ko).lowercased()
+        let titleEn = favorite.label(s: .enUS, language: .enUS).lowercased()
+        let titleCur = favorite.label(s: l10n.s, language: l10n.language).lowercased()
+        var haystack = "\(titleCur) \(titleKo) \(titleEn) \(favorite.storageToken.lowercased())"
+        if case .feature(let feature) = favorite {
+            let extra = FeatureDiscoverySupport.discoveryKeywords(for: feature, language: l10n.language)
+            haystack += " " + extra.joined(separator: " ").lowercased()
+        }
+        let compactHaystack = haystack.replacingOccurrences(of: " ", with: "")
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        return tokens.allSatisfy { tok in
+            haystack.contains(tok) || compactHaystack.contains(tok)
         }
     }
 
     private var quickStripCustomizerCard: some View {
         let isKo = l10n.language == .ko
-        let available = availableItems
-        let ordered = QuickStripSupport.orderedAvailableItems(available: available, customOrderRaw: customOrderRaw)
-        let hiddenSet = Set(QuickStripSupport.decodeIDs(hiddenIDsRaw))
+        let pinned = partitionedFavorites.pinned
+        let catalog = QuickStripSupport.allCatalogFavorites(availableFeatures: availableFeatures)
+        let query = favoriteSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let addCandidates = catalog.filter { fav in
+            !QuickStripSupport.isFavoritePinned(fav, addedRaw: addedIDsRaw, hiddenRaw: hiddenIDsRaw)
+                && favoriteMatchesSearch(fav, query: query)
+        }
 
         return VStack(alignment: .leading, spacing: 6) {
             Text(isKo
-                 ? "자주 쓰는 항목만 체크해 위 화면에 올리세요. 해제한 항목은 ‘더보기’ 메뉴에서 바로 열 수 있습니다."
-                 : "Check favorites to pin them above. Unchecked tools stay accessible in the ‘More’ menu.")
+                 ? "어떤 메뉴든 즐겨찾기에 추가하고 순서를 바꿀 수 있습니다. 설정 사이드바에서도 메뉴를 우클릭해 바로 등록할 수 있습니다."
+                 : "Pin or reorder any MacSuite menu here. You can also right-click any item in the Settings sidebar to favorite it.")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                TextField(
+                    isKo ? "모든 메뉴 검색해 즐겨찾기 추가…" : "Search any menu to add…",
+                    text: $favoriteSearchQuery
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 10))
+                if !favoriteSearchQuery.isEmpty {
+                    Button {
+                        favoriteSearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
             ScrollView {
-                VStack(spacing: 3) {
-                    ForEach(Array(ordered.enumerated()), id: \.element) { idx, item in
-                        let isPinned = !hiddenSet.contains(item)
-                        HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if query.isEmpty && !pinned.isEmpty {
+                        Text(isKo ? "등록된 즐겨찾기 (\(pinned.count))" : "Pinned (\(pinned.count))")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 2)
+
+                        ForEach(Array(pinned.enumerated()), id: \.element) { idx, favorite in
+                            HStack(spacing: 6) {
+                                Button {
+                                    let next = QuickStripSupport.toggleFavorite(
+                                        favorite,
+                                        addedRaw: addedIDsRaw,
+                                        hiddenRaw: hiddenIDsRaw
+                                    )
+                                    addedIDsRaw = next.addedRaw
+                                    hiddenIDsRaw = next.hiddenRaw
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color.accentColor)
+                                        Image(systemName: favorite.sfSymbol)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.primary)
+                                            .frame(width: 14)
+                                        Text(favorite.label(s: l10n.s, language: l10n.language))
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                HStack(spacing: 2) {
+                                    Button {
+                                        customOrderRaw = QuickStripSupport.moveFavorite(
+                                            favorite,
+                                            delta: -1,
+                                            in: pinned,
+                                            customOrderRaw: customOrderRaw
+                                        )
+                                    } label: {
+                                        Image(systemName: "chevron.up")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .frame(width: 16, height: 16)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(idx == 0 ? .quaternary : .secondary)
+                                    .disabled(idx == 0)
+
+                                    Button {
+                                        customOrderRaw = QuickStripSupport.moveFavorite(
+                                            favorite,
+                                            delta: 1,
+                                            in: pinned,
+                                            customOrderRaw: customOrderRaw
+                                        )
+                                    } label: {
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .frame(width: 16, height: 16)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(idx == pinned.count - 1 ? .quaternary : .secondary)
+                                    .disabled(idx == pinned.count - 1)
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Color.accentColor.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                        }
+                    }
+
+                    Text(query.isEmpty
+                         ? (isKo ? "추가 가능한 전체 메뉴 (\(addCandidates.count))" : "All menus to add (\(addCandidates.count))")
+                         : (isKo ? "검색 결과 (\(addCandidates.count))" : "Matches (\(addCandidates.count))"))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.top, query.isEmpty ? 6 : 2)
+
+                    if addCandidates.isEmpty {
+                        Text(isKo ? "추가할 메뉴가 없습니다." : "No matching menus to add.")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                    } else {
+                        ForEach(addCandidates) { favorite in
                             Button {
-                                hiddenIDsRaw = QuickStripSupport.toggleHidden(item, hiddenRaw: hiddenIDsRaw)
+                                let next = QuickStripSupport.toggleFavorite(
+                                    favorite,
+                                    addedRaw: addedIDsRaw,
+                                    hiddenRaw: hiddenIDsRaw
+                                )
+                                addedIDsRaw = next.addedRaw
+                                hiddenIDsRaw = next.hiddenRaw
                             } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: isPinned ? "checkmark.circle.fill" : "circle")
+                                    Image(systemName: "plus.circle")
                                         .font(.system(size: 11))
-                                        .foregroundStyle(isPinned ? Color.accentColor : .secondary)
-                                    Image(systemName: item.sfSymbol)
+                                        .foregroundStyle(.secondary)
+                                    Image(systemName: favorite.sfSymbol)
                                         .font(.system(size: 10))
-                                        .foregroundStyle(isPinned ? .primary : .secondary)
+                                        .foregroundStyle(.secondary)
                                         .frame(width: 14)
-                                    Text(item.label(korean: isKo))
-                                        .font(.system(size: 10, weight: isPinned ? .medium : .regular))
-                                        .foregroundStyle(isPinned ? .primary : .secondary)
+                                    Text(favorite.label(s: l10n.s, language: l10n.language))
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.primary)
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
                                 }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3.5)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-
-                            HStack(spacing: 2) {
-                                Button {
-                                    customOrderRaw = QuickStripSupport.moveItem(
-                                        item,
-                                        delta: -1,
-                                        available: available,
-                                        customOrderRaw: customOrderRaw
-                                    )
-                                } label: {
-                                    Image(systemName: "chevron.up")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .frame(width: 16, height: 16)
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(idx == 0 ? .quaternary : .secondary)
-                                .disabled(idx == 0)
-
-                                Button {
-                                    customOrderRaw = QuickStripSupport.moveItem(
-                                        item,
-                                        delta: 1,
-                                        available: available,
-                                        customOrderRaw: customOrderRaw
-                                    )
-                                } label: {
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .frame(width: 16, height: 16)
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(idx == ordered.count - 1 ? .quaternary : .secondary)
-                                .disabled(idx == ordered.count - 1)
-                            }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            isPinned ? Color.accentColor.opacity(0.08) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
                     }
                 }
             }
-            .frame(maxHeight: 190)
+            .frame(maxHeight: 220)
 
             HStack(spacing: 6) {
-                Button(isKo ? "전체 올리기" : "Show All") {
+                Button(isKo ? "기본값 복원" : "Reset") {
                     hiddenIDsRaw = ""
-                }
-                .controlSize(.mini)
-                .disabled(hiddenIDsRaw.isEmpty)
-
-                Button(isKo ? "순서 초기화" : "Reset Order") {
+                    addedIDsRaw = ""
                     customOrderRaw = ""
                 }
                 .controlSize(.mini)
-                .disabled(customOrderRaw.isEmpty)
+                .disabled(hiddenIDsRaw.isEmpty && addedIDsRaw.isEmpty && customOrderRaw.isEmpty)
 
                 Spacer()
 
                 Button(isKo ? "완료" : "Done") {
                     isEditingQuickStrip = false
+                    favoriteSearchQuery = ""
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.mini)
@@ -328,6 +448,70 @@ struct MacSuiteQuickStrip: View {
         }
         .padding(8)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func favoriteTileView(for favorite: QuickStripFavoriteID) -> some View {
+        let isKo = l10n.language == .ko
+        Group {
+            if let classic = favorite.classicItem {
+                chipView(for: classic)
+            } else {
+                universalFavoriteChip(for: favorite)
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                let next = QuickStripSupport.toggleFavorite(
+                    favorite,
+                    addedRaw: addedIDsRaw,
+                    hiddenRaw: hiddenIDsRaw
+                )
+                addedIDsRaw = next.addedRaw
+                hiddenIDsRaw = next.hiddenRaw
+            } label: {
+                Label(isKo ? "즐겨찾기에서 제거" : "Remove from Favorites", systemImage: "star.slash")
+            }
+        }
+    }
+
+    private func universalFavoriteChip(for favorite: QuickStripFavoriteID) -> some View {
+        let isKo = l10n.language == .ko
+        let title = favorite.label(s: l10n.s, language: l10n.language)
+        return Button {
+            openFavorite(favorite)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: favorite.sfSymbol)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(isKo ? "바로 열기" : "Open")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func openFavorite(_ favorite: QuickStripFavoriteID) {
+        if case .feature(let f) = favorite {
+            appDelegate()?.openSettings(to: f.settingsDestination)
+            return
+        }
+        appDelegate()?.openSettings(to: favorite.destination)
     }
 
     @ViewBuilder
@@ -347,39 +531,6 @@ struct MacSuiteQuickStrip: View {
         case .cloudDriveMount: cloudDriveChip
         case .aiTokenBar: aiTokenBarChip
         case .skyObservatory: skyObservatoryChip
-        }
-    }
-
-    private func openFeature(for item: QuickStripItemID) {
-        switch item {
-        case .tailIME:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.tailIME))
-        case .bluetoothAudio:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.bluetoothAudio))
-        case .displayMode:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
-        case .tailscaleQuick:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.tailscaleQuick))
-        case .menuBarOrganizer:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.menuBarOrganizer))
-        case .youtubeDownloader:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.youtubeDownloader))
-        case .pdfFileTools:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.pdfFileTools))
-        case .worldRadio:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.worldRadio))
-        case .aiPlaylistDJ:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiPlaylistDJ))
-        case .qrCodeGenerator:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.qrCodeGenerator))
-        case .winampPlayer:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.winampPlayer))
-        case .cloudDriveMount:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.cloudDriveMount))
-        case .aiTokenBar:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.aiTokenBar))
-        case .skyObservatory:
-            appDelegate()?.openSettings(to: FeatureSettingsDestination(.skyObservatory))
         }
     }
 

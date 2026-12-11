@@ -68,7 +68,73 @@ enum QuickStripTests {
                          "QuickStripItemID.\(item.rawValue) has non-empty Korean/English labels and SF Symbol")
         }
         suite.expect(SettingsBackupSupport.unregisteredPreferenceKeys.contains(DefaultsKey.panelQuickStripHiddenIDs)
+                     && SettingsBackupSupport.unregisteredPreferenceKeys.contains(DefaultsKey.panelQuickStripAddedIDs)
                      && SettingsBackupSupport.unregisteredPreferenceKeys.contains(DefaultsKey.panelQuickStripOrder),
-                     "Quick strip customization keys are registered as portable settings")
+                     "Quick strip customization keys (hidden, added, order) are registered as portable settings")
+
+        // 7. v1.14.0 Universal Favorites: ANY menu/feature/setting/page can be added, reordered, and removed
+        let allFeatures = Set(AppFeature.allCases)
+        var addedRaw = ""
+        var favHiddenRaw = ""
+        let batteryFav = QuickStripFavoriteID.feature(.batteryLimit)
+        let finderFav = QuickStripFavoriteID.setting(.finderContextMenu)
+        let shortcutsPageFav = QuickStripFavoriteID.page(.shortcuts)
+        suite.expect(!QuickStripSupport.isFavoritePinned(batteryFav, addedRaw: addedRaw, hiddenRaw: favHiddenRaw)
+                     && !QuickStripSupport.isFavoritePinned(finderFav, addedRaw: addedRaw, hiddenRaw: favHiddenRaw)
+                     && !QuickStripSupport.isFavoritePinned(shortcutsPageFav, addedRaw: addedRaw, hiddenRaw: favHiddenRaw),
+                     "non-classic menus start unpinned until explicitly added by the user")
+
+        (addedRaw, favHiddenRaw) = QuickStripSupport.toggleFavorite(batteryFav, addedRaw: addedRaw, hiddenRaw: favHiddenRaw)
+        (addedRaw, favHiddenRaw) = QuickStripSupport.toggleFavorite(finderFav, addedRaw: addedRaw, hiddenRaw: favHiddenRaw)
+        (addedRaw, favHiddenRaw) = QuickStripSupport.toggleFavorite(shortcutsPageFav, addedRaw: addedRaw, hiddenRaw: favHiddenRaw)
+        let univPart = QuickStripSupport.partitionFavorites(
+            availableFeatures: allFeatures,
+            addedRaw: addedRaw,
+            hiddenRaw: favHiddenRaw,
+            customOrderRaw: ""
+        )
+        suite.expect(univPart.pinned.contains(batteryFav)
+                     && univPart.pinned.contains(finderFav)
+                     && univPart.pinned.contains(shortcutsPageFav),
+                     "any AppFeature, SettingsSectionAnchor, or core SettingsPage can be added to Favorites")
+
+        let reorderedUniv = QuickStripSupport.moveFavorite(shortcutsPageFav, delta: -1, in: univPart.pinned, customOrderRaw: "")
+        let univAfterMove = QuickStripSupport.partitionFavorites(
+            availableFeatures: allFeatures,
+            addedRaw: addedRaw,
+            hiddenRaw: favHiddenRaw,
+            customOrderRaw: reorderedUniv
+        )
+        if let idxFinder = univAfterMove.pinned.firstIndex(of: finderFav),
+           let idxShortcuts = univAfterMove.pinned.firstIndex(of: shortcutsPageFav) {
+            suite.expect(idxShortcuts == idxFinder - 1,
+                         "moveFavorite reorders newly added universal favorites cleanly")
+        } else {
+            suite.expect(false, "moveFavorite keeps newly added universal favorites present")
+        }
+
+        // Round-trip token serialization for every catalog item + 100% sidebar coverage
+        let catalog = QuickStripSupport.allCatalogFavorites(availableFeatures: allFeatures)
+        suite.expect(catalog.count >= AppFeature.allCases.count + QuickStripCorePage.allCases.count
+                     && catalog.contains(.setting(.keyboardBrightnessShortcuts))
+                     && catalog.contains(.setting(.panelConfiguration))
+                     && catalog.contains(.setting(.finderContextMenu))
+                     && catalog.contains(.setting(.screenshotScrolling))
+                     && catalog.contains(.setting(.monitorAlerts)),
+                     "catalog exposes all AppFeatures, all 5 Settings anchors, and core Settings pages for Favorites registration")
+        suite.expect(QuickStripSupport.decodeFavoriteIDs(QuickStripSupport.encodeFavoriteIDs(catalog)) == catalog,
+                     "all universal favorite storage tokens round-trip losslessly")
+
+        let unmappedFeatures = AppFeature.allCases.filter { QuickStripFavoriteID.fromSidebarID(.feature($0)) == nil }
+        let unmappedAnchors = SettingsSectionAnchor.allCases.filter { QuickStripFavoriteID.fromSidebarID(.setting($0)) == nil }
+        let unmappedCorePages = QuickStripCorePage.allCases.filter { QuickStripFavoriteID.fromSidebarID(.page($0.settingsPage)) == nil }
+        suite.expect(unmappedFeatures.isEmpty && unmappedAnchors.isEmpty && unmappedCorePages.isEmpty,
+                     "every AppFeature, SettingsSectionAnchor, and core SettingsPage maps to a registrable QuickStripFavoriteID")
+        for fav in catalog {
+            suite.expect(!fav.label(s: .ko, language: .ko).isEmpty
+                         && !fav.label(s: .enUS, language: .enUS).isEmpty
+                         && !fav.sfSymbol.isEmpty,
+                         "QuickStripFavoriteID \(fav.storageToken) has non-empty labels and SF Symbol")
+        }
     }
 }

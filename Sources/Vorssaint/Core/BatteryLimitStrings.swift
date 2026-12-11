@@ -37,6 +37,10 @@ struct BatteryLimitStrings {
     var heatProtectionCaption: String = "Pauses charging when battery temperature exceeds the limit and resumes after cooling by 2°C."
     var scheduledTopUpTitle: String = "Scheduled daily full charge (100%)"
     var scheduledTopUpCaption: String = "Automatically charges to full (100%) at the chosen time and returns to your limit afterward."
+    var helperAdminInstallButton: String = "Install with Admin Password"
+    var helperAdminInstallPrompt: String = "MacSuite needs administrator permission once to register the battery charge limit helper."
+    var helperUnstableLocationMessage: String = "Move MacSuite.app into /Applications first, then enable the battery helper."
+    var helperAdminFallbackFailedMessage: String = "Could not register the battery helper. Please confirm the administrator password prompt and try again."
 }
 
 extension FeatureStrings {
@@ -125,7 +129,11 @@ extension BatteryLimitStrings {
         heatProtectionTitle: "열 보호 (고온 시 충전 일시정지)",
         heatProtectionCaption: "배터리 온도가 설정치를 넘으면 충전을 자동 일시정지하고 2°C 내려가면 재개합니다.",
         scheduledTopUpTitle: "예약 100% 충전 (매일)",
-        scheduledTopUpCaption: "지정 시각에 자동으로 100% 완충을 시작하고 완료 후 충전 제한으로 복귀합니다."
+        scheduledTopUpCaption: "지정 시각에 자동으로 100% 완충을 시작하고 완료 후 충전 제한으로 복귀합니다.",
+        helperAdminInstallButton: "관리자 암호로 직접 등록",
+        helperAdminInstallPrompt: "MacSuite 배터리 충전 제한 헬퍼를 시스템에 등록하려면 관리자 암호가 1회 필요합니다.",
+        helperUnstableLocationMessage: "MacSuite.app을 응용 프로그램(/Applications) 폴더로 옮긴 뒤 다시 시도해 주세요.",
+        helperAdminFallbackFailedMessage: "배터리 헬퍼 등록에 실패했습니다. 관리자 암호 승인 후 다시 시도해 주세요."
     )
 
     static let ptBR = BatteryLimitStrings(

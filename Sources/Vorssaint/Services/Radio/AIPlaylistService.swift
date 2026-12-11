@@ -176,6 +176,7 @@ final class AIPlaylistService: ObservableObject {
     @Published private(set) var isUpdatingYTDLP: Bool = false
     @Published private(set) var loadingHint: String = ""
     @Published private(set) var isContinuingSet: Bool = false
+    @Published private(set) var isLoadingDirectURL: Bool = false
     @Published private(set) var availability = AIPlaylistEngineAvailability(
         codexInstalled: false,
         claudeInstalled: false,
@@ -252,8 +253,13 @@ final class AIPlaylistService: ObservableObject {
         let wavURL: URL
     }
 
+    enum YouTubeURLActionMode: Equatable {
+        case playNow
+        case appendToPlaylist
+    }
+
     private struct PreparedTransitionKey: Equatable {
-        let fromTrackID: String
+        let recentTrackIDs: [String]
         let toTrackID: String
         let voiceFingerprint: String
         let generationToken: UInt64
@@ -305,6 +311,10 @@ final class AIPlaylistService: ObservableObject {
     private var preparedTransitionKey: PreparedTransitionKey?
     private var preparedTransitionClips: [PreparedSpeechClip] = []
     private var pendingLetterPackage: QueuedLetterPackage?
+    private var tracksPlayedSinceLastDJTalk: Int = 0
+    private var recentPlayedTracksSinceLastDJTalk: [AIPlaylistTrack] = []
+    private var queuedShuffleNextIndex: Int?
+    private var directURLToken: UInt64 = 0
 
     // Persistent resolve cache & recent track history
     private var resolveCache: [String: AIPlaylistResolveCacheEntry] = [:]
@@ -365,8 +375,10 @@ final class AIPlaylistService: ObservableObject {
         stateLock.lock()
         generationToken &+= 1
         letterToken &+= 1
+        directURLToken &+= 1
         stateLock.unlock()
         isContinuingSet = false
+        isLoadingDirectURL = false
         isSubmittingLetter = false
         let wasWaiting = waitingForNextResolvedTrack
         waitingForNextResolvedTrack = false
@@ -434,6 +446,13 @@ final class AIPlaylistService: ObservableObject {
         let keyword = rawKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
 
+        // If the user pasted a direct YouTube URL into the main input box, play it directly
+        // in the background without wasting an LLM curation call.
+        if AIPlaylistSupport.parseYouTubeURL(keyword) != nil {
+            playOrAddYouTubeURL(keyword, mode: .playNow, includePlaylistIfPresent: true)
+            return
+        }
+
         guard let ytdlpPath = resolveYTDLPBinary() else {
             YouTubeDownloaderService.shared.installOrUpdateEngine { [weak self] ok in
                 guard let self else { return }
@@ -474,6 +493,8 @@ final class AIPlaylistService: ObservableObject {
         waitingForNextResolvedTrack = false
         isContinuingSet = false
         pendingOpeningIntro = nil
+        tracksPlayedSinceLastDJTalk = 0
+        recentPlayedTracksSinceLastDJTalk = []
         djNotice = nil
         stopPlaybackOnly()
 
@@ -759,6 +780,343 @@ final class AIPlaylistService: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Direct YouTube URL Playback & Playlist Import (No AI Playlist Required)
+
+    /// Plays a direct YouTube video or playlist URL immediately in the background (even without
+    /// an existing playlist), OR appends only that video / only that URL's playlist to the queue.
+    func playOrAddYouTubeURL(
+        _ rawURL: String,
+        mode: YouTubeURLActionMode,
+        includePlaylistIfPresent: Bool
+    ) {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isKo = (L10n.shared.language == .ko)
+        guard let target = AIPlaylistSupport.parseYouTubeURL(trimmed) else {
+            djNotice = isKo
+                ? "올바른 YouTube 영상 또는 재생목록 주소를 입력해 주세요."
+                : "Please enter a valid YouTube video or playlist URL."
+            return
+        }
+
+        guard let ytdlpPath = resolveYTDLPBinary() else {
+            YouTubeDownloaderService.shared.installOrUpdateEngine { [weak self] ok in
+                guard let self else { return }
+                if ok {
+                    self.playOrAddYouTubeURL(trimmed, mode: mode, includePlaylistIfPresent: includePlaylistIfPresent)
+                } else {
+                    self.djNotice = isKo
+                        ? "유튜브 스트리밍 엔진(yt-dlp) 설치에 실패했습니다."
+                        : "Failed to install the YouTube streaming engine (yt-dlp)."
+                }
+            }
+            djNotice = isKo ? "yt-dlp 엔진 설치 중…" : "Installing yt-dlp engine…"
+            return
+        }
+
+        let fetchPlaylist: Bool
+        switch target {
+        case .video:
+            fetchPlaylist = false
+        case .playlist:
+            fetchPlaylist = true
+        case .videoInPlaylist:
+            fetchPlaylist = includePlaylistIfPresent
+        }
+
+        stateLock.lock()
+        directURLToken &+= 1
+        let myURLToken = directURLToken
+        stateLock.unlock()
+
+        func isURLStale() -> Bool {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return directURLToken != myURLToken
+        }
+
+        isLoadingDirectURL = true
+        djNotice = fetchPlaylist
+            ? (isKo ? "유튜브 재생목록 정보를 불러오는 중…" : "Loading YouTube playlist…")
+            : (isKo ? "유튜브 영상 정보를 불러오는 중…" : "Loading YouTube track…")
+
+        curationQueue.async { [weak self] in
+            guard let self, !isURLStale() else { return }
+
+            let resolvedTitle: String?
+            let candidates: [YouTubeSearchCandidate]
+
+            if fetchPlaylist, let playlistID = target.playlistID {
+                // Prefer yt-dlp --flat-playlist for user-supplied playlist URLs because it follows
+                // all YouTube playlist continuation pages cleanly (up to maxDirectPlaylistTracks = 200),
+                // falling back to InnerTube /next if yt-dlp returns empty.
+                let ytdlpResult = Self.fetchYTDLPURLMetadata(
+                    ytdlpPath: ytdlpPath,
+                    url: "https://www.youtube.com/playlist?list=\(playlistID)",
+                    playlistMode: true
+                )
+                var mergedTitle = ytdlpResult.title
+                var mergedCandidates = ytdlpResult.candidates
+                if mergedCandidates.isEmpty {
+                    let innerResult = Self.fetchInnerTubePlaylistCandidates(playlistID: playlistID, korean: isKo)
+                    mergedTitle = innerResult.playlistTitle
+                    mergedCandidates = innerResult.candidates
+                }
+                // If the URL specified a concrete video (`watch?v=VID&list=PID`) outside the returned slice,
+                // prepend that video (with minimal fallback metadata if lookup failed) and keep the cap at maxDirectPlaylistTracks.
+                if let vid = target.videoID,
+                   !mergedCandidates.contains(where: { $0.videoID == vid }) {
+                    let singleRes = Self.fetchYTDLPURLMetadata(
+                        ytdlpPath: ytdlpPath,
+                        url: "https://www.youtube.com/watch?v=\(vid)",
+                        playlistMode: false
+                    )
+                    if let first = singleRes.candidates.first {
+                        mergedCandidates.insert(first, at: 0)
+                    } else if let oembed = Self.fetchYouTubeOEmbed(videoID: vid) {
+                        mergedCandidates.insert(oembed, at: 0)
+                    } else {
+                        mergedCandidates.insert(
+                            YouTubeSearchCandidate(
+                                videoID: vid,
+                                title: "YouTube (\(vid))",
+                                uploader: "",
+                                durationSeconds: nil,
+                                thumbnailURL: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg"
+                            ),
+                            at: 0
+                        )
+                    }
+                    if mergedCandidates.count > AIPlaylistSupport.maxDirectPlaylistTracks {
+                        mergedCandidates = Array(mergedCandidates.prefix(AIPlaylistSupport.maxDirectPlaylistTracks))
+                    }
+                }
+                resolvedTitle = mergedTitle
+                candidates = mergedCandidates
+            } else if let videoID = target.videoID {
+                let ytdlpResult = Self.fetchYTDLPURLMetadata(
+                    ytdlpPath: ytdlpPath,
+                    url: "https://www.youtube.com/watch?v=\(videoID)",
+                    playlistMode: false
+                )
+                if !ytdlpResult.candidates.isEmpty {
+                    resolvedTitle = nil
+                    candidates = ytdlpResult.candidates
+                } else if let oembed = Self.fetchYouTubeOEmbed(videoID: videoID) {
+                    resolvedTitle = nil
+                    candidates = [oembed]
+                } else {
+                    resolvedTitle = nil
+                    candidates = [
+                        YouTubeSearchCandidate(
+                            videoID: videoID,
+                            title: "YouTube (\(videoID))",
+                            uploader: "",
+                            durationSeconds: nil,
+                            thumbnailURL: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+                        ),
+                    ]
+                }
+            } else {
+                resolvedTitle = nil
+                candidates = []
+            }
+
+            if isURLStale() { return }
+
+            let builtTracks: [AIPlaylistTrack] = candidates.map { cand in
+                let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: cand.title, uploader: cand.uploader)
+                return AIPlaylistTrack(
+                    id: cand.videoID,
+                    title: meta.title,
+                    artist: meta.artist,
+                    channel: cand.uploader,
+                    durationSeconds: cand.durationSeconds,
+                    thumbnailURL: cand.thumbnailURL,
+                    reason: nil
+                )
+            }
+
+            DispatchQueue.main.async {
+                guard !isURLStale() else { return }
+                self.isLoadingDirectURL = false
+
+                guard !builtTracks.isEmpty else {
+                    self.djNotice = isKo
+                        ? "해당 YouTube 주소에서 재생할 항목을 찾지 못했습니다."
+                        : "Could not find playable tracks at that YouTube URL."
+                    return
+                }
+
+                switch mode {
+                case .playNow:
+                    if fetchPlaylist {
+                        self.cancelGeneration()
+                        self.stopPlaybackOnly()
+                        self.tracks = builtTracks
+                        self.playlistTitle = resolvedTitle ?? (isKo ? "YouTube 재생목록" : "YouTube Playlist")
+                        self.lastEngineDetail = "YouTube URL"
+                        self.tracksPlayedSinceLastDJTalk = 0
+                        self.recentPlayedTracksSinceLastDJTalk = []
+                        let startIdx: Int = {
+                            if let vid = target.videoID, let idx = builtTracks.firstIndex(where: { $0.id == vid }) {
+                                return idx
+                            }
+                            return 0
+                        }()
+                        self.djNotice = isKo
+                            ? "YouTube 재생목록 \(builtTracks.count)곡을 불러와 백그라운드 재생을 시작합니다."
+                            : "Loaded \(builtTracks.count) tracks from YouTube playlist."
+                        self.playTrack(at: startIdx)
+                    } else if let track = builtTracks.first {
+                        // Play directly in background even when no playlist exists!
+                        if let existingIdx = self.tracks.firstIndex(where: { $0.id == track.id }) {
+                            self.djNotice = isKo
+                                ? "백그라운드 재생: \(track.title)"
+                                : "Playing in background: \(track.title)"
+                            self.playTrack(at: existingIdx)
+                        } else if self.tracks.isEmpty {
+                            self.playlistTitle = track.title
+                            self.lastEngineDetail = "YouTube URL"
+                            self.tracks = [track]
+                            self.tracksPlayedSinceLastDJTalk = 0
+                            self.recentPlayedTracksSinceLastDJTalk = []
+                            self.djNotice = isKo
+                                ? "백그라운드 바로 재생: \(track.title)"
+                                : "Playing directly in background: \(track.title)"
+                            self.playTrack(at: 0)
+                        } else {
+                            let insertIdx = min((self.currentTrackIndex ?? -1) + 1, self.tracks.count)
+                            self.tracks.insert(track, at: insertIdx)
+                            self.djNotice = isKo
+                                ? "백그라운드 바로 재생: \(track.title)"
+                                : "Playing in background: \(track.title)"
+                            self.playTrack(at: insertIdx)
+                        }
+                    }
+
+                case .appendToPlaylist:
+                    var existingIDs = Set(self.tracks.map(\.id))
+                    var addedCount = 0
+                    for track in builtTracks {
+                        if existingIDs.insert(track.id).inserted {
+                            self.tracks.append(track)
+                            addedCount += 1
+                        }
+                    }
+                    if self.playlistTitle.isEmpty {
+                        self.playlistTitle = resolvedTitle ?? builtTracks.first?.title ?? (isKo ? "YouTube 재생목록" : "YouTube Playlist")
+                    }
+                    if self.lastEngineDetail.isEmpty {
+                        self.lastEngineDetail = "YouTube URL"
+                    }
+                    if addedCount > 0 {
+                        self.djNotice = fetchPlaylist
+                            ? (isKo ? "주소의 재생목록에서 \(addedCount)곡을 목록에 추가했습니다." : "Added \(addedCount) tracks from the playlist URL.")
+                            : (isKo ? "‘\(builtTracks[0].title)’ 곡을 재생목록에 추가했습니다." : "Added ‘\(builtTracks[0].title)’ to the playlist.")
+                    } else {
+                        self.djNotice = isKo
+                            ? "이미 재생목록에 들어 있는 곡입니다."
+                            : "Already in the current playlist."
+                    }
+                }
+            }
+        }
+    }
+
+    private static func fetchYouTubeOEmbed(videoID: String) -> YouTubeSearchCandidate? {
+        guard AIPlaylistSupport.isValidYouTubeVideoID(videoID) else { return nil }
+        var comps = URLComponents(string: "https://www.youtube.com/oembed")
+        comps?.queryItems = [
+            URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(videoID)"),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        guard let url = comps?.url else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 5.0)
+        req.httpMethod = "GET"
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 5.0
+        cfg.timeoutIntervalForResource = 6.0
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+
+        let sem = DispatchSemaphore(value: 0)
+        var parsed: YouTubeSearchCandidate?
+        session.dataTask(with: req) { data, resp, err in
+            defer { sem.signal() }
+            guard err == nil,
+                  let data,
+                  let http = resp as? HTTPURLResponse,
+                  http.statusCode == 200 else {
+                return
+            }
+            parsed = AIPlaylistSupport.parseYouTubeOEmbed(data, videoID: videoID)
+        }.resume()
+        _ = sem.wait(timeout: .now() + 6.5)
+        return parsed
+    }
+
+    private static func fetchInnerTubePlaylistCandidates(
+        playlistID: String,
+        korean: Bool
+    ) -> (playlistTitle: String?, candidates: [YouTubeSearchCandidate]) {
+        guard AIPlaylistSupport.isValidYouTubePlaylistID(playlistID, allowRadioMix: true) else {
+            return (nil, [])
+        }
+        let payload: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "WEB",
+                    "clientVersion": "2.20260401.01.00",
+                    "hl": korean ? "ko" : "en",
+                    "gl": korean ? "KR" : "US",
+                ],
+            ],
+            "playlistId": playlistID,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload),
+              let data = performInnerTubePost(
+                  endpoint: AIPlaylistSupport.innerTubeNextEndpoint,
+                  body: body,
+                  korean: korean,
+                  timeout: 6.0
+              ) else {
+            return (nil, [])
+        }
+        return AIPlaylistSupport.parseInnerTubePlaylistCandidates(data, maxSongs: AIPlaylistSupport.maxDirectPlaylistTracks)
+    }
+
+    private static func fetchYTDLPURLMetadata(
+        ytdlpPath: String,
+        url: String,
+        playlistMode: Bool
+    ) -> (title: String?, candidates: [YouTubeSearchCandidate]) {
+        var args = [
+            "--no-warnings",
+            "--ignore-errors",
+            "--skip-download",
+            "-J",
+        ]
+        if playlistMode {
+            args.append(contentsOf: ["--flat-playlist", "--playlist-end", "\(AIPlaylistSupport.maxDirectPlaylistTracks)"])
+        } else {
+            args.append("--no-playlist")
+        }
+        args.append(contentsOf: ["--", url])
+
+        let env = ytdlpEnvironment()
+        let res = BoundedProcessRunner.runInNewSession(
+            ytdlpPath,
+            args,
+            timeout: playlistMode ? 25 : 12,
+            maxOutputBytes: 8 * 1024 * 1024,
+            environment: env
+        )
+        guard !res.timedOut, !res.output.isEmpty else { return (nil, []) }
+        return AIPlaylistSupport.parseYTDLPURLMetadata(res.output, maxSongs: AIPlaylistSupport.maxDirectPlaylistTracks)
     }
 
     // MARK: - Continue Set ("이어서 더 고르기")
@@ -1156,6 +1514,8 @@ final class AIPlaylistService: ObservableObject {
             let token = playbackToken
             stateLock.unlock()
 
+            tracksPlayedSinceLastDJTalk = 0
+            recentPlayedTracksSinceLastDJTalk = []
             tearDownPlayer()
             MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
             djNotice = nil
@@ -1199,6 +1559,8 @@ final class AIPlaylistService: ObservableObject {
         }
 
         openingIntroSpokenForToken = genToken
+        tracksPlayedSinceLastDJTalk = 0
+        recentPlayedTracksSinceLastDJTalk = []
         let isKo = (L10n.shared.language == .ko)
         let firstTrack = tracks[index]
         let hour = Calendar.current.component(.hour, from: Date())
@@ -1294,6 +1656,7 @@ final class AIPlaylistService: ObservableObject {
 
     func playTrack(at index: Int) {
         guard index >= 0 && index < tracks.count else { return }
+        queuedShuffleNextIndex = nil
         waitingForNextResolvedTrack = false
         openingIntroSynthesisToken = nil
         openingIntroTargetIndex = nil
@@ -1453,6 +1816,34 @@ final class AIPlaylistService: ObservableObject {
         }
     }
 
+    private func resolvedNextTrackIndex(consumeQueuedShuffle: Bool) -> Int? {
+        guard !tracks.isEmpty else { return nil }
+        if shuffleEnabled && tracks.count > 1 {
+            if let queued = queuedShuffleNextIndex,
+               queued >= 0, queued < tracks.count,
+               queued != currentTrackIndex {
+                if consumeQueuedShuffle { queuedShuffleNextIndex = nil }
+                return queued
+            }
+            var candidate = Int.random(in: 0..<tracks.count)
+            if candidate == currentTrackIndex {
+                candidate = (candidate + 1) % tracks.count
+            }
+            queuedShuffleNextIndex = consumeQueuedShuffle ? nil : candidate
+            return candidate
+        }
+        queuedShuffleNextIndex = nil
+        let current = currentTrackIndex ?? -1
+        if current + 1 < tracks.count {
+            return current + 1
+        } else if repeatAllEnabled && tracks.count > 1 {
+            return 0
+        } else if repeatAllEnabled && tracks.count == 1 {
+            return 0
+        }
+        return nil
+    }
+
     func nextTrack(allowDJTransition: Bool = false) {
         guard !tracks.isEmpty else { return }
 
@@ -1463,25 +1854,7 @@ final class AIPlaylistService: ObservableObject {
             return
         }
 
-        let nextIdx: Int?
-        if shuffleEnabled && tracks.count > 1 {
-            var candidate = Int.random(in: 0..<tracks.count)
-            if candidate == currentTrackIndex {
-                candidate = (candidate + 1) % tracks.count
-            }
-            nextIdx = candidate
-        } else {
-            let current = currentTrackIndex ?? -1
-            if current + 1 < tracks.count {
-                nextIdx = current + 1
-            } else if repeatAllEnabled {
-                nextIdx = 0
-            } else {
-                nextIdx = nil
-            }
-        }
-
-        guard let targetIdx = nextIdx else {
+        guard let targetIdx = resolvedNextTrackIndex(consumeQueuedShuffle: true) else {
             stopPlaybackOnly()
             return
         }
@@ -1494,10 +1867,26 @@ final class AIPlaylistService: ObservableObject {
             let fromTrack = tracks[curIdx]
             let toTrack = tracks[targetIdx]
             let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
-            if voiceSnap.isReady && voiceSnap.cast.speakBetweenTracks {
+
+            // Record this finished track in the current interval window
+            tracksPlayedSinceLastDJTalk += 1
+            if recentPlayedTracksSinceLastDJTalk.last?.id != fromTrack.id {
+                recentPlayedTracksSinceLastDJTalk.append(fromTrack)
+                let maxKeep = max(voiceSnap.cast.clampedCommentaryInterval, 3)
+                if recentPlayedTracksSinceLastDJTalk.count > maxKeep {
+                    recentPlayedTracksSinceLastDJTalk.removeFirst(recentPlayedTracksSinceLastDJTalk.count - maxKeep)
+                }
+            }
+
+            if voiceSnap.isReady && AIDJVoiceSupport.shouldSpeakTransition(
+                cast: voiceSnap.cast,
+                tracksCompletedSinceLastTalk: tracksPlayedSinceLastDJTalk
+            ) {
+                let recentSnapshot = recentPlayedTracksSinceLastDJTalk
+                let recentIDs = recentSnapshot.map(\.id)
                 stateLock.lock()
                 let expectedKey = PreparedTransitionKey(
-                    fromTrackID: fromTrack.id,
+                    recentTrackIDs: recentIDs,
                     toTrackID: toTrack.id,
                     voiceFingerprint: voiceSnap.fingerprint,
                     generationToken: generationToken
@@ -1509,15 +1898,58 @@ final class AIPlaylistService: ObservableObject {
                 }
                 stateLock.unlock()
 
+                tracksPlayedSinceLastDJTalk = 0
+                recentPlayedTracksSinceLastDJTalk = []
+                stateLock.lock()
+                playbackToken &+= 1
+                let tok = playbackToken
+                stateLock.unlock()
+                tearDownPlayer()
+                MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+
                 if !readyClips.isEmpty {
-                    stateLock.lock()
-                    playbackToken &+= 1
-                    let tok = playbackToken
-                    stateLock.unlock()
-                    tearDownPlayer()
-                    MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
                     playDJSpeechSequence(clips: readyClips, token: tok) { [weak self] in
                         self?.playTrack(at: targetIdx)
+                    }
+                    return
+                }
+
+                // On-the-fly synthesis fallback (e.g. if shuffle/track ended before pre-synthesis finished)
+                let isKo = (L10n.shared.language == .ko)
+                let hour = Calendar.current.component(.hour, from: Date())
+                let clips = AIDJVoiceSupport.buildTransitionClips(
+                    recentTracks: recentSnapshot,
+                    nextTrack: toTrack,
+                    trackNumber: targetIdx + 1,
+                    cast: voiceSnap.cast,
+                    korean: isKo,
+                    hour: hour,
+                    useStyleFallback: voiceSnap.engine == .supertonic3
+                )
+                if !clips.isEmpty {
+                    playbackState = .loading
+                    loadingHint = isKo ? "DJ 멘트 준비 중…" : "Preparing DJ commentary…"
+                    djSynthQueue.async { [weak self] in
+                        guard let self else { return }
+                        let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
+                            self.stateLock.lock()
+                            defer { self.stateLock.unlock() }
+                            return self.playbackToken != tok
+                        }
+                        DispatchQueue.main.async {
+                            self.stateLock.lock()
+                            let stale = (self.playbackToken != tok)
+                            self.stateLock.unlock()
+                            guard !stale else { return }
+                            self.loadingHint = ""
+                            if prepared.isEmpty || !self.djModeEnabled {
+                                self.playTrack(at: targetIdx)
+                            } else {
+                                self.playDJSpeechSequence(clips: prepared, token: tok) { [weak self] in
+                                    self?.playTrack(at: targetIdx)
+                                }
+                            }
+                        }
                     }
                     return
                 }
@@ -1553,6 +1985,10 @@ final class AIPlaylistService: ObservableObject {
 
     func toggleShuffle() {
         shuffleEnabled.toggle()
+        queuedShuffleNextIndex = nil
+        if playbackState == .playing {
+            scheduleNextDJTransitionPreSynthesis()
+        }
     }
 
     func toggleRepeatAll() {
@@ -1561,6 +1997,7 @@ final class AIPlaylistService: ObservableObject {
 
     func removeTrack(at index: Int) {
         guard index >= 0 && index < tracks.count else { return }
+        queuedShuffleNextIndex = nil
         let wasPlaying = (currentTrackIndex == index)
         tracks.remove(at: index)
         if tracks.isEmpty {
@@ -1651,28 +2088,38 @@ final class AIPlaylistService: ObservableObject {
         let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
         guard voiceSnap.isReady,
               voiceSnap.cast.speakBetweenTracks,
-              !shuffleEnabled,
               let curIdx = currentTrackIndex,
               curIdx >= 0, curIdx < tracks.count else {
             return
         }
-        let nextIdx: Int?
-        if curIdx + 1 < tracks.count {
-            nextIdx = curIdx + 1
-        } else if repeatAllEnabled && tracks.count > 1 {
-            nextIdx = 0
-        } else {
-            nextIdx = nil
+        // Only pre-synthesize when the currently playing track will complete the user's X-track interval.
+        let projectedCompleted = tracksPlayedSinceLastDJTalk + 1
+        guard AIDJVoiceSupport.shouldSpeakTransition(
+            cast: voiceSnap.cast,
+            tracksCompletedSinceLastTalk: projectedCompleted
+        ) else {
+            return
         }
-        guard let targetIdx = nextIdx else { return }
+
+        guard let targetIdx = resolvedNextTrackIndex(consumeQueuedShuffle: false) else { return }
 
         let fromTrack = tracks[curIdx]
         let toTrack = tracks[targetIdx]
+        var recentBlock = recentPlayedTracksSinceLastDJTalk
+        if recentBlock.last?.id != fromTrack.id {
+            recentBlock.append(fromTrack)
+            let maxKeep = max(voiceSnap.cast.clampedCommentaryInterval, 3)
+            if recentBlock.count > maxKeep {
+                recentBlock.removeFirst(recentBlock.count - maxKeep)
+            }
+        }
+        let recentIDs = recentBlock.map(\.id)
+
         stateLock.lock()
         let genTok = generationToken
         let transTok = djTransitionToken
         let key = PreparedTransitionKey(
-            fromTrackID: fromTrack.id,
+            recentTrackIDs: recentIDs,
             toTrackID: toTrack.id,
             voiceFingerprint: voiceSnap.fingerprint,
             generationToken: genTok
@@ -1684,7 +2131,7 @@ final class AIPlaylistService: ObservableObject {
         let isKo = (L10n.shared.language == .ko)
         let hour = Calendar.current.component(.hour, from: Date())
         let clips = AIDJVoiceSupport.buildTransitionClips(
-            previousTrack: fromTrack,
+            recentTracks: recentBlock,
             nextTrack: toTrack,
             trackNumber: targetIdx + 1,
             cast: voiceSnap.cast,
@@ -1752,6 +2199,8 @@ final class AIPlaylistService: ObservableObject {
         lastEngineDetail = saved.engineUsed
         tracks = saved.tracks
         consecutiveFailures = 0
+        tracksPlayedSinceLastDJTalk = 0
+        recentPlayedTracksSinceLastDJTalk = []
         if autoplay && !tracks.isEmpty {
             playTrack(at: 0)
         } else {

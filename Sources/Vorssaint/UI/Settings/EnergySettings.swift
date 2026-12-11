@@ -342,22 +342,58 @@ struct EnergySettings: View {
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                if batteryLimiter.accessState != .enabled {
-                    HStack(spacing: 10) {
-                        Text(batteryLimiter.accessState == .requiresApproval
-                             ? strings.helperRequiresApproval
-                             : strings.helperNotInstalled)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        Button(batteryLimiter.accessState == .requiresApproval
-                               ? strings.helperOpenLoginItems
-                               : strings.helperInstallButton) {
-                            batteryLimiter.authorize()
+                if batteryLimiter.accessState != .enabled || batteryLimiter.lastError == .helperUnavailable {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Text(batteryLimiter.accessState == .requiresApproval
+                                 ? strings.helperRequiresApproval
+                                 : (batteryLimiter.accessState == .enabled
+                                    ? strings.helperAdminFallbackFailedMessage
+                                    : strings.helperNotInstalled))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Button(batteryLimiter.accessState == .requiresApproval
+                                   ? strings.helperOpenLoginItems
+                                   : strings.helperInstallButton) {
+                                if batteryLimiter.accessState == .enabled {
+                                    batteryLimiter.installWithAdminFallback()
+                                } else {
+                                    batteryLimiter.authorize()
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(batteryLimiter.isWorking)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+
+                        if batteryLimiter.accessState == .requiresApproval
+                            || batteryLimiter.lastRegistrationMessage != nil
+                            || batteryLimiter.accessState == .notRegistered {
+                            HStack(spacing: 8) {
+                                if let msg = batteryLimiter.lastRegistrationMessage, !msg.isEmpty {
+                                    Text(msg)
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    Text(l10n.language == .ko
+                                         ? "로그인 항목에 표시되지 않거나 등록이 막히면 관리자 암호로 직접 등록할 수 있습니다."
+                                         : "If the helper does not appear in Login Items, you can register it directly with your administrator password.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 8)
+                                Button(strings.helperAdminInstallButton) {
+                                    batteryLimiter.installWithAdminFallback()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(batteryLimiter.isWorking)
+                            }
+                        }
                     }
                     .padding(10)
                     .background(Color.accentColor.opacity(0.08),

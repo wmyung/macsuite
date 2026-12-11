@@ -289,5 +289,63 @@ enum BatteryLimitTests {
         let holdDone = BatteryLimitPolicy.evaluate(config: calStep4, currentPercent: 100, externalConnected: true, currentlyInhibiting: false, currentlyDischarging: false, batteryTemperatureC: 30, previouslyHeatPaused: false, nowEpoch: 1000 + 3600)
         suite.expect(holdDone.nextMode == .maintain && holdDone.action == .inhibitCharging,
                      "calibration step 4 completes after 1 hour and returns to 80% maintain")
+
+        // MARK: v1.14.0 Helper Registration & LaunchDaemon Fallback Support
+        suite.expect(BatteryLimitHelperSupport.isUnstableInstallLocation("/Volumes/MacSuite/MacSuite.app")
+                     && BatteryLimitHelperSupport.isUnstableInstallLocation("/private/var/folders/xx/AppTranslocation/abc/MacSuite.app")
+                     && !BatteryLimitHelperSupport.isUnstableInstallLocation("/Applications/MacSuite.app"),
+                     "detects DMG/AppTranslocation paths as unstable while allowing /Applications/MacSuite.app")
+
+        let resNative = BatteryLimitHelperSupport.resolveEffectiveStatus(
+            native: .enabled, legacyPlistExists: false, legacyStatus: nil, launchdJobLoaded: false, bundledHelperExists: true
+        )
+        let resFallback = BatteryLimitHelperSupport.resolveEffectiveStatus(
+            native: .notFound, legacyPlistExists: true, legacyStatus: .notRegistered, launchdJobLoaded: true, bundledHelperExists: true
+        )
+        let resNotFoundRecoverable = BatteryLimitHelperSupport.resolveEffectiveStatus(
+            native: .notFound, legacyPlistExists: false, legacyStatus: nil, launchdJobLoaded: false, bundledHelperExists: true
+        )
+        suite.expect(resNative.status == .enabled && !resNative.usesFallback
+                     && resFallback.status == .enabled && resFallback.usesFallback
+                     && resNotFoundRecoverable.status == .notRegistered,
+                     "resolveEffectiveStatus supports native SMAppService, loaded fallback LaunchDaemon, and recovers .notFound when bundled helper exists")
+
+        let plist = BatteryLimitHelperSupport.buildFallbackLaunchDaemonPlist(
+            helperID: "com.wmyung.macsuite.battery-limit",
+            executablePath: "/Library/PrivilegedHelperTools/com.wmyung.macsuite.battery-limit"
+        )
+        suite.expect(plist?.contains("<string>com.wmyung.macsuite.battery-limit</string>") == true
+                     && plist?.contains("/Library/PrivilegedHelperTools/com.wmyung.macsuite.battery-limit") == true
+                     && BatteryLimitHelperSupport.buildFallbackLaunchDaemonPlist(helperID: "bad;rm -rf /", executablePath: "/tmp/x") == nil,
+                     "generates valid fallback LaunchDaemon plist and rejects unsafe helper identifiers")
+
+        let installCmd = BatteryLimitHelperSupport.buildAdminInstallCommand(
+            helperID: "com.wmyung.macsuite.battery-limit",
+            plistName: "com.wmyung.macsuite.battery-limit.plist",
+            bundledHelperPath: "/Applications/MacSuite.app/Contents/Library/LaunchServices/com.wmyung.macsuite.battery-limit",
+            helperCodeRequirement: #"identifier "com.wmyung.macsuite.battery-limit" and certificate leaf = H"0123456789abcdef0123456789abcdef01234567""#
+        )
+        let uninstallCmd = BatteryLimitHelperSupport.buildAdminUninstallCommand(
+            helperID: "com.wmyung.macsuite.battery-limit",
+            plistName: "com.wmyung.macsuite.battery-limit.plist"
+        )
+        suite.expect(installCmd?.contains("/usr/bin/codesign -v --strict -R='") == true
+                     && installCmd?.contains("/usr/bin/plutil -lint -s") == true
+                     && installCmd?.contains("/bin/launchctl bootstrap system") == true
+                     && installCmd?.contains("/Library/PrivilegedHelperTools/com.wmyung.macsuite.battery-limit") == true
+                     && uninstallCmd?.contains("/bin/launchctl bootout") == true
+                     && BatteryLimitHelperSupport.buildAdminInstallCommand(
+                         helperID: "com.wmyung.macsuite.battery-limit",
+                         plistName: "wrong.plist",
+                         bundledHelperPath: "/a",
+                         helperCodeRequirement: "identifier \"x\""
+                     ) == nil
+                     && BatteryLimitHelperSupport.buildAdminInstallCommand(
+                         helperID: "com.wmyung.macsuite.battery-limit",
+                         plistName: "com.wmyung.macsuite.battery-limit.plist",
+                         bundledHelperPath: "/a",
+                         helperCodeRequirement: "   "
+                     ) == nil,
+                     "builds root-verified codesign/plutil install & uninstall commands without user temp plists and rejects invalid inputs")
     }
 }

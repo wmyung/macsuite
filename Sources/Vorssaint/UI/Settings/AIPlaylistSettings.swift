@@ -16,6 +16,8 @@ struct AIPlaylistSettings: View {
     @AppStorage(DefaultsKey.aiPlaylistDJHostPrompt) private var djHostingPrompt = ""
 
     @State private var keyword = ""
+    @State private var directURLText = ""
+    @State private var directURLIncludePlaylist = false
     @State private var continueNote = ""
     @State private var postcardNickname = ""
     @State private var postcardStory = ""
@@ -43,6 +45,8 @@ struct AIPlaylistSettings: View {
                 }
 
                 generatorCard(isKo: isKo)
+
+                directURLCard(isKo: isKo)
 
                 if service.currentTrack != nil || !service.tracks.isEmpty
                     || (service.djModeEnabled && (service.isDJSpeaking || !service.activeDJSubtitle.isEmpty)) {
@@ -242,6 +246,97 @@ struct AIPlaylistSettings: View {
 
             generationStatusBanner(isKo: isKo)
         }
+    }
+
+    // MARK: - Direct YouTube URL Background Player & Queue Importer
+
+    private func directURLCard(isKo: Bool) -> some View {
+        let parsedTarget = AIPlaylistSupport.parseYouTubeURL(directURLText)
+        let isValidURL = (parsedTarget != nil)
+        let urlBadgeText: String? = {
+            guard let parsedTarget else { return nil }
+            switch parsedTarget {
+            case .video:
+                return isKo ? "단일 영상 주소 감지됨" : "Single video URL detected"
+            case .playlist:
+                return isKo ? "재생목록 주소 감지됨" : "Playlist URL detected"
+            case .videoInPlaylist:
+                return isKo ? "영상 + 재생목록 주소 감지됨" : "Video + playlist URL detected"
+            }
+        }()
+
+        return SettingsCard(title: strings.directURLSection) {
+            Text(isKo
+                 ? "플레이리스트를 생성하지 않아도 유튜브 주소를 바로 백그라운드에서 재생하거나, 해당 곡·주소의 재생목록만 목록에 추가할 수 있습니다."
+                 : "Play any YouTube video or playlist directly in the background without generating an AI playlist, or add just that song or playlist to your queue.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                TextField(strings.directURLPlaceholder, text: $directURLText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        triggerDirectURL(mode: .playNow)
+                    }
+
+                if service.isLoadingDirectURL {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            HStack(spacing: 8) {
+                if let badge = urlBadgeText {
+                    Label(badge, systemImage: parsedTarget?.hasPlaylist == true ? "list.bullet.rectangle" : "play.rectangle.fill")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.11), in: Capsule())
+                }
+
+                if case .videoInPlaylist = parsedTarget {
+                    Picker("", selection: $directURLIncludePlaylist) {
+                        Text(isKo ? "이 곡만" : "This song only").tag(false)
+                        Text(isKo ? "주소의 재생목록" : "URL playlist").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+
+                Spacer(minLength: 4)
+
+                Button(strings.directURLAddButton) {
+                    triggerDirectURL(mode: .appendToPlaylist)
+                }
+                .controlSize(.small)
+                .disabled(!isValidURL || service.isLoadingDirectURL)
+
+                Button(strings.directURLPlayNowButton) {
+                    triggerDirectURL(mode: .playNow)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!isValidURL || service.isLoadingDirectURL)
+            }
+        }
+    }
+
+    private func triggerDirectURL(mode: AIPlaylistService.YouTubeURLActionMode) {
+        let trimmed = directURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = AIPlaylistSupport.parseYouTubeURL(trimmed) else { return }
+        let includePlaylist: Bool
+        switch target {
+        case .video:
+            includePlaylist = false
+        case .playlist:
+            includePlaylist = true
+        case .videoInPlaylist:
+            includePlaylist = directURLIncludePlaylist
+        }
+        service.playOrAddYouTubeURL(trimmed, mode: mode, includePlaylistIfPresent: includePlaylist)
+        directURLText = ""
     }
 
     @ViewBuilder
@@ -700,6 +795,30 @@ struct AIPlaylistSettings: View {
                 SettingsRow(symbol: "text.bubble", title: strings.voiceBetweenTracksLabel) {
                     Toggle(strings.voiceBetweenTracksLabel, isOn: $voice.castConfig.speakBetweenTracks)
                         .labelsHidden()
+                }
+
+                if voice.castConfig.speakBetweenTracks {
+                    let intervalBinding = Binding<Int>(
+                        get: { voice.castConfig.clampedCommentaryInterval },
+                        set: { voice.castConfig.commentaryIntervalTracks = min(max($0, AIDJVoiceCastConfig.minCommentaryInterval), AIDJVoiceCastConfig.maxCommentaryInterval) }
+                    )
+                    SettingsRow(
+                        symbol: "music.note.list",
+                        title: strings.voiceCommentaryIntervalLabel,
+                        caption: strings.voiceCommentaryIntervalCaption
+                    ) {
+                        HStack(spacing: 8) {
+                            Picker("", selection: intervalBinding) {
+                                Text(isKo ? "매 곡 (1곡)" : "Every song (1)").tag(1)
+                                ForEach(2...AIDJVoiceCastConfig.maxCommentaryInterval, id: \.self) { count in
+                                    Text(isKo ? "\(count)곡마다 정리" : "Every \(count) songs").tag(count)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 145)
+                        }
+                    }
                 }
 
                 if voice.engineKind == .supertonic3 {

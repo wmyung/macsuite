@@ -547,7 +547,8 @@ enum DefaultsKey {
     // mean the canonical order and nothing collapsed, so no defaults registration.
     static let panelSectionOrder = "panelSectionOrder"
     static let panelQuickStripHiddenIDs = "panelQuickStripHiddenIDs" // comma-separated QuickStripItemID raw values moved into the overflow menu
-    static let panelQuickStripOrder = "panelQuickStripOrder"         // comma-separated QuickStripItemID raw values in user-preferred order
+    static let panelQuickStripAddedIDs = "panelQuickStripAddedIDs"   // comma-separated QuickStripFavoriteID tokens explicitly pinned by the user
+    static let panelQuickStripOrder = "panelQuickStripOrder"         // comma-separated QuickStripFavoriteID tokens in user-preferred order
     static let panelUtilityOrder = "panelUtilityOrder"
     static let panelControlOrder = "panelControlOrder"
     static let panelToggleOrder = "panelToggleOrder"

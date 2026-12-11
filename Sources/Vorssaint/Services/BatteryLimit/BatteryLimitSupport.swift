@@ -553,3 +553,182 @@ enum BatteryLimitConflictDetector {
         return found
     }
 }
+
+/// Pure, Foundation-only helper registration & LaunchDaemon fallback support
+/// (compiled into both the main app and the helper binary).
+enum BatteryLimitHelperRegistrationStatus: Equatable {
+    case notRegistered
+    case enabled
+    case requiresApproval
+    case notFound
+}
+
+enum BatteryLimitHelperSupport {
+    static var fallbackHelperDirectory: String { "/Library/PrivilegedHelperTools" }
+    static var fallbackLaunchDaemonsDirectory: String { "/Library/LaunchDaemons" }
+
+    static func fallbackHelperBinaryPath(helperID: String) -> String {
+        "\(fallbackHelperDirectory)/\(helperID)"
+    }
+
+    static func fallbackPlistPath(plistName: String) -> String {
+        "\(fallbackLaunchDaemonsDirectory)/\(plistName)"
+    }
+
+    /// Detects read-only DMG mounts, App Translocation, Trash, and temp folders where
+    /// persistent LaunchDaemons cannot reliably reference or update from the bundle.
+    static func isUnstableInstallLocation(_ bundlePath: String) -> Bool {
+        let lower = bundlePath.lowercased()
+        return lower.hasPrefix("/volumes/")
+            || lower.contains("/apptranslocation/")
+            || lower.contains("/.trash/")
+            || lower.hasPrefix("/private/var/folders/")
+            || lower.hasPrefix("/var/folders/")
+    }
+
+    /// Resolves combined access status across native `SMAppService.daemon` and the
+    /// `/Library/LaunchDaemons` privileged fallback (used when self-signed builds or
+    /// wedged macOS BTM records reject `SMAppService.daemon.register()`).
+    static func resolveEffectiveStatus(
+        native: BatteryLimitHelperRegistrationStatus,
+        legacyPlistExists: Bool,
+        legacyStatus: BatteryLimitHelperRegistrationStatus?,
+        launchdJobLoaded: Bool,
+        bundledHelperExists: Bool
+    ) -> (status: BatteryLimitHelperRegistrationStatus, usesFallback: Bool) {
+        if native == .enabled {
+            return (.enabled, false)
+        }
+        if legacyPlistExists && (legacyStatus == .enabled || launchdJobLoaded) {
+            return (.enabled, true)
+        }
+        if native == .requiresApproval || (legacyPlistExists && legacyStatus == .requiresApproval) {
+            return (.requiresApproval, legacyPlistExists)
+        }
+        if native == .notRegistered || bundledHelperExists {
+            return (.notRegistered, false)
+        }
+        return (.notFound, false)
+    }
+
+    static func shellQuote(_ value: String) -> String {
+        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    static func xmlEscape(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    static func isSafeHelperIdentifier(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 128 else { return false }
+        return id.unicodeScalars.allSatisfy { s in
+            (s >= "A" && s <= "Z") || (s >= "a" && s <= "z") || (s >= "0" && s <= "9") || s == "." || s == "-"
+        }
+    }
+
+    /// Generates a valid root LaunchDaemon plist targeting `/Library/PrivilegedHelperTools/<helperID>`.
+    static func buildFallbackLaunchDaemonPlist(helperID: String, executablePath: String) -> String? {
+        guard isSafeHelperIdentifier(helperID), executablePath.hasPrefix("/") else { return nil }
+        let safeID = xmlEscape(helperID)
+        let safeExec = xmlEscape(executablePath)
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(safeID)</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>\(safeExec)</string>
+            </array>
+            <key>MachServices</key>
+            <dict>
+                <key>\(safeID)</key>
+                <true/>
+            </dict>
+            <key>RunAtLoad</key>
+            <true/>
+            <key>KeepAlive</key>
+            <dict>
+                <key>Crashed</key>
+                <true/>
+            </dict>
+            <key>ThrottleInterval</key>
+            <integer>5</integer>
+            <key>ExitTimeOut</key>
+            <integer>30</integer>
+        </dict>
+        </plist>
+        """
+    }
+
+    /// Builds a hardened root shell command run via `AdminShell` to install and bootstrap the signed
+    /// helper binary into `/Library/PrivilegedHelperTools` and `/Library/LaunchDaemons`:
+    /// - Copies the helper into root-owned `0755` `/Library/PrivilegedHelperTools/<id>.new.<pid>` first,
+    ///   then verifies its code signature as root with `codesign -v --strict -R <helperCodeRequirement>`
+    ///   BEFORE moving it into place or launching it (eliminating user-space TOCTOU).
+    /// - Writes the LaunchDaemon plist directly from a root heredoc (never reading a user-writable `/tmp` plist)
+    ///   and validates it with `plutil -lint` before installing.
+    static func buildAdminInstallCommand(
+        helperID: String,
+        plistName: String,
+        bundledHelperPath: String,
+        helperCodeRequirement: String
+    ) -> String? {
+        guard isSafeHelperIdentifier(helperID),
+              plistName == "\(helperID).plist",
+              bundledHelperPath.hasPrefix("/"),
+              !helperCodeRequirement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !helperCodeRequirement.contains("\n"),
+              !helperCodeRequirement.contains("\r") else {
+            return nil
+        }
+        let destHelper = fallbackHelperBinaryPath(helperID: helperID)
+        guard let plistXML = buildFallbackLaunchDaemonPlist(helperID: helperID, executablePath: destHelper) else {
+            return nil
+        }
+        let destPlist = fallbackPlistPath(plistName: plistName)
+        let serviceTarget = "system/\(helperID)"
+        let plistBase64 = Data(plistXML.utf8).base64EncodedString()
+
+        return [
+            "set -e",
+            "TMP_HELPER=\(shellQuote("\(destHelper).new")).$$",
+            "TMP_PLIST=\(shellQuote("\(destPlist).new")).$$",
+            "trap '/bin/rm -f \"$TMP_HELPER\" \"$TMP_PLIST\"' EXIT",
+            "/usr/bin/install -d -o root -g wheel -m 0755 \(shellQuote(fallbackHelperDirectory))",
+            "/bin/cp -f \(shellQuote(bundledHelperPath)) \"$TMP_HELPER\"",
+            "/usr/sbin/chown root:wheel \"$TMP_HELPER\"",
+            "/bin/chmod 0755 \"$TMP_HELPER\"",
+            "/usr/bin/xattr -dr com.apple.quarantine \"$TMP_HELPER\" 2>/dev/null || true",
+            "/usr/bin/codesign -v --strict -R=\(shellQuote(helperCodeRequirement)) \"$TMP_HELPER\"",
+            "printf %s \(shellQuote(plistBase64)) | /usr/bin/base64 --decode > \"$TMP_PLIST\"",
+            "/usr/sbin/chown root:wheel \"$TMP_PLIST\"",
+            "/bin/chmod 0644 \"$TMP_PLIST\"",
+            "/usr/bin/plutil -lint -s \"$TMP_PLIST\"",
+            "/bin/mv -f \"$TMP_HELPER\" \(shellQuote(destHelper))",
+            "/bin/mv -f \"$TMP_PLIST\" \(shellQuote(destPlist))",
+            "/bin/launchctl bootout \(shellQuote(serviceTarget)) 2>/dev/null || true",
+            "/bin/launchctl enable \(shellQuote(serviceTarget)) 2>/dev/null || true",
+            "BOOT_OK=0; for _i in 1 2 3 4; do if /bin/launchctl bootstrap system \(shellQuote(destPlist)) 2>/dev/null; then BOOT_OK=1; break; fi; /bin/sleep 0.4; done; [ \"$BOOT_OK\" = 1 ] || /bin/launchctl print \(shellQuote(serviceTarget)) >/dev/null 2>&1",
+            "/bin/launchctl kickstart -k \(shellQuote(serviceTarget)) 2>/dev/null || true",
+        ].joined(separator: "; ")
+    }
+
+    static func buildAdminUninstallCommand(helperID: String, plistName: String) -> String? {
+        guard isSafeHelperIdentifier(helperID), plistName == "\(helperID).plist" else { return nil }
+        let destHelper = fallbackHelperBinaryPath(helperID: helperID)
+        let destPlist = fallbackPlistPath(plistName: plistName)
+        let serviceTarget = "system/\(helperID)"
+        return [
+            "/bin/launchctl bootout \(shellQuote(serviceTarget)) 2>/dev/null || true",
+            "/bin/rm -f \(shellQuote(destPlist)) \(shellQuote(destHelper))",
+        ].joined(separator: "; ")
+    }
+}

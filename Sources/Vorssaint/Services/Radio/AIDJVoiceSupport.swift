@@ -149,18 +149,54 @@ struct AIDJHostProfile: Codable, Equatable {
 
 /// Portable voice DJ cast configuration stored in UserDefaults.
 struct AIDJVoiceCastConfig: Codable, Equatable {
+    static let minCommentaryInterval = 1
+    static let maxCommentaryInterval = 10
+
     var duoMode: Bool
     var host1: AIDJHostProfile
     var host2: AIDJHostProfile
     var speakOpeningIntro: Bool
     var speakBetweenTracks: Bool
+    var commentaryIntervalTracks: Int
+
+    init(
+        duoMode: Bool,
+        host1: AIDJHostProfile,
+        host2: AIDJHostProfile,
+        speakOpeningIntro: Bool,
+        speakBetweenTracks: Bool,
+        commentaryIntervalTracks: Int = 1
+    ) {
+        self.duoMode = duoMode
+        self.host1 = host1
+        self.host2 = host2
+        self.speakOpeningIntro = speakOpeningIntro
+        self.speakBetweenTracks = speakBetweenTracks
+        self.commentaryIntervalTracks = min(max(commentaryIntervalTracks, Self.minCommentaryInterval), Self.maxCommentaryInterval)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        duoMode = try c.decodeIfPresent(Bool.self, forKey: .duoMode) ?? false
+        host1 = try c.decodeIfPresent(AIDJHostProfile.self, forKey: .host1) ?? .defaultProfile(for: .primary)
+        host2 = try c.decodeIfPresent(AIDJHostProfile.self, forKey: .host2) ?? .defaultProfile(for: .secondary)
+        speakOpeningIntro = try c.decodeIfPresent(Bool.self, forKey: .speakOpeningIntro) ?? true
+        speakBetweenTracks = try c.decodeIfPresent(Bool.self, forKey: .speakBetweenTracks) ?? true
+        let rawInterval = try c.decodeIfPresent(Int.self, forKey: .commentaryIntervalTracks) ?? 1
+        commentaryIntervalTracks = min(max(rawInterval, Self.minCommentaryInterval), Self.maxCommentaryInterval)
+    }
+
+    var clampedCommentaryInterval: Int {
+        min(max(commentaryIntervalTracks, Self.minCommentaryInterval), Self.maxCommentaryInterval)
+    }
 
     static let `default` = AIDJVoiceCastConfig(
         duoMode: false,
         host1: .defaultProfile(for: .primary),
         host2: .defaultProfile(for: .secondary),
         speakOpeningIntro: true,
-        speakBetweenTracks: true
+        speakBetweenTracks: true,
+        commentaryIntervalTracks: 1
     )
 
     func profile(for slot: AIDJHostSlot) -> AIDJHostProfile {
@@ -193,6 +229,7 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
             host2.consentAttested ? "1" : "0",
             speakOpeningIntro ? "1" : "0",
             speakBetweenTracks ? "1" : "0",
+            "int:\(clampedCommentaryInterval)",
         ].joined(separator: "|")
     }
 }
@@ -556,13 +593,20 @@ enum AIDJVoiceSupport {
         hasKoreanBatchim(noun) ? "\(noun)을" : "\(noun)를"
     }
 
-    /// Strips markdown/URLs/noise and expands common music acronyms for smooth Korean/English TTS speech.
+    /// Strips markdown, URLs, hashtags, timestamps, emojis, and YouTube upload clutter,
+    /// and expands common music acronyms for smooth Korean/English TTS speech.
     static func sanitizeForTTS(_ raw: String, korean: Bool) -> String {
-        var s = raw
-        // Strip URLs
-        if let urlRegex = try? NSRegularExpression(pattern: #"https?://\S+"#, options: [.caseInsensitive]) {
-            let range = NSRange(s.startIndex..<s.endIndex, in: s)
-            s = urlRegex.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+        var s = AIPlaylistSupport.stripYouTubeMetaClutter(raw)
+        // Strip YouTube promo boilerplate phrases that confuse TTS narration
+        let youtubeNoisePatterns = [
+            #"(?:구독과\s*좋아요[^.!?]*|구독\s*부탁[^.!?]*|좋아요와\s*구독[^.!?]*|알림\s*설정[^.!?]*|고정\s*댓글[^.!?]*|더보기란[^.!?]*|광고\s*없는\s*고음질|광고\s*없음)"#,
+            #"\b(?:official\s+music\s+video|official\s+video|official\s+audio|official\s+m/?v|color\s+coded\s+lyrics?|lyric\s+video|eng\s*sub|kor\s*sub|full\s*hd|4k\s*60fps|subscribe\s+and\s+like|like\s+and\s+subscribe)\b"#,
+        ]
+        for pattern in youtubeNoisePatterns {
+            if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                s = re.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+            }
         }
         // Strip markdown punctuation and control chars
         let forbidden: Set<Character> = ["*", "`", "#", "_", "~", "|", "<", ">"]
@@ -597,21 +641,36 @@ enum AIDJVoiceSupport {
         return collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func cleanDisplayArtist(for track: AIPlaylistTrack) -> String {
+        let base = track.artist.isEmpty ? track.channel : track.artist
+        let cleaned = AIPlaylistSupport.cleanSpokenArtistName(base)
+        return cleaned.isEmpty ? base.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+    }
+
+    static func cleanDisplayTitle(for track: AIPlaylistTrack) -> String {
+        let artist = cleanDisplayArtist(for: track)
+        return AIPlaylistSupport.cleanSpokenTrackTitle(track.title, artist: artist)
+    }
+
     static func spokenArtist(for track: AIPlaylistTrack, korean: Bool) -> String {
         if let custom = track.artistSpoken?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
-            return sanitizeForTTS(custom, korean: korean)
+            return sanitizeForTTS(AIPlaylistSupport.cleanSpokenArtistName(custom), korean: korean)
         }
-        let base = track.artist.isEmpty ? track.channel : track.artist
-        let cleaned = base.replacingOccurrences(of: " - Topic", with: "", options: [.caseInsensitive])
-        return sanitizeForTTS(cleaned, korean: korean)
+        return sanitizeForTTS(cleanDisplayArtist(for: track), korean: korean)
     }
 
     static func spokenTitle(for track: AIPlaylistTrack, korean: Bool) -> String {
         if let custom = track.titleSpoken?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
-            return sanitizeForTTS(custom, korean: korean)
+            let cleanedCustom = AIPlaylistSupport.cleanSpokenTrackTitle(custom, artist: cleanDisplayArtist(for: track))
+            return sanitizeForTTS(cleanedCustom, korean: korean)
         }
-        let core = AIPlaylistSupport.extractTitleCore(track.title)
-        return sanitizeForTTS(core, korean: korean)
+        return sanitizeForTTS(cleanDisplayTitle(for: track), korean: korean)
+    }
+
+    /// Returns whether the DJ should speak a track-to-track bridge after `tracksCompletedSinceLastTalk` songs.
+    static func shouldSpeakTransition(cast: AIDJVoiceCastConfig, tracksCompletedSinceLastTalk: Int) -> Bool {
+        guard cast.speakBetweenTracks else { return false }
+        return tracksCompletedSinceLastTalk >= cast.clampedCommentaryInterval
     }
 
     // MARK: - Opening & Inter-Track DJ Scripts
@@ -652,8 +711,9 @@ enum AIDJVoiceSupport {
         let host2 = cast.host2.effectiveDisplayName(for: .secondary, korean: korean, useStyleFallback: useStyleFallback)
         let artistSpoken = spokenArtist(for: firstTrack, korean: korean)
         let titleSpoken = spokenTitle(for: firstTrack, korean: korean)
-        let displayArtist = firstTrack.artist.isEmpty ? firstTrack.channel : firstTrack.artist
-        let displayTitle = AIPlaylistSupport.extractTitleCore(firstTrack.title)
+        let displayArtist = cleanDisplayArtist(for: firstTrack)
+        let displayTitle = cleanDisplayTitle(for: firstTrack)
+        let cleanPlanTitle = sanitizeForTTS(planTitle, korean: korean)
 
         let greeting = timeOfDayGreeting(hour: hour, korean: korean)
         let cleanIntro = intro.map { sanitizeForTTS($0, korean: korean) } ?? ""
@@ -664,12 +724,12 @@ enum AIDJVoiceSupport {
             let line1Spoken: String
             if korean {
                 line1Display = cleanIntro.isEmpty
-                    ? "안녕하세요, \(host1)입니다. \(greeting) 오늘은 \(planTitle) 분위기로 선곡을 준비했어요."
+                    ? "안녕하세요, \(host1)입니다. \(greeting) 오늘은 \(cleanPlanTitle) 분위기로 선곡을 준비했어요."
                     : "안녕하세요, \(host1)입니다. \(cleanIntro)"
                 line1Spoken = sanitizeForTTS(line1Display, korean: true)
             } else {
                 line1Display = cleanIntro.isEmpty
-                    ? "Welcome in, I'm \(host1). \(greeting) Today's set is \(planTitle)."
+                    ? "Welcome in, I'm \(host1). \(greeting) Today's set is \(cleanPlanTitle)."
                     : "Welcome in, I'm \(host1). \(cleanIntro)"
                 line1Spoken = sanitizeForTTS(line1Display, korean: false)
             }
@@ -678,12 +738,16 @@ enum AIDJVoiceSupport {
             let line2Spoken: String
             if korean {
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
-                line2Display = "반가워요, \(host2)입니다. 첫 곡은 \(displayArtist)의 \(koreanCopula(displayTitle)).\(tail)"
-                line2Spoken = sanitizeForTTS("반가워요, \(host2)입니다. 첫 곡은 \(artistSpoken)의 \(koreanCopula(titleSpoken)).\(tail)", korean: true)
+                let songDisplay = displayArtist.isEmpty ? koreanCopula(displayTitle) : "\(displayArtist)의 \(koreanCopula(displayTitle))"
+                let songSpoken = artistSpoken.isEmpty ? koreanCopula(titleSpoken) : "\(artistSpoken)의 \(koreanCopula(titleSpoken))"
+                line2Display = "반가워요, \(host2)입니다. 첫 곡은 \(songDisplay).\(tail)"
+                line2Spoken = sanitizeForTTS("반가워요, \(host2)입니다. 첫 곡은 \(songSpoken).\(tail)", korean: true)
             } else {
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
-                line2Display = "And I'm \(host2). Starting us off with \(displayTitle) by \(displayArtist).\(tail)"
-                line2Spoken = sanitizeForTTS("And I'm \(host2). Starting us off with \(titleSpoken) by \(artistSpoken).\(tail)", korean: false)
+                let songDisplay = displayArtist.isEmpty ? displayTitle : "\(displayTitle) by \(displayArtist)"
+                let songSpoken = artistSpoken.isEmpty ? titleSpoken : "\(titleSpoken) by \(artistSpoken)"
+                line2Display = "And I'm \(host2). Starting us off with \(songDisplay).\(tail)"
+                line2Spoken = sanitizeForTTS("And I'm \(host2). Starting us off with \(songSpoken).\(tail)", korean: false)
             }
 
             return [
@@ -694,15 +758,19 @@ enum AIDJVoiceSupport {
             let display: String
             let spoken: String
             if korean {
-                let openPart = cleanIntro.isEmpty ? "\(greeting) \(planTitle) 플레이리스트로 함께합니다." : cleanIntro
+                let openPart = cleanIntro.isEmpty ? "\(greeting) \(cleanPlanTitle) 플레이리스트로 함께합니다." : cleanIntro
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
-                display = "안녕하세요, \(host1)입니다. \(openPart) 첫 곡은 \(displayArtist)의 \(koreanCopula(displayTitle)).\(tail)"
-                spoken = sanitizeForTTS("안녕하세요, \(host1)입니다. \(openPart) 첫 곡은 \(artistSpoken)의 \(koreanCopula(titleSpoken)).\(tail)", korean: true)
+                let songDisplay = displayArtist.isEmpty ? koreanCopula(displayTitle) : "\(displayArtist)의 \(koreanCopula(displayTitle))"
+                let songSpoken = artistSpoken.isEmpty ? koreanCopula(titleSpoken) : "\(artistSpoken)의 \(koreanCopula(titleSpoken))"
+                display = "안녕하세요, \(host1)입니다. \(openPart) 첫 곡은 \(songDisplay).\(tail)"
+                spoken = sanitizeForTTS("안녕하세요, \(host1)입니다. \(openPart) 첫 곡은 \(songSpoken).\(tail)", korean: true)
             } else {
-                let openPart = cleanIntro.isEmpty ? "\(greeting) Here is your \(planTitle) set." : cleanIntro
+                let openPart = cleanIntro.isEmpty ? "\(greeting) Here is your \(cleanPlanTitle) set." : cleanIntro
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
-                display = "Hello, I'm \(host1). \(openPart) Opening with \(displayTitle) by \(displayArtist).\(tail)"
-                spoken = sanitizeForTTS("Hello, I'm \(host1). \(openPart) Opening with \(titleSpoken) by \(artistSpoken).\(tail)", korean: false)
+                let songDisplay = displayArtist.isEmpty ? displayTitle : "\(displayTitle) by \(displayArtist)"
+                let songSpoken = artistSpoken.isEmpty ? titleSpoken : "\(titleSpoken) by \(artistSpoken)"
+                display = "Hello, I'm \(host1). \(openPart) Opening with \(songDisplay).\(tail)"
+                spoken = sanitizeForTTS("Hello, I'm \(host1). \(openPart) Opening with \(songSpoken).\(tail)", korean: false)
             }
             return [
                 AIDJSpeechClip(hostSlot: .primary, hostName: host1, text: display, spokenText: spoken, lang: lang),
@@ -719,16 +787,33 @@ enum AIDJVoiceSupport {
         hour: Int,
         useStyleFallback: Bool = true
     ) -> [AIDJSpeechClip] {
-        guard cast.speakBetweenTracks else { return [] }
+        buildTransitionClips(
+            recentTracks: [previousTrack],
+            nextTrack: nextTrack,
+            trackNumber: trackNumber,
+            cast: cast,
+            korean: korean,
+            hour: hour,
+            useStyleFallback: useStyleFallback
+        )
+    }
+
+    /// Builds either a single-track bridge (`recentTracks.count == 1`) or a summarized multi-track
+    /// recap + next-track introduction (`recentTracks.count >= 2`) when commentary runs every X songs.
+    static func buildTransitionClips(
+        recentTracks: [AIPlaylistTrack],
+        nextTrack: AIPlaylistTrack,
+        trackNumber: Int,
+        cast: AIDJVoiceCastConfig,
+        korean: Bool,
+        hour: Int,
+        useStyleFallback: Bool = true
+    ) -> [AIDJSpeechClip] {
+        guard cast.speakBetweenTracks, !recentTracks.isEmpty else { return [] }
         let lang = korean ? "ko" : "en"
 
-        let prevDispArtist = previousTrack.artist.isEmpty ? previousTrack.channel : previousTrack.artist
-        let prevDispTitle = AIPlaylistSupport.extractTitleCore(previousTrack.title)
-        let prevSpkArtist = spokenArtist(for: previousTrack, korean: korean)
-        let prevSpkTitle = spokenTitle(for: previousTrack, korean: korean)
-
-        let nextDispArtist = nextTrack.artist.isEmpty ? nextTrack.channel : nextTrack.artist
-        let nextDispTitle = AIPlaylistSupport.extractTitleCore(nextTrack.title)
+        let nextDispArtist = cleanDisplayArtist(for: nextTrack)
+        let nextDispTitle = cleanDisplayTitle(for: nextTrack)
         let nextSpkArtist = spokenArtist(for: nextTrack, korean: korean)
         let nextSpkTitle = spokenTitle(for: nextTrack, korean: korean)
 
@@ -737,29 +822,91 @@ enum AIDJVoiceSupport {
             ? " " + timeOfDayGreeting(hour: hour, korean: korean)
             : ""
 
+        func formatRecapPair(_ tracks: [AIPlaylistTrack]) -> (display: String, spoken: String) {
+            if tracks.count == 1, let prev = tracks.first {
+                let da = cleanDisplayArtist(for: prev)
+                let dt = cleanDisplayTitle(for: prev)
+                let sa = spokenArtist(for: prev, korean: korean)
+                let st = spokenTitle(for: prev, korean: korean)
+                if korean {
+                    let dispSong = da.isEmpty ? koreanCopula(dt, past: true) : "\(da)의 \(koreanCopula(dt, past: true))"
+                    let spkSong = sa.isEmpty ? koreanCopula(st, past: true) : "\(sa)의 \(koreanCopula(st, past: true))"
+                    return ("방금 들으신 곡은 \(dispSong).\(timeNote)", "방금 들으신 곡은 \(spkSong).\(timeNote)")
+                } else {
+                    let dispSong = da.isEmpty ? dt : "\(dt) by \(da)"
+                    let spkSong = sa.isEmpty ? st : "\(st) by \(sa)"
+                    return ("That was \(dispSong).\(timeNote)", "That was \(spkSong).\(timeNote)")
+                }
+            }
+            // Summarize up to the last 3 played tracks cleanly so multi-song recaps stay crisp and radio-like.
+            let highlighted = Array(tracks.suffix(3))
+            let totalCount = tracks.count
+            if korean {
+                let dispItems = highlighted.map { tr -> String in
+                    let da = cleanDisplayArtist(for: tr)
+                    let dt = cleanDisplayTitle(for: tr)
+                    return da.isEmpty ? dt : "\(da)의 \(dt)"
+                }
+                let spkItems = highlighted.map { tr -> String in
+                    let sa = spokenArtist(for: tr, korean: true)
+                    let st = spokenTitle(for: tr, korean: true)
+                    return sa.isEmpty ? st : "\(sa)의 \(st)"
+                }
+                let dispList = joinNaturalKoreanList(dispItems)
+                let spkList = joinNaturalKoreanList(spkItems)
+                let prefix = totalCount > highlighted.count ? "지금까지 \(totalCount)곡 가운데 " : "방금 전 "
+                return (
+                    "\(prefix)\(dispList)까지 연달아 들어보셨어요.\(timeNote)",
+                    "\(prefix)\(spkList)까지 연달아 들어보셨어요.\(timeNote)"
+                )
+            } else {
+                let dispItems = highlighted.map { tr -> String in
+                    let da = cleanDisplayArtist(for: tr)
+                    let dt = cleanDisplayTitle(for: tr)
+                    return da.isEmpty ? dt : "\(dt) by \(da)"
+                }
+                let spkItems = highlighted.map { tr -> String in
+                    let sa = spokenArtist(for: tr, korean: false)
+                    let st = spokenTitle(for: tr, korean: false)
+                    return sa.isEmpty ? st : "\(st) by \(sa)"
+                }
+                let dispList = joinNaturalEnglishList(dispItems)
+                let spkList = joinNaturalEnglishList(spkItems)
+                let prefix = totalCount > highlighted.count
+                    ? "Wrapping up that \(totalCount)-song set, including "
+                    : "That set brought us "
+                return (
+                    "\(prefix)\(dispList).\(timeNote)",
+                    "\(prefix)\(spkList).\(timeNote)"
+                )
+            }
+        }
+
+        let recap = formatRecapPair(recentTracks)
+
         if cast.duoMode {
             let firstSlot: AIDJHostSlot = (trackNumber % 2 == 0) ? .primary : .secondary
             let secondSlot: AIDJHostSlot = (firstSlot == .primary) ? .secondary : .primary
             let firstName = cast.profile(for: firstSlot).effectiveDisplayName(for: firstSlot, korean: korean, useStyleFallback: useStyleFallback)
             let secondName = cast.profile(for: secondSlot).effectiveDisplayName(for: secondSlot, korean: korean, useStyleFallback: useStyleFallback)
 
-            let recapDisplay: String
-            let recapSpoken: String
+            let recapDisplay = recap.display
+            let recapSpoken = sanitizeForTTS(recap.spoken, korean: korean)
             let introDisplay: String
             let introSpoken: String
             if korean {
-                recapDisplay = "방금 들으신 곡은 \(prevDispArtist)의 \(koreanCopula(prevDispTitle, past: true)).\(timeNote)"
-                recapSpoken = sanitizeForTTS("방금 들으신 곡은 \(prevSpkArtist)의 \(koreanCopula(prevSpkTitle, past: true)).\(timeNote)", korean: true)
                 let yearPrefix = nextTrack.year.map { "\($0)년 발표된 " } ?? ""
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
-                introDisplay = "이어서 들려드릴 곡은 \(yearPrefix)\(nextDispArtist)의 \(koreanCopula(nextDispTitle)).\(reasonTail)"
-                introSpoken = sanitizeForTTS("이어서 들려드릴 곡은 \(yearPrefix)\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle)).\(reasonTail)", korean: true)
+                let dispSong = nextDispArtist.isEmpty ? koreanCopula(nextDispTitle) : "\(nextDispArtist)의 \(koreanCopula(nextDispTitle))"
+                let spkSong = nextSpkArtist.isEmpty ? koreanCopula(nextSpkTitle) : "\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle))"
+                introDisplay = "이어서 들려드릴 곡은 \(yearPrefix)\(dispSong).\(reasonTail)"
+                introSpoken = sanitizeForTTS("이어서 들려드릴 곡은 \(yearPrefix)\(spkSong).\(reasonTail)", korean: true)
             } else {
-                recapDisplay = "That was \(prevDispTitle) by \(prevDispArtist).\(timeNote)"
-                recapSpoken = sanitizeForTTS("That was \(prevSpkTitle) by \(prevSpkArtist).\(timeNote)", korean: false)
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
-                introDisplay = "Up next, \(nextDispTitle) by \(nextDispArtist).\(reasonTail)"
-                introSpoken = sanitizeForTTS("Up next, \(nextSpkTitle) by \(nextSpkArtist).\(reasonTail)", korean: false)
+                let dispSong = nextDispArtist.isEmpty ? nextDispTitle : "\(nextDispTitle) by \(nextDispArtist)"
+                let spkSong = nextSpkArtist.isEmpty ? nextSpkTitle : "\(nextSpkTitle) by \(nextSpkArtist)"
+                introDisplay = "Up next, \(dispSong).\(reasonTail)"
+                introSpoken = sanitizeForTTS("Up next, \(spkSong).\(reasonTail)", korean: false)
             }
 
             return [
@@ -773,16 +920,40 @@ enum AIDJVoiceSupport {
             if korean {
                 let yearPrefix = nextTrack.year.map { "\($0)년 발표된 " } ?? ""
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
-                display = "방금 들으신 곡은 \(prevDispArtist)의 \(koreanCopula(prevDispTitle, past: true)).\(timeNote) 이어서 \(yearPrefix)\(nextDispArtist)의 \(koreanCopula(nextDispTitle)).\(reasonTail)"
-                spoken = sanitizeForTTS("방금 들으신 곡은 \(prevSpkArtist)의 \(koreanCopula(prevSpkTitle, past: true)).\(timeNote) 이어서 \(yearPrefix)\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle)).\(reasonTail)", korean: true)
+                let dispSong = nextDispArtist.isEmpty ? koreanCopula(nextDispTitle) : "\(nextDispArtist)의 \(koreanCopula(nextDispTitle))"
+                let spkSong = nextSpkArtist.isEmpty ? koreanCopula(nextSpkTitle) : "\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle))"
+                display = "\(recap.display) 이어서 \(yearPrefix)\(dispSong).\(reasonTail)"
+                spoken = sanitizeForTTS("\(recap.spoken) 이어서 \(yearPrefix)\(spkSong).\(reasonTail)", korean: true)
             } else {
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
-                display = "That was \(prevDispTitle) by \(prevDispArtist).\(timeNote) Up next, \(nextDispTitle) by \(nextDispArtist).\(reasonTail)"
-                spoken = sanitizeForTTS("That was \(prevSpkTitle) by \(prevSpkArtist).\(timeNote) Up next, \(nextSpkTitle) by \(nextSpkArtist).\(reasonTail)", korean: false)
+                let dispSong = nextDispArtist.isEmpty ? nextDispTitle : "\(nextDispTitle) by \(nextDispArtist)"
+                let spkSong = nextSpkArtist.isEmpty ? nextSpkTitle : "\(nextSpkTitle) by \(nextSpkArtist)"
+                display = "\(recap.display) Up next, \(dispSong).\(reasonTail)"
+                spoken = sanitizeForTTS("\(recap.spoken) Up next, \(spkSong).\(reasonTail)", korean: false)
             }
             return [
                 AIDJSpeechClip(hostSlot: .primary, hostName: hostName, text: display, spokenText: spoken, lang: lang),
             ]
+        }
+    }
+
+    private static func joinNaturalKoreanList(_ items: [String]) -> String {
+        switch items.count {
+        case 0: return ""
+        case 1: return items[0]
+        case 2: return "\(items[0]), 그리고 \(items[1])"
+        default:
+            return items.dropLast().joined(separator: ", ") + ", 그리고 " + items.last!
+        }
+    }
+
+    private static func joinNaturalEnglishList(_ items: [String]) -> String {
+        switch items.count {
+        case 0: return ""
+        case 1: return items[0]
+        case 2: return "\(items[0]) and \(items[1])"
+        default:
+            return items.dropLast().joined(separator: ", ") + ", and " + items.last!
         }
     }
 
@@ -940,6 +1111,7 @@ enum AIDJVoiceSupport {
         \(hostModeLine)\(toneLine)\(hostingLine)
         \(songLine)
         \(langRule)
+        Focus strictly on the listener's story, the song title, artist, and musical mood. Never mention YouTube, videos, channels, comments, hashtags, or upload descriptions.
 
         <listener_nickname>\(safeNick)</listener_nickname>
         <listener_story>\(safeStory)</listener_story>

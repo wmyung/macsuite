@@ -58,6 +58,8 @@ struct SettingsView: View {
     @ObservedObject private var features = FeatureRuntime.shared
     @AppStorage(DefaultsKey.superKeySource) private var superKeySourceRaw =
         SuperKeySource.capsLock.rawValue
+    @AppStorage(DefaultsKey.panelQuickStripAddedIDs) private var quickStripAddedIDsRaw = ""
+    @AppStorage(DefaultsKey.panelQuickStripHiddenIDs) private var quickStripHiddenIDsRaw = ""
     @State private var searchQuery = ""
     @State private var searchState: SettingsSearchState?
     @State private var activeSearchIndex: Int?
@@ -357,16 +359,51 @@ struct SettingsView: View {
             Section {
                 if !collapsedSectionIDs.contains(section.id) {
                     ForEach(section.items) { item in
+                        let favID = QuickStripFavoriteID.fromSidebarID(item.id)
+                        let isFav = favID.map {
+                            QuickStripSupport.isFavoritePinned(
+                                $0,
+                                addedRaw: quickStripAddedIDsRaw,
+                                hiddenRaw: quickStripHiddenIDsRaw
+                            )
+                        } ?? false
                         HStack(spacing: 9) {
                             Image(systemName: item.icon)
                                 .foregroundStyle(selectedID == item.id
                                     ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
                                 .frame(width: 18)
                             Text(item.title)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isFav {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(selectedID == item.id ? AnyShapeStyle(.primary.opacity(0.7)) : AnyShapeStyle(Color.orange.opacity(0.85)))
+                            }
                         }
                         .tag(item.id)
                         .id(item.id)
                         .help(sidebarTooltip(for: item))
+                        .contextMenu {
+                            if let favID {
+                                Button {
+                                    let next = QuickStripSupport.toggleFavorite(
+                                        favID,
+                                        addedRaw: quickStripAddedIDsRaw,
+                                        hiddenRaw: quickStripHiddenIDsRaw
+                                    )
+                                    quickStripAddedIDsRaw = next.addedRaw
+                                    quickStripHiddenIDsRaw = next.hiddenRaw
+                                } label: {
+                                    Label(
+                                        isFav
+                                            ? (l10n.language == .ko ? "즐겨찾기에서 제거" : "Remove from Favorites")
+                                            : (l10n.language == .ko ? "즐겨찾기에 추가" : "Add to Favorites"),
+                                        systemImage: isFav ? "star.slash" : "star.fill"
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             } header: {

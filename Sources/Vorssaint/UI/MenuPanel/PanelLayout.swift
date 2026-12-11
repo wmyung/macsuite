@@ -82,7 +82,7 @@ enum PanelSectionID: String, CaseIterable, Identifiable, Hashable {
     /// feature's return).
     var featureGate: [AppFeature] {
         switch self {
-        case .favorites: return QuickStripItemID.allCases.map(\.feature)
+        case .favorites: return AppFeature.allCases
         case .keepAwake: return [.keepAwake]
         case .brightness: return [.brightness]
         case .mixer: return [.mixer, .audioPriority]

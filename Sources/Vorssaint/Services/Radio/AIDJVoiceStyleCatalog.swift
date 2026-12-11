@@ -687,15 +687,20 @@ enum AIDJVoiceStyleCatalog {
         return normalized.isEmpty || normalized == "dj" || normalized == "dj 1" || normalized == "dj 2"
     }
 
-    /// Computes the host display name after selecting `preset`: adopts the preset's built-in name
-    /// whenever the user has not explicitly customized the name (`hasCustomDisplayName == false`),
-    /// and strictly preserves any custom name typed by the user (`hasCustomDisplayName == true`).
+    /// Computes the host display name after selecting `preset`:
+    /// - When `forcePresetDefault` is `true` (explicit user style pick), always adopts the newly selected
+    ///   style's built-in host name so the name stays in sync with the chosen voice (while remaining editable).
+    /// - Otherwise adopts the preset's built-in name when not customized and preserves custom names.
     static func resolvedDisplayName(
         currentName: String,
         hasCustomDisplayName: Bool,
         for preset: AIDJVoiceStylePreset,
-        korean: Bool
+        korean: Bool,
+        forcePresetDefault: Bool = false
     ) -> String {
+        if forcePresetDefault {
+            return preset.defaultHostName(korean: korean)
+        }
         let trimmed = currentName.trimmingCharacters(in: .whitespacesAndNewlines)
         if hasCustomDisplayName && !trimmed.isEmpty {
             return currentName

@@ -205,6 +205,7 @@ struct AIDJHostingPreset: Identifiable, Equatable {
 enum AIPlaylistSupport {
     static let maxJSONBytes = 256 * 1024
     static let maxTrackCount = 50
+    static let maxDirectPlaylistTracks = 200
     static let maxDJHostingPromptChars = 260
     static let strongMatchScoreThreshold: Double = 5.0
     static let resolveCacheHitTTL: TimeInterval = 14 * 24 * 3600
@@ -351,6 +352,7 @@ enum AIPlaylistSupport {
         - OFFICIAL METADATA: Always put the original recording artist (not a cover singer, YouTube channel, or compilation uploader) in `artist` and the exact official song title in `title`.
           - For Korean songs: write the official Korean artist & song title in `artist`/`title`, and put their official English/romanized name in `artist_en`/`title_en` (e.g. "artist":"아이유","title":"밤편지","artist_en":"IU","title_en":"Through the Night").
           - For international songs: write the exact original-language official artist & title (do NOT translate song titles into Korean).
+          - NEVER include YouTube video clutter in `artist` or `title` (no `[MV]`, `(Official Video)`, `(Lyrics)`, `가사`, `#hashtags`, channel names, timestamps, resolution tags, or upload text).
         - Blend beloved classics with fresh discoveries that fit the flow. Unless the listener explicitly asked for one artist, avoid repeating the same artist more than twice.
         - Avoid duplicates, covers, remakes, live TV stages, 1-hour mixes, compilations, karaoke/MR, remixes, and sped-up/slowed edits unless the listener explicitly requested that version.
         """
@@ -393,10 +395,12 @@ enum AIPlaylistSupport {
         let languageGuide = korean
             ? """
             - Write `title`, `intro`, and each track's `reason` in \(koreanRegisterRule).
+            - SONG-CENTERED DJ COMMENTARY: Focus `intro` and `reason` strictly on the song itself — artist, song title, melody, instrumentation, mood, or musical story. NEVER mention YouTube, videos, music videos, uploaders, channels, descriptions, comments, subscribers, view counts, hashtags, timestamps, or extra upload text.
             - For `artist_spoken` and `title_spoken`, provide natural Korean phonetic Hangul pronunciation for English/foreign names and acronyms so a Korean voice model reads them smoothly (e.g. "BTS" -> "비티에스", "IU" -> "아이유", "Coldplay" -> "콜드플레이", "Almost Blue" -> "올모스트 블루").
             """
             : """
             - Write `title`, `intro`, and each track's `reason` in \(englishRegisterRule).
+            - SONG-CENTERED DJ COMMENTARY: Focus `intro` and `reason` strictly on the song itself — artist, song title, melody, instrumentation, mood, or musical story. NEVER mention YouTube, videos, music videos, uploaders, channels, descriptions, comments, subscribers, view counts, hashtags, timestamps, or extra upload text.
             - For `artist_spoken` and `title_spoken`, provide natural spoken pronunciation without punctuation clutter.
             """
 
@@ -542,14 +546,270 @@ enum AIPlaylistSupport {
         return try? JSONSerialization.data(withJSONObject: payload)
     }
 
-    static func isValidYouTubePlaylistID(_ id: String) -> Bool {
-        guard id.count >= 10 && id.count <= 64, !id.hasPrefix("RD") else { return false }
+    static func isValidYouTubePlaylistID(_ id: String, allowRadioMix: Bool = false) -> Bool {
+        guard id.count >= 10 && id.count <= 64 else { return false }
+        if !allowRadioMix && id.hasPrefix("RD") { return false }
         return id.unicodeScalars.allSatisfy { scalar in
             (scalar >= "A" && scalar <= "Z")
                 || (scalar >= "a" && scalar <= "z")
                 || (scalar >= "0" && scalar <= "9")
                 || scalar == "-" || scalar == "_"
         }
+    }
+
+    /// Represents a validated user-supplied YouTube URL (single video, playlist, or video inside a playlist).
+    enum YouTubeURLTarget: Equatable {
+        case video(videoID: String)
+        case playlist(playlistID: String)
+        case videoInPlaylist(videoID: String, playlistID: String)
+
+        var videoID: String? {
+            switch self {
+            case .video(let vid), .videoInPlaylist(let vid, _): return vid
+            case .playlist: return nil
+            }
+        }
+
+        var playlistID: String? {
+            switch self {
+            case .playlist(let pid), .videoInPlaylist(_, let pid): return pid
+            case .video: return nil
+            }
+        }
+
+        var hasPlaylist: Bool { playlistID != nil }
+        var hasVideo: Bool { videoID != nil }
+    }
+
+    /// Parses a user-supplied YouTube URL (`youtube.com/watch`, `youtu.be`, `music.youtube.com`,
+    /// `youtube.com/shorts`, `youtube.com/live`, `youtube.com/playlist?list=...`).
+    /// Strictly validates scheme, allowlisted YouTube hosts, and video/playlist identifiers.
+    static func parseYouTubeURL(_ raw: String) -> YouTubeURLTarget? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2048 else { return nil }
+
+        let candidateString: String
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
+            candidateString = trimmed
+        } else if lower.hasPrefix("youtube.com/")
+                    || lower.hasPrefix("www.youtube.com/")
+                    || lower.hasPrefix("m.youtube.com/")
+                    || lower.hasPrefix("music.youtube.com/")
+                    || lower.hasPrefix("youtu.be/") {
+            candidateString = "https://" + trimmed
+        } else {
+            return nil
+        }
+
+        guard let comps = URLComponents(string: candidateString),
+              let scheme = comps.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let rawHost = comps.host?.lowercased() else {
+            return nil
+        }
+
+        let allowedHosts: Set<String> = [
+            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be",
+        ]
+        guard allowedHosts.contains(rawHost) else { return nil }
+
+        let queryItems = comps.queryItems ?? []
+        let queryVideoID = queryItems.first(where: { $0.name == "v" })?.value
+            .flatMap { isValidYouTubeVideoID($0) ? $0 : nil }
+        let queryListID = queryItems.first(where: { $0.name == "list" })?.value
+            .flatMap { isValidYouTubePlaylistID($0, allowRadioMix: true) ? $0 : nil }
+
+        let pathParts = comps.path.split(separator: "/").map(String.init)
+        var videoID: String? = queryVideoID
+
+        if rawHost == "youtu.be" {
+            if let first = pathParts.first, isValidYouTubeVideoID(first) {
+                videoID = first
+            }
+        } else if videoID == nil, pathParts.count >= 2 {
+            let prefix = pathParts[0].lowercased()
+            if (prefix == "shorts" || prefix == "live" || prefix == "embed" || prefix == "v"),
+               isValidYouTubeVideoID(pathParts[1]) {
+                videoID = pathParts[1]
+            }
+        }
+
+        if let vid = videoID, let pid = queryListID {
+            return .videoInPlaylist(videoID: vid, playlistID: pid)
+        }
+        if let vid = videoID {
+            return .video(videoID: vid)
+        }
+        if let pid = queryListID {
+            return .playlist(playlistID: pid)
+        }
+        return nil
+    }
+
+    /// Parses YouTube oEmbed JSON (`https://www.youtube.com/oembed?url=...&format=json`) for fast single-video metadata.
+    static func parseYouTubeOEmbed(_ data: Data, videoID: String) -> YouTubeSearchCandidate? {
+        guard isValidYouTubeVideoID(videoID),
+              !data.isEmpty, data.count <= 256 * 1024,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawTitle = (root["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawTitle.isEmpty else {
+            return nil
+        }
+        let author = ((root["author_name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var thumb = (root["thumbnail_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if thumb == nil || thumb?.hasPrefix("https://") == false {
+            thumb = "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+        }
+        return YouTubeSearchCandidate(
+            videoID: videoID,
+            title: rawTitle,
+            uploader: author,
+            durationSeconds: nil,
+            thumbnailURL: thumb
+        )
+    }
+
+    /// Extracts all video candidates (preserving order & video IDs) from an InnerTube `/youtubei/v1/next`
+    /// playlist response for user-supplied playlist URLs (without discarding non-standard durations).
+    static func parseInnerTubePlaylistCandidates(
+        _ data: Data,
+        maxSongs: Int = maxTrackCount
+    ) -> (playlistTitle: String?, candidates: [YouTubeSearchCandidate]) {
+        guard !data.isEmpty, data.count <= 6 * 1024 * 1024,
+              let root = try? JSONSerialization.jsonObject(with: data) else {
+            return (nil, [])
+        }
+        var playlistTitle: String?
+        var results: [YouTubeSearchCandidate] = []
+        var seenIDs = Set<String>()
+        var stack: [Any] = [root]
+        var visited = 0
+        let maxNodes = 32_000
+
+        while let node = stack.popLast(), visited < maxNodes, results.count < maxSongs {
+            visited += 1
+            if let dict = node as? [String: Any] {
+                if playlistTitle == nil,
+                   let panel = dict["playlistPanelRenderer"] as? [String: Any],
+                   let rawTitle = (panel["title"] as? String ?? extractYouTubeText(panel["title"]))?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawTitle.isEmpty {
+                    playlistTitle = sanitizeField(rawTitle, maxLength: 120)
+                }
+                if let vr = dict["playlistPanelVideoRenderer"] as? [String: Any],
+                   let videoID = vr["videoId"] as? String,
+                   isValidYouTubeVideoID(videoID),
+                   seenIDs.insert(videoID).inserted {
+                    let rawTitle = (extractYouTubeText(vr["title"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawUploader = (extractYouTubeText(vr["shortBylineText"])
+                        ?? extractYouTubeText(vr["longBylineText"])
+                        ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let durStr = extractYouTubeText(vr["lengthText"]) ?? ""
+                    let dur = parseClockDuration(durStr)
+                    var thumbURL: String?
+                    if let thumbObj = vr["thumbnail"] as? [String: Any],
+                       let thumbs = thumbObj["thumbnails"] as? [[String: Any]] {
+                        thumbURL = thumbs.last?["url"] as? String
+                    }
+                    if thumbURL == nil || thumbURL?.hasPrefix("https://") == false {
+                        thumbURL = "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+                    }
+                    if !rawTitle.isEmpty {
+                        results.append(YouTubeSearchCandidate(
+                            videoID: videoID,
+                            title: rawTitle,
+                            uploader: rawUploader,
+                            durationSeconds: dur,
+                            thumbnailURL: thumbURL
+                        ))
+                    }
+                    continue
+                }
+                for value in dict.values {
+                    if value is [String: Any] || value is [Any] {
+                        stack.append(value)
+                    }
+                }
+            } else if let arr = node as? [Any] {
+                for value in arr.reversed() {
+                    if value is [String: Any] || value is [Any] {
+                        stack.append(value)
+                    }
+                }
+            }
+        }
+        return (playlistTitle, results)
+    }
+
+    /// Parses `yt-dlp -J --flat-playlist` or `--dump-single-json` output for a user-supplied YouTube URL,
+    /// returning optional playlist title and ordered video candidates.
+    static func parseYTDLPURLMetadata(
+        _ data: Data,
+        maxSongs: Int = maxTrackCount
+    ) -> (title: String?, candidates: [YouTubeSearchCandidate]) {
+        guard !data.isEmpty,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, [])
+        }
+        let playlistTitle: String? = {
+            if root["entries"] != nil,
+               let raw = (root["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !raw.isEmpty {
+                return sanitizeField(raw, maxLength: 120)
+            }
+            return nil
+        }()
+        let entries: [[String: Any]]
+        if let list = root["entries"] as? [[String: Any]] {
+            entries = Array(list.prefix(maxSongs))
+        } else if root["id"] != nil {
+            entries = [root]
+        } else {
+            return (playlistTitle, [])
+        }
+
+        var result: [YouTubeSearchCandidate] = []
+        var seenIDs = Set<String>()
+        for entry in entries {
+            guard let rawID = entry["id"] as? String,
+                  isValidYouTubeVideoID(rawID),
+                  seenIDs.insert(rawID).inserted else { continue }
+            let rawTrack = (entry["track"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawArtist = (entry["artist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawTitle = (entry["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let effectiveTitle: String
+            if !rawTrack.isEmpty && !rawArtist.isEmpty {
+                effectiveTitle = "\(rawArtist) - \(rawTrack)"
+            } else if !rawTrack.isEmpty {
+                effectiveTitle = rawTrack
+            } else {
+                effectiveTitle = rawTitle
+            }
+            guard !effectiveTitle.isEmpty else { continue }
+            let uploader = (!rawArtist.isEmpty ? rawArtist : (entry["uploader"] as? String ?? entry["channel"] as? String ?? ""))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let duration: Int? = {
+                if let d = entry["duration"] as? Double, d.isFinite, d > 0 { return Int(d.rounded()) }
+                if let i = entry["duration"] as? Int, i > 0 { return i }
+                return nil
+            }()
+            var thumb = entry["thumbnail"] as? String
+            if thumb == nil, let thumbs = entry["thumbnails"] as? [[String: Any]] {
+                thumb = thumbs.last?["url"] as? String
+            }
+            if thumb == nil || thumb?.hasPrefix("https://") == false {
+                thumb = "https://i.ytimg.com/vi/\(rawID)/hqdefault.jpg"
+            }
+            result.append(YouTubeSearchCandidate(
+                videoID: rawID,
+                title: effectiveTitle,
+                uploader: uploader,
+                durationSeconds: duration,
+                thumbnailURL: thumb
+            ))
+        }
+        return (playlistTitle, result)
     }
 
     /// Extracts playlist IDs from an InnerTube `/youtubei/v1/search` (`EgIQAw%3D%3D`) response.
@@ -629,7 +889,12 @@ enum AIPlaylistSupport {
                        (75...600).contains(dur),
                        !isDisqualifiedCandidateTitle(rawTitle) {
                         let meta = cleanTrackDisplayMetadata(videoTitle: rawTitle, uploader: rawUploader)
-                        results.append((artist: meta.artist, title: meta.title))
+                        let cleanLine = meta.artist.isEmpty ? meta.title : "\(meta.artist) - \(meta.title)"
+                        if !meta.title.isEmpty,
+                           cleanLine.count <= 80,
+                           !isNoisyYouTubeReferenceText(rawTitle) {
+                            results.append((artist: meta.artist, title: meta.title))
+                        }
                     }
                     continue
                 }
@@ -986,20 +1251,86 @@ enum AIPlaylistSupport {
         return officialMusicLabelMarkers.contains { lower.contains($0) }
     }
 
+    /// Strips `- Topic` / `- 주제` / `VEVO` and YouTube channel boilerplate from an uploader/artist label.
+    static func cleanSpokenArtistName(_ rawArtist: String) -> String {
+        var u = rawArtist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !u.isEmpty else { return "" }
+        // Strip hashtags, @mentions, URLs, and trailing pipe/slash channel slogans
+        u = stripYouTubeMetaClutter(u)
+        let trailingSuffixes = [
+            " - Topic", " - topic", "- Topic", "- topic",
+            " - 주제", "- 주제",
+            " Official Channel", " official channel",
+            " Official", " official", " OFFICIAL",
+            " 공식 채널", " 공식채널", " 공식",
+            " VEVO", "VEVO", "vevo",
+            " (Official)", " [Official]",
+        ]
+        var changed = true
+        while changed {
+            changed = false
+            for suffix in trailingSuffixes where u.hasSuffix(suffix) {
+                let candidate = String(u.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                    u = candidate
+                    changed = true
+                }
+            }
+        }
+        return u.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Cleans a track title specifically for DJ speech: strips YouTube promo tails (`| ...`, `#tags`,
+    /// emojis, `[MV]`, `(Official Video)`, `(Lyrics)`, `(Eng Sub)`, `구독`, `고음질`, timestamps),
+    /// removes redundant leading `"Artist - "` prefixes when `artist` is already known, and preserves
+    /// the real song title even when it was wrapped in quotes or parentheses.
+    static func cleanSpokenTrackTitle(_ rawTitle: String, artist: String = "") -> String {
+        let base = stripDisplayNoise(rawTitle)
+        var s = base.isEmpty ? rawTitle.trimmingCharacters(in: .whitespacesAndNewlines) : base
+
+        // Strip enclosing decorative quotes around the entire title ("'Rain'" -> "Rain")
+        if s.count >= 2 {
+            let quotePairs: [(Character, Character)] = [("\"", "\""), ("'", "'"), ("‘", "’"), ("“", "”"), ("「", "」"), ("『", "』")]
+            for (openQ, closeQ) in quotePairs where s.first == openQ && s.last == closeQ {
+                s = String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        // If the title repeats "Artist - Song Title", strip the leading artist segment so the DJ
+        // doesn't say "아이유의 아이유 밤편지".
+        let cleanArtist = cleanSpokenArtistName(artist)
+        let normArtist = normalizeForMatch(cleanArtist)
+        if !normArtist.isEmpty {
+            for sep in [" - ", " – ", " — ", " _ ", ": "] {
+                if let range = s.range(of: sep) {
+                    let left = String(s[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let right = String(s[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let normLeft = normalizeForMatch(left)
+                    if !right.isEmpty && !normLeft.isEmpty
+                        && (normLeft == normArtist || normLeft.contains(normArtist) || normArtist.contains(normLeft)) {
+                        s = right
+                        break
+                    }
+                }
+            }
+        }
+
+        // Remove any remaining parenthetical noise (feat./ver./remaster/etc.) unless stripping empties the title.
+        let core = extractTitleCore(s)
+        if !core.isEmpty {
+            s = core
+        }
+        s = stripYouTubeMetaClutter(s)
+        return s.isEmpty ? rawTitle.trimmingCharacters(in: .whitespacesAndNewlines) : s
+    }
+
     /// Cleans display artist and title metadata for direct/unseeded YouTube videos:
-    /// strips `- Topic` / `- 주제`, separates `"Artist - Title"` when present, and removes bracket noise like `[MV]` / `[Official Audio]`.
+    /// strips `- Topic` / `- 주제`, separates `"Artist - Title"` when present, and removes YouTube promo clutter,
+    /// hashtags, emojis, and bracket noise like `[MV]` / `[Official Audio]` / `[가사/Lyrics]` / `| 4K`.
     static func cleanTrackDisplayMetadata(videoTitle: String, uploader: String) -> (artist: String, title: String) {
         let rawUploader = uploader.trimmingCharacters(in: .whitespacesAndNewlines)
         let isTopic = isOfficialTopicChannel(rawUploader)
-        let cleanUploader: String = {
-            var u = rawUploader
-            for suffix in [" - Topic", " - topic", "- Topic", "- topic", " - 주제", "- 주제", "VEVO", "vevo"] {
-                if u.hasSuffix(suffix) {
-                    u = String(u.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            }
-            return u
-        }()
+        let cleanUploader = cleanSpokenArtistName(rawUploader)
 
         let strippedVideoTitle = stripDisplayNoise(videoTitle)
         if isTopic, !cleanUploader.isEmpty {
@@ -1015,7 +1346,7 @@ enum AIPlaylistSupport {
                 let left = strippedVideoTitle[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
                 let right = strippedVideoTitle[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
                 if !left.isEmpty && !right.isEmpty && left.count <= 60 {
-                    return (artist: left, title: right)
+                    return (artist: cleanSpokenArtistName(left), title: right)
                 }
             }
         }
@@ -1026,16 +1357,112 @@ enum AIPlaylistSupport {
         )
     }
 
+    private static let youtubePipePromoRegex = try? NSRegularExpression(
+        pattern: #"(?:\s*[\|｜•★☆▶►]+\s*.*$|\s*//\s*.*$|\s+/\s+(?:official|m/?v|mv|lyrics?|eng\s*sub|kor\s*sub|sub|hd|4k|60fps|가사|자막|해석|공식|음원|고음질|광고|구독|좋아요|댓글|release|\d{4}\.\d{2}).*$)"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let youtubeHashtagMentionRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)[#@][^\s#@]+"#,
+        options: []
+    )
+
+    private static let youtubeTimestampRegex = try? NSRegularExpression(
+        pattern: #"\b\d{1,2}:\d{2}(?::\d{2})?\b"#,
+        options: []
+    )
+
+    private static let youtubeNoisyBracketRegex = try? NSRegularExpression(
+        pattern: #"(?:^|\s)[\[\(【「『\{]\s*(?:official(?:\s+(?:m/?v|music\s*video|video|audio|lyric\s*video|visualizer|clip|live|audio\s*only))?|m/?v|mv|music\s*video|audio(?:\s+only)?|visualizer|special\s*clip|performance(?:\s+ver\.?[^\]\)】」』\}]*)?|hd|full\s*hd|4k|8k|60fps|uhd|lyrics?|lyric\s*video|color\s*coded[^\]\)】」』\}]*|eng(?:/kor)?\s*sub|kor\s*sub|sub(?:titles?)?|cc|가사[^\]\)】」』\}]*|자막[^\]\)】」』\}]*|해석[^\]\)】」』\}]*|번역[^\]\)】」』\}]*|공식[^\]\)】」』\}]*|음원[^\]\)】」』\}]*|고음질[^\]\)】」』\}]*|광고\s*없음[^\]\)】」』\}]*|풀\s*버전|full\s*ver\.?|remaster(?:ed)?[^\]\)】」』\}]*|explicit|clean|prod\.?[^\]\)】」』\}]*|topic|주제|구독[^\]\)】」』\}]*|좋아요[^\]\)】」』\}]*|댓글[^\]\)】」』\}]*)[^\]\)】」』\}]*[\]\)】」』\}]"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let youtubeTrailingTagRegex = try? NSRegularExpression(
+        pattern: #"\s+(?:official\s*(?:m/?v|music\s*video|video|audio|lyric\s*video|visualizer)|m/?v|mv|lyric\s*video|color\s*coded\s*lyrics?|full\s*hd|4k\s*60fps|4k|hd|고음질|광고없음|가사|자막)\s*$"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let youtubePromoTextRegex = try? NSRegularExpression(
+        pattern: #"(?:구독과\s*좋아요|구독|좋아요|알림\s*설정|고정\s*댓글|댓글\s*이벤트|더보기란|광고\s*없는|광고\s*없음|고음질\s*음원|subscribe|like\s+and\s+subscribe|turn\s+on\s+notifications|check\s+the\s+description|link\s+in\s+(?:the\s+)?description)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Returns `true` when a YouTube playlist item title contains obvious channel promo/clickbait text
+    /// that should never be passed as LLM `<reference_songs>` context.
+    static func isNoisyYouTubeReferenceText(_ rawTitle: String) -> Bool {
+        let lower = rawTitle.precomposedStringWithCompatibilityMapping.lowercased()
+        if lower.contains("#") || lower.contains("http://") || lower.contains("https://") {
+            return true
+        }
+        if let promoRe = youtubePromoTextRegex {
+            let range = NSRange(lower.startIndex..<lower.endIndex, in: lower)
+            if promoRe.firstMatch(in: lower, range: range) != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Strips hashtags, `@mentions`, URLs, emojis/decorative symbols, and YouTube upload boilerplate.
+    static func stripYouTubeMetaClutter(_ raw: String) -> String {
+        var s = raw
+        if let urlRe = try? NSRegularExpression(pattern: #"https?://\S+"#, options: [.caseInsensitive]) {
+            let range = NSRange(s.startIndex..<s.endIndex, in: s)
+            s = urlRe.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+        }
+        if let hashRe = youtubeHashtagMentionRegex {
+            let range = NSRange(s.startIndex..<s.endIndex, in: s)
+            s = hashRe.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+        }
+        if let tsRe = youtubeTimestampRegex {
+            let range = NSRange(s.startIndex..<s.endIndex, in: s)
+            s = tsRe.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+        }
+        // Strip emoji & decorative pictographs (🎵✨🔥★♥▶ etc.) while preserving letters, numbers, and punctuation
+        let filteredScalars = s.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            if (0x1F300...0x1FAFF).contains(v) { return false } // Emoji & pictographs
+            if (0x2600...0x27BF).contains(v) { return false }   // Misc symbols & dingbats (★♥♪♫▶)
+            if (0xFE00...0xFE0F).contains(v) { return false }   // Variation selectors
+            if v == 0x200D { return false }                     // Zero-width joiner
+            return true
+        }
+        s = String(String.UnicodeScalarView(filteredScalars))
+        return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     private static func stripDisplayNoise(_ rawTitle: String) -> String {
         var s = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tagPatterns = [
-            #"(?:^|\s)[\[\(【「]\s*(?:official\s*(?:m/?v|music\s*video|video|audio|lyric\s*video)|m/?v|mv|audio|hd|4k|lyrics?|가사|공식|음원)[^\]\)】」]*[\]\)】」]"#,
-            #"\s+(?:official\s*(?:m/?v|music\s*video|video|audio)|m/?v)\s*$"#,
-        ]
-        for pattern in tagPatterns {
-            if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+        // 1. Cut trailing pipe / bullet / star promo sections (e.g. "밤편지 | Official MV | 4K #발라드")
+        //    only when something meaningful remains before the separator.
+        if let pipeRe = youtubePipePromoRegex {
+            let range = NSRange(s.startIndex..<s.endIndex, in: s)
+            let cut = pipeRe.stringByReplacingMatches(in: s, range: range, withTemplate: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cut.isEmpty {
+                s = cut
+            }
+        }
+        // 2. Strip hashtags, mentions, timestamps, URLs, and emojis.
+        s = stripYouTubeMetaClutter(s)
+        // 3. Strip known YouTube bracket/parenthetical tags repeatedly (e.g. "[MV] ... (Official Audio) [가사/Lyrics]").
+        if let bracketRe = youtubeNoisyBracketRegex {
+            for _ in 0..<4 {
                 let range = NSRange(s.startIndex..<s.endIndex, in: s)
-                s = re.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+                let next = bracketRe.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+                    .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if next == s { break }
+                if !next.isEmpty { s = next } else { break }
+            }
+        }
+        // 4. Strip trailing unbracketed MV/HD/4K/Lyrics tags.
+        if let tailRe = youtubeTrailingTagRegex {
+            for _ in 0..<3 {
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                let next = tailRe.stringByReplacingMatches(in: s, range: range, withTemplate: " ")
+                    .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if next == s { break }
+                if !next.isEmpty { s = next } else { break }
             }
         }
         return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")

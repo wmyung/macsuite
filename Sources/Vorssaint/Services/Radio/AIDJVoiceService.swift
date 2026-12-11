@@ -825,9 +825,12 @@ final class AIDJVoiceService: ObservableObject {
     }
 
     func updateHostDisplayName(_ newName: String, for slot: AIDJHostSlot) {
+        let isKo = L10n.shared.language == .ko
         var profile = castConfig.profile(for: slot)
         profile.displayName = newName
-        profile.hasCustomDisplayName = !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let styleDefault = profile.resolvedStylePreset.defaultHostName(korean: isKo)
+        profile.hasCustomDisplayName = !trimmed.isEmpty && trimmed != styleDefault
         castConfig.setProfile(profile, for: slot)
     }
 
@@ -841,8 +844,10 @@ final class AIDJVoiceService: ObservableObject {
             currentName: profile.displayName,
             hasCustomDisplayName: profile.hasCustomDisplayName,
             for: preset,
-            korean: isKo
+            korean: isKo,
+            forcePresetDefault: true
         )
+        profile.hasCustomDisplayName = false
         castConfig.setProfile(profile, for: slot)
     }
 
@@ -866,16 +871,20 @@ final class AIDJVoiceService: ObservableObject {
             currentName: next.host1.displayName,
             hasCustomDisplayName: next.host1.hasCustomDisplayName,
             for: p1,
-            korean: isKo
+            korean: isKo,
+            forcePresetDefault: true
         )
+        next.host1.hasCustomDisplayName = false
         next.host2.supertonicPreset = p2.id
         next.host2.speed = p2.recommendedSpeed
         next.host2.displayName = AIDJVoiceStyleCatalog.resolvedDisplayName(
             currentName: next.host2.displayName,
             hasCustomDisplayName: next.host2.hasCustomDisplayName,
             for: p2,
-            korean: isKo
+            korean: isKo,
+            forcePresetDefault: true
         )
+        next.host2.hasCustomDisplayName = false
         castConfig = next
         lastError = nil
         lastNotice = isKo

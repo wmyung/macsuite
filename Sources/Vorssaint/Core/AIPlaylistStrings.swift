@@ -51,6 +51,12 @@ struct AIPlaylistStrings {
     var djModeToggleLabel: String = "AI DJ hosting"
     var djModeOffCaption: String = "Plays curated music directly without DJ commentary, voice, or postcards."
     var djModeOnCaption: String = "Enables DJ intros, track commentary, local Voice DJ, and listener postcards."
+    var voiceCommentaryIntervalLabel: String = "Commentary interval"
+    var voiceCommentaryIntervalCaption: String = "Summarize recent tracks and introduce the next track every X songs."
+    var directURLSection: String = "Play or add YouTube URL"
+    var directURLPlaceholder: String = "Paste a YouTube video or playlist URL (https://youtu.be/... or playlist?list=...)"
+    var directURLPlayNowButton: String = "Play in background"
+    var directURLAddButton: String = "Add to playlist"
 }
 
 extension FeatureStrings {
@@ -148,6 +154,12 @@ private extension AIPlaylistStrings {
         djHostingPromptClearButton: "초기화",
         djModeToggleLabel: "AI DJ 진행 사용",
         djModeOffCaption: "DJ 멘트·음성·사연 없이 선곡된 음악만 바로 재생합니다.",
-        djModeOnCaption: "오프닝 멘트·곡 사이 소개·로컬 보이스 DJ·청취자 사연 기능을 함께 사용합니다."
+        djModeOnCaption: "오프닝 멘트·곡 사이 소개·로컬 보이스 DJ·청취자 사연 기능을 함께 사용합니다.",
+        voiceCommentaryIntervalLabel: "DJ 멘트 주기",
+        voiceCommentaryIntervalCaption: "매 곡마다 말하지 않고, 설정한 곡 수마다 직전 곡들을 정리해 다음 곡과 함께 소개합니다.",
+        directURLSection: "유튜브 주소 바로 재생 · 재생목록 추가",
+        directURLPlaceholder: "유튜브 영상 또는 재생목록 주소 붙여넣기 (https://youtu.be/... / playlist?list=...)",
+        directURLPlayNowButton: "백그라운드 바로 재생",
+        directURLAddButton: "재생목록에 추가"
     )
 }
