@@ -154,8 +154,20 @@ struct NotchSettings: View {
                     Text(text.description).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 12)
-                Toggle(text.enable, isOn: $enabled).labelsHidden().toggleStyle(.macSuiteSwitch)
-                    .disabled(!AppFeature.notch.isAvailable).accessibilityLabel(text.enable)
+                Toggle(text.enable, isOn: Binding(
+                    get: { features.isAvailable(.notch) ? enabled : false },
+                    set: { next in
+                        if next && !features.isAvailable(.notch) {
+                            FeatureRuntime.shared.setAvailable([.notch], true, enablingFirstInstalls: false)
+                        }
+                        if features.isAvailable(.notch) {
+                            enabled = next
+                            sync()
+                        }
+                    }
+                )).labelsHidden().toggleStyle(.macSuiteSwitch)
+                    .disabled(!features.isAvailable(.notch) && !AppFeature.notch.isHardwareSupported)
+                    .accessibilityLabel(text.enable)
             }
             if enabled, AppFeature.notch.isAvailable, !(hover && hideUntilHover && !hiddenShowsActivity), !notch.geometry.isNotched, !permissions.accessibility {
                 VStack(alignment: .leading, spacing: 8) {
@@ -328,9 +340,18 @@ struct NotchSettings: View {
                 VStack(alignment: .leading, spacing: 16) {
                     let module = selectedModule
                     let available = module.isAvailable()
-                    NotchSectionHeader(module: module, shown: isShown(module),
-                                       reason: available ? nil : moduleFeature(module).map { $0.enableReason(l10n) } ?? text.disabled) {
-                        SettingsRouter.shared.request(FeatureSettingsDestination(.features), targetFeature: moduleFeature(module))
+                    let canDirectInstall = !available && canAutoInstallFeatures(moduleRequiredFeatures(module))
+                    NotchSectionHeader(
+                        module: module,
+                        shown: isShown(module),
+                        reason: available ? nil : moduleFeature(module).map { $0.enableReason(l10n) } ?? text.disabled,
+                        actionLabel: canDirectInstall ? (l10n.language == .ko ? "설치 후 켜기" : "Install & Enable") : nil
+                    ) {
+                        if canDirectInstall {
+                            installAndEnableModule(module)
+                        } else {
+                            SettingsRouter.shared.request(FeatureSettingsDestination(.features), targetFeature: moduleFeature(module))
+                        }
                     }
                     if !wide { preview(width: detailWidth, limit: 280) }
                     if available, hasOptions(module) {
@@ -368,11 +389,16 @@ struct NotchSettings: View {
                 ScrollView {
                     VStack(spacing: 2) {
                         ForEach(orderedModules) { module in
-                            NotchSectionListRow(module: module, included: moduleBinding(module), available: module.isAvailable(),
+                            let modAvail = module.isAvailable()
+                            let modInstallAction: (() -> Void)? = (!modAvail && canAutoInstallFeatures(moduleRequiredFeatures(module)))
+                                ? { installAndEnableModule(module) }
+                                : nil
+                            NotchSectionListRow(module: module, included: moduleBinding(module), available: modAvail,
                                                 selected: selectedModule == module,
                                                 order: Binding(get: { orderedModules },
                                                                set: { order = $0.map(\.rawValue).joined(separator: ",") }),
-                                                dragging: $draggingModule) { selectedModule = module }
+                                                dragging: $draggingModule,
+                                                onInstallAndEnable: modInstallAction) { selectedModule = module }
                                 .id(module)
                         }
                     }
@@ -490,11 +516,10 @@ struct NotchSettings: View {
             if permissions.calendarAccess == .fullAccess { NotchCalendarSelection() }
         case .timer:
             let activities = FeatureStrings.notchActivities(l10n.language)
-            switchRow("eye.slash", activities.hideTimerCountdown,
-                      isOn: $hideTimerCountdown)
-                .disabled(!AppFeature.notchTimer.isAvailable)
-            switchRow("speaker.wave.2", activities.soundEnabled, isOn: $timerSoundEnabled)
-                .disabled(!AppFeature.notchTimer.isAvailable)
+            SettingsFeatureSwitchRow(symbol: "eye.slash", title: activities.hideTimerCountdown,
+                                     isOn: $hideTimerCountdown, feature: .notchTimer)
+            SettingsFeatureSwitchRow(symbol: "speaker.wave.2", title: activities.soundEnabled,
+                                     isOn: $timerSoundEnabled, feature: .notchTimer)
         case .camera:
             Text(FeatureStrings.notchActivities(l10n.language).cameraHint).font(.callout).foregroundStyle(.secondary)
             if permissions.camera == .granted {
@@ -504,14 +529,14 @@ struct NotchSettings: View {
                 Button(l10n.s.permissionOpenSettings, action: permissions.openCameraSettings)
             }
         case .files:
-            destination(text.files, symbol: "tray.full", value: $shelfWindow, available: AppFeature.shelf.isAvailable)
+            destination(text.files, symbol: "tray.full", value: $shelfWindow, available: AppFeature.shelf.isAvailable, feature: .shelf)
             if shelfWindow { switchRow("hand.draw", text.dragReveal, isOn: $dragReveal) }
             if AppFeature.mediaTools.isAvailable {
                 Text(FeatureStrings.notchFiles(l10n.language).optimizeDropHint)
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .clipboard:
-            destination(FeatureStrings.clipboard(l10n.language).title, symbol: "doc.on.clipboard", value: $clipboardWindow, available: AppFeature.clipboardHistory.isAvailable)
+            destination(FeatureStrings.clipboard(l10n.language).title, symbol: "doc.on.clipboard", value: $clipboardWindow, available: AppFeature.clipboardHistory.isAvailable, feature: .clipboardHistory)
             switchRow("doc.on.clipboard", text.clipboardActivity, caption: text.privacy, isOn: $clipboard)
             if clipboardWindow, AppFeature.clipboardHistory.isAvailable {
                 let size = FeatureStrings.notchClipboardSize(l10n.language)
@@ -559,7 +584,9 @@ struct NotchSettings: View {
                                symbol: "minus")
                     if PowerSampler.hasInternalBattery {
                         idleChoice(.battery, title: text.battery, symbol: "battery.75percent",
-                                   reason: AppFeature.monitorPower.enableReason(l10n)) { AppFeature.monitorPower.showInFeatures() }
+                                   reason: AppFeature.monitorPower.enableReason(l10n)) {
+                            installAndEnable([.monitorPower]) { idle = NotchIdleContent.battery.rawValue }
+                        }
                     }
                     idleChoice(.music, title: text.music, symbol: "music.note",
                                reason: pageReason(.music, feature: nil), fix: pageAction(.music, feature: nil))
@@ -593,43 +620,50 @@ struct NotchSettings: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 10)], spacing: 10) {
                     toggleCard(text.volume, symbol: "speaker.wave.2", value: $volume, available: volumeAvailable,
                                reason: AppFeature.mixer.enableReason(l10n), reservesReason: reserves,
-                               unavailableAction: { AppFeature.mixer.showInFeatures() })
+                               unavailableAction: { installAndEnable([.mixer]) { volume = true } })
                     toggleCard(text.brightness, symbol: "sun.max", value: $brightness, available: brightnessAvailable,
                                reason: AppFeature.brightness.isAvailable ? editor.enableSetting(FeatureStrings.brightness(l10n.language).enable) : AppFeature.brightness.enableReason(l10n),
                                reservesReason: reserves,
                                unavailableAction: {
-                                   if AppFeature.brightness.isAvailable {
-                                       router.request(AppFeature.brightness.settingsDestination)
-                                   } else {
-                                       AppFeature.brightness.showInFeatures()
+                                   installAndEnable([.brightness]) {
+                                       brightnessControlEnabled = true
+                                       brightness = true
+                                       BrightnessService.shared.syncWithPreferences()
                                    }
                                })
                     toggleCard(FeatureStrings.brightness(l10n.language).keyboardLight, symbol: "light.max", value: $keyboardLight,
                               available: keyboardLightAvailable,
                               reason: !AppFeature.brightness.isAvailable ? AppFeature.brightness.enableReason(l10n) : editor.keyboardLightUnavailable,
                               reservesReason: reserves,
-                              unavailableAction: !AppFeature.brightness.isAvailable ? { AppFeature.brightness.showInFeatures() } : nil)
+                              unavailableAction: (!AppFeature.brightness.isAvailable && BrightnessService.keyboardLightIsSupported)
+                                  ? { installAndEnable([.brightness]) { keyboardLight = true } }
+                                  : nil)
                     toggleCard(l10n.s.mixerInputTitle, symbol: "mic", value: $microphone, available: microphoneAvailable,
                                reason: AppFeature.micMute.enableReason(l10n), reservesReason: reserves,
-                               unavailableAction: { AppFeature.micMute.showInFeatures() })
+                               unavailableAction: { installAndEnable([.micMute]) { microphone = true } })
                     if hasBattery {
                         toggleCard(text.battery, symbol: "battery.75percent", value: $battery, available: batteryAvailable,
                                    reason: AppFeature.monitorPower.enableReason(l10n), reservesReason: reserves,
-                                   unavailableAction: { AppFeature.monitorPower.showInFeatures() })
+                                   unavailableAction: { installAndEnable([.monitorPower]) { battery = true } })
                     }
                     toggleCard(FeatureStrings.notchActivities(l10n.language).accessories, symbol: "headphones", value: $accessoriesEnabled,
                               available: accessoriesAvailable,
                               reason: (AppFeature.monitorPower.isAvailable ? AppFeature.notchAccessories : .monitorPower).enableReason(l10n),
                               reservesReason: reserves,
                               unavailableAction: {
-                                  (AppFeature.monitorPower.isAvailable ? AppFeature.notchAccessories : .monitorPower).showInFeatures()
+                                  installAndEnable([.monitorPower, .notchAccessories]) { accessoriesEnabled = true }
                               })
                     toggleCard(FeatureStrings.clipboard(l10n.language).title, symbol: "doc.on.clipboard", value: $clipboard,
                                available: clipboardAvailable, reason: clipboardFeedbackReason, reservesReason: reserves,
                                unavailableAction: { openClipboardFeedbackSetup() })
                     toggleCard(text.captures, symbol: "camera.viewfinder", value: $capture, available: capturesAvailable,
                                reason: pageReason(.captures, feature: .screenshot), reservesReason: reserves,
-                               unavailableAction: pageAction(.captures, feature: .screenshot))
+                               unavailableAction: {
+                                   installAndEnable([.screenshot]) {
+                                       moduleBinding(.captures).wrappedValue = true
+                                       capture = true
+                                   }
+                               })
                     toggleCard(text.newTrack, symbol: "music.note", value: $trackChange, available: musicAvailable,
                                reason: pageReason(.music, feature: nil), reservesReason: reserves,
                                unavailableAction: pageAction(.music, feature: nil))
@@ -731,11 +765,11 @@ struct NotchSettings: View {
                 Text(editor.appPanelHint).font(.caption).foregroundStyle(.secondary)
                 switchRow("menubar.rectangle", editor.hideMenuBarIcon, caption: editor.hideMenuBarIconHint,
                           isOn: $hidesMenuBarIcon)
-                destination(text.tools, symbol: NotchModule.tools.symbol, value: $quickPanel, available: AppFeature.quickLauncher.isAvailable)
-                destination(FeatureStrings.clipboard(l10n.language).title, symbol: "doc.on.clipboard", value: $clipboardWindow, available: AppFeature.clipboardHistory.isAvailable)
-                destination(text.files, symbol: "tray.full", value: $shelfWindow, available: AppFeature.shelf.isAvailable)
+                destination(text.tools, symbol: NotchModule.tools.symbol, value: $quickPanel, available: AppFeature.quickLauncher.isAvailable, feature: .quickLauncher)
+                destination(FeatureStrings.clipboard(l10n.language).title, symbol: "doc.on.clipboard", value: $clipboardWindow, available: AppFeature.clipboardHistory.isAvailable, feature: .clipboardHistory)
+                destination(text.files, symbol: "tray.full", value: $shelfWindow, available: AppFeature.shelf.isAvailable, feature: .shelf)
                 destination(text.captures, symbol: "camera.viewfinder", value: $captureControls)
-                destination(FeatureStrings.scratchpad(l10n.language).pageTitle, symbol: "note.text", value: $scratchpad, available: AppFeature.scratchpad.isAvailable)
+                destination(FeatureStrings.scratchpad(l10n.language).pageTitle, symbol: "note.text", value: $scratchpad, available: AppFeature.scratchpad.isAvailable, feature: .scratchpad)
             }
             SettingsCard(title: editor.privacy) {
                 switchRow("camera.viewfinder", text.showInCaptures, isOn: $showInCaptures)
@@ -856,13 +890,87 @@ struct NotchSettings: View {
     }
 
     private func controlUnavailableAction(_ item: NotchControlItem) -> (() -> Void)? {
-        if item == .keyboardLight, AppFeature.brightness.isAvailable { return nil }
+        if item == .keyboardLight, !BrightnessService.keyboardLightIsSupported { return nil }
         switch item.setupRequirement {
         case .feature(let feature):
-            return { feature.showInFeatures() }
+            guard canAutoInstallFeatures([feature]) else { return { feature.showInFeatures() } }
+            return {
+                installAndEnable([feature]) {
+                    controlBinding(item).wrappedValue = true
+                }
+            }
         case .page(let module, let feature):
+            let req = feature.map { [$0] } ?? moduleRequiredFeatures(module)
+            if !req.isEmpty, canAutoInstallFeatures(req) {
+                return {
+                    installAndEnable(req) {
+                        activateModulePreference(module)
+                        moduleBinding(module).wrappedValue = true
+                        controlBinding(item).wrappedValue = true
+                    }
+                }
+            }
             return pageAction(module, feature: feature)
         case .none: return nil
+        }
+    }
+
+    private func moduleRequiredFeatures(_ module: NotchModule) -> [AppFeature] {
+        if let single = moduleFeature(module) { return [single] }
+        switch module {
+        case .captures: return [.screenshot]
+        case .system: return [.monitorCPU]
+        default: return []
+        }
+    }
+
+    private func canAutoInstallFeatures(_ required: [AppFeature]) -> Bool {
+        let missing = required.filter { !$0.isAvailable }
+        return !missing.isEmpty && missing.allSatisfy(\.isHardwareSupported)
+    }
+
+    private func installAndEnable(_ required: [AppFeature], apply: () -> Void) {
+        let missing = required.filter { !$0.isAvailable }
+        if !missing.isEmpty {
+            guard missing.allSatisfy(\.isHardwareSupported) else {
+                missing.first?.showInFeatures()
+                return
+            }
+            FeatureRuntime.shared.setAvailable(missing, true, enablingFirstInstalls: true)
+        }
+        guard required.allSatisfy(\.isAvailable) else { return }
+        apply()
+        sync()
+    }
+
+    private func activateModulePreference(_ module: NotchModule) {
+        switch module {
+        case .clipboard:
+            clipboardHistoryEnabled = true
+        case .timer:
+            timerEnabled = true
+        case .calendar:
+            calendarEnabled = true
+        case .notifications:
+            notificationsEnabled = true
+        case .camera:
+            cameraEnabled = true
+        case .agents:
+            agentsEnabled = true
+        case .watch:
+            watchEnabled = true
+        case .downloads:
+            UserDefaults.standard.set(true, forKey: DefaultsKey.notchDownloadsEnabled)
+        default:
+            break
+        }
+    }
+
+    private func installAndEnableModule(_ module: NotchModule) {
+        let req = moduleRequiredFeatures(module)
+        installAndEnable(req) {
+            activateModulePreference(module)
+            moduleBinding(module).wrappedValue = true
         }
     }
 
@@ -890,12 +998,18 @@ struct NotchSettings: View {
         return editor.showPage(module.title(l10n.language))
     }
 
-    /// Where pageReason leads: Features while the feature is uninstalled,
-    /// otherwise the section on the Content tab.
+    /// Where pageReason leads: installs & enables uninstalled hardware-supported features in place,
+    /// otherwise opens the section on the Content tab.
     private func pageAction(_ module: NotchModule, feature: AppFeature?) -> () -> Void {
         {
-            if let feature, !feature.isAvailable { feature.showInFeatures() }
-            else { showModule(module) }
+            if let feature, !feature.isAvailable {
+                installAndEnable([feature]) {
+                    activateModulePreference(module)
+                    moduleBinding(module).wrappedValue = true
+                }
+            } else {
+                showModule(module)
+            }
         }
     }
 
@@ -907,9 +1021,11 @@ struct NotchSettings: View {
     }
 
     private func openClipboardFeedbackSetup() {
-        if !AppFeature.clipboardHistory.isAvailable { AppFeature.clipboardHistory.showInFeatures() }
-        else if !clipboardHistoryEnabled { router.request(AppFeature.clipboardHistory.settingsDestination) }
-        else { showModule(.clipboard) }
+        installAndEnable([.clipboardHistory]) {
+            clipboardHistoryEnabled = true
+            moduleBinding(.clipboard).wrappedValue = true
+            clipboard = true
+        }
     }
 
     private func toggleCard(_ title: String, symbol: String, value: Binding<Bool>, available: Bool, reason: String? = nil,
@@ -991,11 +1107,21 @@ struct NotchSettings: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func destination(_ title: String, symbol: String, value: Binding<Bool>, available: Bool = true) -> some View {
-        SettingsChoiceRow(symbol: symbol, title: title, selection: value) {
+    private func destination(_ title: String, symbol: String, value: Binding<Bool>, available: Bool = true, feature: AppFeature? = nil) -> some View {
+        let canAutoInstall = !available && (feature.map { FeatureRuntime.shared.isHardwareSupported($0) } == true)
+        let effectiveBinding = Binding<Bool>(
+            get: { value.wrappedValue },
+            set: { next in
+                if !available, let feature, FeatureRuntime.shared.isHardwareSupported(feature) {
+                    FeatureRuntime.shared.setAvailable([feature], true, enablingFirstInstalls: false)
+                }
+                value.wrappedValue = next
+            }
+        )
+        return SettingsChoiceRow(symbol: symbol, title: title, selection: effectiveBinding) {
             Text(text.title).tag(true)
             Text(editor.separate).tag(false)
-        }.disabled(!available)
+        }.disabled(!available && !canAutoInstall)
     }
 
     /// An option with its icon, one line and a switch, like every other page.

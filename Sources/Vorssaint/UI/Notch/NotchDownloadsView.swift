@@ -6,14 +6,27 @@ import SwiftUI
 
 struct NotchDownloadsSettingsControls: View {
     @ObservedObject private var downloads = NotchDownloadService.shared
+    @ObservedObject private var features = FeatureRuntime.shared
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(DefaultsKey.notchDownloadsEnabled) private var enabled = true
     private var text: NotchFilesStrings { FeatureStrings.notchFiles(l10n.language) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(text.downloadsTitle, isOn: $enabled)
-                .disabled(!AppFeature.notchDownloads.isAvailable)
+        let installed = features.isAvailable(.notchDownloads)
+        let toggleBinding = Binding<Bool>(
+            get: { installed ? enabled : false },
+            set: { next in
+                if next && !installed {
+                    FeatureRuntime.shared.setAvailable([.notchDownloads], true, enablingFirstInstalls: false)
+                }
+                if features.isAvailable(.notchDownloads) {
+                    enabled = next
+                }
+            }
+        )
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(text.downloadsTitle, isOn: toggleBinding)
+                .disabled(!installed && !AppFeature.notchDownloads.isHardwareSupported)
             Text(text.downloadsHint).font(.caption).foregroundStyle(.secondary)
             if downloads.folderUnavailable {
                 Text(text.folderUnavailable).font(.caption).foregroundStyle(.orange)
@@ -78,17 +91,26 @@ private struct NotchDownloadsSetupView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Off on a Mac without the feature: there is no folder to choose and
-    /// nothing to switch, so the page only names itself.
-    private var offersSwitchOnly: Bool { !enabled && !AppFeature.notchDownloads.isAvailable }
+    /// Off on a Mac without the feature: only hide when hardware does not support installing it.
+    private var offersSwitchOnly: Bool { !enabled && !AppFeature.notchDownloads.isAvailable && !AppFeature.notchDownloads.isHardwareSupported }
 
     @ViewBuilder private var actions: some View {
         if offersSwitchOnly {
             EmptyView()
-        } else if !enabled {
-            Toggle(text.downloadsTitle, isOn: $enabled)
+        } else if !enabled || !AppFeature.notchDownloads.isAvailable {
+            Toggle(text.downloadsTitle, isOn: Binding(
+                get: { AppFeature.notchDownloads.isAvailable ? enabled : false },
+                set: { next in
+                    if next && !AppFeature.notchDownloads.isAvailable {
+                        FeatureRuntime.shared.setAvailable([.notchDownloads], true, enablingFirstInstalls: false)
+                    }
+                    if AppFeature.notchDownloads.isAvailable {
+                        enabled = next
+                        NotchService.shared.syncWithPreferences()
+                    }
+                }
+            ))
                 .toggleStyle(.macSuiteSwitch)
-                .onChange(of: enabled) { NotchService.shared.syncWithPreferences() }
         } else {
             chooseActions
         }

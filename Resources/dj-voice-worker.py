@@ -18,6 +18,7 @@ Protocol (JSON-lines):
 
 import argparse
 import errno
+import inspect
 import json
 import math
 import os
@@ -27,6 +28,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import wave
 
 # Isolate protocol stdout BEFORE importing any noisy ML/download libraries.
@@ -481,6 +483,168 @@ class SupertonicBackend:
         return 0.0
 
 
+def _omnivoice_char_weight(ch: str) -> float:
+    code = ord(ch)
+    if (65 <= code <= 90) or (97 <= code <= 122):
+        return 1.0
+    if ch.isspace():
+        return 0.18
+    if (0xAC00 <= code <= 0xD7A3) or (0x1100 <= code <= 0x11FF) or (0x3130 <= code <= 0x318F):
+        # Calibrated for natural Korean radio speech (~6.5-7.2 syllables/sec at 1.0x),
+        # avoiding mlx-audio's oversized 2.5 * 1.15 (= 2.875) duration allocation that
+        # forces NAR masked-diffusion frames to repeat phrases and mumble at the tail.
+        return 1.95
+    if (0x4E00 <= code <= 0x9FFF) or (0x3400 <= code <= 0x4DBF):
+        return 2.4
+    if 0x3040 <= code <= 0x30FF:
+        return 1.9
+    cat = unicodedata.category(ch)
+    if cat.startswith("M"):
+        return 0.0
+    if cat.startswith("N"):
+        return 2.6
+    if cat.startswith("P") or cat.startswith("S"):
+        return 0.45
+    return 1.0
+
+
+def _omnivoice_text_weight(text: str) -> float:
+    return sum(_omnivoice_char_weight(ch) for ch in text)
+
+
+def split_omnivoice_chunks(text: str, lang_code: str = "ko") -> list[str]:
+    """Splits multi-sentence DJ scripts into concise sentence-level chunks for OmniVoice.
+
+    mlx-audio's OmniVoice generate() does not implement official OmniVoice's chunking;
+    sending 3-4 sentences in a single NAR diffusion pass magnifies duration drift and
+    causes trailing repetition/mumbling.
+    """
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+
+    is_ko = str(lang_code or "ko").lower().startswith("ko")
+    max_chars = 68 if is_ko else 135
+    min_chars = 10 if is_ko else 18
+
+    # First split on sentence-ending punctuation (keeping punctuation attached).
+    raw_sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?。])\s+", cleaned)
+        if s and s.strip()
+    ]
+    if not raw_sentences:
+        raw_sentences = [cleaned]
+
+    # Break any overly long single sentence on commas/clauses or whitespace.
+    pieces: list[str] = []
+    for sent in raw_sentences:
+        if len(sent) <= max_chars:
+            pieces.append(sent)
+            continue
+        clauses = [c.strip() for c in re.split(r"(?<=[,;:])\s+", sent) if c and c.strip()]
+        buf = ""
+        for clause in clauses:
+            if not buf:
+                buf = clause
+            elif len(buf) + 1 + len(clause) <= max_chars:
+                buf = f"{buf} {clause}"
+            else:
+                pieces.append(buf)
+                buf = clause
+        if buf:
+            if len(buf) <= max_chars:
+                pieces.append(buf)
+            else:
+                # Hard wrap on whitespace as last resort
+                wbuf = ""
+                for word in buf.split(" "):
+                    if not wbuf:
+                        wbuf = word
+                    elif len(wbuf) + 1 + len(word) <= max_chars:
+                        wbuf = f"{wbuf} {word}"
+                    else:
+                        pieces.append(wbuf)
+                        wbuf = word
+                if wbuf:
+                    pieces.append(wbuf)
+
+    # Merge tiny fragments (< min_chars) with an adjacent chunk to avoid OmniVoice's
+    # documented <1.5s ultra-short instability.
+    merged: list[str] = []
+    for piece in pieces:
+        if not merged:
+            merged.append(piece)
+            continue
+        if len(piece) < min_chars and len(merged[-1]) + 1 + len(piece) <= int(max_chars * 1.25):
+            merged[-1] = f"{merged[-1]} {piece}"
+        elif len(merged[-1]) < min_chars and len(merged[-1]) + 1 + len(piece) <= int(max_chars * 1.25):
+            merged[-1] = f"{merged[-1]} {piece}"
+        else:
+            merged.append(piece)
+    return merged
+
+
+def estimate_omnivoice_duration_s(
+    text: str,
+    lang_code: str = "ko",
+    speed: float = 1.0,
+    ref_text: str = "",
+    ref_duration_s: float = 0.0,
+) -> float:
+    """Computes a tight, natural target duration in seconds for OmniVoice NAR decoding."""
+    clamped_speed = max(0.75, min(1.35, float(speed or 1.0)))
+    target_weight = _omnivoice_text_weight(text)
+    if target_weight <= 0.0:
+        return 1.2
+
+    is_ko = str(lang_code or "ko").lower().startswith("ko")
+    base_weight_per_sec = 14.8 if is_ko else 14.1
+
+    clean_ref = (ref_text or "").strip()
+    if len(clean_ref) >= 4 and ref_duration_s >= 1.0:
+        ref_weight = _omnivoice_text_weight(clean_ref)
+        if ref_weight > 0.0:
+            measured_wps = ref_weight / float(ref_duration_s)
+            # Clamp speaker calibration to sane conversational bounds so silent pauses
+            # in reference audio cannot inflate or crush target duration.
+            base_weight_per_sec = max(11.5, min(19.5, measured_wps))
+
+    raw_s = (target_weight / base_weight_per_sec) / clamped_speed
+    # Small natural tail room (~0.20s) without mlx-audio's 1.15x multiplicative bloat.
+    est_s = raw_s + 0.20
+    return round(max(1.2, min(14.0, est_s)), 3)
+
+
+def trim_and_fade_audio(samples, sample_rate: int, lead_ms: int = 40, trail_ms: int = 75, fade_ms: int = 16):
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0 or sample_rate <= 0:
+        return arr
+
+    # Remove dead leading/trailing near-silence (< -46 dBFS RMS) in 10ms frames.
+    frame = max(1, int(sample_rate * 0.010))
+    n_frames = arr.size // frame
+    if n_frames >= 4:
+        reshaped = arr[: n_frames * frame].reshape(n_frames, frame)
+        rms = np.sqrt(np.mean(reshaped * reshaped, axis=1))
+        thresh = 0.005  # ~ -46 dBFS
+        active = np.flatnonzero(rms > thresh)
+        if active.size > 0:
+            start_sample = max(0, int(active[0]) * frame - int(sample_rate * lead_ms / 1000.0))
+            end_sample = min(arr.size, (int(active[-1]) + 1) * frame + int(sample_rate * trail_ms / 1000.0))
+            if end_sample > start_sample:
+                arr = arr[start_sample:end_sample].copy()
+
+    fade_n = min(int(sample_rate * fade_ms / 1000.0), arr.size // 4)
+    if fade_n > 1:
+        ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
+        arr[:fade_n] *= ramp
+        arr[-fade_n:] *= ramp[::-1]
+    return arr
+
+
 class OmniVoiceBackend:
     DEFAULT_MODEL = "mlx-community/OmniVoice-bf16"
 
@@ -496,23 +660,87 @@ class OmniVoiceBackend:
         self.tts = load_model(self.model_id)
         self.ref_cache = {}
         self.sample_rate = int(getattr(self.tts, "sample_rate", 24000))
+        self._generate_params = self._inspect_generate_params()
+
+    def _inspect_generate_params(self) -> set[str]:
+        try:
+            sig = inspect.signature(self.tts.generate)
+            return set(sig.parameters.keys())
+        except Exception:
+            return {"text", "ref_tokens", "ref_text", "lang_code", "num_steps", "duration_s"}
 
     def _ref_tokens(self, ref_audio_path: str, ref_text: str):
         from mlx_audio.tts.models.omnivoice.utils import create_voice_clone_prompt
 
         st = os.stat(ref_audio_path)
         clean_ref_text = (ref_text or "").strip()
-        key = (ref_audio_path, st.st_mtime_ns, st.st_size, clean_ref_text)
+        # Official OmniVoice recommends 3-10s reference clips; keep shorter cap when
+        # no transcript is provided so unaligned prefix tokens do not cause tail drift.
+        max_dur = 10.0 if clean_ref_text else 8.0
+        key = (ref_audio_path, st.st_mtime_ns, st.st_size, clean_ref_text, max_dur)
         if key not in self.ref_cache:
             if len(self.ref_cache) > 16:
                 self.ref_cache.clear()
-            self.ref_cache[key] = create_voice_clone_prompt(
+            tokens = create_voice_clone_prompt(
                 ref_audio_path,
                 tokenizer=self.tts.audio_tokenizer,
                 ref_text=clean_ref_text or None,
-                max_duration_s=30.0,
+                max_duration_s=max_dur,
             )
+            tokens_per_sec = float(self.sample_rate) / 960.0
+            try:
+                tok_len = int(tokens.shape[0])
+            except Exception:
+                tok_len = 0
+            ref_dur_s = float(tok_len) / tokens_per_sec if tokens_per_sec > 0 else 0.0
+            self.ref_cache[key] = (tokens, ref_dur_s)
         return self.ref_cache[key]
+
+    def _generate_chunk(
+        self,
+        chunk_text: str,
+        lang_code: str,
+        steps: int,
+        duration_s: float,
+        ref_tokens=None,
+        ref_text: str = "",
+    ):
+        import numpy as np
+
+        kwargs = {"text": chunk_text}
+        if "lang_code" in self._generate_params:
+            kwargs["lang_code"] = lang_code
+        elif "language" in self._generate_params:
+            kwargs["language"] = lang_code
+
+        if "num_steps" in self._generate_params:
+            kwargs["num_steps"] = steps
+        elif "num_step" in self._generate_params:
+            kwargs["num_step"] = steps
+
+        if "duration_s" in self._generate_params:
+            kwargs["duration_s"] = duration_s
+        elif "duration" in self._generate_params:
+            kwargs["duration"] = duration_s
+
+        if ref_tokens is not None:
+            kwargs["ref_tokens"] = ref_tokens
+            if "ref_text" in self._generate_params:
+                kwargs["ref_text"] = ref_text or None
+
+        results = self.tts.generate(**kwargs)
+        parts = []
+        sr = self.sample_rate
+        for r in results:
+            if getattr(r, "audio", None) is not None:
+                parts.append(np.ravel(np.array(r.audio, dtype=np.float32)))
+            r_sr = getattr(r, "sample_rate", None)
+            if r_sr:
+                sr = int(r_sr)
+        if not parts:
+            raise RuntimeError("OmniVoice generated no audio chunks")
+        raw_audio = np.concatenate(parts)
+        return trim_and_fade_audio(raw_audio, sr), sr
 
     def synthesize(self, req: dict) -> float:
         import numpy as np
@@ -522,44 +750,55 @@ class OmniVoiceBackend:
             raise ValueError("Empty text")
         lang = str(req.get("lang") or "ko").strip().lower()
         lang_code = "en" if lang.startswith("en") else "ko"
-        steps = int(req.get("steps") or 16)
-        steps = max(8, min(32, steps))
+        speed = float(req.get("speed") or 1.0)
+        speed = max(0.75, min(1.35, speed))
+        steps = int(req.get("steps") or 28)
+        steps = max(16, min(32, steps))
         out_path = str(req.get("output_path") or "").strip()
         if not out_path:
             raise ValueError("Missing output_path")
 
         ref_audio = str(req.get("ref_audio_path") or "").strip()
         ref_text = str(req.get("ref_text") or "").strip()
+        ref_tokens = None
+        ref_duration_s = 0.0
 
         if ref_audio:
             if not os.path.isfile(ref_audio):
                 raise FileNotFoundError(f"Reference audio sample not found: {os.path.basename(ref_audio)}")
-            tokens = self._ref_tokens(ref_audio, ref_text)
-            results = self.tts.generate(
-                text=text,
-                ref_tokens=tokens,
-                ref_text=ref_text or None,
-                lang_code=lang_code,
-                num_steps=steps,
-            )
-        else:
-            results = self.tts.generate(
-                text=text,
-                lang_code=lang_code,
-                num_steps=steps,
-            )
+            ref_tokens, ref_duration_s = self._ref_tokens(ref_audio, ref_text)
 
-        chunks = []
+        text_chunks = split_omnivoice_chunks(text, lang_code=lang_code)
+        if not text_chunks:
+            raise ValueError("Empty text")
+
+        rendered_segments = []
         sr = self.sample_rate
-        for r in results:
-            if getattr(r, "audio", None) is not None:
-                chunks.append(np.ravel(np.array(r.audio, dtype=np.float32)))
-            r_sr = getattr(r, "sample_rate", None)
-            if r_sr:
-                sr = int(r_sr)
-        if not chunks:
+        for idx, chunk in enumerate(text_chunks):
+            est_dur = estimate_omnivoice_duration_s(
+                chunk,
+                lang_code=lang_code,
+                speed=speed,
+                ref_text=ref_text,
+                ref_duration_s=ref_duration_s,
+            )
+            seg_audio, sr = self._generate_chunk(
+                chunk_text=chunk,
+                lang_code=lang_code,
+                steps=steps,
+                duration_s=est_dur,
+                ref_tokens=ref_tokens,
+                ref_text=ref_text,
+            )
+            if seg_audio.size > 0:
+                if idx > 0 and rendered_segments:
+                    pause = np.zeros(int(sr * 0.14), dtype=np.float32)
+                    rendered_segments.append(pause)
+                rendered_segments.append(seg_audio)
+
+        if not rendered_segments:
             raise RuntimeError("OmniVoice generated no audio chunks")
-        audio = np.concatenate(chunks)
+        audio = np.concatenate(rendered_segments)
         return write_pcm16_wav(audio, sr, out_path)
 
 

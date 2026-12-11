@@ -6,17 +6,30 @@ import SwiftUI
 
 struct NotchWatchSettingsControls: View {
     @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var features = FeatureRuntime.shared
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(DefaultsKey.notchWatchEnabled) private var enabled = true
     @AppStorage(DefaultsKey.notchWatchSound) private var sound = true
     private var text: NotchWatchStrings { FeatureStrings.notchWatch(l10n.language) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(text.title, isOn: $enabled)
-                .disabled(!AppFeature.notchWatch.isAvailable)
+        let installed = features.isAvailable(.notchWatch)
+        let toggleBinding = Binding<Bool>(
+            get: { installed ? enabled : false },
+            set: { next in
+                if next && !installed {
+                    FeatureRuntime.shared.setAvailable([.notchWatch], true, enablingFirstInstalls: false)
+                }
+                if features.isAvailable(.notchWatch) {
+                    enabled = next
+                }
+            }
+        )
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(text.title, isOn: toggleBinding)
+                .disabled(!installed && !AppFeature.notchWatch.isHardwareSupported)
             Text(text.description).font(.caption).foregroundStyle(.secondary)
-            if enabled {
+            if installed && enabled {
                 Toggle(text.sound, isOn: $sound)
                 PermissionRow(kind: .screenRecording)
             }

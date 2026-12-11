@@ -72,6 +72,8 @@ final class FeatureRuntime: ObservableObject {
 
     func isAvailable(_ feature: AppFeature) -> Bool { feature.isAvailable }
 
+    func isHardwareSupported(_ feature: AppFeature) -> Bool { feature.isHardwareSupported }
+
     var availableCount: Int { AppFeature.allCases.filter(\.isAvailable).count }
 
     /// How many features this Mac can end up with. Counting against the whole

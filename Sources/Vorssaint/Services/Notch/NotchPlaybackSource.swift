@@ -21,7 +21,12 @@ struct NotchPlaybackSource: Equatable {
     var selection: Selection { Selection(pid: pid, bundleIdentifier: bundleIdentifier) }
 
     static func isMusicApplication(bundleIdentifier: String?, parentBundleIdentifier: String?, category: String?) -> Bool {
-        let knownMusicApps: Set<String> = ["com.apple.Music", "com.apple.iTunes", "com.spotify.client"]
+        let knownMusicApps: Set<String> = [
+            "com.apple.Music",
+            "com.apple.iTunes",
+            "com.spotify.client",
+            "com.wmyung.macsuite",
+        ]
         return category == "public.app-category.music"
             || [bundleIdentifier, parentBundleIdentifier].compactMap { $0 }.contains(where: knownMusicApps.contains)
     }

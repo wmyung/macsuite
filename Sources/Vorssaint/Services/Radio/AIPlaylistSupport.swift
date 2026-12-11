@@ -395,13 +395,15 @@ enum AIPlaylistSupport {
         let languageGuide = korean
             ? """
             - Write `title`, `intro`, and each track's `reason` in \(koreanRegisterRule).
-            - SONG-CENTERED DJ COMMENTARY: Focus `intro` and `reason` strictly on the song itself — artist, song title, melody, instrumentation, mood, or musical story. NEVER mention YouTube, videos, music videos, uploaders, channels, descriptions, comments, subscribers, view counts, hashtags, timestamps, or extra upload text.
-            - For `artist_spoken` and `title_spoken`, provide natural Korean phonetic Hangul pronunciation for English/foreign names and acronyms so a Korean voice model reads them smoothly (e.g. "BTS" -> "비티에스", "IU" -> "아이유", "Coldplay" -> "콜드플레이", "Almost Blue" -> "올모스트 블루").
+            - SONG-CENTERED DJ COMMENTARY: Focus `intro` and `reason` strictly on the song itself — melody, instrumentation, mood, vocals, or musical story. NEVER mention YouTube, videos, music videos, uploaders, channels, descriptions, comments, subscribers, view counts, hashtags, timestamps, or extra upload text.
+            - NO TITLE/ARTIST REPETITION: The radio DJ template ALREADY announces the artist and song title right before speaking `reason` (e.g. "첫 곡은 {artist}의 {title}예요." / "이어서 {artist}의 {title}예요."). Therefore, do NOT repeat the artist name or song title in `reason`, and do NOT announce the first song's title or artist inside `intro`. Start `reason` directly with the song's mood, sound, or story in one natural sentence.
+            - For `artist_spoken` and `title_spoken`, provide natural Korean phonetic Hangul pronunciation for English/foreign names and acronyms so a Korean voice model reads them smoothly (e.g. "BTS" -> "비티에스", "IU" -> "아이유", "Coldplay" -> "콜드플레이", "Almost Blue" -> "올모스트 블루"). Never include the artist name inside `title_spoken`.
             """
             : """
             - Write `title`, `intro`, and each track's `reason` in \(englishRegisterRule).
-            - SONG-CENTERED DJ COMMENTARY: Focus `intro` and `reason` strictly on the song itself — artist, song title, melody, instrumentation, mood, or musical story. NEVER mention YouTube, videos, music videos, uploaders, channels, descriptions, comments, subscribers, view counts, hashtags, timestamps, or extra upload text.
-            - For `artist_spoken` and `title_spoken`, provide natural spoken pronunciation without punctuation clutter.
+            - SONG-CENTERED DJ COMMENTARY: Focus `intro` and `reason` strictly on the song itself — melody, instrumentation, mood, vocals, or musical story. NEVER mention YouTube, videos, music videos, uploaders, channels, descriptions, comments, subscribers, view counts, hashtags, timestamps, or extra upload text.
+            - NO TITLE/ARTIST REPETITION: The radio DJ template ALREADY announces the artist and song title right before speaking `reason` (e.g. "Opening with {title} by {artist}." / "Up next, {title} by {artist}."). Therefore, do NOT repeat the artist name or song title in `reason`, and do NOT announce the first song inside `intro`. Start `reason` directly with the song's mood, sound, or story in one natural sentence.
+            - For `artist_spoken` and `title_spoken`, provide natural spoken pronunciation without punctuation clutter. Never include the artist name inside `title_spoken`.
             """
 
         return """

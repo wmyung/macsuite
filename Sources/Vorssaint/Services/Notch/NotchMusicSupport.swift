@@ -222,3 +222,154 @@ struct NotchTrackChange {
         return text
     }
 }
+
+/// Playback snapshot reported directly by MacSuite's own built-in audio engines
+/// (AI Playlist DJ, World Radio, MacAmp/Winamp) so Dynamic Island displays and
+/// controls all in-app audio without depending on MediaRemote or Automation access.
+struct MacSuiteInternalPlayback: Equatable {
+    let ownerID: String
+    let itemIdentifier: String
+    let title: String
+    let artist: String?
+    let album: String?
+    let isPlaying: Bool
+    let elapsed: TimeInterval
+    let duration: TimeInterval
+    let sampledAt: Date
+    let canSeek: Bool
+    let canSkipNext: Bool
+    let canSkipPrevious: Bool
+    let artworkURLString: String?
+    let artworkData: Data?
+    let displayName: String
+}
+
+/// Interactive command handlers bound to the currently active in-app audio engine.
+struct MacSuiteInternalPlaybackActions {
+    let onTogglePlayPause: () -> Void
+    let onNext: (() -> Void)?
+    let onPrevious: (() -> Void)?
+    let onSeek: ((Double) -> Void)?
+}
+
+/// Pure, testable reconciliation policy merging MacSuite's built-in audio players
+/// with external macOS MediaRemote players in Dynamic Island.
+enum NotchInternalPlaybackMerge {
+    static let maximumArtworkBytes = 2 * 1024 * 1024
+    private static let allowedArtworkHosts: Set<String> = [
+        "i.ytimg.com",
+        "i1.ytimg.com",
+        "i2.ytimg.com",
+        "i3.ytimg.com",
+        "i4.ytimg.com",
+        "img.youtube.com",
+        "lh3.googleusercontent.com",
+        "yt3.ggpht.com",
+        "yt3.googleusercontent.com",
+    ]
+
+    /// Allows only HTTPS thumbnail fetches from verified public YouTube image CDNs
+    /// so external metadata can never trigger SSRF to private/loopback hosts.
+    static func isSafeArtworkURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil,
+              url.password == nil,
+              let host = url.host?.lowercased(),
+              allowedArtworkHosts.contains(host) else {
+            return false
+        }
+        if let port = url.port, port != 443 {
+            return false
+        }
+        return true
+    }
+
+    struct Resolution: Equatable {
+        let useInternal: Bool
+        let sources: [NotchPlaybackSource]
+    }
+
+    static func resolve(
+        internalPlayback: MacSuiteInternalPlayback?,
+        externalPlayback: NotchPlayback?,
+        externalSources: [NotchPlaybackSource],
+        chosenSource: NotchPlaybackSource.Selection?,
+        ownPID: Int32,
+        ownBundleIdentifier: String
+    ) -> Resolution {
+        var merged = externalSources.filter { entry in
+            internalPlayback == nil || entry.pid != ownPID
+        }
+        if let internalPlayback {
+            let ownSource = NotchPlaybackSource(
+                pid: ownPID,
+                bundleIdentifier: ownBundleIdentifier,
+                isMusicApp: true,
+                isPlaying: internalPlayback.isPlaying,
+                hasTrack: true,
+                displayName: internalPlayback.displayName
+            )
+            merged.append(ownSource)
+        }
+        merged.sort { $0.pid < $1.pid }
+
+        guard let internalPlayback else {
+            return Resolution(useInternal: false, sources: merged)
+        }
+
+        if let chosenSource {
+            if chosenSource.pid == ownPID {
+                return Resolution(useInternal: true, sources: merged)
+            }
+            if let externalPlayback, externalPlayback.track.appPID == chosenSource.pid {
+                return Resolution(useInternal: false, sources: merged)
+            }
+        }
+
+        if internalPlayback.isPlaying {
+            return Resolution(useInternal: true, sources: merged)
+        }
+
+        // Internal player is paused: yield only if an external player is actively playing.
+        if let externalPlayback, externalPlayback.isPlaying, externalPlayback.track.appPID != ownPID {
+            return Resolution(useInternal: false, sources: merged)
+        }
+        return Resolution(useInternal: true, sources: merged)
+    }
+
+    static func makeNotchPlayback(
+        from state: MacSuiteInternalPlayback,
+        ownPID: Int32,
+        ownBundleIdentifier: String,
+        revision: UUID,
+        artworkDataOverride: Data? = nil
+    ) -> NotchPlayback {
+        let track = RadialNowPlayingSnapshot(
+            title: state.title,
+            artist: state.artist,
+            album: state.album,
+            artworkData: artworkDataOverride ?? state.artworkData,
+            appBundleIdentifier: ownBundleIdentifier,
+            appPID: ownPID
+        )
+        let clampedDuration = (state.duration.isFinite && state.duration > 0) ? state.duration : 0
+        let clampedElapsed = (state.elapsed.isFinite && state.elapsed >= 0)
+            ? (clampedDuration > 0 ? min(clampedDuration, state.elapsed) : state.elapsed)
+            : 0
+        return NotchPlayback(
+            track: track,
+            isPlaying: state.isPlaying,
+            elapsed: clampedElapsed,
+            duration: clampedDuration,
+            rate: state.isPlaying ? 1.0 : 0.0,
+            sampledAt: state.sampledAt,
+            canSeek: state.canSeek && clampedDuration > 0,
+            hasPosition: clampedDuration > 0,
+            itemIdentifier: state.itemIdentifier,
+            commandContext: NotchPlaybackContext(pid: ownPID, revision: revision),
+            canSendCommandsDirectly: true,
+            canSkipNext: state.canSkipNext,
+            canSkipPrevious: state.canSkipPrevious
+        )
+    }
+}

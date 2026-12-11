@@ -2103,8 +2103,10 @@ def main():
         feature_row = feature_row.replace(call, stand_in)
     write("NotchSettingsChoice.swift", "import SwiftUI\n" + text_inset + "\n\nextension NotchSettingsChoiceTests {\n"
           + "struct MenuBarGlyph: View { var body: some View { EmptyView() } }\n"
-          + "final class FeatureRuntime: ObservableObject {\nstatic let shared = FeatureRuntime()\nvar installed = true\n"
-          + "func isAvailable(_ feature: AppFeature) -> Bool { installed }\n}\n"
+          + "final class FeatureRuntime: ObservableObject {\nstatic let shared = FeatureRuntime()\nvar installed = true\nvar hardwareSupported = true\n"
+          + "func isAvailable(_ feature: AppFeature) -> Bool { installed }\n"
+          + "func isHardwareSupported(_ feature: AppFeature) -> Bool { hardwareSupported }\n"
+          + "func setAvailable(_ features: [AppFeature], _ available: Bool, enablingFirstInstalls: Bool = true) { if !available || hardwareSupported { installed = available } }\n}\n"
           + declaration(settings_card, "struct SettingsCard<")
           + declaration(settings_card, "struct SettingsRow<")
           + feature_row
@@ -2680,9 +2682,13 @@ def main():
           + "func bool(forKey key: String) -> Bool { includeOtherPlayers } } }\n"
           + "var wantsPlayback = false\nvar includeOtherPlayers = false\nvar awaitingPlayback = false\nvar restartCount = 0\nvar restartWork: DispatchWorkItem?\nvar launches = 0\n"
           + "var selectedSourcePID: Int32?\nvar chosenSource: NotchPlaybackSource.Selection?\nvar restoringSource = false\n"
+          + "let ownPID: Int32 = 99999\nlet ownBundleIdentifier = \"com.wmyung.macsuite\"\n"
+          + "var externalReading: Reading?\n"
+          + "var internalEntry: (playback: MacSuiteInternalPlayback, actions: MacSuiteInternalPlaybackActions)?\n"
+          + "var internalRevision = UUID()\nvar internalArtworkData: Data?\nvar internalArtworkImage: NSImage?\nvar internalArtworkTint: NotchArtworkTint?\n"
           + "var launchedAt: TimeInterval?\nvar uptime: TimeInterval = 0\nvar trackChange = NotchTrackChange()\n"
           + "func launch() { guard wantsPlayback, process == nil else { return }; launches += 1; process = Process(); input = Pipe(); commandWriter.start(); launchedAt = uptime; restoreSource() }\n"
-          + "func disconnect() { endPlaybackGap(); generation = UUID(); commandWriter.stop(); process = nil; input = nil; playback = nil }\n"
+          + "func disconnect() { endPlaybackGap(); generation = UUID(); commandWriter.stop(); process = nil; input = nil; externalReading = nil; playback = nil }\n"
           + declaration(music, "    func start()")
           + declaration(music, "    func stop()")
           + declaration(music, "    private func connectionEnded()").replace("private func", "func", 1)
@@ -2691,6 +2697,7 @@ def main():
           + declaration(music, "    private func acceptsSourceReply(").replace("private func", "func", 1)
           + declaration(music, "    private struct Reading {").replace("private struct", "struct", 1)
           + declaration(music, "    private func receive(").replace("private func", "func", 1)
+          + declaration(music, "    private func publishReconciledState()").replace("private func", "func", 1)
           + declaration(music, "    private func endPlaybackGap()").replace("private func", "func", 1)
           + declaration(music, "    private func apply(").replace("private func", "func", 1)
           + declaration(music, "    func seek(")

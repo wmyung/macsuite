@@ -978,12 +978,39 @@ final class WinampPlayerService: ObservableObject {
             info[MPMediaItemPropertyAlbumTitle] = track.album
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+
+        let ownerID = MacSuiteAudioCoordinator.Owner.winampPlayer.rawValue
+        let state = MacSuiteInternalPlayback(
+            ownerID: ownerID,
+            itemIdentifier: "winamp:\(track.id.uuidString)",
+            title: track.title,
+            artist: track.artist.isEmpty ? "MacAmp" : track.artist,
+            album: track.album.isEmpty ? "MacAmp" : track.album,
+            isPlaying: isPlaying,
+            elapsed: currentTime,
+            duration: duration,
+            sampledAt: Date(),
+            canSeek: duration > 0,
+            canSkipNext: playlist.count > 1 || repeatMode != .off,
+            canSkipPrevious: !playlist.isEmpty,
+            artworkURLString: nil,
+            artworkData: nil,
+            displayName: "MacAmp"
+        )
+        let actions = MacSuiteInternalPlaybackActions(
+            onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
+            onNext: { [weak self] in self?.nextTrack(manualSkip: true) },
+            onPrevious: { [weak self] in self?.previousTrack() },
+            onSeek: { [weak self] pos in self?.seek(to: pos) }
+        )
+        NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
     }
 
     private func clearNowPlayingInfo() {
         if MacSuiteAudioCoordinator.shared.isActiveOwner(.winampPlayer) {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.winampPlayer.rawValue)
     }
 
     // MARK: - Persistence

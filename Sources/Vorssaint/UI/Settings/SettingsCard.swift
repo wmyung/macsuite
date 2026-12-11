@@ -98,10 +98,9 @@ struct SettingsRow<Accessory: View>: View {
     }
 }
 
-/// A switch for an option that needs another feature. While it cannot be
-/// used, its feature uninstalled or something else ruling it out, the option
-/// reads greyed and off, since a disabled switch looks like one that is just
-/// off, and a readable line under it says why.
+/// A switch for an option that needs another feature. When its backing feature
+/// is not yet installed (but supported on this Mac), flipping the switch ON
+/// automatically installs the feature and turns the option on in one step.
 struct SettingsFeatureSwitchRow: View {
     let symbol: String
     let title: String
@@ -115,15 +114,37 @@ struct SettingsFeatureSwitchRow: View {
 
     var body: some View {
         let installed = features.isAvailable(feature)
+        let canAutoInstall = !installed && enabled && features.isHardwareSupported(feature)
         let usable = installed && enabled
-        VStack(alignment: .leading, spacing: 6) {
-            SettingsRow(symbol: symbol, title: title, caption: usable ? caption : nil) {
-                Toggle(title, isOn: usable ? $isOn : .constant(false)).labelsHidden().toggleStyle(.macSuiteSwitch)
+        let interactive = usable || canAutoInstall
+        let switchBinding = Binding<Bool>(
+            get: { usable ? isOn : false },
+            set: { next in
+                if next && !installed {
+                    FeatureRuntime.shared.setAvailable([feature], true, enablingFirstInstalls: false)
+                }
+                if features.isAvailable(feature) {
+                    isOn = next
+                }
             }
-            .disabled(!usable)
-            .saturation(usable ? 1 : 0)
-            .opacity(usable ? 1 : 0.45)
-            if !installed {
+        )
+        let rowCaption: String? = {
+            if usable { return caption }
+            if canAutoInstall {
+                return l10n.language == .ko
+                    ? "미설치 상태입니다. 켜면 자동으로 설치되어 바로 활성화됩니다."
+                    : "Not installed yet. Turn on to install and enable automatically."
+            }
+            return nil
+        }()
+        VStack(alignment: .leading, spacing: 6) {
+            SettingsRow(symbol: symbol, title: title, caption: rowCaption) {
+                Toggle(title, isOn: switchBinding).labelsHidden().toggleStyle(.macSuiteSwitch)
+            }
+            .disabled(!interactive)
+            .saturation(interactive ? 1 : 0)
+            .opacity(interactive ? 1 : 0.45)
+            if !installed && !canAutoInstall {
                 HStack(spacing: 10) {
                     Text(feature.enableReason(l10n))
                         .font(.caption)
@@ -133,7 +154,7 @@ struct SettingsFeatureSwitchRow: View {
                         .controlSize(.small)
                 }
                 .padding(.leading, settingsRowTextInset)
-            } else if !usable, let caption {
+            } else if !usable && !canAutoInstall, let caption {
                 Text(caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)

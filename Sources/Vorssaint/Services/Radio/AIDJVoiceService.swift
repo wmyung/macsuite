@@ -1104,8 +1104,10 @@ final class AIDJVoiceService: ObservableObject {
         let stylePath = (engine == .supertonic3 && useConsentStyle) ? (customStyleURL?.path ?? "") : ""
         let styleHash = (engine == .supertonic3 && useConsentStyle) ? assets.customStyleHash(for: clip.hostSlot) : ""
 
+        let engineCacheVersion = (engine == .omnivoice) ? "ov2" : "st1"
         let cacheKeyRaw = [
             engine.rawValue,
+            engineCacheVersion,
             clip.lang,
             clip.spokenText,
             stylePreset.recipeFingerprint,
@@ -1158,7 +1160,7 @@ final class AIDJVoiceService: ObservableObject {
                     .path
             }
         } else {
-            req["steps"] = 16
+            req["steps"] = 28
             if !refPath.isEmpty {
                 req["ref_audio_path"] = refPath
                 if !refText.isEmpty {

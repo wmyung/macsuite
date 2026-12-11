@@ -660,11 +660,138 @@ enum AIDJVoiceSupport {
     }
 
     static func spokenTitle(for track: AIPlaylistTrack, korean: Bool) -> String {
+        let dispArtist = cleanDisplayArtist(for: track)
+        let spkArtist = spokenArtist(for: track, korean: korean)
+        let rawTitle: String
         if let custom = track.titleSpoken?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
-            let cleanedCustom = AIPlaylistSupport.cleanSpokenTrackTitle(custom, artist: cleanDisplayArtist(for: track))
-            return sanitizeForTTS(cleanedCustom, korean: korean)
+            var cleanedCustom = AIPlaylistSupport.cleanSpokenTrackTitle(custom, artist: dispArtist)
+            if !spkArtist.isEmpty {
+                cleanedCustom = AIPlaylistSupport.cleanSpokenTrackTitle(cleanedCustom, artist: spkArtist)
+            }
+            rawTitle = sanitizeForTTS(cleanedCustom, korean: korean)
+        } else {
+            rawTitle = sanitizeForTTS(cleanDisplayTitle(for: track), korean: korean)
         }
-        return sanitizeForTTS(cleanDisplayTitle(for: track), korean: korean)
+        return stripLeadingArtistPrefix(from: rawTitle, artists: [spkArtist, dispArtist])
+    }
+
+    /// Removes a redundant leading `"Artist - Title"` / `"Artist의 Title"` prefix if the spoken title still starts with the artist.
+    private static func stripLeadingArtistPrefix(from title: String, artists: [String]) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        for rawArtist in artists {
+            let artist = rawArtist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard artist.count >= 2 else { continue }
+            let escaped = NSRegularExpression.escapedPattern(for: artist)
+            let pattern = #"^\s*"# + escaped + #"(?:의|'s)?\s*(?:[-–—:|,]\s*|\s+)"#
+            if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+                if let match = re.firstMatch(in: trimmed, range: range),
+                   let swiftRange = Range(match.range, in: trimmed) {
+                    let remainder = String(trimmed[swiftRange.upperBound...])
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if remainder.count >= 2 {
+                        return remainder
+                    }
+                }
+            }
+        }
+        return trimmed
+    }
+
+    /// Removes redundant leading artist/song-title echoes from LLM-generated `reason` text
+    /// because the DJ script template already announces `"Artist의 Title"` right before `reason`.
+    static func deduplicateReason(
+        _ rawReason: String?,
+        artist: String,
+        title: String,
+        spokenArtist: String = "",
+        spokenTitle: String = "",
+        korean: Bool
+    ) -> String {
+        guard let rawReason else { return "" }
+        var s = sanitizeForTTS(rawReason, korean: korean)
+        guard !s.isEmpty else { return "" }
+
+        let artistForms = Array(Set([artist, spokenArtist]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 }))
+            .sorted { $0.count > $1.count }
+        let titleForms = Array(Set([title, spokenTitle]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 }))
+            .sorted { $0.count > $1.count }
+
+        if korean {
+            let quote = #"["'“”‘’「」『』《》]?"#
+            let koLead = #"(?:(?:이\s*곡|이번\s*곡|다음\s*곡|첫\s*곡|방금\s*소개한\s*곡)\s*)?"#
+            let koSuffix = #"(?:(?:이라는\s*곡|라는\s*곡)?(?:은|는|이|가|을|를)?(?:\s*(?:정말|참|아주))?|\s*[-–—:,]\s*|\s+)"#
+
+            var patterns: [String] = []
+            for a in artistForms {
+                let ea = NSRegularExpression.escapedPattern(for: a)
+                for t in titleForms {
+                    let et = NSRegularExpression.escapedPattern(for: t)
+                    patterns.append(#"^\s*"# + koLead + quote + ea + quote + #"(?:\s*의\s+|\s*[-–—]\s*|\s+)"# + quote + et + quote + koSuffix)
+                    patterns.append(#"^\s*"# + koLead + quote + et + quote + #"\s*(?:\(|[-–—]\s*|by\s+)"# + quote + ea + quote + #"\)?"# + koSuffix)
+                }
+            }
+            for t in titleForms {
+                let et = NSRegularExpression.escapedPattern(for: t)
+                patterns.append(#"^\s*"# + koLead + quote + et + quote + #"(?:(?:이라는\s*곡|라는\s*곡)?(?:은|는|이|가|을|를)\s+|[-–—:,]\s+)"#)
+            }
+
+            for pat in patterns {
+                guard let re = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]) else { continue }
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                if let match = re.firstMatch(in: s, range: range),
+                   let swiftRange = Range(match.range, in: s) {
+                    let rest = String(s[swiftRange.upperBound...])
+                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.:;-–—")))
+                    // Only accept the stripped remainder if it still forms a meaningful clause.
+                    if rest.count >= 6 {
+                        s = rest
+                        break
+                    } else if rest.isEmpty {
+                        return ""
+                    }
+                }
+            }
+        } else {
+            let quote = #"["'“”‘’]?"#
+            var patterns: [String] = []
+            for a in artistForms {
+                let ea = NSRegularExpression.escapedPattern(for: a)
+                for t in titleForms {
+                    let et = NSRegularExpression.escapedPattern(for: t)
+                    patterns.append(#"^\s*"# + quote + et + quote + #"\s+by\s+"# + quote + ea + quote + #"(?:\s+is\b|\s*[-–—:,]\s*)"#)
+                    patterns.append(#"^\s*"# + quote + ea + quote + #"(?:['’]s\s+|\s*[-–—]\s*|\s+)"# + quote + et + quote + #"(?:\s+is\b|\s*[-–—:,]\s*)"#)
+                }
+            }
+            for t in titleForms {
+                let et = NSRegularExpression.escapedPattern(for: t)
+                patterns.append(#"^\s*"# + quote + et + quote + #"(?:\s+is\b|\s*[-–—:,]\s*)"#)
+            }
+
+            for pat in patterns {
+                guard let re = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]) else { continue }
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                if let match = re.firstMatch(in: s, range: range),
+                   let swiftRange = Range(match.range, in: s) {
+                    let rest = String(s[swiftRange.upperBound...])
+                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.:;-–—")))
+                    if rest.count >= 8 {
+                        let first = rest.prefix(1).uppercased()
+                        s = first + rest.dropFirst()
+                        break
+                    } else if rest.isEmpty {
+                        return ""
+                    }
+                }
+            }
+        }
+
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Returns whether the DJ should speak a track-to-track bridge after `tracksCompletedSinceLastTalk` songs.
@@ -717,7 +844,14 @@ enum AIDJVoiceSupport {
 
         let greeting = timeOfDayGreeting(hour: hour, korean: korean)
         let cleanIntro = intro.map { sanitizeForTTS($0, korean: korean) } ?? ""
-        let firstReason = firstTrack.reason.map { sanitizeForTTS($0, korean: korean) } ?? ""
+        let firstReason = deduplicateReason(
+            firstTrack.reason,
+            artist: displayArtist,
+            title: displayTitle,
+            spokenArtist: artistSpoken,
+            spokenTitle: titleSpoken,
+            korean: korean
+        )
 
         if cast.duoMode {
             let line1Display: String
@@ -817,7 +951,14 @@ enum AIDJVoiceSupport {
         let nextSpkArtist = spokenArtist(for: nextTrack, korean: korean)
         let nextSpkTitle = spokenTitle(for: nextTrack, korean: korean)
 
-        let nextReason = nextTrack.reason.map { sanitizeForTTS($0, korean: korean) } ?? ""
+        let nextReason = deduplicateReason(
+            nextTrack.reason,
+            artist: nextDispArtist,
+            title: nextDispTitle,
+            spokenArtist: nextSpkArtist,
+            spokenTitle: nextSpkTitle,
+            korean: korean
+        )
         let timeNote = (trackNumber > 1 && trackNumber % 4 == 0)
             ? " " + timeOfDayGreeting(hour: hour, korean: korean)
             : ""
@@ -1111,7 +1252,7 @@ enum AIDJVoiceSupport {
         \(hostModeLine)\(toneLine)\(hostingLine)
         \(songLine)
         \(langRule)
-        Focus strictly on the listener's story, the song title, artist, and musical mood. Never mention YouTube, videos, channels, comments, hashtags, or upload descriptions.
+        Focus strictly on the listener's story, the song title, artist, and musical mood. Never mention YouTube, videos, channels, comments, hashtags, or upload descriptions. Do NOT repeat the artist name or song title inside `song.reason` because the host already announces them right before `song.reason`.
 
         <listener_nickname>\(safeNick)</listener_nickname>
         <listener_story>\(safeStory)</listener_story>
@@ -1258,20 +1399,31 @@ enum AIDJVoiceSupport {
         if let track = resolvedTrack {
             let handoffSlot: AIDJHostSlot = cast.duoMode ? .secondary : .primary
             let handoffName = cast.profile(for: handoffSlot).effectiveDisplayName(for: handoffSlot, korean: korean, useStyleFallback: useStyleFallback)
-            let dispArtist = track.artist.isEmpty ? track.channel : track.artist
-            let dispTitle = AIPlaylistSupport.extractTitleCore(track.title)
+            let dispArtist = cleanDisplayArtist(for: track)
+            let dispTitle = cleanDisplayTitle(for: track)
             let spkArtist = spokenArtist(for: track, korean: korean)
             let spkTitle = spokenTitle(for: track, korean: korean)
-            let reason = (plan?.suggestedReason ?? track.reason).map { sanitizeForTTS($0, korean: korean) } ?? ""
+            let reason = deduplicateReason(
+                plan?.suggestedReason ?? track.reason,
+                artist: dispArtist,
+                title: dispTitle,
+                spokenArtist: spkArtist,
+                spokenTitle: spkTitle,
+                korean: korean
+            )
             let tail = reason.isEmpty ? "" : " \(reason)"
             let display: String
             let spoken: String
             if korean {
-                display = "이 사연과 함께 들려드릴 곡은 \(dispArtist)의 \(koreanCopula(dispTitle)).\(tail)"
-                spoken = sanitizeForTTS("이 사연과 함께 들려드릴 곡은 \(spkArtist)의 \(koreanCopula(spkTitle)).\(tail)", korean: true)
+                let dispSong = dispArtist.isEmpty ? koreanCopula(dispTitle) : "\(dispArtist)의 \(koreanCopula(dispTitle))"
+                let spkSong = spkArtist.isEmpty ? koreanCopula(spkTitle) : "\(spkArtist)의 \(koreanCopula(spkTitle))"
+                display = "이 사연과 함께 들려드릴 곡은 \(dispSong).\(tail)"
+                spoken = sanitizeForTTS("이 사연과 함께 들려드릴 곡은 \(spkSong).\(tail)", korean: true)
             } else {
-                display = "For this postcard, here is \(dispTitle) by \(dispArtist).\(tail)"
-                spoken = sanitizeForTTS("For this postcard, here is \(spkTitle) by \(spkArtist).\(tail)", korean: false)
+                let dispSong = dispArtist.isEmpty ? dispTitle : "\(dispTitle) by \(dispArtist)"
+                let spkSong = spkArtist.isEmpty ? spkTitle : "\(spkTitle) by \(spkArtist)"
+                display = "For this postcard, here is \(dispSong).\(tail)"
+                spoken = sanitizeForTTS("For this postcard, here is \(spkSong).\(tail)", korean: false)
             }
             clips.append(AIDJSpeechClip(
                 hostSlot: handoffSlot,

@@ -101,6 +101,13 @@ struct NotchMascotSettings: View {
                     islandEnabled = true
                     NotchService.shared.syncWithPreferences()
                 }
+            } else if AppFeature.notch.isHardwareSupported {
+                Button(l10n.language == .ko ? "설치 후 켜기" : "Install & Enable") {
+                    FeatureRuntime.shared.setAvailable([.notch], true, enablingFirstInstalls: false)
+                    islandEnabled = true
+                    NotchService.shared.syncWithPreferences()
+                }
+                .buttonStyle(.borderedProminent)
             } else {
                 Button(editor.openFeatures) { AppFeature.notch.showInFeatures() }
             }

@@ -1843,6 +1843,7 @@ enum NotchTests {
 
     static func run(_ suite: TestSuite) {
         shortcutContracts(suite)
+        internalPlaybackMergeContracts(suite)
         let previewStrip: CGFloat = 37
         suite.expect(NotchTranslucentTint.opacity(atDepth: previewStrip, stripHeight: previewStrip,
                                                   openness: 1, increasedContrast: false) == 1
@@ -4197,6 +4198,168 @@ enum NotchTests {
                "a repeating all-day occurrence keeps its local day")
         suite.expect(link(ended, identifier: "", recurring: false) == nil,
                "an appointment without an identifier falls back to opening Calendar itself")
+    }
+
+    private static func internalPlaybackMergeContracts(_ suite: TestSuite) {
+        let ownPID: Int32 = 4242
+        let ownBundle = "com.wmyung.macsuite"
+        let spotifyPID: Int32 = 9001
+        let now = Date()
+
+        suite.expect(
+            NotchPlaybackSource.isMusicApplication(bundleIdentifier: ownBundle, parentBundleIdentifier: nil, category: nil),
+            "MacSuite is recognized as a first-class music application for Dynamic Island"
+        )
+        suite.expect(
+            NotchInternalPlaybackMerge.isSafeArtworkURL(URL(string: "https://i.ytimg.com/vi/abc12345678/hqdefault.jpg")!)
+                && !NotchInternalPlaybackMerge.isSafeArtworkURL(URL(string: "http://i.ytimg.com/vi/abc/hqdefault.jpg")!)
+                && !NotchInternalPlaybackMerge.isSafeArtworkURL(URL(string: "https://127.0.0.1/secret.png")!)
+                && !NotchInternalPlaybackMerge.isSafeArtworkURL(URL(string: "https://169.254.169.254/latest/meta-data")!)
+                && !NotchInternalPlaybackMerge.isSafeArtworkURL(URL(string: "https://evil.example.com/img.png")!),
+            "internal artwork URL validator strictly allowlists HTTPS public YouTube CDNs and blocks SSRF/HTTP"
+        )
+
+        let internalPlaying = MacSuiteInternalPlayback(
+            ownerID: "aiPlaylist",
+            itemIdentifier: "dj:지안:intro",
+            title: "DJ 지안",
+            artist: "첫 곡은 아이유의 밤편지예요.",
+            album: "새벽 발라드",
+            isPlaying: true,
+            elapsed: 2.0,
+            duration: 8.5,
+            sampledAt: now,
+            canSeek: false,
+            canSkipNext: true,
+            canSkipPrevious: false,
+            artworkURLString: nil,
+            artworkData: nil,
+            displayName: "MacSuite AI DJ"
+        )
+        let spotifyTrack = RadialNowPlayingSnapshot(
+            title: "External Track",
+            artist: "External Artist",
+            album: nil,
+            artworkData: nil,
+            appBundleIdentifier: "com.spotify.client",
+            appPID: spotifyPID
+        )
+        let spotifyPlaying = NotchPlayback(
+            track: spotifyTrack,
+            isPlaying: true,
+            elapsed: 10,
+            duration: 180,
+            rate: 1,
+            sampledAt: now,
+            canSeek: true
+        )
+        let spotifySource = NotchPlaybackSource(
+            pid: spotifyPID,
+            bundleIdentifier: "com.spotify.client",
+            isMusicApp: true,
+            isPlaying: true,
+            hasTrack: true,
+            displayName: "Spotify"
+        )
+        let staleOwnSource = NotchPlaybackSource(
+            pid: ownPID,
+            bundleIdentifier: ownBundle,
+            isMusicApp: true,
+            isPlaying: false,
+            hasTrack: true,
+            displayName: "MacSuite"
+        )
+
+        // 1. Actively playing internal DJ/music takes priority in Automatic mode and deduplicates ownPID in sources.
+        let r1 = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalPlaying,
+            externalPlayback: spotifyPlaying,
+            externalSources: [spotifySource, staleOwnSource],
+            chosenSource: nil,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle
+        )
+        suite.expect(
+            r1.useInternal && r1.sources.count == 2 && r1.sources.filter { $0.pid == ownPID }.count == 1,
+            "actively playing MacSuite DJ/music shows in Dynamic Island and deduplicates ownPID in source list"
+        )
+
+        // 2. Explicit user selection of Spotify overrides Automatic priority.
+        let r2 = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalPlaying,
+            externalPlayback: spotifyPlaying,
+            externalSources: [spotifySource],
+            chosenSource: NotchPlaybackSource.Selection(pid: spotifyPID, bundleIdentifier: "com.spotify.client"),
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle
+        )
+        suite.expect(!r2.useInternal, "explicit external source choice is respected even while MacSuite plays")
+
+        // 3. Paused internal player yields to an actively playing external player, but stays shown when external is paused.
+        let internalPaused = MacSuiteInternalPlayback(
+            ownerID: "aiPlaylist",
+            itemIdentifier: "track:abc12345678",
+            title: "밤편지",
+            artist: "아이유",
+            album: "새벽 발라드",
+            isPlaying: false,
+            elapsed: 45,
+            duration: 254,
+            sampledAt: now,
+            canSeek: true,
+            canSkipNext: true,
+            canSkipPrevious: true,
+            artworkURLString: nil,
+            artworkData: nil,
+            displayName: "MacSuite AI DJ"
+        )
+        let r3 = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalPaused,
+            externalPlayback: spotifyPlaying,
+            externalSources: [spotifySource],
+            chosenSource: nil,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle
+        )
+        suite.expect(!r3.useInternal, "paused MacSuite player yields to an actively playing external player")
+
+        let spotifyPaused = NotchPlayback(
+            track: spotifyTrack,
+            isPlaying: false,
+            elapsed: 10,
+            duration: 180,
+            rate: 0,
+            sampledAt: now,
+            canSeek: true
+        )
+        let r4 = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalPaused,
+            externalPlayback: spotifyPaused,
+            externalSources: [spotifySource],
+            chosenSource: nil,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle
+        )
+        suite.expect(r4.useInternal, "paused MacSuite player stays shown and controllable when no external player is playing")
+
+        // 4. Generated NotchPlayback enables direct controls without Automation.
+        let rev = UUID()
+        let pb = NotchInternalPlaybackMerge.makeNotchPlayback(
+            from: internalPaused,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle,
+            revision: rev
+        )
+        suite.expect(
+            pb.canSendCommandsDirectly
+                && pb.commandContext == NotchPlaybackContext(pid: ownPID, revision: rev)
+                && pb.canSeek
+                && pb.canSkipNext == true
+                && pb.canSkipPrevious == true
+                && pb.track.title == "밤편지"
+                && pb.track.artist == "아이유",
+            "makeNotchPlayback constructs a directly controllable Dynamic Island playback model"
+        )
     }
 
 }

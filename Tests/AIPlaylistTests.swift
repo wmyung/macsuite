@@ -863,7 +863,66 @@ enum AIPlaylistTests {
 
         let songFocusedPrompt = AIPlaylistSupport.buildCurationPrompt(keyword: "새벽 발라드", count: 10, korean: true, includeDJ: true)
         suite.expect(songFocusedPrompt.contains("SONG-CENTERED DJ COMMENTARY")
-                     && songFocusedPrompt.contains("NEVER mention YouTube"),
-                     "curation prompt enforces song-centered DJ commentary free of YouTube upload chatter")
+                     && songFocusedPrompt.contains("NEVER mention YouTube")
+                     && songFocusedPrompt.contains("NO TITLE/ARTIST REPETITION"),
+                     "curation prompt enforces song-centered DJ commentary free of YouTube upload chatter and title repetition")
+
+        // DJ script deduplication (prevents repeating artist/song title twice in opening/transition/postcard)
+        let dupReasonKo = AIDJVoiceSupport.deduplicateReason(
+            "아이유의 밤편지는 잔잔한 어쿠스틱 기타 선율이 밤공기와 잘 어울려요.",
+            artist: "아이유",
+            title: "밤편지",
+            spokenArtist: "아이유",
+            spokenTitle: "밤편지",
+            korean: true
+        )
+        suite.expect(!dupReasonKo.contains("아이유") && !dupReasonKo.contains("밤편지")
+                     && dupReasonKo.contains("잔잔한 어쿠스틱 기타 선율"),
+                     "deduplicateReason strips leading Korean artist+title repetition from LLM reason")
+
+        let dupTitleOnlyKo = AIDJVoiceSupport.deduplicateReason(
+            "밤편지는 담담한 보컬이 인상적인 곡이에요.",
+            artist: "아이유",
+            title: "밤편지",
+            korean: true
+        )
+        suite.expect(!dupTitleOnlyKo.hasPrefix("밤편지") && dupTitleOnlyKo.contains("담담한 보컬"),
+                     "deduplicateReason strips leading Korean song-title repetition from LLM reason")
+
+        let dupReasonEn = AIDJVoiceSupport.deduplicateReason(
+            "Chet Baker's Almost Blue is a hushed late-night jazz ballad with warm trumpet.",
+            artist: "Chet Baker",
+            title: "Almost Blue",
+            korean: false
+        )
+        suite.expect(!dupReasonEn.lowercased().contains("almost blue")
+                     && dupReasonEn.hasPrefix("A hushed late-night jazz ballad"),
+                     "deduplicateReason strips leading English artist+title repetition and capitalizes remainder")
+
+        let dupTrack = AIPlaylistTrack(
+            id: "dup12345678",
+            title: "밤편지",
+            artist: "아이유",
+            channel: "아이유",
+            durationSeconds: 254,
+            thumbnailURL: nil,
+            reason: "아이유의 밤편지는 조용한 밤에 듣기 좋은 포크 발라드예요.",
+            artistSpoken: "아이유",
+            titleSpoken: "아이유 밤편지"
+        )
+        suite.expect(AIDJVoiceSupport.spokenTitle(for: dupTrack, korean: true) == "밤편지",
+                     "spokenTitle strips duplicated spoken artist prefix from title_spoken")
+        let openingNoDup = AIDJVoiceSupport.buildOpeningClips(
+            planTitle: "새벽 발라드",
+            intro: "고요한 밤 함께해요.",
+            firstTrack: dupTrack,
+            cast: AIDJVoiceCastConfig.default,
+            korean: true,
+            hour: 23
+        )
+        let openingSpoken = openingNoDup.first?.spokenText ?? ""
+        let titleOccurrences = openingSpoken.components(separatedBy: "밤편지").count - 1
+        suite.expect(titleOccurrences == 1 && openingSpoken.contains("조용한 밤에 듣기 좋은"),
+                     "opening DJ script announces the song title exactly once without repeating it in reason")
     }
 }

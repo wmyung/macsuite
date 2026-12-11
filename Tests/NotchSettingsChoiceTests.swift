@@ -56,20 +56,25 @@ enum NotchSettingsChoiceTests {
             suite.expect(segments?.selectedSegment == segment,
                          "the clipboard entry size shows \"\(stored)\" as \(segment == 0 ? "compact" : "comfortable")")
         }
-        // An option that cannot be used reads off and cannot be switched,
-        // whatever was saved: its feature is uninstalled, or something else
-        // rules it out.
-        for (installed, enabled) in [(true, true), (false, true), (true, false)] {
+        // An installed and enabled option reads on; an uninstalled hardware-supported
+        // option reads off while remaining interactive so toggling it installs and enables it;
+        // a hardware-unsupported or externally ruled-out option reads off and disabled.
+        for (installed, enabled, hwSupported) in [(true, true, true), (false, true, true), (false, true, false), (true, false, true)] {
             FeatureRuntime.shared.installed = installed
+            FeatureRuntime.shared.hardwareSupported = hwSupported
             let row = AnyView(SettingsFeatureSwitchRow(symbol: "text.quote", title: "Lyrics", isOn: .constant(true),
                                                        feature: .notchLyrics, enabled: enabled))
             let toggle = switchStates(in: host(row, width: 500)).first
             let usable = installed && enabled
-            suite.expect(toggle?.state == (usable ? NSControl.StateValue.on : .off) && toggle?.isEnabled == usable,
-                         "a saved option switched on reads \(usable ? "on" : "off and disabled") while its feature is "
-                         + (installed ? "installed" : "uninstalled") + (enabled ? "" : " and something else rules it out"))
+            let interactive = usable || (!installed && enabled && hwSupported)
+            suite.expect(toggle?.state == (usable ? NSControl.StateValue.on : .off) && toggle?.isEnabled == interactive,
+                         "a saved option switched on reads \(usable ? "on" : (interactive ? "off and interactive (auto-install)" : "off and disabled")) while its feature is "
+                         + (installed ? "installed" : "uninstalled")
+                         + (hwSupported ? "" : " (unsupported)")
+                         + (enabled ? "" : " and something else rules it out"))
         }
         FeatureRuntime.shared.installed = true
+        FeatureRuntime.shared.hardwareSupported = true
     }
 
     /// The switches a row draws: `MacSuiteSwitchControl` on macOS 15+ and AppKit `NSSwitch` on macOS 14.

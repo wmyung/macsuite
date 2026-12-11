@@ -89,7 +89,121 @@ final class NotchMusicService: ObservableObject {
     private let queue = DispatchQueue(label: "com.vorssaint.notch-music", qos: .utility)
     private lazy var commandWriter = NotchMusicCommandWriter { [queue = self.queue] action in queue.async(execute: action) }
 
+    // Direct bridge for MacSuite's own built-in audio players (AI Playlist DJ, World Radio, MacAmp)
+    private let ownPID: Int32 = ProcessInfo.processInfo.processIdentifier
+    private var ownBundleIdentifier: String {
+        let id = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (id?.isEmpty == false) ? id! : "com.wmyung.macsuite"
+    }
+    private var externalReading: Reading?
+    private var internalEntry: (playback: MacSuiteInternalPlayback, actions: MacSuiteInternalPlaybackActions)?
+    private var internalContextKey: String?
+    private var internalRevision = UUID()
+    private var internalArtworkURL: String?
+    private var internalArtworkData: Data?
+    private var internalArtworkImage: NSImage?
+    private var internalArtworkTint: NotchArtworkTint?
+    private var internalArtworkFetch: BoundedArtworkFetch?
+
     private init() {}
+
+    /// Reports live playback state from a built-in MacSuite player so Dynamic Island
+    /// reflects AI Playlist DJ, World Radio, and MacAmp immediately.
+    func updateInternalPlayback(_ state: MacSuiteInternalPlayback, actions: MacSuiteInternalPlaybackActions) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.updateInternalPlayback(state, actions: actions)
+            }
+            return
+        }
+        let nextKey = "\(state.ownerID)|\(state.itemIdentifier)"
+        if internalContextKey != nextKey {
+            internalContextKey = nextKey
+            internalRevision = UUID()
+        }
+        internalEntry = (state, actions)
+        syncInternalArtwork(for: state)
+        if wantsPlayback {
+            publishReconciledState()
+        }
+    }
+
+    /// Clears built-in playback for `ownerID` when that player stops (without disturbing another active player).
+    func clearInternalPlayback(ownerID: String) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.clearInternalPlayback(ownerID: ownerID)
+            }
+            return
+        }
+        guard internalEntry?.playback.ownerID == ownerID else { return }
+        internalEntry = nil
+        internalContextKey = nil
+        internalArtworkFetch?.cancel()
+        internalArtworkFetch = nil
+        internalArtworkURL = nil
+        internalArtworkData = nil
+        internalArtworkImage = nil
+        internalArtworkTint = nil
+        if chosenSource?.pid == ownPID {
+            chosenSource = nil
+        }
+        if wantsPlayback {
+            publishReconciledState()
+        }
+    }
+
+    private func syncInternalArtwork(for state: MacSuiteInternalPlayback) {
+        if let inlineData = state.artworkData, !inlineData.isEmpty {
+            internalArtworkFetch?.cancel()
+            internalArtworkFetch = nil
+            internalArtworkURL = nil
+            if internalArtworkData != inlineData {
+                internalArtworkData = inlineData
+                let img = ImageThumbnailer.thumbnail(data: inlineData, pointSize: 160, scale: 2)
+                internalArtworkImage = img
+                internalArtworkTint = img.flatMap(Self.artworkTint(of:))
+            }
+            return
+        }
+
+        let cleanURL = state.artworkURLString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !cleanURL.isEmpty,
+              let url = URL(string: cleanURL),
+              NotchInternalPlaybackMerge.isSafeArtworkURL(url) else {
+            internalArtworkFetch?.cancel()
+            internalArtworkFetch = nil
+            internalArtworkURL = nil
+            internalArtworkData = nil
+            internalArtworkImage = nil
+            internalArtworkTint = nil
+            return
+        }
+
+        guard cleanURL != internalArtworkURL else { return }
+        internalArtworkFetch?.cancel()
+        internalArtworkURL = cleanURL
+        internalArtworkData = nil
+        internalArtworkImage = nil
+        internalArtworkTint = nil
+
+        let fetch = BoundedArtworkFetch(url: url, maxBytes: NotchInternalPlaybackMerge.maximumArtworkBytes) { [weak self] data in
+            guard let data, !data.isEmpty else { return }
+            let img = ImageThumbnailer.thumbnail(data: data, pointSize: 160, scale: 2)
+            let tint = img.flatMap(NotchMusicService.artworkTint(of:))
+            DispatchQueue.main.async {
+                guard let self, self.internalArtworkURL == cleanURL else { return }
+                self.internalArtworkData = data
+                self.internalArtworkImage = img
+                self.internalArtworkTint = tint
+                if self.wantsPlayback {
+                    self.publishReconciledState()
+                }
+            }
+        }
+        internalArtworkFetch = fetch
+        fetch.begin()
+    }
 
     private static var adapter: [String]? {
         guard let script = Bundle.main.url(forResource: "now-playing", withExtension: "pl"),
@@ -106,8 +220,11 @@ final class NotchMusicService: ObservableObject {
         }
         self.includeOtherPlayers = includeOtherPlayers
         wantsPlayback = true
-        awaitingPlayback = true
+        awaitingPlayback = (internalEntry == nil)
         restartCount = 0
+        if internalEntry != nil {
+            publishReconciledState()
+        }
         launch()
     }
 
@@ -216,7 +333,7 @@ final class NotchMusicService: ObservableObject {
     /// A new adapter starts in Automatic. It finishes its first discovery
     /// before reading any command, so it checks the choice against fresh sources.
     private func restoreSource() {
-        guard let chosenSource else { restoringSource = false; return }
+        guard let chosenSource, chosenSource.pid != ownPID else { restoringSource = false; return }
         restoringSource = send(.source(chosenSource))
     }
 
@@ -242,13 +359,36 @@ final class NotchMusicService: ObservableObject {
     /// the next reading replaces it at once. Later readings of the gap never
     /// extend the grace period.
     private func receive(_ reading: Reading) {
+        externalReading = reading
+        let resolution = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalEntry?.playback,
+            externalPlayback: reading.playback,
+            externalSources: reading.sources,
+            chosenSource: chosenSource,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundleIdentifier
+        )
+        if resolution.useInternal {
+            endPlaybackGap()
+            publishReconciledState()
+            return
+        }
+        let mergedReading = Reading(
+            playback: reading.playback,
+            artwork: reading.artwork,
+            tint: reading.tint,
+            sources: resolution.sources,
+            automatic: chosenSource == nil ? (reading.automatic ?? true) : false,
+            selectedPID: chosenSource?.pid ?? reading.selectedPID
+        )
         // A player that still lists a song when another player's paused song
         // takes its place was paused. During a gap it had left, the song it
         // lists again can be its next one, still loading.
-        let listing = gapWork == nil ? reading.sources : []
+        let listing = gapWork == nil ? mergedReading.sources : []
         if let current = playback, !awaitingPlayback,
-           NotchTrackChange.isBetweenSongs(reading.playback, after: current, sources: listing) {
-            gapReading = reading
+           current.track.appPID != ownPID,
+           NotchTrackChange.isBetweenSongs(mergedReading.playback, after: current, sources: listing) {
+            gapReading = mergedReading
             guard gapWork == nil else { return }
             let requested = generation
             let work = DispatchWorkItem { [weak self] in
@@ -261,7 +401,59 @@ final class NotchMusicService: ObservableObject {
             return
         }
         endPlaybackGap()
-        apply(reading)
+        apply(mergedReading)
+    }
+
+    private func publishReconciledState() {
+        guard wantsPlayback else { return }
+        let ext = externalReading
+        let resolution = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalEntry?.playback,
+            externalPlayback: ext?.playback,
+            externalSources: ext?.sources ?? [],
+            chosenSource: chosenSource,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundleIdentifier
+        )
+        if resolution.useInternal, let entry = internalEntry {
+            endPlaybackGap()
+            let notchPlayback = NotchInternalPlaybackMerge.makeNotchPlayback(
+                from: entry.playback,
+                ownPID: ownPID,
+                ownBundleIdentifier: ownBundleIdentifier,
+                revision: internalRevision,
+                artworkDataOverride: internalArtworkData
+            )
+            let reading = Reading(
+                playback: notchPlayback,
+                artwork: internalArtworkImage,
+                tint: internalArtworkTint,
+                sources: resolution.sources,
+                automatic: chosenSource == nil,
+                selectedPID: chosenSource?.pid
+            )
+            apply(reading)
+        } else if let ext {
+            let merged = Reading(
+                playback: ext.playback,
+                artwork: ext.artwork,
+                tint: ext.tint,
+                sources: resolution.sources,
+                automatic: chosenSource == nil ? (ext.automatic ?? true) : false,
+                selectedPID: chosenSource?.pid ?? ext.selectedPID
+            )
+            apply(merged)
+        } else {
+            let empty = Reading(
+                playback: nil,
+                artwork: nil,
+                tint: nil,
+                sources: resolution.sources,
+                automatic: chosenSource == nil,
+                selectedPID: chosenSource?.pid
+            )
+            apply(empty)
+        }
     }
 
     private func endPlaybackGap() {
@@ -416,6 +608,7 @@ final class NotchMusicService: ObservableObject {
         process = nil
         input = nil
         output = nil
+        externalReading = nil
         playback = nil
         sources = []
         sourceIsAutomatic = true
@@ -433,14 +626,31 @@ final class NotchMusicService: ObservableObject {
         // choice stays in effect while the automatic player fills its gap.
         if selection == nil ? sourceIsAutomatic
             : !sourceIsAutomatic && selectedSourcePID == selection?.pid { return }
-        guard selection == nil || sources.contains(where: { $0.selection == selection }),
-              send(.source(selection)) else { return }
+        guard selection == nil || sources.contains(where: { $0.selection == selection }) else { return }
+
+        if selection?.pid == ownPID, internalEntry != nil {
+            chosenSource = selection
+            cancelAutomationAction()
+            setQueueVisible(false)
+            endPlaybackGap()
+            publishReconciledState()
+            return
+        }
+
+        let adapterSelection = (selection?.pid == ownPID) ? nil : selection
+        if process?.isRunning == true {
+            _ = send(.source(adapterSelection))
+        }
         chosenSource = selection
         cancelAutomationAction()
         setQueueVisible(false)
+        endPlaybackGap()
+        if selection == nil, internalEntry != nil {
+            publishReconciledState()
+            return
+        }
         // Remove the old controls while the adapter validates and reads the
         // new source. No gesture can borrow the previous player's context.
-        endPlaybackGap()
         playback = nil
         artwork = nil
         artworkTint = nil
@@ -550,6 +760,32 @@ final class NotchMusicService: ObservableObject {
 
     @discardableResult
     func send(_ command: Command, context: NotchPlaybackContext?) -> Bool {
+        if command.requiresPlaybackContext,
+           let playback,
+           playback.track.appPID == ownPID,
+           let entry = internalEntry {
+            guard let context, context == playback.commandContext else { return false }
+            commandFailed = false
+            switch command {
+            case .toggle:
+                entry.actions.onTogglePlayPause()
+                return true
+            case .next:
+                guard let onNext = entry.actions.onNext else { return false }
+                onNext()
+                return true
+            case .previous:
+                guard let onPrevious = entry.actions.onPrevious else { return false }
+                onPrevious()
+                return true
+            case .seek(let seconds):
+                guard let onSeek = entry.actions.onSeek else { return false }
+                onSeek(seconds)
+                return true
+            default:
+                return false
+            }
+        }
         switch command {
         case .queue, .queuePlay: guard queueVisible, NotchQueueSupport.isEnabled() else { return false }
         default: break
@@ -747,6 +983,115 @@ private final class NotchMusicPipeReader {
                 self.buffer.removeSubrange(...end)
                 self.receive(line)
             }
+        }
+    }
+}
+
+/// Strictly bounded HTTPS image fetcher that rejects redirects and aborts mid-stream
+/// if the response exceeds `maxBytes`, preventing SSRF and unbounded memory buffering.
+private final class BoundedArtworkFetch: NSObject, URLSessionDataDelegate {
+    private let lock = NSLock()
+    private let url: URL
+    private let maxBytes: Int
+    private let onComplete: (Data?) -> Void
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var buffer = Data()
+    private var exceeded = false
+    private var finished = false
+
+    init(url: URL, maxBytes: Int, onComplete: @escaping (Data?) -> Void) {
+        self.url = url
+        self.maxBytes = maxBytes
+        self.onComplete = onComplete
+    }
+
+    func begin() {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 6.0
+        cfg.timeoutIntervalForResource = 8.0
+        let s = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        var req = URLRequest(url: url, timeoutInterval: 6.0)
+        req.httpShouldHandleCookies = false
+        let t = s.dataTask(with: req)
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            s.invalidateAndCancel()
+            return
+        }
+        session = s
+        task = t
+        lock.unlock()
+        t.resume()
+    }
+
+    func cancel() {
+        lock.lock()
+        finished = true
+        let t = task
+        let s = session
+        task = nil
+        session = nil
+        buffer.removeAll(keepingCapacity: false)
+        lock.unlock()
+        t?.cancel()
+        s?.invalidateAndCancel()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        // Refuse redirects so allowlisted CDN hosts cannot redirect to private/internal targets.
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              response.expectedContentLength <= Int64(maxBytes) else {
+            lock.lock()
+            exceeded = true
+            lock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        if finished || exceeded {
+            lock.unlock()
+            return
+        }
+        if buffer.count + data.count > maxBytes {
+            exceeded = true
+            buffer.removeAll(keepingCapacity: false)
+            lock.unlock()
+            dataTask.cancel()
+            return
+        }
+        buffer.append(data)
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let shouldFire = !finished
+        finished = true
+        let resultData: Data? = (error == nil && !exceeded && !buffer.isEmpty) ? buffer : nil
+        let s = self.session
+        self.session = nil
+        self.task = nil
+        buffer.removeAll(keepingCapacity: false)
+        lock.unlock()
+        s?.finishTasksAndInvalidate()
+        if shouldFire {
+            onComplete(resultData)
         }
     }
 }

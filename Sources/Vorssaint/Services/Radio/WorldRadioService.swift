@@ -196,6 +196,7 @@ final class WorldRadioService: NSObject, ObservableObject {
         } else {
             playbackState = .idle
         }
+        publishToDynamicIsland()
     }
 
     /// Invoked by `MacSuiteAudioCoordinator` when another MacSuite player claims audio.
@@ -206,6 +207,7 @@ final class WorldRadioService: NSObject, ObservableObject {
         connectTimeoutWork = nil
         tearDownPlayer()
         playbackState = currentStation != nil ? .paused : .idle
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.worldRadio.rawValue)
     }
 
     func stop() {
@@ -218,6 +220,8 @@ final class WorldRadioService: NSObject, ObservableObject {
         tearDownPlayer()
         playbackState = .idle
         nowPlayingTrack = nil
+        MacSuiteAudioCoordinator.shared.releasePlayback(for: .worldRadio)
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.worldRadio.rawValue)
     }
 
     func nextStationInPlace(step: Int = 1) {
@@ -328,6 +332,7 @@ final class WorldRadioService: NSObject, ObservableObject {
                     self.hasRetriedCurrent = false
                     self.failedStationURLs.remove(station.url)
                     self.playbackState = .playing
+                    self.publishToDynamicIsland()
                 case .waitingToPlayAtSpecifiedRate:
                     if self.playbackState != .paused {
                         self.playbackState = .loading
@@ -373,6 +378,49 @@ final class WorldRadioService: NSObject, ObservableObject {
         tearDownPlayer()
         failedStationURLs.insert(station.url)
         playbackState = .failed(message ?? (L10n.shared.language == .ko ? "방송국에 연결할 수 없습니다." : "Could not connect to station."))
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.worldRadio.rawValue)
+    }
+
+    private func publishToDynamicIsland() {
+        let ownerID = MacSuiteAudioCoordinator.Owner.worldRadio.rawValue
+        guard MacSuiteAudioCoordinator.shared.isActiveOwner(.worldRadio),
+              let station = currentStation,
+              (playbackState == .playing || playbackState == .paused) else {
+            NotchMusicService.shared.clearInternalPlayback(ownerID: ownerID)
+            return
+        }
+        let isKo = (L10n.shared.language == .ko)
+        let trackTitle = nowPlayingTrack?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = trackTitle.isEmpty ? station.name : trackTitle
+        let placeLabel = selectedPlace?.name ?? station.state
+        let artist: String? = trackTitle.isEmpty
+            ? (placeLabel.isEmpty ? station.countryCode : placeLabel)
+            : station.name
+        let hasSiblings = (selectedPlace?.stations.count ?? 0) > 1
+        let state = MacSuiteInternalPlayback(
+            ownerID: ownerID,
+            itemIdentifier: "radio:\(station.url)|\(title)",
+            title: title,
+            artist: artist,
+            album: isKo ? "세계 라디오" : "World Radio",
+            isPlaying: playbackState == .playing,
+            elapsed: 0,
+            duration: 0,
+            sampledAt: Date(),
+            canSeek: false,
+            canSkipNext: hasSiblings,
+            canSkipPrevious: hasSiblings,
+            artworkURLString: nil,
+            artworkData: nil,
+            displayName: isKo ? "MacSuite 라디오" : "MacSuite Radio"
+        )
+        let actions = MacSuiteInternalPlaybackActions(
+            onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
+            onNext: hasSiblings ? { [weak self] in self?.nextStationInPlace(step: 1) } : nil,
+            onPrevious: hasSiblings ? { [weak self] in self?.nextStationInPlace(step: -1) } : nil,
+            onSeek: nil
+        )
+        NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
     }
 
     private func tearDownPlayer() {
@@ -505,12 +553,22 @@ extension WorldRadioService: AVPlayerItemMetadataOutputPushDelegate {
                         from track: AVPlayerItemTrack?) {
         let items = groups.flatMap(\.items)
         guard !items.isEmpty else { return }
-        Task { @MainActor [weak self] in
+        let expectedGen = playbackGeneration
+        Task { @MainActor [weak self, weak output] in
             for item in items {
                 if let raw = try? await item.load(.stringValue) {
                     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        self?.nowPlayingTrack = trimmed
+                        guard let self,
+                              let output,
+                              self.metadataOutput === output,
+                              self.playbackGeneration == expectedGen,
+                              MacSuiteAudioCoordinator.shared.isActiveOwner(.worldRadio),
+                              (self.playbackState == .playing || self.playbackState == .loading) else {
+                            return
+                        }
+                        self.nowPlayingTrack = trimmed
+                        self.publishToDynamicIsland()
                         return
                     }
                 }

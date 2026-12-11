@@ -280,6 +280,7 @@ struct NotchSectionListRow: View {
     let selected: Bool
     @Binding var order: [NotchModule]
     @Binding var dragging: NotchModule?
+    var onInstallAndEnable: (() -> Void)? = nil
     let select: () -> Void
     @ObservedObject private var l10n = L10n.shared
     @State private var hovering = false
@@ -287,13 +288,24 @@ struct NotchSectionListRow: View {
     private var title: String { module.title(l10n.language) }
 
     var body: some View {
-        PanelReorderableItem(item: module, order: $order, dragging: $dragging) {
+        let canToggle = available || onInstallAndEnable != nil
+        let toggleBinding = Binding<Bool>(
+            get: { available ? included : false },
+            set: { next in
+                if available {
+                    included = next
+                } else if next {
+                    onInstallAndEnable?()
+                }
+            }
+        )
+        return PanelReorderableItem(item: module, order: $order, dragging: $dragging) {
             HStack(spacing: 8) {
-                // A section whose feature is off cannot show, whatever was chosen.
-                Toggle(title, isOn: available ? $included : .constant(false))
+                // Turning on an uninstalled section automatically installs its feature and enables it.
+                Toggle(title, isOn: toggleBinding)
                     .labelsHidden()
                     .toggleStyle(.checkbox)
-                    .disabled(!available)
+                    .disabled(!canToggle)
                 Button(action: select) {
                     HStack(spacing: 8) {
                         NotchSectionTile(module: module, shown: included && available, side: 22)
@@ -338,6 +350,7 @@ struct NotchSectionHeader: View {
     let shown: Bool
     /// Why an unavailable section cannot show.
     let reason: String?
+    var actionLabel: String? = nil
     let openFeatures: () -> Void
     @ObservedObject private var l10n = L10n.shared
     private var editor: NotchEditorStrings { FeatureStrings.notchEditor(l10n.language) }
@@ -357,7 +370,9 @@ struct NotchSectionHeader: View {
                             .font(.callout)
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button(editor.openFeatures, action: openFeatures).controlSize(.small)
+                        Button(actionLabel ?? editor.openFeatures, action: openFeatures)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                     }
                     .padding(.top, 4)
                 }

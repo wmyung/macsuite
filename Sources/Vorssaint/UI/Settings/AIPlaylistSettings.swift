@@ -718,10 +718,23 @@ struct AIPlaylistSettings: View {
                 symbol: "waveform.and.mic",
                 title: strings.voiceEngineLabel,
                 caption: isKo
-                    ? "Supertonic-3는 초경량 CPU 모델(라디오 DJ·힐링·취향별 30종 스타일 JSON 지원), OmniVoice 0.6B는 Apple Silicon에서 5~30초 샘플로 즉시 보이스 클로닝을 지원합니다."
-                    : "Supertonic-3 runs lightweight CPU voice styles (30 curated radio, storytelling & original JSON styles); OmniVoice 0.6B runs on Apple Silicon MLX with instant 5-30s cloning."
+                    ? "Supertonic-3는 초경량 CPU 모델(라디오 DJ·힐링·취향별 30종 스타일 JSON 지원), OmniVoice 0.6B는 Apple Silicon에서 3~10초 샘플로 즉시 보이스 클로닝을 지원합니다."
+                    : "Supertonic-3 runs lightweight CPU voice styles (30 curated radio, storytelling & original JSON styles); OmniVoice 0.6B runs on Apple Silicon MLX with instant 3-10s cloning."
             ) {
-                Picker("", selection: $voice.engineKind) {
+                Picker("", selection: Binding(
+                    get: { voice.engineKind },
+                    set: { nextEngine in
+                        voice.engineKind = nextEngine
+                        guard voice.installingEngine == nil else { return }
+                        if nextEngine == .supertonic3, !voice.status.supertonicInstalled {
+                            voice.installEngine(.supertonic3)
+                        } else if nextEngine == .omnivoice,
+                                  AIDJVoiceService.isNativeAppleSilicon,
+                                  !voice.status.omnivoiceInstalled {
+                            voice.installEngine(.omnivoice)
+                        }
+                    }
+                )) {
                     ForEach(AIDJVoiceEngineKind.allCases) { kind in
                         Text(kind.label(korean: isKo)).tag(kind)
                     }
@@ -1243,7 +1256,7 @@ struct AIPlaylistSettings: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(isKo ? "샘플 선택 (5~30초)" : "Choose sample (5-30s)") {
+                        Button(isKo ? "샘플 선택 (3~10초 권장)" : "Choose sample (3-10s rec.)") {
                             chooseVoiceSample(for: slot)
                         }
                         .controlSize(.small)
@@ -1257,10 +1270,19 @@ struct AIPlaylistSettings: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 72, alignment: .leading)
                         TextField(
-                            isKo ? "샘플 오디오에서 말한 문장 (선택 · 입력 시 클로닝 정확도 향상)" : "What is spoken in the sample (optional; improves clarity)",
+                            isKo ? "샘플 오디오에서 말한 문장을 그대로 입력 (권장 · 반복/웅얼거림 방지)" : "Exact transcript of the sample (recommended; prevents mumbling)",
                             text: transcriptBinding
                         )
                         .textFieldStyle(.roundedBorder)
+                    }
+                    if transcriptBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(isKo
+                             ? "OmniVoice 클로닝은 샘플 대본이 비어 있으면 말끝이 반복되거나 웅얼거릴 수 있습니다. 3~10초 샘플에서 말한 문장을 정확히 입력해 주세요."
+                             : "Without a matching transcript, OmniVoice voice cloning can repeat or mumble at the end. Enter the exact spoken words from your 3-10s sample.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 80)
                     }
                 }
             }

@@ -433,6 +433,8 @@ final class AIPlaylistService: ObservableObject {
         loadingHint = ""
         currentTimeSeconds = 0
         durationSeconds = 0
+        MacSuiteAudioCoordinator.shared.releasePlayback(for: .aiPlaylist)
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
     }
 
     // MARK: - Generate & Stream Playlist from Keyword (2-Stage Parallel Curation + InnerTube)
@@ -1336,6 +1338,7 @@ final class AIPlaylistService: ObservableObject {
                         MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
                         self.playDJSpeechSequence(clips: prepared, token: myPlaybackTok) {
                             self.playbackState = .stopped
+                            NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
                         }
                     }
                 }
@@ -1589,6 +1592,7 @@ final class AIPlaylistService: ObservableObject {
         playbackState = .loading
         loadingHint = isKo ? "DJ 오프닝 멘트 & 첫 곡 준비 중…" : "Preparing DJ intro & first track…"
         MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
 
         // Start downloading Track 1 audio in parallel while synthesizing opening intro,
         // registered under prefetch state so playTrack(at: 0) coalesces without duplicate downloads!
@@ -1678,6 +1682,7 @@ final class AIPlaylistService: ObservableObject {
         needsYTDLPUpdate = false
         loadingHint = L10n.shared.language == .ko ? "오디오 준비 중… (빠른 로컬 캐시)" : "Preparing audio…"
         tearDownPlayer()
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
 
         let nextDownloadCancel = AIPlaylistProcessCancellation()
         let downloadCancel: AIPlaylistProcessCancellation
@@ -1795,16 +1800,19 @@ final class AIPlaylistService: ObservableObject {
                 dj.play()
                 playbackState = .playing
             }
+            publishToDynamicIsland()
             return
         }
         switch playbackState {
         case .playing:
             player?.pause()
             playbackState = .paused
+            publishToDynamicIsland()
         case .paused:
             MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
             player?.play()
             playbackState = .playing
+            publishToDynamicIsland()
         case .stopped, .failed:
             if let idx = currentTrackIndex, idx < tracks.count {
                 playTrack(at: idx)
@@ -1981,6 +1989,7 @@ final class AIPlaylistService: ObservableObject {
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         currentTimeSeconds = clamped
+        publishToDynamicIsland()
     }
 
     func toggleShuffle() {
@@ -2060,6 +2069,7 @@ final class AIPlaylistService: ObservableObject {
             activeDJSpeakerName = item.clip.hostName
             activeDJSubtitle = item.clip.text
             playbackState = .playing
+            publishToDynamicIsland()
             if !audioPlayer.play() {
                 playDJClipAt(index: index + 1, in: clips, token: token)
             }
@@ -2610,6 +2620,7 @@ final class AIPlaylistService: ObservableObject {
                         self.durationSeconds = fallbackDuration
                     }
                     self.playbackState = .playing
+                    self.publishToDynamicIsland()
                     self.scheduleNextTrackPrefetch()
                     self.scheduleNextDJTransitionPreSynthesis()
                 case .failed:
@@ -2686,6 +2697,87 @@ final class AIPlaylistService: ObservableObject {
                 ? "오디오를 불러오지 못했습니다. 다른 곡을 선택하거나 다시 시도해 주세요."
                 : "Could not load audio for this track. Select another track or retry.")
         }
+        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+    }
+
+    private func publishToDynamicIsland() {
+        let ownerID = MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue
+        guard MacSuiteAudioCoordinator.shared.isActiveOwner(.aiPlaylist) else {
+            return
+        }
+        let isKo = (L10n.shared.language == .ko)
+        let now = Date()
+
+        if isDJSpeaking {
+            let hostName = activeDJSpeakerName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let djTitle = hostName.isEmpty ? "AI DJ" : "DJ \(hostName)"
+            let subtitleClean = activeDJSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let subtitleSnippet = subtitleClean.isEmpty
+                ? (currentTrack.map { AIDJVoiceSupport.cleanDisplayTitle(for: $0) } ?? (isKo ? "DJ 멘트 진행 중" : "DJ commentary"))
+                : String(subtitleClean.prefix(64))
+            let djDur = djAudioPlayer?.duration ?? 0
+            let djElapsed = djAudioPlayer?.currentTime ?? 0
+            let state = MacSuiteInternalPlayback(
+                ownerID: ownerID,
+                itemIdentifier: "dj:\(hostName):\(subtitleSnippet.prefix(24))",
+                title: djTitle,
+                artist: subtitleSnippet,
+                album: playlistTitle.isEmpty ? (isKo ? "AI 라디오 DJ" : "AI Radio DJ") : playlistTitle,
+                isPlaying: playbackState == .playing,
+                elapsed: djElapsed,
+                duration: djDur,
+                sampledAt: now,
+                canSeek: false,
+                canSkipNext: true,
+                canSkipPrevious: false,
+                artworkURLString: currentTrack?.thumbnailURL,
+                artworkData: nil,
+                displayName: isKo ? "MacSuite AI DJ" : "MacSuite AI DJ"
+            )
+            let actions = MacSuiteInternalPlaybackActions(
+                onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
+                onNext: { [weak self] in self?.skipDJTalk() },
+                onPrevious: nil,
+                onSeek: nil
+            )
+            NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
+            return
+        }
+
+        guard let track = currentTrack,
+              (playbackState == .playing || playbackState == .paused) else {
+            if playbackState == .stopped {
+                NotchMusicService.shared.clearInternalPlayback(ownerID: ownerID)
+            }
+            return
+        }
+
+        let cleanTitle = AIDJVoiceSupport.cleanDisplayTitle(for: track)
+        let cleanArtist = AIDJVoiceSupport.cleanDisplayArtist(for: track)
+        let state = MacSuiteInternalPlayback(
+            ownerID: ownerID,
+            itemIdentifier: "track:\(track.id)",
+            title: cleanTitle.isEmpty ? track.title : cleanTitle,
+            artist: cleanArtist.isEmpty ? nil : cleanArtist,
+            album: playlistTitle.isEmpty ? (isKo ? "AI 플레이리스트" : "AI Playlist") : playlistTitle,
+            isPlaying: playbackState == .playing,
+            elapsed: currentTimeSeconds,
+            duration: durationSeconds,
+            sampledAt: now,
+            canSeek: durationSeconds > 0,
+            canSkipNext: tracks.count > 1 || repeatAllEnabled,
+            canSkipPrevious: !tracks.isEmpty,
+            artworkURLString: track.thumbnailURL,
+            artworkData: nil,
+            displayName: isKo ? "MacSuite AI DJ" : "MacSuite AI DJ"
+        )
+        let actions = MacSuiteInternalPlaybackActions(
+            onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
+            onNext: { [weak self] in self?.nextTrack(allowDJTransition: false) },
+            onPrevious: { [weak self] in self?.previousTrack() },
+            onSeek: { [weak self] pos in self?.seek(to: pos) }
+        )
+        NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
     }
 
     private func tearDownPlayer() {
