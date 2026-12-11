@@ -8,6 +8,7 @@ enum FinderContextMenuTests {
     static func run(_ suite: TestSuite) {
         // 1. Tag bijection for all actions and quick-convert formats
         let directActions: [FinderContextActionKind] = [
+            .copyAbsolutePath,
             .addToShelf, .shareFile, .openFileConverter,
             .pdfVisualEdit, .pdfMerge, .pdfSplitEdit, .pdfToImages, .imagesToPDF,
             .mediaCompressImage, .mediaCompressVideo, .mediaMakeGIF, .imageOCR,
@@ -26,6 +27,11 @@ enum FinderContextMenuTests {
                              "tag \(tag) round-trips \(action.rawValue)")
             }
         }
+        suite.expect(seenTags.insert(FinderContextMenuTag.copyContainerPath).inserted
+                        && FinderContextMenuTag.decode(tag: FinderContextMenuTag.copyContainerPath)?.action == .copyAbsolutePath
+                        && FinderContextMenuTag.decode(tag: FinderContextMenuTag.copyContainerPath)?.targetFormat == nil
+                        && FinderContextActionKind.copyAbsolutePath.isImmediateBackgroundAction,
+                     "copyContainerPath tag is unique, decodes to copyAbsolutePath, and copyAbsolutePath runs in background")
         for fmt in FinderContextMenuTag.quickConvertFormats {
             let tag = FinderContextMenuTag.tag(for: .quickConvert, targetFormat: fmt)
             suite.expect(tag != nil, "quick convert tag exists for \(fmt)")
@@ -103,8 +109,8 @@ enum FinderContextMenuTests {
                      "single MP4 offers Compress Video, Create GIF, and MP3/M4A quick audio extraction")
 
         let appEntries = FinderContextMenuPlanner.entries(forPaths: ["/Applications/NotesApp.app"], config: fullKo)
-        suite.expect(appEntries.map(\.action) == [.archiveQuickZip, .archiveCompressWithOptions, .addToShelf, .shareFile, .uninstallApp],
-                     "third-party .app bundle offers Archive compress, Shelf, Share, and Uninstall App")
+        suite.expect(appEntries.map(\.action) == [.copyAbsolutePath, .archiveQuickZip, .archiveCompressWithOptions, .addToShelf, .shareFile, .uninstallApp],
+                     "third-party .app bundle offers Copy Path, Archive compress, Shelf, Share, and Uninstall App")
 
         let sysAppEntries = FinderContextMenuPlanner.entries(forPaths: ["/System/Applications/Safari.app"], config: fullKo)
         let selfAppEntries = FinderContextMenuPlanner.entries(forPaths: ["/Applications/MacSuite.app"], config: fullKo)
@@ -112,16 +118,17 @@ enum FinderContextMenuTests {
                         && !selfAppEntries.map(\.action).contains(.uninstallApp),
                      "system apps and MacSuite itself are excluded from Uninstall App")
 
-        // Mixed selection (.pdf + .txt): includes archive quick/options/individual + Shelf, Share, File Converter
+        // Mixed selection (.pdf + .txt): includes Copy Path, archive quick/options/individual + Shelf, Share, File Converter
         let mixedEntries = FinderContextMenuPlanner.entries(
             forPaths: ["/Users/demo/a.pdf", "/Users/demo/b.txt"],
             config: fullKo
         )
         suite.expect(mixedEntries.map(\.action) == [
+            .copyAbsolutePath,
             .archiveQuickZip, .archiveCompressWithOptions, .archiveCompressEachZip,
             .addToShelf, .shareFile, .openFileConverter,
         ],
-                     "mixed PDF + TXT selection keeps Archive actions, Shelf, Share, and File Converter without conflicting tool rows")
+                     "mixed PDF + TXT selection keeps Copy Path, Archive actions, Shelf, Share, and File Converter without conflicting tool rows")
 
         // Single archive (.zip) and compound archive (.tar.gz): offer Smart Extract, Extract Here, Preview, and Compress
         let zipEntries = FinderContextMenuPlanner.entries(forPaths: ["/Users/demo/project.zip"], config: fullKo)
@@ -148,11 +155,127 @@ enum FinderContextMenuTests {
                         && !noArchiveEntries.map(\.action).contains(.archiveQuickZip),
                      "showArchiveTools=false hides all archive actions")
 
-        // Backwards-compatible decoding of legacy config.json without showArchiveTools
+        // Backwards-compatible decoding of legacy config.json without new keys
         let legacyJSON = Data("{\"enabled\":true,\"languageCode\":\"ko\",\"showShelf\":true}".utf8)
         let decodedLegacy = try? JSONDecoder().decode(FinderContextMenuConfig.self, from: legacyJSON)
-        suite.expect(decodedLegacy?.showArchiveTools == true,
-                     "legacy FinderContextMenuConfig JSON defaults showArchiveTools to true")
+        suite.expect(decodedLegacy?.showArchiveTools == true
+                        && decodedLegacy?.showCopyPath == true
+                        && decodedLegacy?.topLevelCopyPath == true
+                        && decodedLegacy?.flattenSubmenu == false,
+                     "legacy FinderContextMenuConfig JSON defaults showArchiveTools/showCopyPath/topLevelCopyPath to true and flattenSubmenu to false")
+
+        // 2b. Copy Absolute Path formatting & top-level / submenu layout modes
+        suite.expect(FinderContextMenuPlanner.formattedAbsolutePaths(for: ["/Users/demo/a.txt"]) == "/Users/demo/a.txt"
+                        && FinderContextMenuPlanner.formattedAbsolutePaths(for: ["/Users/demo/a.txt", "/Users/demo/sub/../b.txt", "relative/skip"])
+                            == "/Users/demo/a.txt\n/Users/demo/b.txt",
+                     "formattedAbsolutePaths standardizes POSIX paths, joins multi-selection with newlines, and ignores non-absolute paths")
+
+        let defaultLayout = FinderContextMenuPlanner.layout(forPaths: ["/Users/demo/photo.png"], config: fullKo)
+        suite.expect(defaultLayout.topLevelEntries.map(\.action) == [.copyAbsolutePath]
+                        && defaultLayout.topLevelEntries.first?.title == "절대 경로 복사"
+                        && !defaultLayout.submenuEntries.map(\.action).contains(.copyAbsolutePath)
+                        && defaultLayout.submenuEntries.map(\.action).contains(.addToShelf),
+                     "default layout promotes Copy Absolute Path directly to top-level right-click menu without duplicating it inside MacSuite >")
+
+        let multiCopyLayout = FinderContextMenuPlanner.layout(
+            forPaths: ["/Users/demo/a.txt", "/Users/demo/b.txt"],
+            config: fullKo
+        )
+        suite.expect(multiCopyLayout.topLevelEntries.first?.title == "절대 경로 복사 (2개)",
+                     "multi-selection Copy Absolute Path title shows item count")
+
+        var flattenedCfg = fullKo
+        flattenedCfg.flattenSubmenu = true
+        let flattenedLayout = FinderContextMenuPlanner.layout(forPaths: ["/Users/demo/photo.png"], config: flattenedCfg)
+        suite.expect(flattenedLayout.submenuEntries.isEmpty
+                        && flattenedLayout.topLevelEntries.map(\.action).contains(.copyAbsolutePath)
+                        && flattenedLayout.topLevelEntries.map(\.action).contains(.addToShelf)
+                        && flattenedLayout.topLevelEntries.map(\.action).contains(.archiveQuickZip),
+                     "flattenSubmenu=true places all enabled MacSuite actions directly at top level with no submenu")
+
+        var nestedCfg = fullKo
+        nestedCfg.topLevelCopyPath = false
+        nestedCfg.flattenSubmenu = false
+        let nestedLayout = FinderContextMenuPlanner.layout(forPaths: ["/Users/demo/photo.png"], config: nestedCfg)
+        suite.expect(nestedLayout.topLevelEntries.isEmpty
+                        && nestedLayout.submenuEntries.first?.action == .copyAbsolutePath,
+                     "topLevelCopyPath=false nests Copy Absolute Path inside MacSuite > submenu")
+
+        var noCopyCfg = fullKo
+        noCopyCfg.showCopyPath = false
+        let noCopyLayout = FinderContextMenuPlanner.layout(forPaths: ["/Users/demo/photo.png"], config: noCopyCfg)
+        suite.expect(noCopyLayout.topLevelEntries.isEmpty
+                        && !noCopyLayout.submenuEntries.map(\.action).contains(.copyAbsolutePath)
+                        && noCopyLayout.submenuEntries.map(\.action).contains(.addToShelf),
+                     "showCopyPath=false hides Copy Absolute Path while keeping remaining submenu actions")
+
+        let containerTop = FinderContextMenuPlanner.layout(
+            forPaths: ["/Users/demo/Projects"],
+            config: fullKo,
+            isContainerBackground: true
+        )
+        suite.expect(containerTop.topLevelEntries.count == 1
+                        && containerTop.topLevelEntries[0].tag == FinderContextMenuTag.copyContainerPath
+                        && containerTop.topLevelEntries[0].title == "현재 폴더 절대 경로 복사"
+                        && containerTop.submenuEntries.isEmpty,
+                     "empty folder background right-click offers Copy Folder Path at top level using copyContainerPath tag")
+
+        let containerNested = FinderContextMenuPlanner.layout(
+            forPaths: ["/Users/demo/Projects"],
+            config: nestedCfg,
+            isContainerBackground: true
+        )
+        suite.expect(containerNested.topLevelEntries.isEmpty
+                        && containerNested.submenuEntries.count == 1
+                        && containerNested.submenuEntries[0].tag == FinderContextMenuTag.copyContainerPath,
+                     "empty folder background right-click respects topLevelCopyPath=false by nesting inside MacSuite >")
+
+        let containerHidden = FinderContextMenuPlanner.layout(
+            forPaths: ["/Users/demo/Projects"],
+            config: noCopyCfg,
+            isContainerBackground: true
+        )
+        suite.expect(containerHidden.isEmpty,
+                     "empty folder background right-click is empty when showCopyPath=false")
+
+        // 2c. Real-filesystem validation for Copy Absolute Path (regular, directory, symlink, broken symlink, missing)
+        let pathTmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macsuite-copy-path-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: pathTmp) }
+        try? FileManager.default.createDirectory(at: pathTmp, withIntermediateDirectories: true)
+        let realFile = pathTmp.appendingPathComponent("note.txt")
+        let subDir = pathTmp.appendingPathComponent("folder", isDirectory: true)
+        let validLink = pathTmp.appendingPathComponent("link-to-note.txt")
+        let brokenLink = pathTmp.appendingPathComponent("broken-link.txt")
+        let missingFile = pathTmp.appendingPathComponent("does-not-exist.txt")
+        try? Data("hello".utf8).write(to: realFile)
+        try? FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(at: validLink, withDestinationURL: realFile)
+        try? FileManager.default.createSymbolicLink(at: brokenLink, withDestinationURL: missingFile)
+
+        let validBatch = FinderContextMenuPlanner.validateExistingAbsolutePaths(for: [
+            realFile.path,
+            subDir.path,
+            validLink.path,
+            brokenLink.path,
+        ])
+        suite.expect(validBatch.missingCount == 0
+                        && validBatch.validPaths == [
+                            realFile.standardizedFileURL.path,
+                            subDir.standardizedFileURL.path,
+                            validLink.standardizedFileURL.path,
+                            brokenLink.standardizedFileURL.path,
+                        ],
+                     "validateExistingAbsolutePaths accepts regular files, directories, valid symlinks without dereferencing, and broken symlinks")
+
+        let missingBatch = FinderContextMenuPlanner.validateExistingAbsolutePaths(for: [
+            realFile.path,
+            missingFile.path,
+            "relative/not-allowed.txt",
+        ])
+        suite.expect(missingBatch.missingCount == 2
+                        && missingBatch.validPaths == [realFile.standardizedFileURL.path],
+                     "validateExistingAbsolutePaths flags missing files and non-absolute paths cleanly")
 
         // Per-item toggles and Feature Hub availability strictly filter rows
         var selective = fullKo
@@ -411,10 +534,13 @@ enum FinderContextMenuTests {
         suite.expect(staleSnap.matchingPIDs == [70001, 70002] && staleSnap.hasDuplicates,
                      "orphaned update-old sibling extension process is flagged without touching Developer build")
 
-        // 6. Settings backup exports all 10 Finder context menu preferences
+        // 6. Settings backup exports all 13 Finder context menu preferences
         let exported = SettingsBackupSupport.exportKeys()
         let finderKeys = [
             DefaultsKey.finderContextMenuEnabled,
+            DefaultsKey.finderContextMenuShowCopyPath,
+            DefaultsKey.finderContextMenuTopLevelCopyPath,
+            DefaultsKey.finderContextMenuFlattenSubmenu,
             DefaultsKey.finderContextMenuShowArchiveTools,
             DefaultsKey.finderContextMenuShowShelf,
             DefaultsKey.finderContextMenuShowFileShare,
@@ -426,7 +552,7 @@ enum FinderContextMenuTests {
             DefaultsKey.finderContextMenuShowAppUninstaller,
         ]
         suite.expect(finderKeys.allSatisfy { exported.contains($0) },
-                     "all 10 Finder context menu preferences travel in settings backups")
+                     "all 13 Finder context menu preferences travel in settings backups")
 
         // 7. Localized UI strings obey the no-em-dash / ellipsis rules
         for lang in [AppLanguage.ko, .enUS] {

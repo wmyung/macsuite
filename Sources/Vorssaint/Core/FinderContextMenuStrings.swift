@@ -18,6 +18,12 @@ struct FinderContextMenuStrings {
     let itemsSectionTitle: String
     let presetAllButton: String
     let presetMinimalButton: String
+    let flattenSubmenuLabel: String
+    let flattenSubmenuCaption: String
+    let showCopyPathLabel: String
+    let showCopyPathCaption: String
+    let topLevelCopyPathLabel: String
+    let topLevelCopyPathCaption: String
     let showArchiveToolsLabel: String
     let showArchiveToolsCaption: String
     let showShelfLabel: String
@@ -51,9 +57,9 @@ extension FeatureStrings {
 extension FinderContextMenuStrings {
     static let ko = FinderContextMenuStrings(
         sidebarTitle: "Finder 우클릭 메뉴",
-        pageIntro: "Finder 우클릭 MacSuite 메뉴(ZIP·7Z 압축, 임시 전송, 빠른 변환, PDF, OCR, 앱 제거, 선반)와 ⌘X/⌘V 잘라내기, F2 이름 바꾸기를 한곳에서 관리합니다.",
+        pageIntro: "Finder 우클릭 MacSuite 메뉴(절대 경로 복사, ZIP·7Z 압축, 임시 전송, 빠른 변환, PDF, OCR, 앱 제거, 선반)와 ⌘X/⌘V 잘라내기, F2 이름 바꾸기를 한곳에서 관리합니다.",
         sectionTitle: "Finder 우클릭 메뉴 (MacSuite >)",
-        enableLabel: "Finder 우클릭 메뉴에 MacSuite 하위 메뉴 표시",
+        enableLabel: "Finder 우클릭 메뉴에 MacSuite 항목 표시",
         caption: "Finder나 바탕화면에서 파일·폴더를 우클릭하면 선택한 형식에 맞는 MacSuite 기능만 자동으로 모아서 보여줍니다.",
         statusActive: "Finder 확장이 활성화되어 있습니다.",
         statusDisabledBySystem: "시스템 설정에서 MacSuite Finder 확장이 꺼져 있습니다.",
@@ -63,7 +69,13 @@ extension FinderContextMenuStrings {
         openSystemSettingsButton: "시스템 설정 열기",
         itemsSectionTitle: "우클릭 메뉴에 표시할 항목",
         presetAllButton: "전체 선택",
-        presetMinimalButton: "핵심만 (압축 · 선반 · 전송 · 변환)",
+        presetMinimalButton: "핵심만 (경로 · 압축 · 선반 · 전송 · 변환)",
+        flattenSubmenuLabel: "모든 항목을 우클릭 최상위에 바로 표시 (하위 메뉴 없음)",
+        flattenSubmenuCaption: "MacSuite 하위 메뉴에 들어가지 않고 우클릭 메뉴에서 바로 선택할 수 있습니다.",
+        showCopyPathLabel: "절대 경로 복사",
+        showCopyPathCaption: "즉시 실행: 선택한 파일·폴더(여러 개는 줄바꿈 구분) 또는 빈 공간 우클릭 시 현재 폴더의 POSIX 절대 경로를 클립보드에 복사합니다.",
+        topLevelCopyPathLabel: "우클릭 최상위에 바로 표시 (하위 메뉴 없이)",
+        topLevelCopyPathCaption: "켜면 MacSuite 하위 메뉴에 들어가지 않고 우클릭 즉시 ‘절대 경로 복사’를 누를 수 있습니다.",
         showArchiveToolsLabel: "압축 관리 (스마트 풀기 · ZIP · 암호 압축)",
         showArchiveToolsCaption: "즉시 실행 / 창 열기: 파일·폴더를 빠르게 ZIP 압축하거나 암호·분할·7Z 설정으로 압축하고, 압축 파일을 스마트 풀기·미리보기 합니다.",
         showShelfLabel: "선반에 담기",
@@ -87,19 +99,25 @@ extension FinderContextMenuStrings {
 
     static let enUS = FinderContextMenuStrings(
         sidebarTitle: "Finder Right-Click Menu",
-        pageIntro: "Manage the Finder right-click MacSuite menu (ZIP/7Z archive, file share, quick convert, PDF, OCR, uninstall, shelf), ⌘X/⌘V cut & paste, and F2 rename in one place.",
+        pageIntro: "Manage the Finder right-click MacSuite menu (copy absolute path, ZIP/7Z archive, file share, quick convert, PDF, OCR, uninstall, shelf), ⌘X/⌘V cut & paste, and F2 rename in one place.",
         sectionTitle: "Finder right-click menu (MacSuite >)",
-        enableLabel: "Show MacSuite submenu in Finder right-click menu",
-        caption: "Right-clicking files or folders in Finder or on the Desktop reveals a MacSuite submenu tailored to the selected file types.",
+        enableLabel: "Show MacSuite items in Finder right-click menu",
+        caption: "Right-clicking files or folders in Finder or on the Desktop reveals MacSuite actions tailored to the selected file types.",
         statusActive: "Finder extension is active.",
         statusDisabledBySystem: "The MacSuite Finder extension is turned off in System Settings.",
         statusNotRegistered: "Finder extension is not registered yet.",
         statusUnavailable: "This build does not include the Finder extension bundle.",
         registerButton: "Enable & Re-register",
         openSystemSettingsButton: "Open System Settings",
-        itemsSectionTitle: "Actions shown in the submenu",
+        itemsSectionTitle: "Actions shown in the menu",
         presetAllButton: "Select All",
         presetMinimalButton: "Essentials Only",
+        flattenSubmenuLabel: "Show all actions directly in right-click menu (no submenu)",
+        flattenSubmenuCaption: "Places enabled MacSuite actions at the top level of Finder’s right-click menu without hovering a submenu.",
+        showCopyPathLabel: "Copy Absolute Path",
+        showCopyPathCaption: "Immediate: copies POSIX absolute paths of selected files/folders (newline-separated) or the current folder when right-clicking empty space.",
+        topLevelCopyPathLabel: "Pin directly to top-level right-click menu",
+        topLevelCopyPathCaption: "When on, ‘Copy Absolute Path’ appears directly in Finder’s right-click menu without entering the MacSuite submenu.",
         showArchiveToolsLabel: "Archive Tools (Smart Extract, Quick ZIP, Encrypted Archive)",
         showArchiveToolsCaption: "Immediate / Opens window: smart-extract or preview archives, quick-ZIP selections, or configure password/7Z/split archive options.",
         showShelfLabel: "Add to Shelf",

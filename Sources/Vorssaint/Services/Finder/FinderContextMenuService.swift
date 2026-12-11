@@ -78,6 +78,9 @@ final class FinderContextMenuService: ObservableObject {
         let config = FinderContextMenuConfig(
             enabled: isFeatureEnabled,
             languageCode: L10n.shared.language.rawValue,
+            showCopyPath: defaults.bool(forKey: DefaultsKey.finderContextMenuShowCopyPath),
+            topLevelCopyPath: defaults.bool(forKey: DefaultsKey.finderContextMenuTopLevelCopyPath),
+            flattenSubmenu: defaults.bool(forKey: DefaultsKey.finderContextMenuFlattenSubmenu),
             showArchiveTools: defaults.bool(forKey: DefaultsKey.finderContextMenuShowArchiveTools),
             showShelf: defaults.bool(forKey: DefaultsKey.finderContextMenuShowShelf),
             showFileShare: defaults.bool(forKey: DefaultsKey.finderContextMenuShowFileShare),
@@ -124,6 +127,7 @@ final class FinderContextMenuService: ObservableObject {
 
     func applyPreset(all: Bool) {
         let defaults = UserDefaults.standard
+        defaults.set(true, forKey: DefaultsKey.finderContextMenuShowCopyPath)
         defaults.set(true, forKey: DefaultsKey.finderContextMenuShowArchiveTools)
         defaults.set(true, forKey: DefaultsKey.finderContextMenuShowShelf)
         defaults.set(true, forKey: DefaultsKey.finderContextMenuShowFileShare)
@@ -482,6 +486,10 @@ final class FinderContextMenuService: ObservableObject {
         guard isFeatureEnabled else { return }
         let fm = FileManager.default
         let isKo = L10n.shared.language == .ko
+        if request.action == .copyAbsolutePath {
+            executeCopyAbsolutePath(rawPaths: request.paths, isKo: isKo)
+            return
+        }
         let urls: [URL] = request.paths.compactMap { rawPath in
             let url = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().standardizedFileURL
             guard fm.fileExists(atPath: url.path) else { return nil }
@@ -498,6 +506,9 @@ final class FinderContextMenuService: ObservableObject {
         guard !urls.isEmpty else { return }
 
         switch request.action {
+        case .copyAbsolutePath:
+            break
+
         case .addToShelf:
             executeAddToShelf(urls: urls, isKo: isKo)
 
@@ -624,6 +635,27 @@ final class FinderContextMenuService: ObservableObject {
         case .archiveCompressEachZip:
             executeArchiveQuickZip(urls: urls, individual: true, isKo: isKo)
         }
+    }
+
+    private func executeCopyAbsolutePath(rawPaths: [String], isKo: Bool) {
+        let validated = FinderContextMenuPlanner.validateExistingAbsolutePaths(for: rawPaths)
+        if validated.missingCount > 0 {
+            let msg = isKo
+                ? "선택한 항목 중 \(validated.missingCount)개를 찾을 수 없어 작업을 취소했습니다"
+                : "Cancelled: \(validated.missingCount) selected item(s) could not be found"
+            QuickToolHUD.show(icon: "exclamationmark.triangle.fill", message: msg)
+            return
+        }
+        let formatted = FinderContextMenuPlanner.formattedAbsolutePaths(for: validated.validPaths)
+        guard !formatted.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(formatted, forType: .string)
+        let count = validated.validPaths.count
+        let msg = isKo
+            ? (count == 1 ? "절대 경로를 복사했습니다" : "\(count)개 절대 경로를 복사했습니다")
+            : (count == 1 ? "Copied absolute path" : "Copied \(count) absolute paths")
+        QuickToolHUD.show(icon: "doc.on.doc.fill", message: msg)
     }
 
     private func executeAddToShelf(urls: [URL], isKo: Bool) {

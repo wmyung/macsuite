@@ -19,13 +19,16 @@ enum FeatureHubFilter: String, CaseIterable, Identifiable {
 enum FeatureDiscoverySupport {
     static let finderContextMenuDiscoveryKeywords: [String] = [
         "Finder", "우클릭", "우클릭 메뉴", "오른쪽 클릭", "컨텍스트 메뉴", "확장 메뉴",
-        "MacSuite 메뉴", "하위 메뉴", "압축", "압축 풀기", "스마트 풀기", "암호 압축",
+        "MacSuite 메뉴", "하위 메뉴", "하위 메뉴 없이", "최상위", "바로 표시",
+        "절대 경로", "절대경로", "절대 경로 복사", "경로 복사", "파일 경로", "POSIX",
+        "압축", "압축 풀기", "스마트 풀기", "암호 압축",
         "ZIP", "7Z", "TAR", "RAR", "반디집", "Keka", "알집",
         "임시 파일 전송", "파일 전송", "파일 공유", "링크 공유",
         "빠른 변환", "원클릭 변환", "파일 변환", "HWP", "HWPX",
         "PDF", "PDF 편집", "미디어 압축", "GIF", "이미지 OCR", "텍스트 추출",
         "앱 제거", "완전 삭제", "선반", "선반에 담기",
-        "right-click", "context menu", "submenu", "FinderSync",
+        "right-click", "context menu", "submenu", "top-level", "flatten", "FinderSync",
+        "copy path", "absolute path", "copy absolute path",
         "archive", "compress", "extract", "share", "convert", "OCR", "uninstall", "shelf",
     ]
 

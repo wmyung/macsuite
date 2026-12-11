@@ -289,7 +289,7 @@ enum SettingsFeatureTests {
         // MARK: Discoverability, Finder right-click menu search, and disabled-feature search
         let koItems = SettingsDirectory.searchItems(.ko, language: .ko, state: state())
         let allOn: (AppFeature) -> Bool = { _ in true }
-        for query in ["우클릭", "우클릭메뉴", "우클릭 압축", "임시 파일 전송", "빠른 원클릭 변환", "이미지 텍스트 추출", "선반에 담기", "앱(.app) 완전 제거"] {
+        for query in ["우클릭", "우클릭메뉴", "절대경로", "절대 경로 복사", "경로 복사", "최상위", "우클릭 압축", "임시 파일 전송", "빠른 원클릭 변환", "이미지 텍스트 추출", "선반에 담기", "앱(.app) 완전 제거"] {
             let groups = SettingsSearchSupport.groupedMatchingItems(
                 query: query, items: koItems, isAvailable: allOn)
             let cutPasteGroup = groups.first { $0.id == .cutPaste }

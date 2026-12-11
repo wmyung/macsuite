@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.12.0:
+  - **Finder Right-Click Copy Absolute Path & Top-Level Direct Menu Options (`FinderContextMenuProtocol` / `MacSuiteFinderSync` / `FinderContextMenuService` / `CutPasteSettings` / `FinderContextMenuStrings`)**:
+    - **Copy Absolute Path (`절대 경로 복사` / `Copy Absolute Path`)**: Added 1-click POSIX absolute path copy for single files/folders, multi-selections (newline-separated `\n`), and empty folder backgrounds (`현재 폴더 절대 경로 복사` / `Copy Folder Path` via `FIMenuKind.contextualMenuForContainer`). Preserves logical POSIX paths (including symlinks without rewriting `/tmp` to `/private/tmp`), runs immediately in the background without stealing focus from Finder, and shows a confirmation HUD toast.
+    - **Direct Top-Level Right-Click Pinning (No Submenu Hover Needed)**: By default (`topLevelCopyPath = true`), `절대 경로 복사` appears directly at the top level of Finder's right-click menu (never duplicated inside `MacSuite >`) so you can click it immediately without entering a submenu tree.
+    - **Optional Full Top-Level Flatten Mode (`flattenSubmenu`)**: Added a toggle (**모든 항목을 우클릭 최상위에 바로 표시 (하위 메뉴 없음)** / **Show all actions directly in right-click menu (no submenu)**) in **Settings › Finder 우클릭 메뉴** so users who prefer zero submenu nesting can place all enabled MacSuite actions directly in Finder's top-level right-click menu.
+    - Updated Settings search indexing and bilingual discovery keywords (`절대경로`, `절대 경로 복사`, `경로 복사`, `최상위`, `Copy Path`) plus Settings Backup export for all 13 Finder context menu preferences.
 - MacSuite v1.11.1:
   - **Fixed Infinite In-App Self-Update Loop & Enforced Signed Release DMG Packaging (`build.sh` / `UpdateInstallerSupport` / `UpdateService` / `MenuPanelView` / `SettingsView`)**:
     - Fixed the root cause where an unsigned `MacSuite-1.11.0.dmg` failed the in-app updater's strict leaf-certificate verification (`fail-dmg-verify`), silently relaunching the previous version and re-offering the same update indefinitely whenever notifications were muted.

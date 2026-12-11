@@ -14,6 +14,9 @@ struct CutPasteSettings: View {
     @AppStorage(DefaultsKey.finderRenameShortcut) private var renameShortcutRaw =
         GlobalShortcut.finderRenameDefault.storageValue
     @AppStorage(DefaultsKey.finderContextMenuEnabled) private var contextMenuEnabled = true
+    @AppStorage(DefaultsKey.finderContextMenuShowCopyPath) private var showCopyPath = true
+    @AppStorage(DefaultsKey.finderContextMenuTopLevelCopyPath) private var topLevelCopyPath = true
+    @AppStorage(DefaultsKey.finderContextMenuFlattenSubmenu) private var flattenSubmenu = false
     @AppStorage(DefaultsKey.finderContextMenuShowArchiveTools) private var showArchiveTools = true
     @AppStorage(DefaultsKey.finderContextMenuShowShelf) private var showShelf = true
     @AppStorage(DefaultsKey.finderContextMenuShowFileShare) private var showFileShare = true
@@ -96,6 +99,10 @@ struct CutPasteSettings: View {
                 }
 
                 if contextMenuEnabled {
+                    contextMenuItemToggle(contextMenuText.flattenSubmenuLabel,
+                                          caption: contextMenuText.flattenSubmenuCaption,
+                                          isOn: $flattenSubmenu)
+
                     HStack(spacing: 8) {
                         Text(contextMenuText.itemsSectionTitle)
                             .font(.caption.weight(.semibold))
@@ -112,6 +119,15 @@ struct CutPasteSettings: View {
                     }
                     .padding(.top, 4)
 
+                    contextMenuItemToggle(contextMenuText.showCopyPathLabel,
+                                          caption: contextMenuText.showCopyPathCaption,
+                                          isOn: $showCopyPath)
+                    if showCopyPath && !flattenSubmenu {
+                        contextMenuItemToggle(contextMenuText.topLevelCopyPathLabel,
+                                              caption: contextMenuText.topLevelCopyPathCaption,
+                                              isOn: $topLevelCopyPath)
+                            .padding(.leading, 16)
+                    }
                     contextMenuItemToggle(contextMenuText.showArchiveToolsLabel,
                                           caption: contextMenuText.showArchiveToolsCaption,
                                           isOn: $showArchiveTools)

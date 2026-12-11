@@ -8,6 +8,7 @@ import Foundation
 /// Action dispatched from the embedded Finder Sync Extension (`MacSuite >`)
 /// to the host `MacSuite.app` process.
 enum FinderContextActionKind: String, Codable, Equatable {
+    case copyAbsolutePath
     case addToShelf
     case shareFile
     case quickConvert
@@ -32,7 +33,7 @@ enum FinderContextActionKind: String, Codable, Equatable {
     /// Immediate background actions never steal focus from Finder.
     var isImmediateBackgroundAction: Bool {
         switch self {
-        case .addToShelf, .quickConvert, .imageOCR,
+        case .copyAbsolutePath, .addToShelf, .quickConvert, .imageOCR,
              .archiveSmartExtract, .archiveExtractHere, .archiveQuickZip, .archiveCompressEachZip:
             return true
         case .shareFile, .openFileConverter, .pdfVisualEdit, .pdfMerge, .pdfSplitEdit,
@@ -50,7 +51,10 @@ struct FinderContextMenuConfig: Codable, Equatable {
     var enabled: Bool = true
     var languageCode: String = "ko"
 
-    // User-configurable visibility toggles
+    // User-configurable visibility & layout toggles
+    var showCopyPath: Bool = true
+    var topLevelCopyPath: Bool = true
+    var flattenSubmenu: Bool = false
     var showArchiveTools: Bool = true
     var showShelf: Bool = true
     var showFileShare: Bool = true
@@ -72,6 +76,9 @@ struct FinderContextMenuConfig: Codable, Equatable {
     init(
         enabled: Bool = true,
         languageCode: String = "ko",
+        showCopyPath: Bool = true,
+        topLevelCopyPath: Bool = true,
+        flattenSubmenu: Bool = false,
         showArchiveTools: Bool = true,
         showShelf: Bool = true,
         showFileShare: Bool = true,
@@ -90,6 +97,9 @@ struct FinderContextMenuConfig: Codable, Equatable {
     ) {
         self.enabled = enabled
         self.languageCode = languageCode
+        self.showCopyPath = showCopyPath
+        self.topLevelCopyPath = topLevelCopyPath
+        self.flattenSubmenu = flattenSubmenu
         self.showArchiveTools = showArchiveTools
         self.showShelf = showShelf
         self.showFileShare = showFileShare
@@ -111,6 +121,9 @@ struct FinderContextMenuConfig: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         languageCode = try c.decodeIfPresent(String.self, forKey: .languageCode) ?? "ko"
+        showCopyPath = try c.decodeIfPresent(Bool.self, forKey: .showCopyPath) ?? true
+        topLevelCopyPath = try c.decodeIfPresent(Bool.self, forKey: .topLevelCopyPath) ?? true
+        flattenSubmenu = try c.decodeIfPresent(Bool.self, forKey: .flattenSubmenu) ?? false
         showArchiveTools = try c.decodeIfPresent(Bool.self, forKey: .showArchiveTools) ?? true
         showShelf = try c.decodeIfPresent(Bool.self, forKey: .showShelf) ?? true
         showFileShare = try c.decodeIfPresent(Bool.self, forKey: .showFileShare) ?? true
@@ -156,8 +169,21 @@ struct FinderContextMenuEntry: Equatable {
     let group: Int
 }
 
+/// Partitioned Finder context menu layout: items promoted directly to Finder's
+/// top-level right-click menu vs. items grouped inside the `MacSuite >` submenu.
+struct FinderContextMenuLayout: Equatable {
+    let topLevelEntries: [FinderContextMenuEntry]
+    let submenuEntries: [FinderContextMenuEntry]
+
+    var isEmpty: Bool {
+        topLevelEntries.isEmpty && submenuEntries.isEmpty
+    }
+}
+
 /// Stable tag bijection for FinderSync `NSMenuItem.tag` dispatch.
 enum FinderContextMenuTag {
+    static let copyAbsolutePath = 90
+    static let copyContainerPath = 91
     static let addToShelf = 100
     static let shareFile = 110
     static let openFileConverter = 200
@@ -190,6 +216,7 @@ enum FinderContextMenuTag {
 
     static func tag(for action: FinderContextActionKind, targetFormat: String? = nil) -> Int? {
         switch action {
+        case .copyAbsolutePath: return copyAbsolutePath
         case .addToShelf: return addToShelf
         case .shareFile: return shareFile
         case .openFileConverter: return openFileConverter
@@ -218,6 +245,7 @@ enum FinderContextMenuTag {
 
     static func decode(tag: Int) -> (action: FinderContextActionKind, targetFormat: String?)? {
         switch tag {
+        case copyAbsolutePath, copyContainerPath: return (.copyAbsolutePath, nil)
         case addToShelf: return (.addToShelf, nil)
         case shareFile: return (.shareFile, nil)
         case openFileConverter: return (.openFileConverter, nil)
@@ -384,6 +412,21 @@ enum FinderContextMenuPlanner {
         let anyConvertible = exts.contains { category(forExtension: $0) != nil }
 
         var result: [FinderContextMenuEntry] = []
+
+        // Group -1: Copy Absolute Path (works on any file, folder, or multi-selection)
+        if config.showCopyPath {
+            let title = isKo
+                ? (count > 1 ? "절대 경로 복사 (\(count)개)" : "절대 경로 복사")
+                : (count > 1 ? "Copy Absolute Paths (\(count))" : "Copy Absolute Path")
+            result.append(FinderContextMenuEntry(
+                tag: FinderContextMenuTag.copyAbsolutePath,
+                action: .copyAbsolutePath,
+                targetFormat: nil,
+                title: title,
+                symbolName: "doc.on.doc",
+                group: -1
+            ))
+        }
 
         // Group 0: Archive Manager (Bandizip / Keka-grade extract & compress)
         if config.showArchiveTools && config.availablePDFFileTools {
@@ -623,6 +666,80 @@ enum FinderContextMenuPlanner {
         }
 
         return result
+    }
+
+    /// Formats one or more POSIX absolute paths for clipboard copy (standardized,
+    /// newline-separated for multi-selection).
+    static func formattedAbsolutePaths(for paths: [String]) -> String {
+        paths
+            .filter { $0.hasPrefix("/") }
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+            .joined(separator: "\n")
+    }
+
+    /// Validates and standardizes logical POSIX absolute paths without resolving
+    /// symlinks (preserving paths like `/tmp/...` or symlinked folders, and
+    /// allowing broken symlinks via `lstat` just like Finder's Copy as Pathname).
+    static func validateExistingAbsolutePaths(
+        for rawPaths: [String],
+        fileManager: FileManager = .default
+    ) -> (validPaths: [String], missingCount: Int) {
+        var validPaths: [String] = []
+        validPaths.reserveCapacity(rawPaths.count)
+        for rawPath in rawPaths {
+            guard rawPath.hasPrefix("/") else { continue }
+            let standardized = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+            var st = stat()
+            if fileManager.fileExists(atPath: standardized) || lstat(standardized, &st) == 0 {
+                validPaths.append(standardized)
+            }
+        }
+        return (validPaths, rawPaths.count - validPaths.count)
+    }
+
+    /// Splits planned entries into top-level Finder right-click items and items
+    /// nested inside the `MacSuite >` submenu according to user preferences.
+    static func layout(
+        forPaths paths: [String],
+        config: FinderContextMenuConfig,
+        isContainerBackground: Bool = false
+    ) -> FinderContextMenuLayout {
+        guard config.enabled,
+              !paths.isEmpty,
+              paths.count <= FinderContextMenuIPC.maxPathsPerRequest else {
+            return FinderContextMenuLayout(topLevelEntries: [], submenuEntries: [])
+        }
+        if isContainerBackground {
+            guard config.showCopyPath else {
+                return FinderContextMenuLayout(topLevelEntries: [], submenuEntries: [])
+            }
+            let entry = FinderContextMenuEntry(
+                tag: FinderContextMenuTag.copyContainerPath,
+                action: .copyAbsolutePath,
+                targetFormat: nil,
+                title: config.isKorean ? "현재 폴더 절대 경로 복사" : "Copy Folder Path",
+                symbolName: "doc.on.doc",
+                group: -1
+            )
+            if config.flattenSubmenu || config.topLevelCopyPath {
+                return FinderContextMenuLayout(topLevelEntries: [entry], submenuEntries: [])
+            }
+            return FinderContextMenuLayout(topLevelEntries: [], submenuEntries: [entry])
+        }
+
+        let allEntries = entries(forPaths: paths, config: config)
+        guard !allEntries.isEmpty else {
+            return FinderContextMenuLayout(topLevelEntries: [], submenuEntries: [])
+        }
+        if config.flattenSubmenu {
+            return FinderContextMenuLayout(topLevelEntries: allEntries, submenuEntries: [])
+        }
+        if config.topLevelCopyPath {
+            let promoted = allEntries.filter { $0.action == .copyAbsolutePath }
+            let nested = allEntries.filter { $0.action != .copyAbsolutePath }
+            return FinderContextMenuLayout(topLevelEntries: promoted, submenuEntries: nested)
+        }
+        return FinderContextMenuLayout(topLevelEntries: [], submenuEntries: allEntries)
     }
 }
 

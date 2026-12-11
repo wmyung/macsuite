@@ -219,6 +219,9 @@ enum SettingsDirectory {
             icon: "filemenu.and.selection",
             keywords: [
                 finderContextMenu.enableLabel,
+                finderContextMenu.flattenSubmenuLabel,
+                finderContextMenu.showCopyPathLabel,
+                finderContextMenu.topLevelCopyPathLabel,
                 finderContextMenu.showArchiveToolsLabel,
                 finderContextMenu.showShelfLabel,
                 finderContextMenu.showFileShareLabel,

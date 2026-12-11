@@ -31,7 +31,9 @@ final class MacSuiteFinderSync: FIFinderSync {
     }
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
-        guard menuKind == .contextualMenuForItems || menuKind == .toolbarItemMenu else {
+        guard menuKind == .contextualMenuForItems
+            || menuKind == .contextualMenuForContainer
+            || menuKind == .toolbarItemMenu else {
             return nil
         }
 
@@ -42,15 +44,45 @@ final class MacSuiteFinderSync: FIFinderSync {
         guard config.enabled else { return nil }
 
         let paths = urls.map(\.path)
-        let entries = FinderContextMenuPlanner.entries(forPaths: paths, config: config)
-        guard !entries.isEmpty else { return nil }
+        if menuKind == .toolbarItemMenu {
+            let entries = FinderContextMenuPlanner.entries(forPaths: paths, config: config)
+            guard !entries.isEmpty else { return nil }
+            let toolbarMenu = NSMenu(title: "MacSuite")
+            toolbarMenu.autoenablesItems = false
+            appendEntries(entries, to: toolbarMenu)
+            return toolbarMenu
+        }
 
-        let subMenu = NSMenu(title: "MacSuite")
-        subMenu.autoenablesItems = false
+        let layout = FinderContextMenuPlanner.layout(
+            forPaths: paths,
+            config: config,
+            isContainerBackground: menuKind == .contextualMenuForContainer
+        )
+        guard !layout.isEmpty else { return nil }
+
+        let rootMenu = NSMenu(title: "MacSuite")
+        rootMenu.autoenablesItems = false
+        if !layout.topLevelEntries.isEmpty {
+            appendEntries(layout.topLevelEntries, to: rootMenu)
+        }
+        if !layout.submenuEntries.isEmpty {
+            let subMenu = NSMenu(title: "MacSuite")
+            subMenu.autoenablesItems = false
+            appendEntries(layout.submenuEntries, to: subMenu)
+            let topItem = NSMenuItem(title: "MacSuite", action: nil, keyEquivalent: "")
+            topItem.isEnabled = true
+            topItem.image = loadMacSuiteMenuIcon()
+            topItem.submenu = subMenu
+            rootMenu.addItem(topItem)
+        }
+        return rootMenu
+    }
+
+    private func appendEntries(_ entries: [FinderContextMenuEntry], to menu: NSMenu) {
         var lastGroup: Int?
         for entry in entries {
             if let prev = lastGroup, prev != entry.group {
-                subMenu.addItem(.separator())
+                menu.addItem(.separator())
             }
             let item = NSMenuItem(
                 title: entry.title,
@@ -61,45 +93,58 @@ final class MacSuiteFinderSync: FIFinderSync {
             item.target = self
             item.isEnabled = true
             if let symbol = NSImage(systemSymbolName: entry.symbolName, accessibilityDescription: nil) {
-                let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-                item.image = symbol.withSymbolConfiguration(config) ?? symbol
+                let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+                item.image = symbol.withSymbolConfiguration(symbolConfig) ?? symbol
             }
-            subMenu.addItem(item)
+            menu.addItem(item)
             lastGroup = entry.group
         }
-
-        if menuKind == .toolbarItemMenu {
-            return subMenu
-        }
-
-        // Single top-level "MacSuite >" submenu matching Keka's clean Finder UX.
-        let rootMenu = NSMenu(title: "MacSuite")
-        rootMenu.autoenablesItems = false
-        let topItem = NSMenuItem(title: "MacSuite", action: nil, keyEquivalent: "")
-        topItem.isEnabled = true
-        topItem.image = loadMacSuiteMenuIcon()
-        topItem.submenu = subMenu
-        rootMenu.addItem(topItem)
-        return rootMenu
     }
 
     @objc private func handleMenuAction(_ sender: NSMenuItem) {
         guard let decoded = FinderContextMenuTag.decode(tag: sender.tag) else { return }
-        let urls = currentSelectedURLs(for: .toolbarItemMenu)
+        let urls: [URL]
+        if sender.tag == FinderContextMenuTag.copyContainerPath {
+            urls = currentSelectedURLs(for: .contextualMenuForContainer)
+        } else {
+            urls = currentSelectedURLs(for: .toolbarItemMenu)
+        }
         guard !urls.isEmpty else { return }
         let paths = urls.map(\.path)
 
         guard let secret = FinderContextMenuIPC.readSecret(in: ipcDir) else {
-            // Host app has not initialized FinderSync IPC yet; launch host cleanly.
-            wakeHostWithoutRequest()
+            // Host app has not initialized FinderSync IPC yet; launch host cleanly
+            // (without stealing focus for immediate background actions) and dispatch
+            // the signed request once the host initializes its IPC secret.
+            let activatesHost = !decoded.action.isImmediateBackgroundAction
+            wakeHostAndDispatch(
+                action: decoded.action,
+                targetFormat: decoded.targetFormat,
+                paths: paths,
+                activatesHost: activatesHost
+            )
             return
         }
 
+        dispatchSignedRequest(
+            action: decoded.action,
+            targetFormat: decoded.targetFormat,
+            paths: paths,
+            secret: secret
+        )
+    }
+
+    private func dispatchSignedRequest(
+        action: FinderContextActionKind,
+        targetFormat: String?,
+        paths: [String],
+        secret: Data
+    ) {
         let requestID = UUID().uuidString
         guard let request = FinderContextMenuIPC.signRequest(
             id: requestID,
-            action: decoded.action,
-            targetFormat: decoded.targetFormat,
+            action: action,
+            targetFormat: targetFormat,
             paths: paths,
             timestamp: Date().timeIntervalSince1970,
             secret: secret
@@ -112,12 +157,18 @@ final class MacSuiteFinderSync: FIFinderSync {
 
         ringHostDoorbell(
             requestID: requestID,
-            activatesHost: !decoded.action.isImmediateBackgroundAction
+            activatesHost: !action.isImmediateBackgroundAction
         )
     }
 
     private func currentSelectedURLs(for menuKind: FIMenuKind) -> [URL] {
         let controller = FIFinderSyncController.default()
+        if menuKind == .contextualMenuForContainer {
+            if let targeted = controller.targetedURL(), targeted.isFileURL {
+                return [targeted]
+            }
+            return []
+        }
         if let selected = controller.selectedItemURLs(), !selected.isEmpty {
             return selected.filter(\.isFileURL)
         }
@@ -147,15 +198,38 @@ final class MacSuiteFinderSync: FIFinderSync {
         NSWorkspace.shared.open(doorbell, configuration: openConfig) { _, _ in }
     }
 
-    private func wakeHostWithoutRequest() {
+    private func wakeHostAndDispatch(
+        action: FinderContextActionKind,
+        targetFormat: String?,
+        paths: [String],
+        activatesHost: Bool
+    ) {
         let hostAppURL = Bundle.main.bundleURL
             .deletingLastPathComponent() // PlugIns
             .deletingLastPathComponent() // Contents
             .deletingLastPathComponent() // MacSuite.app
         guard hostAppURL.pathExtension.lowercased() == "app" else { return }
         let openConfig = NSWorkspace.OpenConfiguration()
-        openConfig.activates = true
-        NSWorkspace.shared.openApplication(at: hostAppURL, configuration: openConfig) { _, _ in }
+        openConfig.activates = activatesHost
+        openConfig.hidesOthers = false
+        let ipcDir = self.ipcDir
+        NSWorkspace.shared.openApplication(at: hostAppURL, configuration: openConfig) { [weak self] _, error in
+            guard error == nil, let self else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                for _ in 0..<25 {
+                    if let secret = FinderContextMenuIPC.readSecret(in: ipcDir) {
+                        self.dispatchSignedRequest(
+                            action: action,
+                            targetFormat: targetFormat,
+                            paths: paths,
+                            secret: secret
+                        )
+                        return
+                    }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            }
+        }
     }
 
     private func loadMacSuiteMenuIcon() -> NSImage? {

@@ -190,6 +190,9 @@ enum DefaultsKey {
     static let finderRenameEnabled = "finderRenameEnabled"
     static let finderRenameShortcut = "finderRenameShortcut"
     static let finderContextMenuEnabled = "finderContextMenuEnabled"
+    static let finderContextMenuShowCopyPath = "finderContextMenuShowCopyPath"
+    static let finderContextMenuTopLevelCopyPath = "finderContextMenuTopLevelCopyPath"
+    static let finderContextMenuFlattenSubmenu = "finderContextMenuFlattenSubmenu"
     static let finderContextMenuShowArchiveTools = "finderContextMenuShowArchiveTools"
     static let finderContextMenuShowShelf = "finderContextMenuShowShelf"
     static let finderContextMenuShowFileShare = "finderContextMenuShowFileShare"
@@ -2054,6 +2057,9 @@ enum Defaults {
         DefaultsKey.finderRenameEnabled: false,
         DefaultsKey.finderRenameShortcut: GlobalShortcut.finderRenameDefault.storageValue,
         DefaultsKey.finderContextMenuEnabled: true,
+        DefaultsKey.finderContextMenuShowCopyPath: true,
+        DefaultsKey.finderContextMenuTopLevelCopyPath: true,
+        DefaultsKey.finderContextMenuFlattenSubmenu: false,
         DefaultsKey.finderContextMenuShowArchiveTools: true,
         DefaultsKey.finderContextMenuShowShelf: true,
         DefaultsKey.finderContextMenuShowFileShare: true,
