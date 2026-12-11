@@ -43,7 +43,7 @@ enum FileConversionCategory: String, Equatable {
 
 enum FileConversionFormat: String, CaseIterable, Identifiable {
     case png, jpeg, heic, tiff, bmp, pdf
-    case docx, rtf, html, txt, md
+    case docx, hwpx, hwp, odt, rtf, html, txt, md
     case json, csv, tsv, plist
     case mp4, mov, mp3, m4a, wav, flac
 
@@ -70,7 +70,11 @@ enum FileConversionFormat: String, CaseIterable, Identifiable {
 /// CSV/JSON/TSV conversion, Markdown-to-HTML rendering, and safe file naming.
 enum PDFFileToolsSupport {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"]
-    static let documentExtensions: Set<String> = ["docx", "doc", "rtf", "html", "htm", "txt", "md", "markdown", "hwp", "hwpx"]
+    static let documentExtensions: Set<String> = [
+        "hwp", "hwpx", "pdf",
+        "docx", "doc", "odt", "rtf", "html", "htm", "txt", "md", "markdown",
+        "pptx", "ppt", "odp", "xlsx", "xls", "ods",
+    ]
     static let dataExtensions: Set<String> = ["csv", "tsv", "json", "plist"]
     static let mediaExtensions: Set<String> = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "m4a", "mp3", "wav", "flac", "ogg", "aac"]
 
@@ -146,7 +150,22 @@ enum PDFFileToolsSupport {
         case .image:
             return [.png, .jpeg, .heic, .tiff, .bmp, .pdf]
         case .document:
-            return [.pdf, .docx, .rtf, .html, .txt, .md]
+            if lower == "pdf" {
+                return [.docx, .hwpx, .hwp, .html, .md, .rtf, .odt, .txt]
+            }
+            if lower == "hwp" {
+                return [.pdf, .docx, .hwpx, .rtf, .odt, .html, .md, .txt]
+            }
+            if lower == "hwpx" {
+                return [.pdf, .docx, .hwp, .rtf, .odt, .html, .md, .txt]
+            }
+            if ["pptx", "ppt", "odp"].contains(lower) {
+                return [.pdf, .html, .md, .txt]
+            }
+            if ["xlsx", "xls", "ods"].contains(lower) {
+                return [.pdf, .html, .csv, .txt]
+            }
+            return [.pdf, .docx, .hwpx, .rtf, .odt, .html, .md, .txt]
         case .data:
             if lower == "plist" {
                 return [.json]
@@ -369,7 +388,38 @@ enum PDFFileToolsSupport {
             if inOrderedList { html.append("</ol>"); inOrderedList = false }
         }
 
-        for line in lines {
+        func splitPipeRow(_ raw: String) -> [String] {
+            var s = raw.trimmingCharacters(in: .whitespaces)
+            if s.hasPrefix("|") { s.removeFirst() }
+            if s.hasSuffix("|") { s.removeLast() }
+            return s.split(separator: "|", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+
+        func isTableSeparatorRow(_ raw: String) -> [String]? {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            guard trimmed.contains("|") && trimmed.contains("-") else { return nil }
+            let cells = splitPipeRow(trimmed)
+            guard !cells.isEmpty else { return nil }
+            var alignments: [String] = []
+            for cell in cells {
+                let c = cell.trimmingCharacters(in: .whitespaces)
+                guard !c.isEmpty else { return nil }
+                let allowed = CharacterSet(charactersIn: ":-")
+                guard c.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+                      c.filter({ $0 == "-" }).count >= 3 else { return nil }
+                let left = c.hasPrefix(":")
+                let right = c.hasSuffix(":")
+                if left && right { alignments.append("center") }
+                else if right { alignments.append("right") }
+                else { alignments.append("left") }
+            }
+            return alignments
+        }
+
+        var idx = 0
+        while idx < lines.count {
+            let line = lines[idx]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
                 closeLists()
@@ -380,14 +430,49 @@ enum PDFFileToolsSupport {
                     html.append("<pre><code>")
                     inCodeBlock = true
                 }
+                idx += 1
                 continue
             }
             if inCodeBlock {
                 html.append(escapeHTML(line))
+                idx += 1
                 continue
             }
             if trimmed.isEmpty {
                 closeLists()
+                idx += 1
+                continue
+            }
+            // GFM pipe tables: header row + separator row + 0..N body rows
+            if trimmed.contains("|"),
+               idx + 1 < lines.count,
+               let alignments = isTableSeparatorRow(lines[idx + 1]) {
+                closeLists()
+                let headers = splitPipeRow(trimmed)
+                let colCount = max(headers.count, alignments.count)
+                var t = "<table><thead><tr>"
+                for c in 0..<colCount {
+                    let cellText = c < headers.count ? headers[c] : ""
+                    let align = c < alignments.count ? alignments[c] : "left"
+                    t += "<th style=\"text-align:\(align)\">\(renderInlineMarkdown(cellText))</th>"
+                }
+                t += "</tr></thead><tbody>"
+                idx += 2
+                while idx < lines.count {
+                    let bodyLine = lines[idx].trimmingCharacters(in: .whitespaces)
+                    if bodyLine.isEmpty || !bodyLine.contains("|") { break }
+                    let cells = splitPipeRow(bodyLine)
+                    t += "<tr>"
+                    for c in 0..<colCount {
+                        let cellText = c < cells.count ? cells[c] : ""
+                        let align = c < alignments.count ? alignments[c] : "left"
+                        t += "<td style=\"text-align:\(align)\">\(renderInlineMarkdown(cellText))</td>"
+                    }
+                    t += "</tr>"
+                    idx += 1
+                }
+                t += "</tbody></table>"
+                html.append(t)
                 continue
             }
             if trimmed.hasPrefix("#") {
@@ -397,6 +482,7 @@ enum PDFFileToolsSupport {
                     if !rest.isEmpty {
                         closeLists()
                         html.append("<h\(hashes.count)>\(renderInlineMarkdown(rest))</h\(hashes.count)>")
+                        idx += 1
                         continue
                     }
                 }
@@ -404,17 +490,34 @@ enum PDFFileToolsSupport {
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
                 closeLists()
                 html.append("<hr>")
+                idx += 1
                 continue
             }
             if trimmed.hasPrefix("> ") {
                 closeLists()
                 html.append("<blockquote>\(renderInlineMarkdown(String(trimmed.dropFirst(2))))</blockquote>")
+                idx += 1
+                continue
+            }
+            if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
+                if inOrderedList { html.append("</ol>"); inOrderedList = false }
+                if !inUnorderedList { html.append("<ul>"); inUnorderedList = true }
+                html.append("<li>☑ \(renderInlineMarkdown(String(trimmed.dropFirst(6))))</li>")
+                idx += 1
+                continue
+            }
+            if trimmed.hasPrefix("- [ ] ") {
+                if inOrderedList { html.append("</ol>"); inOrderedList = false }
+                if !inUnorderedList { html.append("<ul>"); inUnorderedList = true }
+                html.append("<li>☐ \(renderInlineMarkdown(String(trimmed.dropFirst(6))))</li>")
+                idx += 1
                 continue
             }
             if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
                 if inOrderedList { html.append("</ol>"); inOrderedList = false }
                 if !inUnorderedList { html.append("<ul>"); inUnorderedList = true }
                 html.append("<li>\(renderInlineMarkdown(String(trimmed.dropFirst(2))))</li>")
+                idx += 1
                 continue
             }
             if let dotIdx = trimmed.firstIndex(of: "."),
@@ -426,10 +529,12 @@ enum PDFFileToolsSupport {
                 if !inOrderedList { html.append("<ol>"); inOrderedList = true }
                 let item = String(trimmed[trimmed.index(dotIdx, offsetBy: 2)...])
                 html.append("<li>\(renderInlineMarkdown(item))</li>")
+                idx += 1
                 continue
             }
             closeLists()
             html.append("<p>\(renderInlineMarkdown(trimmed))</p>")
+            idx += 1
         }
         closeLists()
         if inCodeBlock { html.append("</code></pre>") }
@@ -437,17 +542,27 @@ enum PDFFileToolsSupport {
         let safeTitle = escapeHTML(title)
         return """
         <!doctype html>
-        <html>
+        <html lang="ko">
         <head>
         <meta charset="utf-8">
         <title>\(safeTitle)</title>
-        <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; line-height: 1.6; color: #1c1c1e; max-width: 720px; margin: 24px auto; font-size: 13px; }
-        h1, h2, h3 { margin-top: 1.2em; margin-bottom: 0.4em; }
-        pre { background: #f2f2f7; padding: 10px 12px; border-radius: 6px; overflow-x: auto; font-family: Menlo, monospace; font-size: 11.5px; }
-        code { background: #f2f2f7; padding: 1px 4px; border-radius: 4px; font-family: Menlo, monospace; font-size: 12px; }
+        <style data-macsuite-print="1">
+        @page { size: A4; margin: 16mm; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; line-height: 1.65; color: #1c1c1e; max-width: 760px; margin: 0 auto; font-size: 11.5pt; word-break: keep-all; overflow-wrap: break-word; }
+        h1, h2, h3, h4 { margin-top: 1.25em; margin-bottom: 0.45em; page-break-after: avoid; }
+        h1 { font-size: 1.65em; border-bottom: 1px solid #d1d1d6; padding-bottom: 0.25em; }
+        h2 { font-size: 1.35em; }
+        p { margin: 0 0 0.7em 0; }
+        table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 10pt; }
+        thead { display: table-header-group; }
+        tr, pre, blockquote { page-break-inside: avoid; }
+        th, td { border: 1px solid #c7c7cc; padding: 6px 8px; vertical-align: top; }
+        th { background: #f2f2f7; font-weight: 600; }
+        pre { background: #f5f5f7; padding: 10px 12px; border-radius: 6px; white-space: pre-wrap; font-family: Menlo, monospace; font-size: 9.5pt; }
+        code { background: #f2f2f7; padding: 1px 4px; border-radius: 4px; font-family: Menlo, monospace; font-size: 9.5pt; }
         pre code { background: transparent; padding: 0; }
-        blockquote { border-left: 3px solid #c7c7cc; margin: 8px 0; padding-left: 12px; color: #48484a; }
+        blockquote { border-left: 3px solid #c7c7cc; margin: 8px 0; padding: 2px 12px; color: #48484a; }
+        hr { border: none; border-top: 1px solid #d1d1d6; margin: 16px 0; }
         </style>
         </head>
         <body>
@@ -463,6 +578,8 @@ enum PDFFileToolsSupport {
         out = replaceRegex(out, pattern: "`([^`]+)`") { m in "<code>\(m[1])</code>" }
         // Bold **...**
         out = replaceRegex(out, pattern: "\\*\\*([^*]+)\\*\\*") { m in "<strong>\(m[1])</strong>" }
+        // Strikethrough ~~...~~
+        out = replaceRegex(out, pattern: "~~([^~]+)~~") { m in "<del>\(m[1])</del>" }
         // Italic *...*
         out = replaceRegex(out, pattern: "\\*([^*]+)\\*") { m in "<em>\(m[1])</em>" }
         // Links [label](https://...) — strict http/https allowlist only
@@ -470,6 +587,227 @@ enum PDFFileToolsSupport {
             "<a href=\"\(m[2])\">\(m[1])</a>"
         }
         return out
+    }
+
+    /// Pure-Swift structural HTML-to-Markdown fallback used when Pandoc is not installed.
+    /// Preserves headings, tables, lists, links, bold/italic, code blocks, and blockquotes.
+    static func htmlToMarkdown(_ html: String) -> String {
+        var s = html.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        // Strip head, style, and script blocks completely
+        s = replaceRegex(s, pattern: "(?is)<(head|style|script)[^>]*>.*?</\\1>") { _ in "" }
+
+        // Convert HTML tables into GFM Markdown pipe tables
+        s = replaceRegex(s, pattern: "(?is)<table[^>]*>(.*?)</table>") { match in
+            let tableInner = match[1]
+            let rowMatches = extractRegexCaptures(tableInner, pattern: "(?is)<tr[^>]*>(.*?)</tr>")
+            var rows: [[String]] = []
+            for rowHTML in rowMatches {
+                let cells = extractRegexCaptures(rowHTML, pattern: "(?is)<t[hd][^>]*>(.*?)</t[hd]>")
+                    .map { cellHTML -> String in
+                        let inline = inlineHTMLToMarkdown(cellHTML)
+                            .replacingOccurrences(of: "\n", with: "<br>")
+                            .replacingOccurrences(of: "|", with: "\\|")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        return inline
+                    }
+                if !cells.isEmpty { rows.append(cells) }
+            }
+            guard let header = rows.first, !header.isEmpty else { return "" }
+            let colCount = rows.map(\.count).max() ?? header.count
+            func pad(_ r: [String]) -> [String] {
+                var padded = r
+                while padded.count < colCount { padded.append("") }
+                return padded
+            }
+            var lines: [String] = []
+            lines.append("| " + pad(header).joined(separator: " | ") + " |")
+            lines.append("| " + Array(repeating: "---", count: colCount).joined(separator: " | ") + " |")
+            for row in rows.dropFirst() {
+                lines.append("| " + pad(row).joined(separator: " | ") + " |")
+            }
+            return "\n\n" + lines.joined(separator: "\n") + "\n\n"
+        }
+
+        // Code blocks
+        s = replaceRegex(s, pattern: "(?is)<pre[^>]*><code[^>]*>(.*?)</code></pre>") { m in
+            "\n\n```\n\(decodeHTMLEntities(stripTags(m[1])))\n```\n\n"
+        }
+        s = replaceRegex(s, pattern: "(?is)<pre[^>]*>(.*?)</pre>") { m in
+            "\n\n```\n\(decodeHTMLEntities(stripTags(m[1])))\n```\n\n"
+        }
+
+        // Headings h1..h6
+        for level in 1...6 {
+            let prefix = String(repeating: "#", count: level)
+            s = replaceRegex(s, pattern: "(?is)<h\(level)[^>]*>(.*?)</h\(level)>") { m in
+                let inner = inlineHTMLToMarkdown(m[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return inner.isEmpty ? "" : "\n\n\(prefix) \(inner)\n\n"
+            }
+        }
+
+        // Blockquotes & horizontal rules
+        s = replaceRegex(s, pattern: "(?is)<blockquote[^>]*>(.*?)</blockquote>") { m in
+            let inner = inlineHTMLToMarkdown(m[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let quoted = inner.components(separatedBy: "\n").map { "> \($0)" }.joined(separator: "\n")
+            return "\n\n\(quoted)\n\n"
+        }
+        s = replaceRegex(s, pattern: "(?is)<hr[^>]*/?>") { _ in "\n\n---\n\n" }
+
+        // Lists
+        s = replaceRegex(s, pattern: "(?is)<li[^>]*>(.*?)</li>") { m in
+            let inner = inlineHTMLToMarkdown(m[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return inner.isEmpty ? "" : "\n- \(inner)"
+        }
+        s = replaceRegex(s, pattern: "(?is)</?(ul|ol)[^>]*>") { _ in "\n\n" }
+
+        // Paragraphs, divs, breaks
+        s = replaceRegex(s, pattern: "(?is)<p[^>]*>(.*?)</p>") { m in
+            let inner = inlineHTMLToMarkdown(m[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return inner.isEmpty ? "" : "\n\n\(inner)\n\n"
+        }
+        s = inlineHTMLToMarkdown(s)
+
+        // Normalize excessive blank lines
+        let normalizedLines = s.components(separatedBy: "\n")
+            .map { $0.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression) }
+        var compact: [String] = []
+        var blankRun = 0
+        for line in normalizedLines {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                blankRun += 1
+                if blankRun <= 1 && !compact.isEmpty {
+                    compact.append("")
+                }
+            } else {
+                blankRun = 0
+                compact.append(line)
+            }
+        }
+        return compact.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+    }
+
+    private static func inlineHTMLToMarkdown(_ raw: String) -> String {
+        var s = raw
+        s = replaceRegex(s, pattern: "(?is)<br\\s*/?>") { _ in "\n" }
+        s = replaceRegex(s, pattern: "(?is)<a[^>]*href=[\"'](https?://[^\"']+)[\"'][^>]*>(.*?)</a>") { m in
+            let label = decodeHTMLEntities(stripTags(m[2])).trimmingCharacters(in: .whitespacesAndNewlines)
+            return label.isEmpty ? m[1] : "[\(label)](\(m[1]))"
+        }
+        s = replaceRegex(s, pattern: "(?is)<(strong|b)[^>]*>(.*?)</\\1>") { m in
+            let inner = decodeHTMLEntities(stripTags(m[2])).trimmingCharacters(in: .whitespacesAndNewlines)
+            return inner.isEmpty ? "" : "**\(inner)**"
+        }
+        s = replaceRegex(s, pattern: "(?is)<(em|i)[^>]*>(.*?)</\\1>") { m in
+            let inner = decodeHTMLEntities(stripTags(m[2])).trimmingCharacters(in: .whitespacesAndNewlines)
+            return inner.isEmpty ? "" : "*\(inner)*"
+        }
+        s = replaceRegex(s, pattern: "(?is)<code[^>]*>(.*?)</code>") { m in
+            let inner = decodeHTMLEntities(stripTags(m[1]))
+            return inner.isEmpty ? "" : "`\(inner)`"
+        }
+        s = decodeHTMLEntities(stripTags(s))
+        return s
+    }
+
+    private static func stripTags(_ s: String) -> String {
+        replaceRegex(s, pattern: "(?is)<[^>]+>") { _ in "" }
+    }
+
+    private static func decodeHTMLEntities(_ s: String) -> String {
+        s.replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+    }
+
+    private static func extractRegexCaptures(_ text: String, pattern: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            guard m.numberOfRanges > 1 else { return nil }
+            let r = m.range(at: 1)
+            return r.location != NSNotFound ? ns.substring(with: r) : nil
+        }
+    }
+
+    /// Renders plain UTF-8 text into a crisp A4-printable HTML document for WebKit PDF export.
+    static func plainTextToHTML(_ text: String, title: String = "Document") -> String {
+        let safeTitle = escapeHTML(title)
+        let escaped = escapeHTML(text)
+        return """
+        <!doctype html>
+        <html lang="ko">
+        <head>
+        <meta charset="utf-8">
+        <title>\(safeTitle)</title>
+        <style data-macsuite-print="1">
+        @page { size: A4; margin: 16mm; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; font-size: 10.5pt; line-height: 1.6; color: #1c1c1e; }
+        pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; }
+        </style>
+        </head>
+        <body><pre>\(escaped)</pre></body>
+        </html>
+        """
+    }
+
+    /// Reconstructs cleaner Markdown (section headings, lists, merged paragraphs, page breaks)
+    /// from per-page PDF text when external layout engines are not installed.
+    static func structuredPDFToMarkdown(pages: [String]) -> String {
+        var outputPages: [String] = []
+        for pageText in pages {
+            let lines = pageText
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n")
+            var blocks: [String] = []
+            var paragraphBuf: [String] = []
+
+            func flushParagraph() {
+                guard !paragraphBuf.isEmpty else { return }
+                blocks.append(paragraphBuf.joined(separator: " "))
+                paragraphBuf.removeAll()
+            }
+
+            for raw in lines {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty {
+                    flushParagraph()
+                    continue
+                }
+                // Bullet or numbered list items stay on their own lines
+                if line.hasPrefix("• ") || line.hasPrefix("· ") || line.hasPrefix("- ") || line.hasPrefix("* ") {
+                    flushParagraph()
+                    let body = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
+                    blocks.append("- \(body)")
+                    continue
+                }
+                if line.range(of: #"^(Chapter|CHAPTER|Part|PART|Section|제\s*\d+\s*[장절편]|[0-9]+\.\s+\S)"#, options: .regularExpression) != nil,
+                   line.count <= 90,
+                   !line.hasSuffix(".") {
+                    flushParagraph()
+                    blocks.append("## \(line)")
+                    continue
+                }
+                paragraphBuf.append(line)
+                if line.hasSuffix(".") || line.hasSuffix("?") || line.hasSuffix("!") || line.hasSuffix("다.") || line.hasSuffix("요.") {
+                    flushParagraph()
+                }
+            }
+            flushParagraph()
+            let joined = blocks.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                outputPages.append(joined)
+            }
+        }
+        return outputPages.joined(separator: "\n\n---\n\n") + "\n"
+    }
+
+    static func structuredPDFToHTML(pages: [String], title: String = "Document") -> String {
+        markdownToHTML(structuredPDFToMarkdown(pages: pages), title: title)
     }
 
     private static func replaceRegex(_ text: String, pattern: String,
@@ -496,6 +834,26 @@ enum PDFFileToolsSupport {
             result += ns.substring(from: cursor)
         }
         return result
+    }
+
+    /// Merges one or more text/Markdown files in `directory` matching `fileExtension` in natural
+    /// numeric order (`page_1`, `page_2`, ..., `page_10`) so multi-page CLI exports never drop pages.
+    static func mergeNaturalSortedTextFiles(in directory: URL, fileExtension: String) throws -> String? {
+        let targetExt = fileExtension.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let files = try FileManager.default
+            .contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+            .filter { url in
+                guard url.pathExtension.lowercased() == targetExt else { return false }
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+                return values?.isRegularFile == true
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        guard !files.isEmpty else { return nil }
+        let parts = try files.map { url in
+            try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return "" }
+        return parts.joined(separator: "\n\n") + "\n"
     }
 
     // MARK: - Safe Output Path & FFmpeg Arguments

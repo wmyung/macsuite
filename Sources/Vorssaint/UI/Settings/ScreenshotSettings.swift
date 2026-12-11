@@ -11,7 +11,7 @@ struct ScreenshotCaptureSettings: View {
     @ObservedObject private var service = ScreenshotService.shared
     @ObservedObject private var sharing = ScreenshotShareService.shared
     @AppStorage(DefaultsKey.screenshotFullScreenShortcutEnabled)
-    private var fullScreenShortcutEnabled = false
+    private var fullScreenShortcutEnabled = true
     @AppStorage(DefaultsKey.screenshotLastCaptureShortcutEnabled)
     private var lastCaptureShortcutEnabled = false
     @AppStorage(DefaultsKey.screenshotClipboardShortcutEnabled)

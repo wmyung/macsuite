@@ -71,23 +71,56 @@ enum PDFFileToolsTests {
         suite.expect(ffmpegArgs.contains("-protocol_whitelist") && ffmpegArgs.contains("file"),
                      "restricts ffmpeg inputs to local file protocol")
 
-        // 5. XSS-safe Markdown to HTML
+        // 5. XSS-safe Markdown to HTML (including GFM pipe tables, strikethrough, task lists, print CSS)
         let md = """
         # Hello <script>alert(1)</script>
 
-        - **Bold** and `code`
+        - **Bold**, ~~strike~~, and `code`
+        - [x] Done item
         - [Safe](https://example.com) and [Bad](javascript:alert(1))
+
+        | 항목 | 결과 |
+        |---|:---:|
+        | 표 | 유지 |
         """
         let html = PDFFileToolsSupport.markdownToHTML(md, title: "Doc <1>")
         suite.expect(!html.contains("<script>"), "escapes raw HTML/script tags in Markdown")
         suite.expect(html.contains("<h1>Hello &lt;script&gt;alert(1)&lt;/script&gt;</h1>"),
                      "renders headings safely")
-        suite.expect(html.contains("<strong>Bold</strong>") && html.contains("<code>code</code>"),
-                     "renders bold and inline code")
+        suite.expect(html.contains("<strong>Bold</strong>") && html.contains("<del>strike</del>") && html.contains("<code>code</code>"),
+                     "renders bold, strikethrough, and inline code")
+        suite.expect(html.contains("<table><thead><tr>") && html.contains("<th style=\"text-align:center\">결과</th>") && html.contains("<td style=\"text-align:center\">유지</td>"),
+                     "renders GFM pipe tables with column alignment")
+        suite.expect(html.contains("☑ Done item"), "renders task list checkboxes")
+        suite.expect(html.contains("@page { size: A4;"), "includes A4 print pagination CSS")
         suite.expect(html.contains("<a href=\"https://example.com\">Safe</a>"),
                      "allows https links")
         suite.expect(!html.contains("href=\"javascript:"),
                      "blocks javascript: links in Markdown")
+
+        // 5b. Structural HTML -> Markdown fallback & structured PDF -> Markdown
+        let sampleHTML = """
+        <html><head><style>body{color:red;}</style><script>evil()</script></head>
+        <body><h1>Report</h1><p>With <strong>bold</strong> and <a href="https://example.com">link</a>.</p>
+        <table><tr><th>ColA</th><th>ColB</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>
+        """
+        let convertedMD = PDFFileToolsSupport.htmlToMarkdown(sampleHTML)
+        suite.expect(!convertedMD.contains("evil()")
+                        && convertedMD.contains("# Report")
+                        && convertedMD.contains("**bold**")
+                        && convertedMD.contains("[link](https://example.com)")
+                        && convertedMD.contains("| ColA | ColB |")
+                        && convertedMD.contains("| 1 | 2 |"),
+                     "htmlToMarkdown preserves headings, bold, links, and tables while stripping scripts/styles")
+
+        let pdfMD = PDFFileToolsSupport.structuredPDFToMarkdown(pages: [
+            "제 1 장 서론\n첫 번째 문장입니다.\n• 항목 하나\n• 항목 둘",
+            "제 2 장 결론\n마무리 문장입니다.",
+        ])
+        suite.expect(pdfMD.contains("## 제 1 장 서론")
+                        && pdfMD.contains("- 항목 하나")
+                        && pdfMD.contains("---"),
+                     "structuredPDFToMarkdown reconstructs headings, bullets, and page separators")
 
         // 6. Unique output path resolution
         let existing = Set(["/tmp/report.pdf", "/tmp/report (2).pdf"])
@@ -99,5 +132,120 @@ enum PDFFileToolsTests {
         )
         suite.expect(unique.path == "/tmp/report (3).pdf",
                      "increments suffix without overwriting existing output files")
+
+        // 7. Multi-engine document conversion router (Filee / rhwp / LibreOffice / Pandoc / pdf2docx / WebKit)
+        let noEngines = DocumentEngineAvailability()
+        let fullEngines = DocumentEngineAvailability(
+            rhwpPath: "/mock/rhwp",
+            libreOfficePath: "/mock/soffice",
+            hasLibreOfficeH2Orestart: false,
+            pandocPath: "/mock/pandoc",
+            pdf2docxPath: "/mock/pdf2docx",
+            markitdownPath: "/mock/markitdown",
+            pdftotextPath: "/mock/pdftotext",
+            uvPath: "/mock/uv",
+            python3Path: "/usr/bin/python3"
+        )
+        let loH2OEngines = DocumentEngineAvailability(
+            rhwpPath: "/mock/rhwp",
+            libreOfficePath: "/mock/soffice",
+            hasLibreOfficeH2Orestart: true,
+            pandocPath: "/mock/pandoc"
+        )
+
+        suite.expect(PDFFileToolsSupport.detectCategory(forExtension: "pdf") == .document
+                        && PDFFileToolsSupport.detectCategory(forExtension: "pptx") == .document
+                        && PDFFileToolsSupport.detectCategory(forExtension: "xlsx") == .document
+                        && PDFFileToolsSupport.supportedTargets(forExtension: "pdf").contains(.docx)
+                        && PDFFileToolsSupport.supportedTargets(forExtension: "pdf").contains(.hwpx)
+                        && !PDFFileToolsSupport.supportedTargets(forExtension: "pdf").contains(.pdf),
+                     "PDF, PPTX, and XLSX are routed as document inputs with appropriate targets")
+
+        let hwpToPDFBest = DocumentConversionRouter.planRoute(sourceExtension: "hwp", target: .pdf, engines: fullEngines)
+        suite.expect(hwpToPDFBest.steps == [.rhwpExportPDF] && hwpToPDFBest.fidelity == .high,
+                     "HWP -> PDF selects rhwp native layout engine when installed")
+
+        let hwpToPDFFallback = DocumentConversionRouter.planRoute(sourceExtension: "hwpx", target: .pdf, engines: noEngines)
+        suite.expect(hwpToPDFFallback.steps == [.builtInHWPExtract(target: .html), .webKitHTMLToPDF]
+                        && hwpToPDFFallback.recommendedEngine == .rhwp,
+                     "HWPX -> PDF without rhwp uses HTML -> WebKit A4 PDF instead of CoreText and recommends rhwp")
+
+        let hwpToDocxH2O = DocumentConversionRouter.planRoute(sourceExtension: "hwp", target: .docx, engines: loH2OEngines)
+        suite.expect(hwpToDocxH2O.steps == [.libreOfficeConvert(targetFilter: "docx", inFilter: nil)],
+                     "HWP -> DOCX prefers LibreOffice+H2Orestart when installed")
+
+        let hwpToDocxMulti = DocumentConversionRouter.planRoute(sourceExtension: "hwp", target: .docx, engines: fullEngines)
+        suite.expect(hwpToDocxMulti.steps == [.rhwpExportPDF, .pdf2docxConvert] && hwpToDocxMulti.fidelity == .high,
+                     "HWP -> DOCX chains rhwp export-pdf -> pdf2docx for high-fidelity layout")
+
+        let docxToPDF = DocumentConversionRouter.planRoute(sourceExtension: "docx", target: .pdf, engines: fullEngines)
+        suite.expect(docxToPDF.steps == [.libreOfficeConvert(targetFilter: "pdf", inFilter: nil)] && docxToPDF.fidelity == .high,
+                     "DOCX -> PDF uses LibreOffice headless for full layout preservation")
+
+        let docToMD = DocumentConversionRouter.planRoute(sourceExtension: "doc", target: .md, engines: fullEngines)
+        suite.expect(docToMD.steps == [
+            .libreOfficeConvert(targetFilter: "docx", inFilter: nil),
+            .pandocConvert(fromFormat: "docx", toFormat: "gfm", standalone: false, embedResources: false),
+        ], "legacy DOC -> MD chains LibreOffice -> Pandoc GFM instead of dumping plain text")
+
+        let docxToMDFallback = DocumentConversionRouter.planRoute(sourceExtension: "docx", target: .md, engines: noEngines)
+        suite.expect(docxToMDFallback.steps == [.textutilConvert(format: "html"), .builtInHTMLToMarkdown],
+                     "DOCX -> MD without Pandoc converts via HTML -> structured Markdown instead of textutil txt")
+
+        let pdfToDocxBest = DocumentConversionRouter.planRoute(sourceExtension: "pdf", target: .docx, engines: fullEngines)
+        suite.expect(pdfToDocxBest.steps == [.pdf2docxConvert] && pdfToDocxBest.fidelity == .high,
+                     "PDF -> DOCX prefers pdf2docx when installed")
+
+        let pdfToDocxLO = DocumentConversionRouter.planRoute(
+            sourceExtension: "pdf",
+            target: .docx,
+            engines: DocumentEngineAvailability(libreOfficePath: "/mock/soffice")
+        )
+        suite.expect(pdfToDocxLO.steps == [.libreOfficeConvert(targetFilter: "docx", inFilter: "writer_pdf_import")],
+                     "PDF -> DOCX falls back to LibreOffice writer_pdf_import")
+
+        let pdfToDocxNone = DocumentConversionRouter.planRoute(sourceExtension: "pdf", target: .docx, engines: noEngines)
+        suite.expect(!pdfToDocxNone.isSupported && pdfToDocxNone.recommendedEngine == .pdf2docx,
+                     "PDF -> DOCX refuses silent broken text output when neither pdf2docx nor LibreOffice is installed")
+
+        let pdfToHWPX = DocumentConversionRouter.planRoute(sourceExtension: "pdf", target: .hwpx, engines: fullEngines)
+        suite.expect(pdfToHWPX.steps == [.rhwpImportPDF(target: .hwpx)],
+                     "PDF -> HWPX uses rhwp import-pdf")
+
+        let mdToPDF = DocumentConversionRouter.planRoute(sourceExtension: "md", target: .pdf, engines: noEngines)
+        suite.expect(mdToPDF.steps == [.builtInMarkdownToHTML, .webKitHTMLToPDF] && mdToPDF.fidelity == .high,
+                     "Markdown -> PDF uses built-in WebKit paginated A4 PDF engine")
+
+        let injected = DocumentConversionRouter.injectPrintCSSIfNeeded(into: "<html><head></head><body>Hi</body></html>")
+        suite.expect(injected.contains("@page { size: A4;")
+                        && DocumentConversionRouter.injectPrintCSSIfNeeded(into: injected) == injected,
+                     "injectPrintCSSIfNeeded injects A4 CSS cleanly and is idempotent")
+
+        // 7b. Multi-page natural-sorted merge for rhwp per-page Markdown / TXT exports
+        let mergeTmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macsuite-merge-pages-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: mergeTmp) }
+        try? FileManager.default.createDirectory(at: mergeTmp, withIntermediateDirectories: true)
+        try? Data("Page Ten".utf8).write(to: mergeTmp.appendingPathComponent("doc_p10.md"))
+        try? Data("Page One".utf8).write(to: mergeTmp.appendingPathComponent("doc_p1.md"))
+        try? Data("Page Two".utf8).write(to: mergeTmp.appendingPathComponent("doc_p2.md"))
+        let mergedPages = try? PDFFileToolsSupport.mergeNaturalSortedTextFiles(in: mergeTmp, fileExtension: "md")
+        suite.expect(mergedPages == "Page One\n\nPage Two\n\nPage Ten\n",
+                     "mergeNaturalSortedTextFiles concatenates multi-page rhwp outputs in exact numeric order without dropping pages")
+
+        // 8. Capture & Screen OCR default shortcuts: ⌥⌘3 full screen, ⌥⌘4 selection, ⌥⌘6 OCR, ⌥⌘7 scrolling
+        suite.expect(GlobalShortcut.screenshotFullScreenDefault == GlobalShortcut(keyCode: 20, modifiers: [.option, .command])
+                        && GlobalShortcut.screenshotFullScreenDefault.displayString == "⌥⌘3"
+                        && GlobalShortcut.screenshotDefault == GlobalShortcut(keyCode: 21, modifiers: [.option, .command])
+                        && GlobalShortcut.screenshotDefault.displayString == "⌥⌘4"
+                        && GlobalShortcut.screenOCRDefault == GlobalShortcut(keyCode: 22, modifiers: [.option, .command])
+                        && GlobalShortcut.screenOCRDefault.displayString == "⌥⌘6"
+                        && GlobalShortcut.screenshotScrollingDefault == GlobalShortcut(keyCode: 26, modifiers: [.option, .command])
+                        && GlobalShortcut.screenshotScrollingDefault.displayString == "⌥⌘7"
+                        && Defaults.registeredDefaults[DefaultsKey.screenshotFullScreenShortcutEnabled] as? Bool == true
+                        && Defaults.registeredDefaults[DefaultsKey.screenshotShortcutEnabled] as? Bool == true
+                        && Defaults.registeredDefaults[DefaultsKey.screenOCRShortcutEnabled] as? Bool == true
+                        && Defaults.registeredDefaults[DefaultsKey.screenshotScrollingShortcutEnabled] as? Bool == true,
+                     "capture & OCR defaults use ⌥⌘3/4/6/7 and start enabled while remaining user-editable")
     }
 }

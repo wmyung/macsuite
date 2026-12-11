@@ -131,8 +131,8 @@ enum InMemoryZIPAndHWPTests {
             }
             suite.expect(md.contains("| 항목 | 값 |") && md.contains("| MacSuite | v1.3.0 |"),
                          "renders HWPX tables cleanly into Markdown")
-            suite.expect(!html.contains("<script>") && html.contains("&lt;script&gt;"),
-                         "HTML-escapes untrusted HWPX text to prevent XSS")
+            suite.expect(!html.contains("<script>") && html.contains("&lt;script&gt;") && html.contains("@page { size: A4;"),
+                         "HTML-escapes untrusted HWPX text to prevent XSS and includes A4 print CSS")
             let attr = doc.attributedString()
             let rtfData = try? attr.data(
                 from: NSRange(location: 0, length: attr.length),
@@ -141,6 +141,32 @@ enum InMemoryZIPAndHWPTests {
             suite.expect((rtfData?.count ?? 0) > 64, "exports HWPX NSAttributedString to RTF directly")
         } else {
             suite.expect(false, "failed to parse valid synthetic HWPX")
+        }
+
+        // 4b. HWPX merged cell spans (colSpan / rowSpan)
+        let mergedSec = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+          <hp:tbl>
+            <hp:tr>
+              <hp:tc><hp:cellSpan colSpan="2" rowSpan="1"/><hp:p><hp:run><hp:t>병합 헤더</hp:t></hp:run></hp:p></hp:tc>
+            </hp:tr>
+            <hp:tr>
+              <hp:tc><hp:p><hp:run><hp:t>좌</hp:t></hp:run></hp:p></hp:tc>
+              <hp:tc><hp:p><hp:run><hp:t>우</hp:t></hp:run></hp:p></hp:tc>
+            </hp:tr>
+          </hp:tbl>
+        </hs:sec>
+        """
+        let mergedZIP = buildZIP(entries: [
+            (name: "Contents/section0.xml", data: Data(mergedSec.utf8), method: 0, flags: 0),
+        ], uncompressedSizes: [mergedSec.utf8.count])
+        if let mergedDoc = try? HWPDocumentSupport.extract(from: mergedZIP, title: "Merged") {
+            let mergedHTML = mergedDoc.safeHTML()
+            suite.expect(mergedHTML.contains("<td colspan=\"2\">병합 헤더</td>"),
+                         "preserves HWPX cellSpan colSpan/rowSpan attributes in safeHTML")
+        } else {
+            suite.expect(false, "failed to parse HWPX with merged table cells")
         }
 
         // 5. HWP v5 HWPTAG_PARA_TEXT decoder (UTF-16LE + 8-unit inline/extended controls + surrogate pair)

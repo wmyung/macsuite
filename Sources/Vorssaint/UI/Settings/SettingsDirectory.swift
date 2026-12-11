@@ -848,6 +848,7 @@ enum SettingsDirectory {
                                                  pdfFileTools.dpiLabel,
                                                  pdfFileTools.imagesToPDFSection,
                                                  pdfFileTools.converterSection,
+                                                 pdfFileTools.converterEnginesSection,
                                                  pdfFileTools.targetFormatLabel,
                                                  pdfFileTools.qualityLabel,
                                                  pdfFileTools.tabArchiveManager,

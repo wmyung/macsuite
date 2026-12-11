@@ -3697,8 +3697,8 @@ enum ScreenshotFeatureTests {
 
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotFreeze] as? Bool == true,
                "the screen freezes during selection by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShortcutEnabled] as? Bool == false,
-               "the screenshot shortcut ships off like the other quick tools")
+        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShortcutEnabled] as? Bool == true,
+               "the screenshot area-selection shortcut ships enabled on ⌥⌘4")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotAnnotationShadows] as? Bool == false,
                "screenshot annotation shadows ship off")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShowLastRegion] as? Bool == true,
@@ -3769,14 +3769,14 @@ enum ScreenshotFeatureTests {
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastArrowStyle] as? String == "filled",
                "the arrow tool starts with the existing solid style")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShortcut] as? String
-                == "control+option+command:21",
-               "the default screenshot shortcut is control option command 4")
+                == "option+command:21",
+               "the default screenshot shortcut is option command 4")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotFullScreenShortcutEnabled]
-                as? Bool == false,
-               "the direct full-screen shortcut ships off")
+                as? Bool == true,
+               "the direct full-screen shortcut ships enabled on ⌥⌘3")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotFullScreenShortcut] as? String
-                == "control+option+command:20",
-               "the full-screen shortcut sits beside screenshot selection")
+                == "option+command:20",
+               "the full-screen shortcut sits beside screenshot selection on ⌥⌘3")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastCaptureShortcutEnabled]
                 as? Bool == false,
                "the latest screenshot editor shortcut ships off")

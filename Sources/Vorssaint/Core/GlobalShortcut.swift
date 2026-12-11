@@ -190,8 +190,8 @@ struct GlobalShortcut: Equatable, Hashable {
     static let finderRenameDefault = GlobalShortcut(keyCode: Int64(kVK_F2), modifiers: [])
     static let colorPickerDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_C),
                                                    modifiers: [.control, .option, .command])
-    static let screenOCRDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_T),
-                                                 modifiers: [.control, .option, .command])
+    static let screenOCRDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_6),
+                                                 modifiers: [.option, .command])
     static let micMuteDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_M),
                                                modifiers: [.control, .option, .command])
     // Fallback for Quit all apps (issue #855). The shortcut stays off until the
@@ -207,14 +207,14 @@ struct GlobalShortcut: Equatable, Hashable {
     // V for Vorssaint: the quick launcher's own combination.
     static let quickLauncherDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_V),
                                                      modifiers: [.control, .command])
-    // Default screenshot shortcut on the available control-option-command layer.
+    // Default capture shortcuts on the conflict-free option-command number layer:
+    // ⌥⌘3 full screen, ⌥⌘4 selection, ⌥⌘6 screen OCR, ⌥⌘7 scrolling capture.
     static let screenshotDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_4),
-                                                  modifiers: [.control, .option, .command])
-    static let screenshotScrollingDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_4),
-                                                           modifiers: [.control, .option, .shift, .command])
-    // Full screen sits beside the selector's 4 and the recorder's 5.
+                                                  modifiers: [.option, .command])
+    static let screenshotScrollingDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_7),
+                                                           modifiers: [.option, .command])
     static let screenshotFullScreenDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_3),
-                                                            modifiers: [.control, .option, .command])
+                                                            modifiers: [.option, .command])
     static let screenshotUploadDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_U),
                                                         modifiers: [.control, .option, .command])
     // E opens the latest capture in the editor, beside the capture shortcut.

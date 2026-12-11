@@ -9,7 +9,7 @@
 [![Modules](https://img.shields.io/badge/modular%20hub-97%20tools-blue)](#주요-기능-상세-안내)
 [![Privacy](https://img.shields.io/badge/telemetry-zero-brightgreen)](docs/PRIVACY.md)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-yellow.svg)](./LICENSE)
-[![Download](https://img.shields.io/badge/Release-v1.12.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.12.0)
+[![Download](https://img.shields.io/badge/Release-v1.13.0-0071e3)](https://github.com/wmyung/macsuite/releases/tag/v1.13.0)
 
 ---
 
@@ -19,18 +19,18 @@
 
 ---
 
-## 설치파일 바로 다운로드 (`v1.12.0`)
+## 설치파일 바로 다운로드 (`v1.13.0`)
 
 Apple Silicon (`arm64`) · macOS 14 Sonoma 이상 · 한국어 포함 15개 언어 지원
 
 | 설치파일 | 바로 다운로드 | 용량 | SHA-256 |
 |---|---|---|---|
-| **디스크 이미지 (권장)** | **[MacSuite-1.12.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.12.0/MacSuite-1.12.0.dmg)** | `39.2 MB` | `ef68dc956b4a2c6969c051b9fd6af1c5d03178ebb2c55faeb8db58a6c8384e97` |
-| **압축 파일 (`.zip`)** | **[MacSuite-1.12.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.12.0/MacSuite-1.12.0-arm64.zip)** | `33.3 MB` | `9d7b5adfec7a5a3d948632e20507765e60f251e77742f70abc2b81e82f838ab4` |
-| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.12.0/SHA256SUMS.txt)** | `178 B` | [v1.12.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.12.0) |
+| **디스크 이미지 (권장)** | **[MacSuite-1.13.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.13.0/MacSuite-1.13.0.dmg)** | `39.4 MB` | `fd89499c71e97db05f0335c357d13248a7e2d47c7dc8ca9b87b37e8354b65092` |
+| **압축 파일 (`.zip`)** | **[MacSuite-1.13.0-arm64.zip](https://github.com/wmyung/macsuite/releases/download/v1.13.0/MacSuite-1.13.0-arm64.zip)** | `33.5 MB` | `3caea8c2456ea6d93fe7f8c6ecd94d92481988ea31d59b6386e3217e38d27844` |
+| **체크섬 파일** | **[SHA256SUMS.txt](https://github.com/wmyung/macsuite/releases/download/v1.13.0/SHA256SUMS.txt)** | `178 B` | [v1.13.0 릴리스 노트 보기](https://github.com/wmyung/macsuite/releases/tag/v1.13.0) |
 
 ### 3단계 설치 및 제자리 업데이트
-1. **[MacSuite-1.12.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.12.0/MacSuite-1.12.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
+1. **[MacSuite-1.13.0.dmg](https://github.com/wmyung/macsuite/releases/download/v1.13.0/MacSuite-1.13.0.dmg)**를 내려받아 열고 **`MacSuite.app`을 `Applications(응용 프로그램)` 폴더로 드래그**합니다.
 2. **MacSuite**를 실행하면 메뉴바에서 바로 동작하며 Dock을 차지하지 않습니다.
 3. 설치 이후에는 메뉴 패널 하단의 **업데이트** 버튼으로 설정·TailIME 신원 키·macOS 권한을 유지한 채 제자리에서 최신 버전으로 업데이트할 수 있습니다.
 

@@ -34,9 +34,22 @@ enum HWPDocumentSupport {
         }
     }
 
+    struct TableCell: Equatable {
+        let text: String
+        let colSpan: Int
+        let rowSpan: Int
+
+        init(text: String, colSpan: Int = 1, rowSpan: Int = 1) {
+            self.text = text
+            self.colSpan = max(1, colSpan)
+            self.rowSpan = max(1, rowSpan)
+        }
+    }
+
     enum Block: Equatable {
         case paragraph(String)
         case table([[String]])
+        case spannedTable([[TableCell]])
     }
 
     struct ExtractedDocument: Equatable {
@@ -55,6 +68,11 @@ enum HWPDocumentSupport {
                         lines.append(row.joined(separator: "\t"))
                     }
                     lines.append("")
+                case .spannedTable(let rows):
+                    for row in rows {
+                        lines.append(row.map(\.text).joined(separator: "\t"))
+                    }
+                    lines.append("")
                 }
             }
             return lines.joined(separator: "\n")
@@ -68,28 +86,34 @@ enum HWPDocumentSupport {
                 case .paragraph(let text):
                     parts.append(text)
                 case .table(let rows):
-                    guard let header = rows.first, !header.isEmpty else { continue }
-                    let colCount = rows.map(\.count).max() ?? header.count
-                    func escapeCell(_ s: String) -> String {
-                        s.replacingOccurrences(of: "|", with: "\\|")
-                            .replacingOccurrences(of: "\n", with: "<br>")
-                    }
-                    func padRow(_ r: [String]) -> [String] {
-                        var padded = r.map(escapeCell)
-                        while padded.count < colCount { padded.append("") }
-                        return padded
-                    }
-                    var tableLines: [String] = []
-                    tableLines.append("| " + padRow(header).joined(separator: " | ") + " |")
-                    tableLines.append("| " + Array(repeating: "---", count: colCount).joined(separator: " | ") + " |")
-                    for row in rows.dropFirst() {
-                        tableLines.append("| " + padRow(row).joined(separator: " | ") + " |")
-                    }
-                    parts.append(tableLines.joined(separator: "\n"))
+                    appendMarkdownTable(rows, to: &parts)
+                case .spannedTable(let rows):
+                    appendMarkdownTable(rows.map { $0.map(\.text) }, to: &parts)
                 }
             }
             return parts.joined(separator: "\n\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+        }
+
+        private func appendMarkdownTable(_ rows: [[String]], to parts: inout [String]) {
+            guard let header = rows.first, !header.isEmpty else { return }
+            let colCount = rows.map(\.count).max() ?? header.count
+            func escapeCell(_ s: String) -> String {
+                s.replacingOccurrences(of: "|", with: "\\|")
+                    .replacingOccurrences(of: "\n", with: "<br>")
+            }
+            func padRow(_ r: [String]) -> [String] {
+                var padded = r.map(escapeCell)
+                while padded.count < colCount { padded.append("") }
+                return padded
+            }
+            var tableLines: [String] = []
+            tableLines.append("| " + padRow(header).joined(separator: " | ") + " |")
+            tableLines.append("| " + Array(repeating: "---", count: colCount).joined(separator: " | ") + " |")
+            for row in rows.dropFirst() {
+                tableLines.append("| " + padRow(row).joined(separator: " | ") + " |")
+            }
+            parts.append(tableLines.joined(separator: "\n"))
         }
 
         func safeHTML() -> String {
@@ -113,6 +137,22 @@ enum HWPDocumentSupport {
                     }
                     t += "</tbody></table>"
                     body.append(t)
+                case .spannedTable(let rows):
+                    var t = "<table><tbody>"
+                    for row in rows {
+                        t += "<tr>"
+                        for cell in row {
+                            let escaped = PDFFileToolsSupport.escapeHTML(cell.text)
+                                .replacingOccurrences(of: "\n", with: "<br>")
+                            var attrs = ""
+                            if cell.colSpan > 1 { attrs += " colspan=\"\(cell.colSpan)\"" }
+                            if cell.rowSpan > 1 { attrs += " rowspan=\"\(cell.rowSpan)\"" }
+                            t += "<td\(attrs)>\(escaped)</td>"
+                        }
+                        t += "</tr>"
+                    }
+                    t += "</tbody></table>"
+                    body.append(t)
                 }
             }
             let safeTitle = PDFFileToolsSupport.escapeHTML(title)
@@ -122,11 +162,13 @@ enum HWPDocumentSupport {
             <head>
             <meta charset="utf-8">
             <title>\(safeTitle)</title>
-            <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; line-height: 1.65; color: #1c1c1e; max-width: 740px; margin: 28px auto; padding: 0 16px; font-size: 13.5px; }
-            p { margin: 0 0 0.7em 0; white-space: pre-wrap; }
-            table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 12.5px; }
-            td { border: 1px solid #c7c7cc; padding: 6px 8px; vertical-align: top; }
+            <style data-macsuite-print="1">
+            @page { size: A4; margin: 16mm; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; line-height: 1.65; color: #1c1c1e; max-width: 760px; margin: 0 auto; font-size: 11pt; word-break: keep-all; overflow-wrap: break-word; }
+            p { margin: 0 0 0.65em 0; white-space: pre-wrap; }
+            table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 10pt; }
+            tr { page-break-inside: avoid; }
+            td { border: 1px solid #b0b0b5; padding: 6px 8px; vertical-align: top; }
             </style>
             </head>
             <body>
@@ -136,8 +178,8 @@ enum HWPDocumentSupport {
             """
         }
 
-        /// Builds a pure `NSAttributedString` suitable for direct `.officeOpenXML` (DOCX),
-        /// `.rtf` (RTF), and CoreText A4 PDF generation without invoking external converters.
+        /// Builds a pure `NSAttributedString` suitable for direct `.officeOpenXML` (DOCX)
+        /// and `.rtf` (RTF) export when no external layout engine is installed.
         func attributedString() -> NSAttributedString {
             let result = NSMutableAttributedString()
             let bodyFont = NSFont(name: "AppleSDGothicNeo-Regular", size: 11)
@@ -160,39 +202,52 @@ enum HWPDocumentSupport {
                 case .paragraph(let text):
                     result.append(NSAttributedString(string: text + "\n", attributes: bodyAttrs))
                 case .table(let rows):
-                    let colCount = max(1, rows.map(\.count).max() ?? 1)
-                    let textTable = NSTextTable()
-                    textTable.numberOfColumns = colCount
-                    textTable.collapsesBorders = true
-                    textTable.hidesEmptyCells = false
-                    for (rIdx, row) in rows.enumerated() {
-                        for cIdx in 0..<colCount {
-                            let cellText = cIdx < row.count ? row[cIdx] : ""
-                            let cellBlock = NSTextTableBlock(
-                                table: textTable,
-                                startingRow: rIdx,
-                                rowSpan: 1,
-                                startingColumn: cIdx,
-                                columnSpan: 1
-                            )
-                            cellBlock.setWidth(1, type: .absoluteValueType, for: .border)
-                            cellBlock.setBorderColor(NSColor(calibratedWhite: 0.72, alpha: 1.0))
-                            cellBlock.setWidth(4, type: .absoluteValueType, for: .padding)
-                            let cellPara = NSMutableParagraphStyle()
-                            cellPara.textBlocks = [cellBlock]
-                            cellPara.lineSpacing = 2
-                            let attrs: [NSAttributedString.Key: Any] = [
-                                .font: tableFont,
-                                .foregroundColor: NSColor.black,
-                                .paragraphStyle: cellPara,
-                            ]
-                            result.append(NSAttributedString(string: cellText + "\n", attributes: attrs))
-                        }
-                    }
-                    result.append(NSAttributedString(string: "\n", attributes: bodyAttrs))
+                    let spanned = rows.map { $0.map { TableCell(text: $0) } }
+                    appendAttributedTable(spanned, tableFont: tableFont, bodyAttrs: bodyAttrs, to: result)
+                case .spannedTable(let rows):
+                    appendAttributedTable(rows, tableFont: tableFont, bodyAttrs: bodyAttrs, to: result)
                 }
             }
             return result
+        }
+
+        private func appendAttributedTable(
+            _ rows: [[TableCell]],
+            tableFont: NSFont,
+            bodyAttrs: [NSAttributedString.Key: Any],
+            to result: NSMutableAttributedString
+        ) {
+            let colCount = max(1, rows.map { $0.reduce(0) { $0 + $1.colSpan } }.max() ?? 1)
+            let textTable = NSTextTable()
+            textTable.numberOfColumns = colCount
+            textTable.collapsesBorders = true
+            textTable.hidesEmptyCells = false
+            for (rIdx, row) in rows.enumerated() {
+                var colCursor = 0
+                for cell in row {
+                    let cellBlock = NSTextTableBlock(
+                        table: textTable,
+                        startingRow: rIdx,
+                        rowSpan: cell.rowSpan,
+                        startingColumn: colCursor,
+                        columnSpan: cell.colSpan
+                    )
+                    cellBlock.setWidth(1, type: .absoluteValueType, for: .border)
+                    cellBlock.setBorderColor(NSColor(calibratedWhite: 0.72, alpha: 1.0))
+                    cellBlock.setWidth(4, type: .absoluteValueType, for: .padding)
+                    let cellPara = NSMutableParagraphStyle()
+                    cellPara.textBlocks = [cellBlock]
+                    cellPara.lineSpacing = 2
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: tableFont,
+                        .foregroundColor: NSColor.black,
+                        .paragraphStyle: cellPara,
+                    ]
+                    result.append(NSAttributedString(string: cell.text + "\n", attributes: attrs))
+                    colCursor += cell.colSpan
+                }
+            }
+            result.append(NSAttributedString(string: "\n", attributes: bodyAttrs))
         }
     }
 
@@ -809,9 +864,11 @@ private final class HWPXSectionParserDelegate: NSObject, XMLParserDelegate {
     private var inTextElement = false
     private var tableDepth = 0
     private var currentParagraph = ""
-    private var currentTableRows: [[String]] = []
-    private var currentRowCells: [String] = []
+    private var currentTableRows: [[HWPDocumentSupport.TableCell]] = []
+    private var currentRowCells: [HWPDocumentSupport.TableCell] = []
     private var currentCellParagraphs: [String] = []
+    private var currentCellColSpan = 1
+    private var currentCellRowSpan = 1
 
     private func localName(_ raw: String) -> String {
         raw.split(separator: ":").last.map(String.init)?.lowercased() ?? raw.lowercased()
@@ -835,6 +892,17 @@ private final class HWPXSectionParserDelegate: NSObject, XMLParserDelegate {
         case "tc":
             if tableDepth == 1 {
                 currentCellParagraphs = []
+                currentCellColSpan = 1
+                currentCellRowSpan = 1
+            }
+        case "cellspan":
+            if tableDepth == 1 {
+                if let cs = attributeDict["colSpan"].flatMap(Int.init), cs >= 1 {
+                    currentCellColSpan = min(cs, 64)
+                }
+                if let rs = attributeDict["rowSpan"].flatMap(Int.init), rs >= 1 {
+                    currentCellRowSpan = min(rs, 256)
+                }
             }
         case "p":
             currentParagraph = ""
@@ -874,8 +942,14 @@ private final class HWPXSectionParserDelegate: NSObject, XMLParserDelegate {
             }
         case "tc":
             if tableDepth == 1 {
-                currentRowCells.append(currentCellParagraphs.joined(separator: "\n"))
+                currentRowCells.append(HWPDocumentSupport.TableCell(
+                    text: currentCellParagraphs.joined(separator: "\n"),
+                    colSpan: currentCellColSpan,
+                    rowSpan: currentCellRowSpan
+                ))
                 currentCellParagraphs = []
+                currentCellColSpan = 1
+                currentCellRowSpan = 1
             }
         case "tr":
             if tableDepth == 1 {
@@ -886,7 +960,14 @@ private final class HWPXSectionParserDelegate: NSObject, XMLParserDelegate {
             tableDepth = max(0, tableDepth - 1)
             if tableDepth == 0 {
                 if !currentTableRows.isEmpty {
-                    blocks.append(.table(currentTableRows))
+                    let hasSpans = currentTableRows.contains { row in
+                        row.contains { $0.colSpan > 1 || $0.rowSpan > 1 }
+                    }
+                    if hasSpans {
+                        blocks.append(.spannedTable(currentTableRows))
+                    } else {
+                        blocks.append(.table(currentTableRows.map { $0.map(\.text) }))
+                    }
                 }
                 currentTableRows = []
             }

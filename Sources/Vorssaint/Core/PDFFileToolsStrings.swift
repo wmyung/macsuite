@@ -24,6 +24,7 @@ struct PDFFileToolsStrings {
     let archiveExcludeJunkLabel: String
     let archiveIndividualLabel: String
     let archiveEngineSection: String
+    let converterEnginesSection: String
     let archiveRecentSection: String
     let visualOpenButton: String
     let visualAppendButton: String
@@ -145,6 +146,7 @@ extension PDFFileToolsStrings {
         archiveExcludeJunkLabel: "Exclude macOS metadata",
         archiveIndividualLabel: "Separate archive per item",
         archiveEngineSection: "Archive Engines",
+        converterEnginesSection: "Layout-Preserving Document Engines (Offline)",
         archiveRecentSection: "Recent Archive Tasks",
         visualOpenButton: "Open PDF…",
         visualAppendButton: "+ Insert PDF…",
@@ -214,6 +216,7 @@ extension PDFFileToolsStrings {
         archiveExcludeJunkLabel: "macOS 메타파일 제외",
         archiveIndividualLabel: "항목별 개별 압축",
         archiveEngineSection: "압축 엔진 상태",
+        converterEnginesSection: "문서 서식 보존 변환 엔진 (오프라인)",
         archiveRecentSection: "최근 압축 · 해제 작업",
         visualOpenButton: "PDF 열기…",
         visualAppendButton: "+ PDF 페이지 추가…",
@@ -283,6 +286,7 @@ extension PDFFileToolsStrings {
         archiveExcludeJunkLabel: "macOS 不要ファイルを除外",
         archiveIndividualLabel: "項目ごとに個別圧縮",
         archiveEngineSection: "圧縮エンジン",
+        converterEnginesSection: "書式保持ドキュメント変換エンジン (オフライン)",
         archiveRecentSection: "最近の圧縮・解凍",
         visualOpenButton: "PDF を開く…",
         visualAppendButton: "+ PDF を追加…",
@@ -352,6 +356,7 @@ extension PDFFileToolsStrings {
         archiveExcludeJunkLabel: "排除 macOS 元数据",
         archiveIndividualLabel: "逐项单独压缩",
         archiveEngineSection: "压缩引擎状态",
+        converterEnginesSection: "保留格式文档转换引擎（离线）",
         archiveRecentSection: "最近归档任务",
         visualOpenButton: "打开 PDF…",
         visualAppendButton: "+ 插入 PDF…",
@@ -421,6 +426,7 @@ extension PDFFileToolsStrings {
         archiveExcludeJunkLabel: "排除 macOS 中繼資料",
         archiveIndividualLabel: "逐項單獨壓縮",
         archiveEngineSection: "壓縮引擎狀態",
+        converterEnginesSection: "保留格式文件轉換引擎（離線）",
         archiveRecentSection: "最近封存作業",
         visualOpenButton: "開啟 PDF…",
         visualAppendButton: "+ 插入 PDF…",

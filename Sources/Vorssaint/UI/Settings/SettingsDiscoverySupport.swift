@@ -49,6 +49,7 @@ enum FeatureDiscoverySupport {
                 "PDF", "PDF 편집", "PDF 병합", "PDF 합치기", "PDF 분할", "PDF 자르기",
                 "PDF 챕터", "챕터 분할", "챕터별 분할", "북마크", "목차", "TOC", "원서", "논문집",
                 "PDF 이미지", "이미지 PDF", "파일 변환", "문서 변환", "HWP", "HWPX", "한글", "DOCX", "마크다운", "Markdown",
+                "rhwp", "LibreOffice", "Pandoc", "pdf2docx", "서식 보존", "PDF DOCX", "PPTX", "XLSX", "ODT",
                 "압축", "압축 관리", "압축 풀기", "압축 해제", "스마트 풀기", "암호 압축", "분할 압축",
                 "ZIP", "7Z", "TAR", "RAR", "CP949", "한글 깨짐", "인코딩 복구",
                 "반디집", "Bandizip", "Keka", "알집", "Unarchiver",

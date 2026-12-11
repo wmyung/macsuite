@@ -97,6 +97,7 @@ struct PDFFileToolsSettings: View {
                     pdfImagesCards
                 case .fileConverter:
                     fileConverterCard
+                    documentEnginesCard
                 case .archiveManager:
                     ArchiveManagerView(
                         strings: strings,
@@ -637,8 +638,10 @@ struct PDFFileToolsSettings: View {
     // MARK: - Universal File Converter
 
     private var fileConverterCard: some View {
+        let isKo = l10n.language == .ko
         let availableTargets = PDFFileToolsSupport.commonTargets(for: convertURLs)
         let showsQuality = (targetFormat == .jpeg || targetFormat == .heic)
+        let plannedRoute = service.plannedDocumentRoute(for: convertURLs, target: targetFormat)
 
         return SettingsCard(title: strings.converterSection) {
             dropZone(hint: strings.dropHintFiles, allowedExtensions: nil) { dropped in
@@ -677,12 +680,59 @@ struct PDFFileToolsSettings: View {
 
             SettingsRow(symbol: "arrow.triangle.2.circlepath", title: strings.targetFormatLabel) {
                 Picker("", selection: $targetFormat) {
-                    ForEach(availableTargets.isEmpty ? [.pdf, .png, .jpeg, .docx, .json] : availableTargets) { fmt in
+                    ForEach(availableTargets.isEmpty ? [.pdf, .docx, .hwpx, .png, .jpeg, .json] : availableTargets) { fmt in
                         Text(fmt.displayLabel).tag(fmt)
                     }
                 }
                 .frame(width: 150)
                 .disabled(availableTargets.isEmpty)
+            }
+
+            if let route = plannedRoute {
+                HStack(spacing: 8) {
+                    let badgeColor: Color = {
+                        if !route.isSupported { return .orange }
+                        switch route.fidelity {
+                        case .high: return .green
+                        case .standard: return .blue
+                        case .basic: return .orange
+                        }
+                    }()
+                    Image(systemName: route.isSupported ? "cpu" : "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(badgeColor)
+                    if route.isSupported {
+                        Text(isKo
+                             ? "사용 엔진: \(route.engineSummary) · \(route.fidelity.label(isKo: true))"
+                             : "Engine: \(route.engineSummary) · \(route.fidelity.label(isKo: false))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let reason = route.unsupportedMessage(isKo: isKo) {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if let rec = route.recommendedEngine {
+                        if rec == .rhwp && !service.documentEngines.hasRhwp {
+                            Button(isKo ? "rhwp 설치" : "Install rhwp") {
+                                service.installRhwpEngine()
+                            }
+                            .controlSize(.mini)
+                            .disabled(service.isInstallingEngine)
+                        } else if rec == .pdf2docx && !service.documentEngines.hasPdf2Docx && service.documentEngines.canInstallPdf2Docx {
+                            Button(isKo ? "pdf2docx 설치" : "Install pdf2docx") {
+                                service.installPdf2DocxEngine()
+                            }
+                            .controlSize(.mini)
+                            .disabled(service.isInstallingEngine)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             if showsQuality {
@@ -718,16 +768,189 @@ struct PDFFileToolsSettings: View {
                     service.convertFiles(urls: convertURLs, targetFormat: targetFormat, imageQuality: imageQuality)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(service.state.isBusy || convertURLs.isEmpty || availableTargets.isEmpty)
+                .disabled(service.state.isBusy || convertURLs.isEmpty || availableTargets.isEmpty || (plannedRoute?.isSupported == false))
             }
 
-            Text(l10n.language == .ko
-                 ? "지원 형식: 문서(HWP·HWPX·DOCX·DOC·RTF·HTML·TXT·MD → PDF/DOCX/RTF/HTML/TXT/MD), 이미지(PNG/JPG/HEIC/TIFF/BMP/WEBP → PDF 등), 데이터(CSV/TSV/JSON/PLIST), 미디어(ffmpeg 설치 시 MP4/MOV/MP3/M4A/WAV/FLAC)."
-                 : "Supported: Documents (HWP, HWPX, DOCX, DOC, RTF, HTML, TXT, MD -> PDF/DOCX/RTF/HTML/TXT/MD), Images, Data (CSV/TSV/JSON/PLIST), and Media (with ffmpeg).")
+            Text(isKo
+                 ? "지원 형식: 문서(HWP·HWPX·PDF·DOCX·DOC·ODT·RTF·PPTX·XLSX·HTML·MD·TXT 상호 변환 — 서식·표·이미지 보존), 이미지(PNG/JPG/HEIC/TIFF/BMP/WEBP → PDF 등), 데이터(CSV/TSV/JSON/PLIST), 미디어(ffmpeg 설치 시)."
+                 : "Supported: Documents (HWP, HWPX, PDF, DOCX, DOC, ODT, RTF, PPTX, XLSX, HTML, MD, TXT with layout-preserving engines), Images, Data (CSV/TSV/JSON/PLIST), and Media (with ffmpeg).")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var documentEnginesCard: some View {
+        let isKo = l10n.language == .ko
+        let engines = service.documentEngines
+
+        return SettingsCard(title: strings.converterEnginesSection) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(isKo
+                         ? "파일 형식에 가장 적합한 고품질 로컬 엔진을 자동으로 선택합니다. 외부 서버로 파일을 업로드하지 않습니다."
+                         : "Automatically routes each file to the highest-fidelity local engine. Nothing is ever uploaded.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(isKo ? "새로고침" : "Refresh") {
+                        service.refreshTools()
+                    }
+                    .controlSize(.small)
+                    .disabled(service.isInstallingEngine)
+                }
+
+                Divider()
+
+                engineRow(
+                    title: "rhwp v\(RhwpReleaseSpec.version)",
+                    subtitle: DocumentConversionEngine.rhwp.roleSummary(isKo: isKo),
+                    installed: engines.hasRhwp,
+                    badgeText: engines.hasRhwp ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
+                ) {
+                    if engines.hasRhwp {
+                        if service.hasManagedRhwp {
+                            Button(isKo ? "제거" : "Remove") {
+                                service.removeRhwpEngine()
+                            }
+                            .controlSize(.mini)
+                            .disabled(service.isInstallingEngine)
+                        }
+                    } else {
+                        Button(isKo ? "원클릭 설치 (\(RhwpReleaseSpec.approximateSizeLabel))" : "Install (\(RhwpReleaseSpec.approximateSizeLabel))") {
+                            service.installRhwpEngine()
+                        }
+                        .controlSize(.mini)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(service.isInstallingEngine)
+                    }
+                }
+
+                engineRow(
+                    title: engines.hasLibreOfficeH2Orestart ? "LibreOffice + H2Orestart" : "LibreOffice",
+                    subtitle: DocumentConversionEngine.libreOffice.roleSummary(isKo: isKo),
+                    installed: engines.hasLibreOffice,
+                    badgeText: engines.hasLibreOffice ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
+                ) {
+                    if !engines.hasLibreOffice {
+                        Button(isKo ? "설치 명령 복사" : "Copy brew cmd") {
+                            copyCommandToPasteboard("brew install --cask libreoffice", isKo: isKo)
+                        }
+                        .controlSize(.mini)
+                    }
+                }
+
+                engineRow(
+                    title: "Pandoc",
+                    subtitle: DocumentConversionEngine.pandoc.roleSummary(isKo: isKo),
+                    installed: engines.hasPandoc,
+                    badgeText: engines.hasPandoc ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
+                ) {
+                    if !engines.hasPandoc {
+                        Button(isKo ? "설치 명령 복사" : "Copy brew cmd") {
+                            copyCommandToPasteboard("brew install pandoc", isKo: isKo)
+                        }
+                        .controlSize(.mini)
+                    }
+                }
+
+                engineRow(
+                    title: "pdf2docx",
+                    subtitle: DocumentConversionEngine.pdf2docx.roleSummary(isKo: isKo),
+                    installed: engines.hasPdf2Docx,
+                    badgeText: engines.hasPdf2Docx ? (isKo ? "준비됨" : "Ready") : (isKo ? "선택" : "Optional")
+                ) {
+                    if engines.hasPdf2Docx {
+                        if service.hasManagedPdf2Docx {
+                            Button(isKo ? "제거" : "Remove") {
+                                service.removePdf2DocxEngine()
+                            }
+                            .controlSize(.mini)
+                            .disabled(service.isInstallingEngine)
+                        }
+                    } else if engines.canInstallPdf2Docx {
+                        Button(isKo ? "원클릭 설치" : "Install") {
+                            service.installPdf2DocxEngine()
+                        }
+                        .controlSize(.mini)
+                        .disabled(service.isInstallingEngine)
+                    }
+                }
+
+                engineRow(
+                    title: "WebKit A4 PDF",
+                    subtitle: DocumentConversionEngine.webKit.roleSummary(isKo: isKo),
+                    installed: true,
+                    badgeText: isKo ? "내장" : "Built-in"
+                ) {
+                    EmptyView()
+                }
+
+                if service.isInstallingEngine || service.engineInstallStatus != nil {
+                    HStack(spacing: 8) {
+                        if service.isInstallingEngine {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundStyle(Color.accentColor)
+                                .font(.caption)
+                        }
+                        if let status = service.engineInstallStatus {
+                            Text(status)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                    }
+                    .padding(8)
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+    }
+
+    private func engineRow<ActionContent: View>(
+        title: String,
+        subtitle: String,
+        installed: Bool,
+        badgeText: String,
+        @ViewBuilder action: () -> ActionContent
+    ) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: installed ? "checkmark.circle.fill" : "circle.dashed")
+                .foregroundStyle(installed ? .green : .secondary)
+                .font(.callout)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.callout.weight(.medium))
+                    Text(badgeText)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background((installed ? Color.green : Color.secondary).opacity(0.14), in: Capsule())
+                        .foregroundStyle(installed ? .green : .secondary)
+                }
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            action()
+        }
+    }
+
+    private func copyCommandToPasteboard(_ command: String, isKo: Bool) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(command, forType: .string)
+        QuickToolHUD.show(
+            icon: "terminal.fill",
+            message: isKo ? "설치 명령을 복사했습니다: \(command)" : "Copied install command: \(command)"
+        )
     }
 
     // MARK: - Status & Recent Outputs

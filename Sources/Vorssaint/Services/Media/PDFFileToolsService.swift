@@ -4,10 +4,12 @@
 import AppKit
 import CoreGraphics
 import CoreText
+import CryptoKit
 import Foundation
 import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
+import WebKit
 
 enum PDFFileToolsState: Equatable {
     case idle
@@ -48,6 +50,9 @@ final class PDFFileToolsService: ObservableObject {
     @Published private(set) var state: PDFFileToolsState = .idle
     @Published private(set) var recentOutputs: [PDFFileToolOutput] = []
     @Published private(set) var ffmpegPath: String?
+    @Published private(set) var documentEngines = DocumentEngineAvailability()
+    @Published private(set) var isInstallingEngine = false
+    @Published private(set) var engineInstallStatus: String?
     @Published var pendingLaunchRequest: PDFFileToolsLaunchRequest?
 
     private let workQueue = DispatchQueue(label: "com.wmyung.macsuite.pdf-file-tools", qos: .userInitiated)
@@ -65,6 +70,7 @@ final class PDFFileToolsService: ObservableObject {
     private var cachedThumbDoc: PDFDocument?
     private let processLock = NSLock()
     private var activeProcess: Process?
+    private var activeWebKitRenderer: WebKitPaginatedPDFRenderer?
     private var jobGeneration: UInt64 = 0
 
     private init() {
@@ -86,9 +92,319 @@ final class PDFFileToolsService: ObservableObject {
     }
 
     func refreshTools() {
-        ffmpegPath = YouTubeDownloaderSupport.ffmpegSearchPaths.first {
+        let ffmpeg = YouTubeDownloaderSupport.ffmpegSearchPaths.first {
             FileManager.default.isExecutableFile(atPath: $0)
         }
+        let detected = DocumentEngineAvailability.detect()
+        if Thread.isMainThread {
+            ffmpegPath = ffmpeg
+            documentEngines = detected
+        } else {
+            DispatchQueue.main.async {
+                self.ffmpegPath = ffmpeg
+                self.documentEngines = detected
+            }
+        }
+    }
+
+    func plannedDocumentRoute(for urls: [URL], target: FileConversionFormat) -> DocumentConversionRoute? {
+        guard let firstDoc = urls.first(where: { PDFFileToolsSupport.detectCategory(forExtension: $0.pathExtension) == .document }) else {
+            return nil
+        }
+        return DocumentConversionRouter.planRoute(
+            sourceExtension: firstDoc.pathExtension,
+            target: target,
+            engines: documentEngines
+        )
+    }
+
+    var hasManagedRhwp: Bool {
+        FileManager.default.isExecutableFile(atPath: RhwpReleaseSpec.managedRhwpBinaryURL().path)
+    }
+
+    var hasManagedPdf2Docx: Bool {
+        FileManager.default.isExecutableFile(atPath: RhwpReleaseSpec.managedPdf2DocxBinaryURL().path)
+    }
+
+    /// Downloads the pinned official `edwardkim/rhwp` arm64 release from GitHub,
+    /// verifies its exact SHA-256 digest before extracting, and installs it into
+    /// MacSuite's managed engines directory.
+    func installRhwpEngine() {
+        guard !isInstallingEngine else { return }
+        let isKo = L10n.shared.language == .ko
+        isInstallingEngine = true
+        engineInstallStatus = isKo
+            ? "rhwp v\(RhwpReleaseSpec.version) 다운로드 중 (약 \(RhwpReleaseSpec.approximateSizeLabel))…"
+            : "Downloading rhwp v\(RhwpReleaseSpec.version) (~\(RhwpReleaseSpec.approximateSizeLabel))…"
+
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            let fm = FileManager.default
+            let stageDir = fm.temporaryDirectory.appendingPathComponent("macsuite-rhwp-install-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: stageDir) }
+
+            func finishInstall(message: String) {
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = false
+                    self.engineInstallStatus = message
+                    self.refreshTools()
+                }
+            }
+
+            do {
+                try fm.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                guard let url = URL(string: RhwpReleaseSpec.downloadURLString) else {
+                    finishInstall(message: isKo ? "다운로드 주소가 올바르지 않습니다." : "Invalid download URL.")
+                    return
+                }
+                let tarballURL = stageDir.appendingPathComponent("rhwp.tar.gz")
+                let dlSem = DispatchSemaphore(value: 0)
+                var dlError: Error?
+                let sessionCfg = URLSessionConfiguration.ephemeral
+                sessionCfg.timeoutIntervalForRequest = 30
+                sessionCfg.timeoutIntervalForResource = 180
+                let session = URLSession(configuration: sessionCfg)
+                let task = session.downloadTask(with: url) { tmpURL, response, error in
+                    defer { dlSem.signal() }
+                    if let error {
+                        dlError = error
+                        return
+                    }
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        dlError = self.simpleError("HTTP \(http.statusCode)")
+                        return
+                    }
+                    guard let tmpURL else {
+                        dlError = self.simpleError("Empty download")
+                        return
+                    }
+                    do {
+                        try fm.moveItem(at: tmpURL, to: tarballURL)
+                    } catch {
+                        dlError = error
+                    }
+                }
+                task.resume()
+                if dlSem.wait(timeout: .now() + 185) == .timedOut {
+                    task.cancel()
+                    session.invalidateAndCancel()
+                    finishInstall(message: isKo ? "rhwp 다운로드 시간이 초과되었습니다." : "rhwp download timed out.")
+                    return
+                }
+                session.finishTasksAndInvalidate()
+                if let dlError {
+                    finishInstall(message: isKo ? "다운로드 실패: \(dlError.localizedDescription)" : "Download failed: \(dlError.localizedDescription)")
+                    return
+                }
+
+                DispatchQueue.main.async {
+                    self.engineInstallStatus = isKo ? "SHA-256 무결성 검증 중…" : "Verifying SHA-256 checksum…"
+                }
+                let archiveData = try Data(contentsOf: tarballURL, options: .mappedIfSafe)
+                let digestHex = SHA256.hash(data: archiveData).map { String(format: "%02x", $0) }.joined()
+                guard digestHex == RhwpReleaseSpec.pinnedSHA256 else {
+                    finishInstall(message: isKo
+                                  ? "SHA-256 무결성 검증에 실패하여 설치를 중단했습니다."
+                                  : "Aborted: SHA-256 checksum mismatch.")
+                    return
+                }
+
+                DispatchQueue.main.async {
+                    self.engineInstallStatus = isKo ? "압축 해제 및 설치 중…" : "Extracting and verifying rhwp…"
+                }
+                // Inspect tar listing before extraction to reject any absolute or parent-traversal paths.
+                let listResult = BoundedProcessRunner.run(
+                    "/usr/bin/tar",
+                    ["-tzf", tarballURL.path],
+                    timeout: 20,
+                    maxOutputBytes: 256 * 1024
+                )
+                guard !listResult.timedOut, listResult.status == 0,
+                      listResult.output.count < 256 * 1024 else {
+                    finishInstall(message: isKo ? "rhwp 아카이브 목록 확인에 실패했습니다." : "Failed to inspect rhwp archive.")
+                    return
+                }
+                let tarEntries = String(decoding: listResult.output, as: UTF8.self)
+                    .split(whereSeparator: \.isNewline)
+                    .map(String.init)
+                let unsafeEntry = tarEntries.contains { raw in
+                    let entry = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if entry.hasPrefix("/") || entry.contains("\0") { return true }
+                    return entry.split(separator: "/").contains("..")
+                }
+                guard !tarEntries.isEmpty, !unsafeEntry else {
+                    finishInstall(message: isKo ? "안전하지 않은 아카이브 경로가 감지되어 중단했습니다." : "Aborted: unsafe path inside archive.")
+                    return
+                }
+
+                let extractDir = stageDir.appendingPathComponent("extract", isDirectory: true)
+                try fm.createDirectory(at: extractDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let tarResult = BoundedProcessRunner.run(
+                    "/usr/bin/tar",
+                    ["-xzf", tarballURL.path, "--no-same-owner", "--no-same-permissions", "-C", extractDir.path],
+                    timeout: 45,
+                    maxOutputBytes: 32 * 1024
+                )
+                guard !tarResult.timedOut, tarResult.status == 0 else {
+                    finishInstall(message: isKo ? "rhwp 압축 해제에 실패했습니다." : "Failed to extract rhwp archive.")
+                    return
+                }
+
+                let candidateBin = extractDir.appendingPathComponent("rhwp/rhwp")
+                let binURL: URL = fm.fileExists(atPath: candidateBin.path)
+                    ? candidateBin
+                    : extractDir.appendingPathComponent("rhwp")
+                var st = stat()
+                guard lstat(binURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                    finishInstall(message: isKo ? "rhwp 실행 파일을 찾지 못했습니다." : "rhwp executable missing from archive.")
+                    return
+                }
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binURL.path)
+
+                let verCheck = BoundedProcessRunner.run(binURL.path, ["--version"], timeout: 10, maxOutputBytes: 4096)
+                guard !verCheck.timedOut, verCheck.status == 0 else {
+                    finishInstall(message: isKo ? "rhwp 바이너리 실행 확인에 실패했습니다." : "rhwp binary self-check failed.")
+                    return
+                }
+
+                let destDir = RhwpReleaseSpec.managedRhwpDirectory()
+                let parentDir = destDir.deletingLastPathComponent()
+                try fm.createDirectory(at: parentDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+                let readyDir = stageDir.appendingPathComponent("ready", isDirectory: true)
+                try fm.createDirectory(at: readyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+                let destBin = readyDir.appendingPathComponent("rhwp")
+                try fm.copyItem(at: binURL, to: destBin)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destBin.path)
+                let licenseSrc = binURL.deletingLastPathComponent().appendingPathComponent("LICENSE")
+                if fm.fileExists(atPath: licenseSrc.path) {
+                    try? fm.copyItem(at: licenseSrc, to: readyDir.appendingPathComponent("LICENSE"))
+                }
+                if fm.fileExists(atPath: destDir.path) {
+                    try fm.removeItem(at: destDir)
+                }
+                try fm.moveItem(at: readyDir, to: destDir)
+
+                finishInstall(message: isKo
+                              ? "rhwp v\(RhwpReleaseSpec.version) 설치 완료 (HWP·HWPX 서식 보존 준비됨)"
+                              : "Installed rhwp v\(RhwpReleaseSpec.version) (HWP/HWPX ready)")
+            } catch {
+                finishInstall(message: isKo ? "설치 실패: \(error.localizedDescription)" : "Install failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func removeRhwpEngine() {
+        guard !isInstallingEngine else { return }
+        let isKo = L10n.shared.language == .ko
+        try? FileManager.default.removeItem(at: RhwpReleaseSpec.managedRhwpDirectory())
+        engineInstallStatus = isKo ? "내장 rhwp 엔진을 제거했습니다." : "Removed managed rhwp engine."
+        refreshTools()
+    }
+
+    /// Installs `ArtifexSoftware/pdf2docx` into an isolated MacSuite-owned virtual environment
+    /// using `uv` (preferred) or `python3 -m venv`, never touching system Python packages.
+    func installPdf2DocxEngine() {
+        guard !isInstallingEngine else { return }
+        let engines = DocumentEngineAvailability.detect()
+        let isKo = L10n.shared.language == .ko
+        guard engines.canInstallPdf2Docx else {
+            engineInstallStatus = isKo
+                ? "pdf2docx 설치에는 uv 또는 Python 3이 필요합니다."
+                : "Installing pdf2docx requires uv or Python 3."
+            return
+        }
+        isInstallingEngine = true
+        engineInstallStatus = isKo
+            ? "pdf2docx 격리 환경 설치 중 (최초 1회, 약 20~60초)…"
+            : "Installing pdf2docx into isolated environment…"
+
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            let fm = FileManager.default
+            let destDir = RhwpReleaseSpec.managedPdf2DocxDirectory()
+            let venvDir = destDir.appendingPathComponent(".venv", isDirectory: true)
+            var succeeded = false
+            defer {
+                if !succeeded {
+                    try? fm.removeItem(at: destDir)
+                }
+            }
+
+            func finishInstall(message: String) {
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = false
+                    self.engineInstallStatus = message
+                    self.refreshTools()
+                }
+            }
+
+            do {
+                try fm.createDirectory(at: destDir.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+                if fm.fileExists(atPath: destDir.path) {
+                    try fm.removeItem(at: destDir)
+                }
+                try fm.createDirectory(at: destDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                if let uv = engines.uvPath {
+                    let createRes = BoundedProcessRunner.run(
+                        uv,
+                        ["venv", "--python", "3.12", venvDir.path],
+                        timeout: 120,
+                        maxOutputBytes: 32 * 1024
+                    )
+                    if createRes.timedOut || createRes.status != 0 {
+                        let fallbackRes = BoundedProcessRunner.run(uv, ["venv", venvDir.path], timeout: 60, maxOutputBytes: 32 * 1024)
+                        guard !fallbackRes.timedOut, fallbackRes.status == 0 else {
+                            finishInstall(message: isKo ? "가상환경 생성에 실패했습니다." : "Failed to create Python venv.")
+                            return
+                        }
+                    }
+                    let venvPy = venvDir.appendingPathComponent("bin/python").path
+                    let pipRes = BoundedProcessRunner.run(
+                        uv,
+                        ["pip", "install", "--python", venvPy, "pdf2docx"],
+                        timeout: 240,
+                        maxOutputBytes: 64 * 1024
+                    )
+                    guard !pipRes.timedOut, pipRes.status == 0 else {
+                        finishInstall(message: isKo ? "pdf2docx 패키지 설치에 실패했습니다." : "Failed to install pdf2docx package.")
+                        return
+                    }
+                } else if let py = engines.python3Path {
+                    let createRes = BoundedProcessRunner.run(py, ["-m", "venv", venvDir.path], timeout: 60, maxOutputBytes: 32 * 1024)
+                    guard !createRes.timedOut, createRes.status == 0 else {
+                        finishInstall(message: isKo ? "Python 가상환경 생성에 실패했습니다." : "Failed to create Python venv.")
+                        return
+                    }
+                    let venvPip = venvDir.appendingPathComponent("bin/pip").path
+                    let pipRes = BoundedProcessRunner.run(venvPip, ["install", "--no-input", "pdf2docx"], timeout: 240, maxOutputBytes: 64 * 1024)
+                    guard !pipRes.timedOut, pipRes.status == 0 else {
+                        finishInstall(message: isKo ? "pdf2docx 패키지 설치에 실패했습니다." : "Failed to install pdf2docx package.")
+                        return
+                    }
+                }
+
+                let binPath = venvDir.appendingPathComponent("bin/pdf2docx").path
+                guard fm.isExecutableFile(atPath: binPath) else {
+                    finishInstall(message: isKo ? "pdf2docx 실행 파일을 찾지 못했습니다." : "pdf2docx executable not found after install.")
+                    return
+                }
+
+                succeeded = true
+                finishInstall(message: isKo
+                              ? "pdf2docx 설치 완료 (PDF → DOCX 레이아웃 복원 준비됨)"
+                              : "Installed pdf2docx (PDF to DOCX layout recovery ready)")
+            } catch {
+                finishInstall(message: isKo ? "설치 실패: \(error.localizedDescription)" : "Install failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func removePdf2DocxEngine() {
+        guard !isInstallingEngine else { return }
+        let isKo = L10n.shared.language == .ko
+        try? FileManager.default.removeItem(at: RhwpReleaseSpec.managedPdf2DocxDirectory())
+        engineInstallStatus = isKo ? "내장 pdf2docx 엔진을 제거했습니다." : "Removed managed pdf2docx engine."
+        refreshTools()
     }
 
     func openOutputFolder() {
@@ -111,9 +427,14 @@ final class PDFFileToolsService: ObservableObject {
         jobGeneration &+= 1
         let gen = jobGeneration
         let proc = activeProcess
+        let wk = activeWebKitRenderer
         activeProcess = nil
+        activeWebKitRenderer = nil
         processLock.unlock()
         proc?.terminate()
+        if let wk {
+            DispatchQueue.main.async { wk.cancel() }
+        }
         DispatchQueue.main.async {
             guard !self.isStale(gen) else { return }
             if self.state.isBusy {
@@ -1021,10 +1342,17 @@ final class PDFFileToolsService: ObservableObject {
             onComplete?(.failure(msg))
             return
         }
+        let enginesSnapshot = DocumentEngineAvailability.detect()
+        if Thread.isMainThread {
+            documentEngines = enginesSnapshot
+        } else {
+            DispatchQueue.main.async { self.documentEngines = enginesSnapshot }
+        }
         beginJob(L10n.shared.language == .ko ? "파일 변환 중…" : "Converting files…") { [weak self] gen in
             guard let self else { return }
             let defaultOutDir = self.ensuredOutputDirectory()
             var outputs: [String] = []
+            var usedEngines: [String] = []
 
             for (idx, src) in urls.enumerated() {
                 if self.isStale(gen) { return }
@@ -1048,18 +1376,29 @@ final class PDFFileToolsService: ObservableObject {
                     ext: targetFormat.fileExtension
                 )
                 do {
+                    var finalOutputPath = dest.path
                     switch category {
                     case .image:
                         try self.convertImage(src: src, dest: dest, target: targetFormat, quality: imageQuality)
                     case .document:
-                        try self.convertDocument(src: src, dest: dest, target: targetFormat, gen: gen)
+                        let result = try self.convertDocument(
+                            src: src,
+                            dest: dest,
+                            target: targetFormat,
+                            engines: enginesSnapshot,
+                            gen: gen
+                        )
+                        finalOutputPath = result.outputPath
+                        if !usedEngines.contains(result.engineSummary) {
+                            usedEngines.append(result.engineSummary)
+                        }
                     case .data:
                         try self.convertData(src: src, dest: dest, target: targetFormat)
                     case .audioVideo:
                         try self.convertMedia(src: src, dest: dest, target: targetFormat, gen: gen)
                     }
                     if self.isStale(gen) { return }
-                    outputs.append(dest.path)
+                    outputs.append(finalOutputPath)
                     self.updateProgress(Double(idx + 1) / Double(urls.count), gen: gen)
                 } catch {
                     if self.isStale(gen) { return }
@@ -1070,9 +1409,10 @@ final class PDFFileToolsService: ObservableObject {
                 }
             }
 
+            let engineSuffix = usedEngines.isEmpty ? "" : " (\(usedEngines.joined(separator: ", ")))"
             let msg = L10n.shared.language == .ko
-                ? "\(outputs.count)개 파일을 \(targetFormat.displayLabel) 형식으로 변환 완료"
-                : "Converted \(outputs.count) file(s) to \(targetFormat.displayLabel)"
+                ? "\(outputs.count)개 파일을 \(targetFormat.displayLabel) 형식으로 변환 완료\(engineSuffix)"
+                : "Converted \(outputs.count) file(s) to \(targetFormat.displayLabel)\(engineSuffix)"
             self.finish(summary: msg, paths: outputs, gen: gen)
             let finalOutputs = outputs
             DispatchQueue.main.async { onComplete?(.success(finalOutputs)) }
@@ -1119,207 +1459,535 @@ final class PDFFileToolsService: ObservableObject {
         }
     }
 
-    private func convertDocument(src: URL, dest: URL, target: FileConversionFormat, gen: UInt64) throws {
-        let ext = src.pathExtension.lowercased()
-        let isHWP = (ext == "hwp" || ext == "hwpx")
-        let isMarkdown = (ext == "md" || ext == "markdown")
-
-        if isHWP {
-            try convertHWPDocument(src: src, dest: dest, target: target, gen: gen)
-            return
+    private func convertDocument(
+        src: URL,
+        dest: URL,
+        target: FileConversionFormat,
+        engines: DocumentEngineAvailability,
+        gen: UInt64
+    ) throws -> (outputPath: String, engineSummary: String) {
+        let isKo = L10n.shared.language == .ko
+        let route = DocumentConversionRouter.planRoute(
+            sourceExtension: src.pathExtension,
+            target: target,
+            engines: engines
+        )
+        guard route.isSupported else {
+            throw simpleError(route.unsupportedMessage(isKo: isKo) ?? "Unsupported document conversion.")
         }
 
-        // If source is Markdown, render to temporary HTML first (pure Swift, zero shell).
-        var workingSource = src
-        var tempFiles: [URL] = []
-        defer {
-            for tmp in tempFiles { try? FileManager.default.removeItem(at: tmp) }
-        }
+        let fm = FileManager.default
+        let jobWorkDir = fm.temporaryDirectory
+            .appendingPathComponent("macsuite-docconv-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: jobWorkDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: jobWorkDir) }
 
-        if isMarkdown {
-            let mdText = try String(contentsOf: src, encoding: .utf8)
-            if target == .txt || target == .md {
-                try mdText.write(to: dest, atomically: true, encoding: .utf8)
-                return
-            }
-            let html = PDFFileToolsSupport.markdownToHTML(
-                mdText,
-                title: src.deletingPathExtension().lastPathComponent
+        let title = src.deletingPathExtension().lastPathComponent
+        var currentInput = src
+        var stagedAssetsDir: URL?
+
+        for (stepIdx, step) in route.steps.enumerated() {
+            if isStale(gen) { throw simpleError("Cancelled") }
+            let isFinalStep = (stepIdx == route.steps.count - 1)
+            let stepDir = jobWorkDir.appendingPathComponent("step-\(stepIdx)", isDirectory: true)
+            try fm.createDirectory(at: stepDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+            let stepExt = expectedExtension(for: step, finalTarget: target, fallback: currentInput.pathExtension)
+            let stepOutput = stepDir.appendingPathComponent(
+                isFinalStep ? "final.\(stepExt)" : "intermediate.\(stepExt)",
+                isDirectory: false
             )
-            if target == .html {
-                try html.write(to: dest, atomically: true, encoding: .utf8)
-                return
-            }
-            let tmpHTML = FileManager.default.temporaryDirectory
-                .appendingPathComponent("macsuite-md-\(UUID().uuidString).html")
-            try html.write(to: tmpHTML, atomically: true, encoding: .utf8)
-            tempFiles.append(tmpHTML)
-            workingSource = tmpHTML
-        }
 
-        if target == .pdf {
-            try renderDocumentToPDF(src: workingSource, dest: dest, tempFiles: &tempFiles, gen: gen)
-            return
-        }
-
-        if target == .md {
-            // Convert any non-HWP document into plain text via textutil and save as .md.
-            try runAllowlistedProcess(
-                executable: "/usr/bin/textutil",
-                arguments: ["-convert", "txt", "-output", dest.path, "--", workingSource.path],
+            try executeConversionStep(
+                step,
+                input: currentInput,
+                output: stepOutput,
+                stepDir: stepDir,
+                title: title,
+                stagedAssetsDir: &stagedAssetsDir,
+                engines: engines,
                 gen: gen
             )
+            currentInput = stepOutput
+        }
+
+        // Publish staged final output atomically via RENAME_EXCL under processLock so cancel()
+        // never leaves partial files and concurrent files at `dest` are never overwritten.
+        var publishedURL: URL?
+        var publishError: Error?
+        processLock.withLock {
+            guard jobGeneration == gen else { return }
+            let outDir = dest.deletingLastPathComponent()
+            let stem = dest.deletingPathExtension().lastPathComponent
+            let ext = dest.pathExtension
+            if let committed = Self.commitAtomicallyExclusive(
+                from: currentInput,
+                into: outDir,
+                preferredBaseName: stem,
+                fileExtension: ext.isEmpty ? nil : ext,
+                alreadySanitized: true
+            ) {
+                publishedURL = committed.url
+            } else {
+                // Cross-volume fallback (e.g. /tmp -> external/different APFS volume): copy to unique non-existing path.
+                let freshDest = PDFFileToolsSupport.uniqueOutputURL(in: outDir, stem: stem, ext: ext)
+                do {
+                    try fm.copyItem(at: currentInput, to: freshDest)
+                    publishedURL = freshDest
+                } catch {
+                    publishError = error
+                }
+            }
+            if publishedURL != nil, let assets = stagedAssetsDir, fm.fileExists(atPath: assets.path) {
+                let destAssets = outDir.appendingPathComponent("_assets", isDirectory: true)
+                try? fm.createDirectory(at: destAssets, withIntermediateDirectories: true)
+                if let entries = try? fm.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil) {
+                    for entry in entries {
+                        let targetEntry = destAssets.appendingPathComponent(entry.lastPathComponent)
+                        if !fm.fileExists(atPath: targetEntry.path) {
+                            try? fm.copyItem(at: entry, to: targetEntry)
+                        }
+                    }
+                }
+            }
+        }
+        if let publishError { throw publishError }
+        guard let publishedURL else { throw simpleError("Cancelled") }
+
+        return (publishedURL.path, route.engineSummary)
+    }
+
+    private func expectedExtension(
+        for step: DocumentConversionStep,
+        finalTarget: FileConversionFormat,
+        fallback: String
+    ) -> String {
+        switch step {
+        case .directCopy: return finalTarget.fileExtension
+        case .rhwpExportPDF, .webKitHTMLToPDF: return "pdf"
+        case .rhwpExportHWPX: return "hwpx"
+        case .rhwpConvertToHWP: return "hwp"
+        case .rhwpExportMarkdown, .markitdownConvert, .builtInHTMLToMarkdown: return "md"
+        case .rhwpExportText, .pdftotextLayout: return "txt"
+        case .rhwpImportPDF(let fmt): return fmt.fileExtension
+        case .libreOfficeConvert(let filter, _): return filter
+        case .pandocConvert(_, let toFormat, _, _):
+            if toFormat == "gfm" { return "md" }
+            if toFormat == "html5" { return "html" }
+            if toFormat == "plain" { return "txt" }
+            return toFormat
+        case .pdf2docxConvert: return "docx"
+        case .builtInMarkdownToHTML, .builtInPlainTextToHTML: return "html"
+        case .builtInHWPExtract(let fmt), .builtInPDFStructuredExtract(let fmt): return fmt.fileExtension
+        case .textutilConvert(let fmt): return fmt
+        }
+    }
+
+    private func executeConversionStep(
+        _ step: DocumentConversionStep,
+        input: URL,
+        output: URL,
+        stepDir: URL,
+        title: String,
+        stagedAssetsDir: inout URL?,
+        engines: DocumentEngineAvailability,
+        gen: UInt64
+    ) throws {
+        let fm = FileManager.default
+        switch step {
+        case .directCopy:
+            if fm.fileExists(atPath: output.path) { try? fm.removeItem(at: output) }
+            try fm.copyItem(at: input, to: output)
+
+        case .rhwpExportPDF:
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: [
+                    "export-pdf",
+                    input.path,
+                    "-o", output.path,
+                    "--profile", "print",
+                    "--fallback-sans", "Apple SD Gothic Neo",
+                    "--fallback-serif", "AppleMyungjo",
+                ],
+                gen: gen
+            )
+
+        case .rhwpExportHWPX:
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: ["export-hwpx", input.path, output.path],
+                gen: gen
+            )
+
+        case .rhwpConvertToHWP:
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: ["convert", input.path, output.path],
+                gen: gen
+            )
+
+        case .rhwpExportMarkdown:
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            let mdOutDir = stepDir.appendingPathComponent("rhwp-md", isDirectory: true)
+            try fm.createDirectory(at: mdOutDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: ["export-markdown", input.path, "-o", mdOutDir.path],
+                gen: gen
+            )
+            // rhwp writes per-page `.md` files on multi-page documents; merge all in natural order.
+            guard let mergedMD = try PDFFileToolsSupport.mergeNaturalSortedTextFiles(in: mdOutDir, fileExtension: "md") else {
+                throw simpleError("rhwp Markdown output was not generated.")
+            }
+            try mergedMD.write(to: output, atomically: true, encoding: .utf8)
+            // Keep sibling `_assets` beside the staged Markdown file (for Pandoc embedding and final publish).
+            let producedAssets = mdOutDir.appendingPathComponent("_assets", isDirectory: true)
+            if fm.fileExists(atPath: producedAssets.path) {
+                let targetAssets = output.deletingLastPathComponent().appendingPathComponent("_assets", isDirectory: true)
+                try? fm.removeItem(at: targetAssets)
+                try? fm.moveItem(at: producedAssets, to: targetAssets)
+                stagedAssetsDir = targetAssets
+            }
+
+        case .rhwpExportText:
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            let txtOutDir = stepDir.appendingPathComponent("rhwp-txt", isDirectory: true)
+            try fm.createDirectory(at: txtOutDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: ["export-text", input.path, "-o", txtOutDir.path],
+                gen: gen
+            )
+            guard let mergedTXT = try PDFFileToolsSupport.mergeNaturalSortedTextFiles(in: txtOutDir, fileExtension: "txt") else {
+                throw simpleError("rhwp text output was not generated.")
+            }
+            try mergedTXT.write(to: output, atomically: true, encoding: .utf8)
+
+        case .rhwpImportPDF(let fmt):
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            let stagedTarget = stepDir.appendingPathComponent("imported.\(fmt.fileExtension)")
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: ["import-pdf", input.path, stagedTarget.path, "--layout", "editable"],
+                gen: gen
+            )
+            guard fm.fileExists(atPath: stagedTarget.path) else {
+                throw simpleError("rhwp PDF import did not produce an output file.")
+            }
+            if fm.fileExists(atPath: output.path) { try? fm.removeItem(at: output) }
+            try fm.moveItem(at: stagedTarget, to: output)
+
+        case .libreOfficeConvert(let targetFilter, let inFilter):
+            try convertWithLibreOffice(
+                src: input,
+                dest: output,
+                targetFilter: targetFilter,
+                inFilter: inFilter,
+                engines: engines,
+                stepDir: stepDir,
+                gen: gen
+            )
+
+        case .pandocConvert(let fromFormat, let toFormat, let standalone, let embedResources):
+            guard let pandoc = engines.pandocPath else {
+                throw simpleError("Pandoc is not installed.")
+            }
+            var args: [String] = []
+            let inputDir = input.deletingLastPathComponent()
+            if embedResources || fromFormat == "gfm" {
+                args += ["--resource-path", inputDir.path]
+            } else {
+                args.append("--sandbox")
+            }
+            if let fromFormat {
+                args += ["-f", fromFormat]
+            }
+            args += ["-t", toFormat]
+            if standalone { args.append("-s") }
+            if embedResources { args.append("--embed-resources") }
+            if toFormat == "gfm" { args += ["--wrap=none"] }
+            args += [input.path, "-o", output.path]
+            try runAllowlistedProcess(
+                executable: pandoc,
+                arguments: args,
+                workingDirectory: inputDir,
+                gen: gen
+            )
+
+        case .pdf2docxConvert:
+            guard let pdf2docx = engines.pdf2docxPath else {
+                throw simpleError("pdf2docx is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: pdf2docx,
+                arguments: ["convert", input.path, output.path],
+                gen: gen
+            )
+
+        case .markitdownConvert:
+            guard let markitdown = engines.markitdownPath else {
+                throw simpleError("markitdown is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: markitdown,
+                arguments: [input.path, "-o", output.path],
+                gen: gen
+            )
+
+        case .pdftotextLayout:
+            guard let pdftotext = engines.pdftotextPath else {
+                throw simpleError("pdftotext is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: pdftotext,
+                arguments: ["-layout", input.path, output.path],
+                gen: gen
+            )
+
+        case .webKitHTMLToPDF:
+            let rawHTML = try String(contentsOf: input, encoding: .utf8)
+            let printableHTML = DocumentConversionRouter.injectPrintCSSIfNeeded(into: rawHTML)
+            // Only allow local file:// baseURL when input lives inside our private temp staging dir;
+            // user-supplied standalone HTML files render under an opaque origin with file:// blocked.
+            let stagedBaseDir: URL? = input.deletingLastPathComponent().standardizedFileURL.path
+                .hasPrefix(stepDir.deletingLastPathComponent().standardizedFileURL.path)
+                ? input.deletingLastPathComponent()
+                : nil
+            try renderHTMLToPaginatedA4PDF(
+                html: printableHTML,
+                baseDirectory: stagedBaseDir,
+                dest: output,
+                gen: gen
+            )
+
+        case .builtInMarkdownToHTML:
+            let mdText = try String(contentsOf: input, encoding: .utf8)
+            let html = PDFFileToolsSupport.markdownToHTML(mdText, title: title)
+            try html.write(to: output, atomically: true, encoding: .utf8)
+
+        case .builtInHTMLToMarkdown:
+            let htmlText = try String(contentsOf: input, encoding: .utf8)
+            let md = PDFFileToolsSupport.htmlToMarkdown(htmlText)
+            try md.write(to: output, atomically: true, encoding: .utf8)
+
+        case .builtInHWPExtract(let fmt):
+            let rawData = try Data(contentsOf: input)
+            do {
+                let extracted = try HWPDocumentSupport.extract(from: rawData, title: title)
+                switch fmt {
+                case .html:
+                    try extracted.safeHTML().write(to: output, atomically: true, encoding: .utf8)
+                case .md:
+                    try extracted.markdown().write(to: output, atomically: true, encoding: .utf8)
+                case .txt:
+                    try extracted.plainText().write(to: output, atomically: true, encoding: .utf8)
+                default:
+                    throw simpleError("Unsupported built-in HWP extract target \(fmt.rawValue)")
+                }
+            } catch HWPDocumentSupport.HWPError.legacyHWP97 {
+                let targetFilter = fmt == .md ? "txt" : fmt.rawValue
+                try convertWithLibreOffice(
+                    src: input,
+                    dest: output,
+                    targetFilter: targetFilter,
+                    inFilter: nil,
+                    engines: engines,
+                    stepDir: stepDir,
+                    gen: gen
+                )
+            }
+
+        case .builtInPDFStructuredExtract(let fmt):
+            guard let doc = PDFDocument(url: input), doc.pageCount > 0 else {
+                throw simpleError(L10n.shared.language == .ko ? "PDF 파일을 읽을 수 없습니다." : "Could not open PDF.")
+            }
+            if doc.isLocked {
+                throw simpleError(L10n.shared.language == .ko ? "암호로 보호된 PDF입니다." : "PDF is password-protected.")
+            }
+            var pageTexts: [String] = []
+            pageTexts.reserveCapacity(doc.pageCount)
+            for i in 0..<doc.pageCount {
+                if isStale(gen) { throw simpleError("Cancelled") }
+                let text = autoreleasepool { doc.page(at: i)?.string ?? "" }
+                pageTexts.append(text)
+            }
+            switch fmt {
+            case .txt:
+                try (pageTexts.joined(separator: "\n\n") + "\n").write(to: output, atomically: true, encoding: .utf8)
+            case .md:
+                try PDFFileToolsSupport.structuredPDFToMarkdown(pages: pageTexts).write(to: output, atomically: true, encoding: .utf8)
+            case .html:
+                try PDFFileToolsSupport.structuredPDFToHTML(pages: pageTexts, title: title).write(to: output, atomically: true, encoding: .utf8)
+            default:
+                throw simpleError("Unsupported PDF extract target \(fmt.rawValue)")
+            }
+
+        case .builtInPlainTextToHTML:
+            let plain = try String(contentsOf: input, encoding: .utf8)
+            let html = PDFFileToolsSupport.plainTextToHTML(plain, title: title)
+            try html.write(to: output, atomically: true, encoding: .utf8)
+
+        case .textutilConvert(let format):
+            try runAllowlistedProcess(
+                executable: "/usr/bin/textutil",
+                arguments: ["-convert", format, "-output", output.path, "--", input.path],
+                gen: gen
+            )
+        }
+    }
+
+    private func convertWithLibreOffice(
+        src: URL,
+        dest: URL,
+        targetFilter: String,
+        inFilter: String?,
+        engines: DocumentEngineAvailability,
+        stepDir: URL,
+        gen: UInt64
+    ) throws {
+        guard let soffice = engines.libreOfficePath else {
+            throw simpleError(L10n.shared.language == .ko
+                              ? "LibreOffice가 설치되어 있지 않습니다 (`brew install --cask libreoffice`)."
+                              : "LibreOffice is not installed (`brew install --cask libreoffice`).")
+        }
+        let fm = FileManager.default
+        let profileDir = stepDir.appendingPathComponent("lo-profile", isDirectory: true)
+        let outDir = stepDir.appendingPathComponent("lo-out", isDirectory: true)
+        try fm.createDirectory(at: profileDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.createDirectory(at: outDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        // If H2Orestart is installed in the user's LibreOffice profile and source is HWP/HWPX,
+        // mirror `uno_packages` into the isolated profile so H2Orestart works with zero lock collisions.
+        let srcExt = src.pathExtension.lowercased()
+        if (srcExt == "hwp" || srcExt == "hwpx") && engines.hasLibreOfficeH2Orestart {
+            let userUno = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Library/Application Support/LibreOffice/4/user/uno_packages", isDirectory: true)
+            if fm.fileExists(atPath: userUno.path) {
+                let stagedUser = profileDir.appendingPathComponent("user", isDirectory: true)
+                try? fm.createDirectory(at: stagedUser, withIntermediateDirectories: true)
+                try? fm.copyItem(at: userUno, to: stagedUser.appendingPathComponent("uno_packages", isDirectory: true))
+            }
+        }
+
+        var args = [
+            "-env:UserInstallation=\(profileDir.absoluteString)",
+            "--headless",
+            "--norestore",
+            "--nodefault",
+            "--nofirststartwizard",
+        ]
+        if let inFilter, !inFilter.isEmpty {
+            args.append("--infilter=\(inFilter)")
+        }
+        args += [
+            "--convert-to", targetFilter,
+            "--outdir", outDir.path,
+            src.path,
+        ]
+        try runAllowlistedProcess(executable: soffice, arguments: args, gen: gen)
+
+        let expectedStem = src.deletingPathExtension().lastPathComponent
+        let producedFiles = (try? fm.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil)) ?? []
+        let produced = producedFiles.first(where: {
+            $0.deletingPathExtension().lastPathComponent == expectedStem && $0.pathExtension.lowercased() == targetFilter.lowercased()
+        }) ?? producedFiles.first(where: {
+            $0.pathExtension.lowercased() == targetFilter.lowercased()
+        }) ?? producedFiles.first
+        guard let produced else {
+            throw simpleError(L10n.shared.language == .ko
+                              ? "LibreOffice 변환 결과 파일을 찾지 못했습니다."
+                              : "LibreOffice did not produce an output file.")
+        }
+        if fm.fileExists(atPath: dest.path) {
+            try? fm.removeItem(at: dest)
+        }
+        try fm.moveItem(at: produced, to: dest)
+    }
+
+    /// Renders HTML into a real multi-page A4 PDF using offline, JS-disabled macOS WebKit
+    /// (`WKWebView.printOperation`), preserving CSS tables, merged cells, headings, typography,
+    /// and embedded images. Falls back cleanly to pure-Swift offline CoreText only if WebKit print fails.
+    private func renderHTMLToPaginatedA4PDF(
+        html: String,
+        baseDirectory: URL?,
+        dest: URL,
+        gen: UInt64
+    ) throws {
+        if isStale(gen) { throw simpleError("Cancelled") }
+        let sem = DispatchSemaphore(value: 0)
+        var renderSuccess = false
+        let renderer = WebKitPaginatedPDFRenderer()
+
+        let registered: Bool = processLock.withLock {
+            guard jobGeneration == gen else { return false }
+            activeWebKitRenderer = renderer
+            return true
+        }
+        guard registered else { throw simpleError("Cancelled") }
+
+        defer {
+            processLock.withLock {
+                if activeWebKitRenderer === renderer {
+                    activeWebKitRenderer = nil
+                }
+            }
+        }
+
+        DispatchQueue.main.async {
+            if self.isStale(gen) {
+                renderer.cancel()
+                sem.signal()
+                return
+            }
+            renderer.render(html: html, baseDirectory: baseDirectory, to: dest) { ok in
+                renderSuccess = ok
+                sem.signal()
+            }
+        }
+
+        let waitResult = sem.wait(timeout: .now() + 30)
+        if waitResult == .timedOut {
+            DispatchQueue.main.async { renderer.cancel() }
+            // Wait briefly for main-thread teardown before proceeding so nothing writes after timeout.
+            _ = sem.wait(timeout: .now() + 1)
+        }
+        if isStale(gen) { throw simpleError("Cancelled") }
+
+        if renderSuccess, FileManager.default.fileExists(atPath: dest.path),
+           let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value,
+           size > 64 {
             return
         }
 
-        let textutilFormat: String
-        switch target {
-        case .docx: textutilFormat = "docx"
-        case .rtf: textutilFormat = "rtf"
-        case .html: textutilFormat = "html"
-        case .txt: textutilFormat = "txt"
-        default: throw simpleError("Unsupported document target \(target.rawValue)")
-        }
-
-        try runAllowlistedProcess(
-            executable: "/usr/bin/textutil",
-            arguments: ["-convert", textutilFormat, "-output", dest.path, "--", workingSource.path],
-            gen: gen
+        // Pure-Swift offline fallback (never calls NSAttributedString HTML importer on background thread).
+        let fallbackText = PDFFileToolsSupport.htmlToMarkdown(html)
+        let bodyFont = NSFont(name: "AppleSDGothicNeo-Regular", size: 11) ?? NSFont.systemFont(ofSize: 11)
+        let paraStyle = NSMutableParagraphStyle()
+        paraStyle.lineSpacing = 3
+        let attributed = NSAttributedString(
+            string: fallbackText,
+            attributes: [
+                .font: bodyFont,
+                .foregroundColor: NSColor.black,
+                .paragraphStyle: paraStyle,
+            ]
         )
-    }
-
-    private func convertHWPDocument(src: URL, dest: URL, target: FileConversionFormat, gen: UInt64) throws {
-        let rawData = try Data(contentsOf: src)
-        let title = src.deletingPathExtension().lastPathComponent
-
-        do {
-            let extracted = try HWPDocumentSupport.extract(from: rawData, title: title)
-            switch target {
-            case .txt:
-                try extracted.plainText().write(to: dest, atomically: true, encoding: .utf8)
-            case .md:
-                try extracted.markdown().write(to: dest, atomically: true, encoding: .utf8)
-            case .html:
-                try extracted.safeHTML().write(to: dest, atomically: true, encoding: .utf8)
-            case .pdf:
-                try writeAttributedStringToA4PDF(extracted.attributedString(), dest: dest)
-            case .rtf:
-                let attr = extracted.attributedString()
-                let data = try attr.data(
-                    from: NSRange(location: 0, length: attr.length),
-                    documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
-                )
-                try data.write(to: dest, options: .atomic)
-            case .docx:
-                let attr = extracted.attributedString()
-                let data = try attr.data(
-                    from: NSRange(location: 0, length: attr.length),
-                    documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML]
-                )
-                try data.write(to: dest, options: .atomic)
-            default:
-                throw simpleError("Unsupported HWP target format: \(target.rawValue)")
-            }
-        } catch HWPDocumentSupport.HWPError.legacyHWP97 {
-            try convertLegacyHWP97WithLibreOffice(src: src, dest: dest, target: target, gen: gen)
-        }
-    }
-
-    private func convertLegacyHWP97WithLibreOffice(src: URL, dest: URL, target: FileConversionFormat, gen: UInt64) throws {
-        let candidates = [
-            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-            "/opt/homebrew/bin/soffice",
-            "/usr/local/bin/soffice",
-        ]
-        guard let soffice = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            throw HWPDocumentSupport.HWPError.legacyHWP97
-        }
-        let libreTarget: String
-        switch target {
-        case .pdf: libreTarget = "pdf"
-        case .docx: libreTarget = "docx"
-        case .rtf: libreTarget = "rtf"
-        case .html: libreTarget = "html"
-        case .txt, .md: libreTarget = "txt"
-        default: throw simpleError("Unsupported legacy HWP target \(target.rawValue)")
-        }
-
-        let workDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("macsuite-lo-\(UUID().uuidString)", isDirectory: true)
-        let profileDir = workDir.appendingPathComponent("profile", isDirectory: true)
-        let outDir = workDir.appendingPathComponent("out", isDirectory: true)
-        try FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: workDir) }
-
-        let result = BoundedProcessRunner.run(
-            soffice,
-            [
-                "-env:UserInstallation=\(profileDir.absoluteString)",
-                "--headless",
-                "--norestore",
-                "--nodefault",
-                "--convert-to", libreTarget,
-                "--outdir", outDir.path,
-                src.path,
-            ],
-            timeout: 45,
-            maxOutputBytes: 64 * 1024
-        )
-        if isStale(gen) { throw simpleError("Cancelled") }
-        guard !result.timedOut, result.status == 0 else {
-            throw simpleError("LibreOffice HWP97 변환에 실패했습니다.")
-        }
-        let expectedStem = src.deletingPathExtension().lastPathComponent
-        let produced = (try? FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil))?
-            .first(where: { $0.deletingPathExtension().lastPathComponent == expectedStem })
-            ?? (try? FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: nil))?.first
-        guard let produced else {
-            throw simpleError("LibreOffice 변환 결과 파일을 찾지 못했습니다.")
-        }
-        if FileManager.default.fileExists(atPath: dest.path) {
-            try? FileManager.default.removeItem(at: dest)
-        }
-        try FileManager.default.moveItem(at: produced, to: dest)
-    }
-
-    private func renderDocumentToPDF(src: URL, dest: URL, tempFiles: inout [URL], gen: UInt64) throws {
-        let ext = src.pathExtension.lowercased()
-        let attributed: NSAttributedString
-
-        if ext == "txt" {
-            let plain = try String(contentsOf: src, encoding: .utf8)
-            attributed = NSAttributedString(
-                string: plain,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 11),
-                    .foregroundColor: NSColor.black,
-                ]
-            )
-        } else {
-            // Convert DOCX/DOC/HTML into RTF via macOS native textutil so NSAttributedString loads reliably off-main.
-            let rtfURL: URL
-            if ext == "rtf" {
-                rtfURL = src
-            } else {
-                let tmpRTF = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("macsuite-rtf-\(UUID().uuidString).rtf")
-                try runAllowlistedProcess(
-                    executable: "/usr/bin/textutil",
-                    arguments: ["-convert", "rtf", "-output", tmpRTF.path, "--", src.path],
-                    gen: gen
-                )
-                tempFiles.append(tmpRTF)
-                rtfURL = tmpRTF
-            }
-            let data = try Data(contentsOf: rtfURL)
-            attributed = try NSAttributedString(
-                data: data,
-                options: [.documentType: NSAttributedString.DocumentType.rtf],
-                documentAttributes: nil
-            )
-        }
-
         try writeAttributedStringToA4PDF(attributed, dest: dest)
     }
 
@@ -1431,10 +2099,18 @@ final class PDFFileToolsService: ObservableObject {
 
     // MARK: - Process & State Helpers
 
-    private func runAllowlistedProcess(executable: String, arguments: [String], gen: UInt64) throws {
+    private func runAllowlistedProcess(
+        executable: String,
+        arguments: [String],
+        workingDirectory: URL? = nil,
+        gen: UInt64
+    ) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
+        if let workingDirectory {
+            proc.currentDirectoryURL = workingDirectory
+        }
         let errPipe = Pipe()
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = errPipe
@@ -1469,9 +2145,14 @@ final class PDFFileToolsService: ObservableObject {
         jobGeneration &+= 1
         let gen = jobGeneration
         let previous = activeProcess
+        let previousWK = activeWebKitRenderer
         activeProcess = nil
+        activeWebKitRenderer = nil
         processLock.unlock()
         previous?.terminate()
+        if let previousWK {
+            DispatchQueue.main.async { previousWK.cancel() }
+        }
 
         state = .working(message, progress: nil)
         workQueue.async {
@@ -1543,5 +2224,162 @@ final class PDFFileToolsService: ObservableObject {
     private func simpleError(_ message: String) -> NSError {
         NSError(domain: "com.wmyung.macsuite.pdf-file-tools", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
+/// Offline, JavaScript-disabled, network-blocked macOS WebKit HTML → paginated A4 PDF renderer.
+/// Replaces CoreText `CTFramesetter` so tables, merged cells, borders, headings, code blocks,
+/// and inline images render with browser-grade fidelity without showing any print panel.
+private final class WebKitPaginatedPDFRenderer: NSObject, WKNavigationDelegate {
+    private static let blockNetworkRulesJSON = """
+    [
+      {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}}
+    ]
+    """
+    private static let blockNetworkAndFileRulesJSON = """
+    [
+      {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^file://"},"action":{"type":"block"}}
+    ]
+    """
+
+    private var webView: WKWebView?
+    private var offscreenWindow: NSWindow?
+    private var destURL: URL?
+    private var allowedBaseDir: URL?
+    private var completion: ((Bool) -> Void)?
+    private var didComplete = false
+
+    func render(html: String, baseDirectory: URL?, to dest: URL, completion: @escaping (Bool) -> Void) {
+        self.destURL = dest
+        self.allowedBaseDir = baseDirectory?.resolvingSymlinksInPath().standardizedFileURL
+        self.completion = completion
+
+        let startWebView: (WKContentRuleList?) -> Void = { [weak self] ruleList in
+            guard let self, !self.didComplete else { return }
+            // Fail closed: never render untrusted HTML if the offline network-blocking rule list failed to compile.
+            guard let ruleList else {
+                self.finish(ok: false)
+                return
+            }
+            let cfg = WKWebViewConfiguration()
+            cfg.defaultWebpagePreferences.allowsContentJavaScript = false
+            cfg.websiteDataStore = .nonPersistent()
+            cfg.userContentController.add(ruleList)
+            let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 595.28, height: 841.89), configuration: cfg)
+            wv.navigationDelegate = self
+            self.webView = wv
+            wv.loadHTMLString(html, baseURL: baseDirectory)
+        }
+
+        let ruleID = baseDirectory == nil
+            ? "com.wmyung.macsuite.offline-pdf-block-all"
+            : "com.wmyung.macsuite.offline-pdf-block-network"
+        let rulesJSON = baseDirectory == nil
+            ? Self.blockNetworkAndFileRulesJSON
+            : Self.blockNetworkRulesJSON
+
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: ruleID,
+            encodedContentRuleList: rulesJSON
+        ) { ruleList, _ in
+            DispatchQueue.main.async {
+                startWebView(ruleList)
+            }
+        }
+    }
+
+    func cancel() {
+        finish(ok: false)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if url.absoluteString == "about:blank" {
+            decisionHandler(.allow)
+            return
+        }
+        if url.isFileURL, let base = allowedBaseDir {
+            let resolvedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+            let basePath = base.path
+            if resolvedPath == basePath || resolvedPath.hasPrefix(basePath.hasSuffix("/") ? basePath : basePath + "/") {
+                decisionHandler(.allow)
+                return
+            }
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        finish(ok: false)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        finish(ok: false)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !didComplete, let destURL else { return }
+        let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
+        printInfo.paperSize = NSSize(width: 595.28, height: 841.89) // A4
+        printInfo.topMargin = 36
+        printInfo.bottomMargin = 36
+        printInfo.leftMargin = 36
+        printInfo.rightMargin = 36
+        printInfo.isHorizontallyCentered = false
+        printInfo.isVerticallyCentered = false
+        printInfo.jobDisposition = .save
+        printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = destURL
+
+        let win = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 600, height: 850),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        win.alphaValue = 0
+        win.ignoresMouseEvents = true
+        self.offscreenWindow = win
+
+        let op = webView.printOperation(with: printInfo)
+        op.showsPrintPanel = false
+        op.showsProgressPanel = false
+        op.view?.frame = NSRect(x: 0, y: 0, width: 595.28 - 72, height: 841.89 - 72)
+        op.runModal(
+            for: win,
+            delegate: self,
+            didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
+            contextInfo: nil
+        )
+    }
+
+    @objc private func printOperationDidRun(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        finish(ok: success)
+    }
+
+    private func finish(ok: Bool) {
+        guard !didComplete else { return }
+        didComplete = true
+        webView?.navigationDelegate = nil
+        webView?.stopLoading()
+        webView = nil
+        offscreenWindow?.orderOut(nil)
+        offscreenWindow?.close()
+        offscreenWindow = nil
+        let cb = completion
+        completion = nil
+        cb?(ok)
     }
 }
