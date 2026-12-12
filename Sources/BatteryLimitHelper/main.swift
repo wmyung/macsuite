@@ -173,7 +173,24 @@ private final class BatteryLimitController {
     private var heatProtectionPaused = false
     private var pendingDisableRestore = false
     private var activeChargingWhileInhibitedStreak = 0
-    private var legacyMirrorActive = false
+    private var secondaryKeyMirrorActive = false
+    private var preSleepHoldUntil: TimeInterval = 0
+    private var inDarkWake = false
+    private var consecutiveDarkWakeTicks = 0
+    private var postWakeHoldTicksRemaining = 0
+    private var postWakeHoldUntil: TimeInterval = 0
+    private var inhibitedBySleepGuard = false
+    private var recentLoopTimestamps: [TimeInterval] = []
+
+    private func resetSleepGuardsForExplicitUserChange() {
+        preSleepHoldUntil = 0
+        inDarkWake = false
+        consecutiveDarkWakeTicks = 0
+        postWakeHoldTicksRemaining = 0
+        postWakeHoldUntil = 0
+        inhibitedBySleepGuard = false
+        recentLoopTimestamps.removeAll()
+    }
 
     init() {
         self.config = BatteryLimitConfigStore.load()
@@ -323,10 +340,44 @@ private final class BatteryLimitController {
 
         switch type {
         case kIOMessageCanSystemSleep:
+            // Idle sleep check (never sent for lid-close or manual sleep): deny idle sleep via
+            // IOCancelPowerChange while actively charging toward the cap or stabilizing after wake
+            // (matching charlie0129/batt). Firmware-managed bfF0 Macs do not need idle-sleep blocking.
             if let argument {
-                IOAllowPowerChange(powerRootPort, Int(bitPattern: argument))
+                var shouldCancel = false
+                if hardware.chargingKeyFamily != .firmwareBF,
+                   hardware.chargingKeyFamily != .unsupported,
+                   config.enabled,
+                   config.preventSleepWhileCharging {
+                    let power = hardware.readPower()
+                    if power.hasBattery, let pct = power.chargePercent {
+                        let nowRef = Date().timeIntervalSinceReferenceDate
+                        let effectiveHoldTicks = (postWakeHoldTicksRemaining > 0 || nowRef < postWakeHoldUntil)
+                            ? max(1, postWakeHoldTicksRemaining)
+                            : 0
+                        shouldCancel = BatteryLimitPolicy.shouldCancelIdleSystemSleep(
+                            config: config,
+                            currentPercent: pct,
+                            externalConnected: power.externalConnected,
+                            isCharging: power.isCharging,
+                            holdingAtLimit: config.holdingAtLimit,
+                            heatProtectionActive: heatProtectionPaused,
+                            postWakeHoldRemainingTicks: effectiveHoldTicks
+                        )
+                    }
+                }
+                if shouldCancel {
+                    IOCancelPowerChange(powerRootPort, Int(bitPattern: argument))
+                } else {
+                    IOAllowPowerChange(powerRootPort, Int(bitPattern: argument))
+                }
             }
         case kIOMessageSystemWillSleep:
+            // Hold off any `.allowCharging` action for 60s while macOS finishes entering sleep
+            // (which can take up to ~30s), preventing timers or battery-interest events from
+            // re-enabling charging right before the CPU freezes (charlie0129/batt preSleepLoopDelay).
+            preSleepHoldUntil = Date().timeIntervalSinceReferenceDate + BatteryLimitPolicy.preSleepHoldSeconds
+            inDarkWake = false
             cancelWakeReassertions()
             batteryEventDebounce?.cancel()
             batteryEventDebounce = nil
@@ -355,29 +406,54 @@ private final class BatteryLimitController {
                 log.fault("Pre-sleep force-discharge clear failed after 3 attempts; will re-clear immediately on wake.")
             }
 
-            // Re-latch SMC charging inhibit right before sleep if we are at/holding the cap
-            // (never turn a temporary heat-protection pause below the cap into holdingAtLimit).
             if config.enabled && hardware.chargingKeyFamily != .unsupported {
-                let power = hardware.readPower()
-                if power.hasBattery, let pct = power.chargePercent {
-                    let currentlyInhibiting = hardware.readChargingInhibited(requireLegacyMirror: legacyMirrorActive) ?? false
-                    let isHeatOnlyInhibit = heatProtectionPaused && !config.holdingAtLimit && pct < config.limitPercent
-                    if !isHeatOnlyInhibit,
-                       BatteryLimitPolicy.shouldInhibitBeforeSleep(
-                        config: config,
-                        currentPercent: pct,
-                        currentlyInhibiting: currentlyInhibiting
-                       ) {
-                        if !config.holdingAtLimit {
-                            config.holdingAtLimit = true
-                            _ = BatteryLimitConfigStore.save(config)
+                if hardware.chargingKeyFamily == .firmwareBF {
+                    if config.mode == .maintain {
+                        // Preserve any active heat-reduced cap when entering sleep so a hot battery
+                        // never has its cap raised back to config.limitPercent while asleep.
+                        let power = hardware.readPower()
+                        let targetUpper: Int
+                        let targetLower: Int
+                        if heatProtectionPaused,
+                           !hardware.hasSecondaryChargingKey,
+                           let pct = power.chargePercent,
+                           pct >= BatteryLimitPolicy.minLimit {
+                            targetUpper = min(pct, config.limitPercent)
+                            targetLower = max(BatteryLimitPolicy.minimumSafeDischargePercent + 5, targetUpper - 5)
+                        } else {
+                            targetUpper = config.limitPercent
+                            targetLower = config.resumePercent
                         }
                         for attempt in 1...2 {
-                            if hardware.setChargingInhibited(true, mirrorLegacyCH0B: legacyMirrorActive) == nil {
+                            if hardware.setFirmwareChargeLimit(
+                                enabled: true,
+                                lower: targetLower,
+                                upper: targetUpper
+                            ) == nil {
                                 break
                             }
                             if attempt < 2 { usleep(40_000) }
                         }
+                    }
+                } else if BatteryLimitPolicy.shouldInhibitBeforeSleep(config: config) {
+                    // Unconditionally disable charging before sleep in `.maintain` mode (even below
+                    // `limitPercent`, e.g. 60-79%) so AC power never charges to 100% during sleep.
+                    // Only latch `holdingAtLimit` if we had actually reached/held the cap.
+                    let power = hardware.readPower()
+                    if power.hasBattery, let pct = power.chargePercent,
+                       BatteryLimitPolicy.shouldLatchHoldingAtLimitBeforeSleep(config: config, currentPercent: pct),
+                       !config.holdingAtLimit {
+                        config.holdingAtLimit = true
+                        _ = BatteryLimitConfigStore.save(config)
+                    }
+                    if !config.holdingAtLimit {
+                        inhibitedBySleepGuard = true
+                    }
+                    for attempt in 1...2 {
+                        if hardware.setChargingInhibited(true, mirrorSecondaryKey: secondaryKeyMirrorActive) == nil {
+                            break
+                        }
+                        if attempt < 2 { usleep(40_000) }
                     }
                 }
             }
@@ -385,15 +461,27 @@ private final class BatteryLimitController {
                 IOAllowPowerChange(powerRootPort, Int(bitPattern: argument))
             }
         case kIOMessageSystemWillPowerOn:
-            // Fired during DarkWake / Power Nap as well as normal wake: immediately re-clamp SMC!
+            // Fired during DarkWake / Power Nap as well as early wake: NEVER allow `.allowCharging`
+            // while in DarkWake; immediately re-clamp SMC inhibit so Power Nap cannot charge to 100%.
+            inDarkWake = true
+            consecutiveDarkWakeTicks = 0
+            postWakeHoldTicksRemaining = BatteryLimitPolicy.postWakeHoldTicks
+            postWakeHoldUntil = Date().timeIntervalSinceReferenceDate
+                + BatteryLimitPolicy.loopIntervalSeconds * Double(BatteryLimitPolicy.postWakeHoldTicks)
             if hardware.dischargeKeyFamily != .unsupported && !config.mode.requiresForceDischarge {
                 _ = hardware.setForceDischarge(false)
             }
             _ = enforceCurrentConfig(forceSMCRewrite: true)
             scheduleWakeReassertionBurst()
         case kIOMessageSystemHasPoweredOn:
-            // Re-clear force discharge defensively on full wake and re-apply charge limit across
-            // the post-wake window in case powerd resets SMC a few seconds after wake.
+            // Full wake: clear pre-sleep hold, enforce inhibit immediately, and hold `.allowCharging`
+            // for at least 30s of steady awake ticks (`postWakeHoldTicks` + `postWakeHoldUntil`).
+            inDarkWake = false
+            consecutiveDarkWakeTicks = 0
+            preSleepHoldUntil = 0
+            postWakeHoldTicksRemaining = BatteryLimitPolicy.postWakeHoldTicks
+            postWakeHoldUntil = Date().timeIntervalSinceReferenceDate
+                + BatteryLimitPolicy.loopIntervalSeconds * Double(BatteryLimitPolicy.postWakeHoldTicks)
             if hardware.dischargeKeyFamily != .unsupported && !config.mode.requiresForceDischarge {
                 _ = hardware.setForceDischarge(false)
             }
@@ -407,16 +495,60 @@ private final class BatteryLimitController {
     private func startTimerIfNeeded() {
         guard timer == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 20, repeating: 20, leeway: .seconds(3))
+        let interval = BatteryLimitPolicy.loopIntervalSeconds
+        t.schedule(deadline: .now() + interval, repeating: interval, leeway: .seconds(1))
         t.setEventHandler { [weak self] in
-            _ = self?.enforceCurrentConfig()
+            self?.handlePeriodicTick()
         }
         t.resume()
         timer = t
     }
 
-    private func enforceCurrentConfig(forceSMCRewrite: Bool = false) -> BatteryLimitResponse {
+    private func handlePeriodicTick() {
+        let now = Date().timeIntervalSinceReferenceDate
+        let missed = BatteryLimitPolicy.hasMissedLoops(timestamps: recentLoopTimestamps, now: now)
+        if missed {
+            // Reset the sliding window on a detected sleep gap so recovery takes a clean 30s
+            // of steady awake ticks instead of re-triggering for the entire 6-entry history.
+            // Preserve `inDarkWake` if Power Nap is still active; only SystemHasPoweredOn clears it immediately.
+            recentLoopTimestamps = [now]
+            log.notice("Detected missed battery-limit loop ticks (silent sleep/DarkWake); holding charging inhibited until steady.")
+            preSleepHoldUntil = 0
+            consecutiveDarkWakeTicks = 0
+            postWakeHoldTicksRemaining = BatteryLimitPolicy.postWakeHoldTicks
+            postWakeHoldUntil = now + BatteryLimitPolicy.loopIntervalSeconds * Double(BatteryLimitPolicy.postWakeHoldTicks)
+        } else {
+            recentLoopTimestamps.append(now)
+            if recentLoopTimestamps.count > BatteryLimitPolicy.missedLoopWindowCount {
+                recentLoopTimestamps.removeFirst(recentLoopTimestamps.count - BatteryLimitPolicy.missedLoopWindowCount)
+            }
+            if inDarkWake {
+                // Failsafe: only exit DarkWake if the daemon stays continuously awake for 120s
+                // (12 uninterrupted 10s ticks, far longer than normal 10-30s Power Nap bursts)
+                // in case a SystemHasPoweredOn notification was dropped.
+                consecutiveDarkWakeTicks += 1
+                if consecutiveDarkWakeTicks >= 12 {
+                    inDarkWake = false
+                    consecutiveDarkWakeTicks = 0
+                }
+            }
+            if !inDarkWake && postWakeHoldTicksRemaining > 0 {
+                if now >= postWakeHoldUntil {
+                    postWakeHoldTicksRemaining = 0
+                } else {
+                    postWakeHoldTicksRemaining = max(1, postWakeHoldTicksRemaining - 1)
+                }
+            }
+        }
+        _ = enforceCurrentConfig(forceSMCRewrite: missed, missedLoopDetected: missed)
+    }
+
+    private func enforceCurrentConfig(
+        forceSMCRewrite: Bool = false,
+        missedLoopDetected: Bool = false
+    ) -> BatteryLimitResponse {
         guard ownership.isHeld else {
+            releaseChargingSleepAssertion()
             return BatteryLimitResponse(
                 succeeded: false,
                 snapshot: hardware.snapshot(activeConfig: config),
@@ -511,7 +643,7 @@ private final class BatteryLimitController {
             _ = BatteryLimitConfigStore.save(config)
         }
 
-        guard let currentlyInhibiting = hardware.readChargingInhibited(requireLegacyMirror: legacyMirrorActive) else {
+        guard let currentlyInhibiting = hardware.readChargingInhibited(requireSecondaryMirror: secondaryKeyMirrorActive) else {
             releaseChargingSleepAssertion()
             log.error("SMC charging-inhibit read failed; refusing to guess state.")
             if config.mode.requiresForceDischarge {
@@ -548,6 +680,14 @@ private final class BatteryLimitController {
             )
         }
 
+        let nowRef = Date().timeIntervalSinceReferenceDate
+        let isInPreSleepHold = (nowRef < preSleepHoldUntil)
+        let effectivePostWakeHoldTicks = (postWakeHoldTicksRemaining > 0 || nowRef < postWakeHoldUntil)
+            ? max(1, postWakeHoldTicksRemaining)
+            : 0
+        let sleepGuardActive = (hardware.chargingKeyFamily != .firmwareBF)
+            && (isInPreSleepHold || inDarkWake || effectivePostWakeHoldTicks > 0 || missedLoopDetected)
+
         let batteryTempC = hardware.readBatteryTemperatureC()
         let decision = BatteryLimitPolicy.evaluate(
             config: config,
@@ -557,19 +697,21 @@ private final class BatteryLimitController {
             currentlyDischarging: currentlyDischarging,
             batteryTemperatureC: batteryTempC,
             previouslyHeatPaused: heatProtectionPaused,
-            nowEpoch: nowDate.timeIntervalSince1970
+            nowEpoch: nowDate.timeIntervalSince1970,
+            inhibitedBySleepGuard: inhibitedBySleepGuard && !sleepGuardActive
         )
 
         let effectiveMode: BatteryLimitMode
-        let effectiveAction: BatteryLimitAction
+        let rawAction: BatteryLimitAction
         if decision.nextMode.requiresForceDischarge && !sleepMonitoringActive {
             effectiveMode = .maintain
-            effectiveAction = .inhibitCharging
+            rawAction = .inhibitCharging
         } else {
             effectiveMode = decision.nextMode
-            effectiveAction = decision.action
+            rawAction = decision.action
         }
 
+        let wasHeatPaused = heatProtectionPaused
         heatProtectionPaused = decision.heatProtectionActive
 
         if effectiveMode != config.mode
@@ -582,75 +724,174 @@ private final class BatteryLimitController {
         }
 
         var writeError: BatteryLimitErrorCode?
-        switch effectiveAction {
-        case .allowCharging:
+        var appliedAction: BatteryLimitAction = rawAction
+        if hardware.chargingKeyFamily == .firmwareBF {
+            // Hardware firmware-managed limit (bfF0/bfD0/bfE0): SMC itself enforces the upper/lower
+            // window even during sleep and shutdown.
             activeChargingWhileInhibitedStreak = 0
-            if currentlyDischarging {
-                writeError = hardware.setForceDischarge(false)
-            }
-            let anyKeyBlocked = hardware.readAnyChargingKeyInhibited() ?? true
-            if writeError == nil && (forceSMCRewrite || currentlyInhibiting || anyKeyBlocked) {
-                writeError = hardware.setChargingInhibited(false, mirrorLegacyCH0B: legacyMirrorActive)
-            }
-        case .inhibitCharging:
-            if currentlyDischarging {
-                writeError = hardware.setForceDischarge(false)
-            }
-            let stillActivelyCharging = power.externalConnected && power.isCharging
-            if stillActivelyCharging && currentlyInhibiting {
-                activeChargingWhileInhibitedStreak += 1
-                if activeChargingWhileInhibitedStreak >= 2,
-                   hardware.chargingKeyFamily == .tahoeCHTE,
-                   hardware.hasLegacyCH0BKey,
-                   !legacyMirrorActive {
-                    log.notice("Battery remained charging despite CHTE inhibit; enabling legacy CH0B/CH0C mirror.")
-                    legacyMirrorActive = true
+            inhibitedBySleepGuard = false
+            if effectiveMode == .maintain && !decision.heatProtectionActive {
+                if currentlyDischarging {
+                    writeError = hardware.setForceDischarge(false)
+                }
+                let directBlocked = hardware.hasSecondaryChargingKey
+                    && (hardware.readAnyDirectChargingKeyInhibited() ?? true)
+                if writeError == nil && hardware.hasSecondaryChargingKey && (forceSMCRewrite || wasHeatPaused || currentlyDischarging || directBlocked) {
+                    writeError = hardware.setDirectChargingInhibitIfAvailable(false)
+                }
+                if writeError == nil {
+                    let fw = hardware.readFirmwareChargeLimit()
+                    let needsWrite = forceSMCRewrite
+                        || fw == nil
+                        || fw?.active != true
+                        || fw?.upper != config.limitPercent
+                        || fw?.lower != config.resumePercent
+                    if needsWrite {
+                        writeError = hardware.setFirmwareChargeLimit(
+                            enabled: true,
+                            lower: config.resumePercent,
+                            upper: config.limitPercent
+                        )
+                    }
+                }
+            } else if decision.heatProtectionActive {
+                if currentlyDischarging {
+                    writeError = hardware.setForceDischarge(false)
+                }
+                if writeError == nil && hardware.hasSecondaryChargingKey {
+                    writeError = hardware.setDirectChargingInhibitIfAvailable(true)
+                } else if writeError == nil {
+                    // Firmware-only Mac without CH0B/CHTE: cap bfD0 at currentPercent when >= 50%
+                    // so charging actually pauses; below 50% do not falsely claim heat pause is active.
+                    if chargePercent >= BatteryLimitPolicy.minLimit {
+                        let heatUpper = min(chargePercent, config.limitPercent)
+                        let heatLower = max(BatteryLimitPolicy.minimumSafeDischargePercent + 5, heatUpper - 5)
+                        writeError = hardware.setFirmwareChargeLimit(
+                            enabled: true,
+                            lower: heatLower,
+                            upper: heatUpper
+                        )
+                    } else {
+                        heatProtectionPaused = false
+                        writeError = hardware.setFirmwareChargeLimit(
+                            enabled: true,
+                            lower: config.resumePercent,
+                            upper: config.limitPercent
+                        )
+                    }
+                }
+            } else if rawAction == .forceDischarge {
+                if hardware.hasSecondaryChargingKey {
+                    writeError = hardware.setDirectChargingInhibitIfAvailable(true)
+                }
+                if writeError == nil && (forceSMCRewrite || !currentlyDischarging) {
+                    writeError = hardware.setForceDischarge(true)
                 }
             } else {
-                activeChargingWhileInhibitedStreak = 0
-            }
-            if writeError == nil && (forceSMCRewrite || !currentlyInhibiting || stillActivelyCharging) {
-                writeError = hardware.setChargingInhibited(true, mirrorLegacyCH0B: legacyMirrorActive)
-            }
-        case .forceDischarge:
-            activeChargingWhileInhibitedStreak = 0
-            if forceSMCRewrite || !currentlyInhibiting {
-                writeError = hardware.setChargingInhibited(true, mirrorLegacyCH0B: legacyMirrorActive)
-            }
-            if writeError == nil && (forceSMCRewrite || !currentlyDischarging) {
-                writeError = hardware.setForceDischarge(true)
-            }
-        case .noChange:
-            // Even in hysteresis deadband, if we are supposed to be holding at the cap yet
-            // hardware reports actively charging (e.g. powerd re-enabled charging after wake), re-inhibit!
-            if decision.nextHoldingAtLimit && power.externalConnected && power.isCharging {
-                activeChargingWhileInhibitedStreak += 1
-                if activeChargingWhileInhibitedStreak >= 2,
-                   hardware.chargingKeyFamily == .tahoeCHTE,
-                   hardware.hasLegacyCH0BKey,
-                   !legacyMirrorActive {
-                    legacyMirrorActive = true
+                // Top-Up to 100% or calibration charge: temporarily disable firmware limit.
+                if currentlyDischarging {
+                    writeError = hardware.setForceDischarge(false)
                 }
-                writeError = hardware.setChargingInhibited(true, mirrorLegacyCH0B: legacyMirrorActive)
-            } else {
-                activeChargingWhileInhibitedStreak = 0
+                let anyBlocked = hardware.readAnyChargingKeyInhibited() ?? true
+                if writeError == nil && (forceSMCRewrite || anyBlocked) {
+                    writeError = hardware.setChargingInhibited(false)
+                }
             }
+            releaseChargingSleepAssertion()
+        } else {
+            let effectiveAction = BatteryLimitPolicy.applySleepWakeGuard(
+                action: rawAction,
+                mode: effectiveMode,
+                isInPreSleepHold: isInPreSleepHold,
+                isInDarkWake: inDarkWake,
+                postWakeHoldRemainingTicks: effectivePostWakeHoldTicks,
+                missedLoopDetected: missedLoopDetected
+            )
+            appliedAction = effectiveAction
+            if effectiveAction == .inhibitCharging && rawAction != .inhibitCharging && !config.holdingAtLimit {
+                inhibitedBySleepGuard = true
+            } else if config.holdingAtLimit || chargePercent >= config.limitPercent {
+                inhibitedBySleepGuard = false
+            }
+
+            switch effectiveAction {
+            case .allowCharging:
+                activeChargingWhileInhibitedStreak = 0
+                if currentlyDischarging {
+                    writeError = hardware.setForceDischarge(false)
+                }
+                let anyKeyBlocked = hardware.readAnyChargingKeyInhibited() ?? true
+                if writeError == nil && (forceSMCRewrite || currentlyInhibiting || anyKeyBlocked) {
+                    writeError = hardware.setChargingInhibited(false, mirrorSecondaryKey: secondaryKeyMirrorActive)
+                }
+                if writeError == nil {
+                    inhibitedBySleepGuard = false
+                }
+            case .inhibitCharging:
+                if currentlyDischarging {
+                    writeError = hardware.setForceDischarge(false)
+                }
+                let stillActivelyCharging = power.externalConnected && power.isCharging
+                if stillActivelyCharging && currentlyInhibiting {
+                    activeChargingWhileInhibitedStreak += 1
+                    if activeChargingWhileInhibitedStreak >= 2,
+                       hardware.hasSecondaryChargingKey,
+                       !secondaryKeyMirrorActive {
+                        log.notice("Battery remained charging despite primary SMC inhibit (\(self.hardware.chargingKeyFamily.rawValue, privacy: .public)); enabling secondary SMC key mirror.")
+                        secondaryKeyMirrorActive = true
+                    }
+                } else {
+                    activeChargingWhileInhibitedStreak = 0
+                }
+                if writeError == nil && (forceSMCRewrite || !currentlyInhibiting || stillActivelyCharging) {
+                    writeError = hardware.setChargingInhibited(true, mirrorSecondaryKey: secondaryKeyMirrorActive)
+                }
+            case .forceDischarge:
+                activeChargingWhileInhibitedStreak = 0
+                if forceSMCRewrite || !currentlyInhibiting {
+                    writeError = hardware.setChargingInhibited(true, mirrorSecondaryKey: secondaryKeyMirrorActive)
+                }
+                if writeError == nil && (forceSMCRewrite || !currentlyDischarging) {
+                    writeError = hardware.setForceDischarge(true)
+                }
+            case .noChange:
+                // Even in hysteresis deadband, if we are supposed to be holding at the cap yet
+                // hardware reports actively charging (e.g. powerd re-enabled charging after wake), re-inhibit!
+                if decision.nextHoldingAtLimit && power.externalConnected && power.isCharging {
+                    activeChargingWhileInhibitedStreak += 1
+                    if activeChargingWhileInhibitedStreak >= 2,
+                       hardware.hasSecondaryChargingKey,
+                       !secondaryKeyMirrorActive {
+                        secondaryKeyMirrorActive = true
+                    }
+                    writeError = hardware.setChargingInhibited(true, mirrorSecondaryKey: secondaryKeyMirrorActive)
+                } else {
+                    activeChargingWhileInhibitedStreak = 0
+                }
+            }
+
+            let shouldHoldSleep = (writeError == nil) && !isInPreSleepHold && !inDarkWake
+                && BatteryLimitPolicy.shouldHoldChargingSleepAssertion(
+                    config: config,
+                    currentPercent: chargePercent,
+                    externalConnected: power.externalConnected,
+                    isCharging: power.isCharging,
+                    holdingAtLimit: config.holdingAtLimit,
+                    heatProtectionActive: decision.heatProtectionActive
+                )
+            updateChargingSleepAssertion(shouldHold: shouldHoldSleep)
         }
 
-        let shouldHoldSleep = (writeError == nil) && BatteryLimitPolicy.shouldHoldChargingSleepAssertion(
-            config: config,
-            currentPercent: chargePercent,
-            externalConnected: power.externalConnected,
-            isCharging: power.isCharging,
-            holdingAtLimit: config.holdingAtLimit,
-            heatProtectionActive: decision.heatProtectionActive
-        )
-        updateChargingSleepAssertion(shouldHold: shouldHoldSleep)
-
+        let liveInhibiting: Bool = {
+            if hardware.chargingKeyFamily == .firmwareBF {
+                return (hardware.readFirmwareChargeLimit()?.active == true) && !power.isCharging
+            }
+            return hardware.readChargingInhibited(requireSecondaryMirror: secondaryKeyMirrorActive) ?? currentlyInhibiting
+        }()
         let ledColor = BatteryLimitPolicy.desiredLEDColor(
             config: config,
-            action: effectiveAction,
-            currentlyInhibiting: hardware.readChargingInhibited(requireLegacyMirror: legacyMirrorActive) ?? currentlyInhibiting,
+            action: appliedAction,
+            currentlyInhibiting: liveInhibiting,
             currentlyDischarging: hardware.readDischargingForced() ?? currentlyDischarging
         )
         hardware.setMagSafeLED(ledColor)
@@ -754,6 +995,7 @@ private final class BatteryLimitController {
                 }
                 self.config = merged
                 self.heatProtectionPaused = false
+                self.resetSleepGuardsForExplicitUserChange()
                 self.cancelWakeReassertions()
                 self.releaseChargingSleepAssertion()
                 self.activeChargingWhileInhibitedStreak = 0
@@ -776,7 +1018,17 @@ private final class BatteryLimitController {
                 reply(BatteryLimitIPC.encode(response))
                 return
             }
+            // Preserve pre-sleep guards if the app's sleep hook sends a force-discharge cancel
+            // (regardless of whether the daemon already switched to .maintain in SystemWillSleep).
+            let inPreSleepWindow = Date().timeIntervalSinceReferenceDate < self.preSleepHoldUntil
+            let isSleepHookMaintainSync = (self.config.mode.requiresForceDischarge || inPreSleepWindow)
+                && merged.mode == .maintain
+                && merged.enabled
+                && merged.limitPercent == self.config.limitPercent
             self.config = merged
+            if !isSleepHookMaintainSync {
+                self.resetSleepGuardsForExplicitUserChange()
+            }
             let response = self.enforceCurrentConfig(forceSMCRewrite: true)
             reply(BatteryLimitIPC.encode(response))
         }
@@ -830,6 +1082,7 @@ private final class BatteryLimitController {
             let saved = BatteryLimitConfigStore.save(next)
             self.config = next
             self.heatProtectionPaused = false
+            self.resetSleepGuardsForExplicitUserChange()
             self.cancelWakeReassertions()
             self.releaseChargingSleepAssertion()
             self.activeChargingWhileInhibitedStreak = 0
@@ -879,6 +1132,7 @@ private final class BatteryLimitController {
                 }
             }
             self.config = .default
+            self.resetSleepGuardsForExplicitUserChange()
             self.cancelWakeReassertions()
             self.releaseChargingSleepAssertion()
             self.activeChargingWhileInhibitedStreak = 0

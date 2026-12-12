@@ -22,8 +22,33 @@ enum SkyObservatoryTests {
                      "azimuth normalizes into [0, 360)")
         suite.expect(clean.altitude == 85.0 && clean.fov == 22.0,
                      "altitude and FOV clamp to safe optical ranges")
-        suite.expect(clean.cycleIntervalSeconds == 30,
-                     "auto-cycle interval enforces minimum floor")
+        suite.expect(clean.cycleIntervalSeconds == 15,
+                     "auto-cycle interval enforces 15-second minimum floor")
+        var slowCycle = SkyObservatoryConfig()
+        slowCycle.cycleIntervalSeconds = 200_000
+        slowCycle.nasaPhotoIntervalSeconds = SkyObservatoryPhotoInterval.twentyFourHours.rawValue
+        let slowClean = slowCycle.sanitized()
+        suite.expect(slowClean.cycleIntervalSeconds == 86_400
+                     && slowClean.nasaPhotoIntervalSeconds == 86_400,
+                     "wallpaper rotation intervals support up to 24 hours (86400s) and clamp above")
+        var fastPhoto = SkyObservatoryConfig()
+        fastPhoto.nasaPhotoIntervalSeconds = SkyObservatoryPhotoInterval.fifteenSeconds.rawValue
+        suite.expect(fastPhoto.sanitized().nasaPhotoIntervalSeconds == 15
+                     && SkyObservatoryPhotoInterval.nearest(to: 15) == .fifteenSeconds
+                     && SkyObservatoryPhotoInterval.nearest(to: 86_400) == .twentyFourHours,
+                     "wallpaper photo rotation interval supports 15s through 24h presets")
+        let koSkyStrings = FeatureStrings.skyObservatory(.ko)
+        let enSkyStrings = FeatureStrings.skyObservatory(.enUS)
+        suite.expect(koSkyStrings.photoIntervalLabel(.fifteenSeconds, language: .ko) == "15초마다"
+                     && koSkyStrings.photoIntervalLabel(.twentyFourHours, language: .ko) == "24시간마다"
+                     && enSkyStrings.photoIntervalLabel(.fifteenSeconds, language: .enUS) == "Every 15 sec"
+                     && enSkyStrings.photoIntervalLabel(.twentyFourHours, language: .enUS) == "Every 24 hours",
+                     "photoIntervalLabel formats seconds, minutes, and hours cleanly for 15s..24h")
+        let rotBase = Date(timeIntervalSince1970: 1_700_000_000)
+        suite.expect(abs(SkyObservatoryConfig.remainingRotationDelay(intervalSeconds: 86_400, lastRotationAt: rotBase, now: rotBase.addingTimeInterval(36_000)) - 50_400) < 0.01
+                     && SkyObservatoryConfig.remainingRotationDelay(intervalSeconds: 86_400, lastRotationAt: rotBase, now: rotBase.addingTimeInterval(90_000)) == 0
+                     && abs(SkyObservatoryConfig.remainingRotationDelay(intervalSeconds: 15, lastRotationAt: nil, now: rotBase) - 15) < 0.01,
+                     "remainingRotationDelay preserves elapsed time across pauses/sleep for long 6h-24h intervals")
         suite.expect(clean.screenSaverIdleSeconds == SkyObservatoryIdleTimeout.fiveMinutes.rawValue,
                      "unrecognized idle timeout falls back to 5 minutes")
 

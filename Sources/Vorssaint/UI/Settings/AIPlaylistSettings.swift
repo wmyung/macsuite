@@ -844,8 +844,7 @@ struct AIPlaylistSettings: View {
 
                     SettingsRow(
                         symbol: "sparkles.tv",
-                        title: strings.voiceStarNewsLabel,
-                        caption: strings.voiceStarNewsCaption
+                        title: strings.voiceStarNewsLabel
                     ) {
                         HStack(spacing: 8) {
                             Button(strings.playStarNewsNowButton) {

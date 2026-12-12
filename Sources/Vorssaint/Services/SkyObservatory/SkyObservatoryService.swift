@@ -94,6 +94,7 @@ final class SkyObservatoryService: ObservableObject {
     private var idlePollTimer: Timer?
     private var nasaRotationTimer: Timer?
     private var nasaRotationTimerInterval: TimeInterval?
+    private var lastNASARotationDate: Date?
     private var nasaFetchToken = UUID()
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
@@ -254,10 +255,24 @@ final class SkyObservatoryService: ObservableObject {
         guard let next = SkyObservatoryNASAGalleryStore.shared.pickRandom(excludingID: excluding) else {
             return
         }
-        loadNASAPhoto(next, animated: true)
+        loadNASAPhoto(next, animated: true, isRotationEvent: true)
     }
 
-    private func loadNASAPhoto(_ photo: SkyObservatoryNASAPhoto, animated: Bool) {
+    private func resolvedLastNASARotationDate() -> Date? {
+        if let cached = lastNASARotationDate { return cached }
+        let stored = UserDefaults.standard.double(forKey: DefaultsKey.skyObservatoryLastNASARotationEpoch)
+        guard stored > 0 else { return nil }
+        let d = Date(timeIntervalSince1970: stored)
+        lastNASARotationDate = d
+        return d
+    }
+
+    private func recordNASARotationTimestamp(_ date: Date) {
+        lastNASARotationDate = date
+        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: DefaultsKey.skyObservatoryLastNASARotationEpoch)
+    }
+
+    private func loadNASAPhoto(_ photo: SkyObservatoryNASAPhoto, animated: Bool, isRotationEvent: Bool = false) {
         let token = UUID()
         nasaFetchToken = token
         isLoadingNASAPhoto = true
@@ -274,6 +289,10 @@ final class SkyObservatoryService: ObservableObject {
                     self.persistConfig()
                 }
                 self.pushNASAPhotoToActiveSurfaces(image: image, photo: resolvedPhoto, animated: animated)
+                if isRotationEvent {
+                    self.recordNASARotationTimestamp(Date())
+                    self.updateNASARotationTimer(forceReschedule: true)
+                }
             }
         }
     }
@@ -291,7 +310,7 @@ final class SkyObservatoryService: ObservableObject {
         }
     }
 
-    private func updateNASARotationTimer() {
+    private func updateNASARotationTimer(forceReschedule: Bool = false) {
         let wallpaperNeedsNASA = isWallpaperRunning && wallpaperUsesNASAMode && !isWallpaperPaused
         let screenSaverNeedsNASA = isScreenSaverActive && screenSaverUsesNASAMode
         guard isAvailable, wallpaperNeedsNASA || screenSaverNeedsNASA else {
@@ -301,23 +320,60 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
 
-        let interval = TimeInterval(max(60, config.nasaPhotoIntervalSeconds))
-        // Preserve an already running timer with the same interval so app switching
-        // or periodic idle memory sweeps never starve automatic photo rotation.
-        if nasaRotationTimer != nil && nasaRotationTimerInterval == interval {
+        let interval = TimeInterval(
+            min(
+                max(SkyObservatoryConfig.minRotationIntervalSeconds, config.nasaPhotoIntervalSeconds),
+                SkyObservatoryConfig.maxRotationIntervalSeconds
+            )
+        )
+        // Preserve an already running timer with the same interval unless explicitly rescheduled
+        // after a manual or automatic photo rotation.
+        if !forceReschedule && nasaRotationTimer != nil && nasaRotationTimerInterval == interval {
             return
         }
 
+        let now = Date()
+        if resolvedLastNASARotationDate() == nil {
+            recordNASARotationTimestamp(now)
+        }
+        let remaining = SkyObservatoryConfig.remainingRotationDelay(
+            intervalSeconds: config.nasaPhotoIntervalSeconds,
+            lastRotationAt: resolvedLastNASARotationDate(),
+            now: now
+        )
+        if !forceReschedule && remaining <= 0.5 && !isScreenLocked && !isDisplayAsleep {
+            nextRandomNASAPhoto()
+            scheduleNextNASARotationTimer(delay: interval, interval: interval)
+            return
+        }
+        scheduleNextNASARotationTimer(delay: forceReschedule ? interval : max(1.0, remaining), interval: interval)
+    }
+
+    private func scheduleNextNASARotationTimer(delay: TimeInterval, interval: TimeInterval) {
         nasaRotationTimer?.invalidate()
         nasaRotationTimer = nil
         nasaRotationTimerInterval = interval
 
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             guard let self else { return }
-            if self.isScreenLocked || self.isDisplayAsleep { return }
+            self.nasaRotationTimer = nil
+            self.nasaRotationTimerInterval = nil
+            if self.isScreenLocked || self.isDisplayAsleep {
+                return
+            }
+            let remaining = SkyObservatoryConfig.remainingRotationDelay(
+                intervalSeconds: self.config.nasaPhotoIntervalSeconds,
+                lastRotationAt: self.resolvedLastNASARotationDate(),
+                now: Date()
+            )
+            if remaining > 1.0 {
+                self.scheduleNextNASARotationTimer(delay: remaining, interval: interval)
+                return
+            }
             self.nextRandomNASAPhoto()
+            self.scheduleNextNASARotationTimer(delay: interval, interval: interval)
         }
-        timer.tolerance = min(15.0, interval * 0.1)
+        timer.tolerance = min(15.0, delay * 0.1)
         RunLoop.main.add(timer, forMode: .common)
         nasaRotationTimer = timer
     }

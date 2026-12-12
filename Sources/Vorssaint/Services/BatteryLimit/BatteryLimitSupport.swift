@@ -129,8 +129,9 @@ struct BatteryLimitConfiguration: Codable, Equatable {
 }
 
 enum BatteryLimitChargingKeyFamily: String, Codable, Equatable {
-    case tahoeCHTE
+    case firmwareBF
     case legacyCH0B
+    case tahoeCHTE
     case unsupported
 }
 
@@ -255,6 +256,16 @@ enum BatteryLimitPolicy {
     static let defaultScheduledTopUpMinutes = 420 // 07:00
     static let scheduledTopUpWindowMinutes = 10
     static let calibrationHoldDurationSeconds: TimeInterval = 3600
+    /// Periodic enforcement loop interval (10s, matching batt's sleep/wake responsiveness).
+    static let loopIntervalSeconds: TimeInterval = 10.0
+    /// Pre-sleep hold window: blocks re-enabling charging while macOS takes up to ~30s to enter sleep.
+    static let preSleepHoldSeconds: TimeInterval = 60.0
+    /// Post-wake awake-tick stabilization count (3 × 10s = 30s) before `.allowCharging` is permitted again.
+    static let postWakeHoldTicks: Int = 3
+    /// Sliding window size of loop timestamps (~60s) used to detect missed ticks after silent sleep/DarkWake.
+    static let missedLoopWindowCount: Int = 6
+    /// Maximum tolerated gap ratio between consecutive 10s ticks before treating as a missed loop (> 18s).
+    static let missedLoopToleranceFactor: Double = 1.8
 
     static func validConfiguration(_ config: BatteryLimitConfiguration) -> Bool {
         (minLimit...maxLimit).contains(config.limitPercent)
@@ -311,18 +322,109 @@ enum BatteryLimitPolicy {
         }
     }
 
-    /// Returns whether the daemon should re-assert SMC charging inhibit right before entering sleep
-    /// so the MacBook does not enter sleep while holding at the cap.
+    /// Returns whether the daemon should inhibit charging right before entering sleep.
+    /// In `.maintain` mode this is UNCONDITIONAL (even below `limitPercent`), matching `batt`'s
+    /// sleep callback so closing the lid at 60–79% on AC power never charges to 100% during sleep.
+    /// (Does not inhibit during explicit `.topUpToFull` or calibration modes.)
     static func shouldInhibitBeforeSleep(
         config: BatteryLimitConfiguration,
-        currentPercent: Int,
-        currentlyInhibiting: Bool
+        currentPercent: Int = 0,
+        currentlyInhibiting: Bool = false
     ) -> Bool {
         let cfg = config.sanitized
         guard cfg.enabled, cfg.mode == .maintain else { return false }
-        return currentPercent >= cfg.limitPercent
-            || cfg.holdingAtLimit
-            || currentlyInhibiting
+        _ = (currentPercent, currentlyInhibiting)
+        return true
+    }
+
+    /// Returns whether `holdingAtLimit` should be latched when entering sleep (only when actually at/above
+    /// the cap or already holding — never latching early when the user closes the lid at e.g. 60%).
+    static func shouldLatchHoldingAtLimitBeforeSleep(
+        config: BatteryLimitConfiguration,
+        currentPercent: Int
+    ) -> Bool {
+        let cfg = config.sanitized
+        guard cfg.enabled, cfg.mode == .maintain else { return false }
+        return cfg.holdingAtLimit || currentPercent >= cfg.limitPercent
+    }
+
+    /// Detects whether any periodic daemon loop ticks were skipped due to silent sleep or DarkWake
+    /// without a delivered `SystemWillSleep` notification.
+    static func hasMissedLoops(
+        timestamps: [TimeInterval],
+        now: TimeInterval,
+        interval: TimeInterval = loopIntervalSeconds,
+        toleranceFactor: Double = missedLoopToleranceFactor
+    ) -> Bool {
+        let maxGap = interval * toleranceFactor
+        guard let last = timestamps.last else { return false }
+        if now - last > maxGap {
+            return true
+        }
+        guard timestamps.count >= 2 else { return false }
+        for idx in 1..<timestamps.count {
+            if timestamps[idx] - timestamps[idx - 1] > maxGap {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns whether `kIOMessageCanSystemSleep` should call `IOCancelPowerChange` to prevent
+    /// idle sleep while actively charging toward the cap or stabilizing immediately after wake.
+    /// Never affects forced/lid-close sleep (`kIOMessageSystemWillSleep`).
+    static func shouldCancelIdleSystemSleep(
+        config: BatteryLimitConfiguration,
+        currentPercent: Int,
+        externalConnected: Bool,
+        isCharging: Bool,
+        holdingAtLimit: Bool,
+        heatProtectionActive: Bool,
+        postWakeHoldRemainingTicks: Int
+    ) -> Bool {
+        if shouldHoldChargingSleepAssertion(
+            config: config,
+            currentPercent: currentPercent,
+            externalConnected: externalConnected,
+            isCharging: isCharging,
+            holdingAtLimit: holdingAtLimit,
+            heatProtectionActive: heatProtectionActive
+        ) {
+            return true
+        }
+        let cfg = config.sanitized
+        return cfg.enabled
+            && cfg.preventSleepWhileCharging
+            && cfg.mode == .maintain
+            && externalConnected
+            && !heatProtectionActive
+            && !holdingAtLimit
+            && postWakeHoldRemainingTicks > 0
+            && currentPercent < cfg.limitPercent
+    }
+
+    /// Guards charging transitions during sleep entry, DarkWake, post-wake stabilization, and missed-loop recovery:
+    /// in `.maintain` mode, `.allowCharging` is strictly blocked (downgraded to `.inhibitCharging`) while any
+    /// sleep/DarkWake/missed-loop guard is active, while `.inhibitCharging` always runs immediately.
+    static func applySleepWakeGuard(
+        action: BatteryLimitAction,
+        mode: BatteryLimitMode,
+        isInPreSleepHold: Bool,
+        isInDarkWake: Bool,
+        postWakeHoldRemainingTicks: Int,
+        missedLoopDetected: Bool
+    ) -> BatteryLimitAction {
+        guard mode == .maintain else { return action }
+        let guardActive = isInPreSleepHold || isInDarkWake || postWakeHoldRemainingTicks > 0 || missedLoopDetected
+        guard guardActive else { return action }
+        switch action {
+        case .allowCharging:
+            return .inhibitCharging
+        case .noChange:
+            return (isInPreSleepHold || isInDarkWake || missedLoopDetected) ? .inhibitCharging : .noChange
+        case .inhibitCharging, .forceDischarge:
+            return action
+        }
     }
 
     /// Returns whether the daemon should hold a `PreventUserIdleSystemSleep` assertion while
@@ -395,7 +497,8 @@ enum BatteryLimitPolicy {
                          currentlyDischarging: Bool,
                          batteryTemperatureC: Double?,
                          previouslyHeatPaused: Bool,
-                         nowEpoch: TimeInterval) -> PolicyDecision {
+                         nowEpoch: TimeInterval,
+                         inhibitedBySleepGuard: Bool = false) -> PolicyDecision {
         let cfg = config.sanitized
         guard cfg.enabled else {
             // Disabled: preserve system/third-party state on periodic ticks;
@@ -532,9 +635,9 @@ enum BatteryLimitPolicy {
                 )
             }
             // Inside hysteresis deadband (resumePercent < currentPercent < limitPercent):
-            // 1. If we just recovered from heat protection and had NOT reached the limit beforehand,
-            //    resume charging instead of mistaking heat-inhibit for holdingAtLimit.
-            if previouslyHeatPaused && !cfg.holdingAtLimit {
+            // 1. If we just recovered from heat protection or a temporary pre-sleep/DarkWake inhibit
+            //    and had NOT reached the limit beforehand, resume charging instead of falsely latching holdingAtLimit.
+            if (previouslyHeatPaused || inhibitedBySleepGuard) && !cfg.holdingAtLimit {
                 return PolicyDecision(
                     action: .allowCharging,
                     nextMode: .maintain,
@@ -554,12 +657,14 @@ enum BatteryLimitPolicy {
                     nextHoldingAtLimit: true
                 )
             }
+            // Never turn an arbitrary below-cap inhibit into holdingAtLimit; holdingAtLimit is only
+            // latched when currentPercent >= limitPercent (or preserved when already true).
             return PolicyDecision(
                 action: .noChange,
                 nextMode: .maintain,
                 heatProtectionActive: false,
                 calibrationHoldStartedEpoch: nil,
-                nextHoldingAtLimit: cfg.holdingAtLimit || currentlyInhibiting
+                nextHoldingAtLimit: cfg.holdingAtLimit
             )
         }
     }
@@ -584,8 +689,37 @@ enum BatteryLimitPolicy {
 
     // MARK: - Whitelisted SMC Payloads
 
+    /// Encodes a battery percentage (0...100) as 4-byte little-endian `uint32` for SMC firmware keys `bfD0`/`bfE0`.
+    static func firmwareLimitBytes(percent: Int) -> [UInt8] {
+        let clamped = UInt32(min(max(percent, 0), 100))
+        return [
+            UInt8(clamped & 0xFF),
+            UInt8((clamped >> 8) & 0xFF),
+            UInt8((clamped >> 16) & 0xFF),
+            UInt8((clamped >> 24) & 0xFF),
+        ]
+    }
+
+    /// Decodes a 4-byte little-endian `uint32` battery percentage from SMC firmware keys `bfD0`/`bfE0`.
+    static func decodeFirmwareLimitPercent(_ bytes: [UInt8]) -> Int? {
+        guard bytes.count == 4 else { return nil }
+        let value = UInt32(bytes[0])
+            | (UInt32(bytes[1]) << 8)
+            | (UInt32(bytes[2]) << 16)
+            | (UInt32(bytes[3]) << 24)
+        guard value <= 100 else { return nil }
+        return Int(value)
+    }
+
+    /// Activation byte for SMC firmware charge limit key `bfF0` (`0x02` = active, `0x00` = disabled).
+    static func firmwareActivationBytes(active: Bool) -> [UInt8] {
+        [active ? 0x02 : 0x00]
+    }
+
     static func chargingBytes(family: BatteryLimitChargingKeyFamily, inhibit: Bool) -> [(key: String, bytes: [UInt8])] {
         switch family {
+        case .firmwareBF:
+            return [("bfF0", firmwareActivationBytes(active: inhibit))]
         case .tahoeCHTE:
             return [("CHTE", inhibit ? [0x01, 0x00, 0x00, 0x00] : [0x00, 0x00, 0x00, 0x00])]
         case .legacyCH0B:
@@ -620,6 +754,9 @@ enum BatteryLimitPolicy {
 
     static func isChargingInhibited(family: BatteryLimitChargingKeyFamily, bytes: [UInt8]) -> Bool? {
         switch family {
+        case .firmwareBF:
+            guard let first = bytes.first else { return nil }
+            return first != 0
         case .tahoeCHTE:
             guard bytes.count == 4 else { return nil }
             return bytes[0] != 0 || bytes[1] != 0 || bytes[2] != 0 || bytes[3] != 0
@@ -666,6 +803,11 @@ enum BatteryLimitConflictDetector {
             bundleIDs: ["software.micropixels.BatFi"],
             paths: []
         ),
+        ConflictCandidate(
+            name: "batt",
+            bundleIDs: ["cc.chl.batt"],
+            paths: ["/Library/LaunchDaemons/cc.chl.batt.plist"]
+        ),
     ]
 
     static func detect(runningBundleIDs: Set<String>,
@@ -675,7 +817,8 @@ enum BatteryLimitConflictDetector {
         for candidate in knownLimiters {
             let runningMatch = candidate.bundleIDs.contains { runningBundleIDs.contains($0) }
             let pathMatch = candidate.paths.contains { rel in
-                fileExists(homeDirectory.appendingPathComponent(rel).path)
+                let fullPath = rel.hasPrefix("/") ? rel : homeDirectory.appendingPathComponent(rel).path
+                return fileExists(fullPath)
             }
             if runningMatch || pathMatch {
                 found.append(candidate.name)

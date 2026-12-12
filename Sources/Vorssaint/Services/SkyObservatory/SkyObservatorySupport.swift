@@ -76,14 +76,25 @@ enum SkyObservatoryIdleTimeout: Int, CaseIterable, Codable, Identifiable {
 }
 
 enum SkyObservatoryPhotoInterval: Int, CaseIterable, Codable, Identifiable {
+    case fifteenSeconds = 15
+    case thirtySeconds = 30
     case oneMinute = 60
     case threeMinutes = 180
     case fiveMinutes = 300
     case tenMinutes = 600
     case thirtyMinutes = 1800
     case oneHour = 3600
+    case threeHours = 10800
+    case sixHours = 21600
+    case twelveHours = 43200
+    case twentyFourHours = 86400
 
     var id: Int { rawValue }
+
+    static func nearest(to seconds: Int) -> SkyObservatoryPhotoInterval {
+        let clamped = min(max(seconds, SkyObservatoryConfig.minRotationIntervalSeconds), SkyObservatoryConfig.maxRotationIntervalSeconds)
+        return allCases.min(by: { abs($0.rawValue - clamped) < abs($1.rawValue - clamped) }) ?? .threeMinutes
+    }
 }
 
 struct SkyObservatoryCameraUpdate: Equatable {
@@ -172,6 +183,22 @@ struct SkyObservatoryConfig: Codable, Equatable {
     static let maxSpaceDistance: Double = 160.0
     static let minOrbitPhi: Double = 0.15
     static let maxOrbitPhi: Double = Double.pi - 0.15
+    static let minRotationIntervalSeconds: Int = 15
+    static let maxRotationIntervalSeconds: Int = 86_400
+
+    /// Computes how many seconds remain until the next scheduled NASA wallpaper rotation,
+    /// preserving elapsed wall-clock time across screen lock, display sleep, fullscreen pause, and relaunches.
+    static func remainingRotationDelay(
+        intervalSeconds: Int,
+        lastRotationAt: Date?,
+        now: Date = Date()
+    ) -> TimeInterval {
+        let interval = TimeInterval(min(max(intervalSeconds, minRotationIntervalSeconds), maxRotationIntervalSeconds))
+        guard let lastRotationAt else { return interval }
+        let elapsed = now.timeIntervalSince(lastRotationAt)
+        if elapsed < 0 { return interval }
+        return max(0, interval - elapsed)
+    }
 
     var wallpaperEnabled: Bool = false
     var wallpaperMode: SkyObservatoryViewMode = .earth
@@ -308,7 +335,10 @@ struct SkyObservatoryConfig: Codable, Equatable {
         copy.spaceTheta = Self.normalizedSignedPi(copy.spaceTheta)
         copy.spacePhi = Self.clampedPhi(copy.spacePhi)
 
-        copy.cycleIntervalSeconds = min(max(copy.cycleIntervalSeconds, 30), 3600)
+        copy.cycleIntervalSeconds = min(
+            max(copy.cycleIntervalSeconds, Self.minRotationIntervalSeconds),
+            Self.maxRotationIntervalSeconds
+        )
         if SkyObservatoryIdleTimeout(rawValue: copy.screenSaverIdleSeconds) == nil {
             copy.screenSaverIdleSeconds = SkyObservatoryIdleTimeout.fiveMinutes.rawValue
         }

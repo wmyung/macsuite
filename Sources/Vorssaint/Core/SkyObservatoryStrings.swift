@@ -18,6 +18,7 @@ struct SkyObservatoryStrings {
     let wallpaperModeLabel: String
     let wallpaperAllDisplaysToggle: String
     let wallpaperFPSLabel: String
+    var wallpaperCycleIntervalLabel: String = "View cycle interval"
     let wallpaperPauseFullscreenToggle: String
     let wallpaperHUDToggle: String
     let applyStaticWallpaperButton: String
@@ -118,11 +119,19 @@ struct SkyObservatoryStrings {
     }
 
     func photoIntervalLabel(_ interval: SkyObservatoryPhotoInterval, language: AppLanguage) -> String {
-        if interval == .oneHour {
-            return language == .ko ? "1시간마다" : "Every 1 hour"
+        let secs = interval.rawValue
+        if secs < 60 {
+            return language == .ko ? "\(secs)초마다" : "Every \(secs) sec"
         }
-        let mins = interval.rawValue / 60
-        return language == .ko ? "\(mins)분마다" : "Every \(mins) min"
+        if secs < 3600 {
+            let mins = secs / 60
+            return language == .ko ? "\(mins)분마다" : "Every \(mins) min"
+        }
+        let hours = secs / 3600
+        if language == .ko {
+            return "\(hours)시간마다"
+        }
+        return hours == 1 ? "Every 1 hour" : "Every \(hours) hours"
     }
 
     func fpsLabel(_ fps: SkyObservatoryFPS, language: AppLanguage) -> String {
@@ -153,6 +162,7 @@ extension FeatureStrings {
                 wallpaperModeLabel: "바탕화면 보기 모드",
                 wallpaperAllDisplaysToggle: "모든 디스플레이에 표시",
                 wallpaperFPSLabel: "바탕화면 프레임 속도",
+                wallpaperCycleIntervalLabel: "바탕화면 전환 간격",
                 wallpaperPauseFullscreenToggle: "전체화면 앱 사용 시 자동 일시정지",
                 wallpaperHUDToggle: "바탕화면에 시계·관측 정보 표시",
                 applyStaticWallpaperButton: "현재 시점을 정지 바탕화면으로 적용",

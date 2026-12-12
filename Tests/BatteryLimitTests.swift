@@ -390,12 +390,81 @@ enum BatteryLimitTests {
         suite.expect(heatRecoverInDeadband.action == .allowCharging && !heatRecoverInDeadband.nextHoldingAtLimit,
                      "recovering from heat protection inside deadband resumes charging without falsely latching holdingAtLimit")
 
+        let sleepGuardMidBand = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 77,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: 30.0,
+            previouslyHeatPaused: false,
+            nowEpoch: 2070,
+            inhibitedBySleepGuard: false
+        )
+        let sleepGuardReleased = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 77,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: 30.0,
+            previouslyHeatPaused: false,
+            nowEpoch: 2100,
+            inhibitedBySleepGuard: true
+        )
+        suite.expect(!sleepGuardMidBand.nextHoldingAtLimit
+                     && sleepGuardReleased.action == .allowCharging
+                     && !sleepGuardReleased.nextHoldingAtLimit,
+                     "temporary pre-sleep/DarkWake inhibit below cap never latches holdingAtLimit and resumes charging after post-wake hold")
+
         suite.expect(BatteryLimitPolicy.shouldInhibitBeforeSleep(config: holding80, currentPercent: 78, currentlyInhibiting: false)
                      && BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 80, currentlyInhibiting: false)
-                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 79, currentlyInhibiting: false)
-                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: topUp, currentPercent: 90, currentlyInhibiting: false)
-                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 60, currentlyInhibiting: false),
-                     "shouldInhibitBeforeSleep latches SMC inhibit when holding or at/above cap without latching early below cap")
+                     && BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 79, currentlyInhibiting: false)
+                     && BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 60, currentlyInhibiting: false)
+                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: topUp, currentPercent: 90, currentlyInhibiting: false),
+                     "shouldInhibitBeforeSleep unconditionally inhibits charging before sleep in maintain mode (even below cap) while allowing top-up")
+
+        suite.expect(BatteryLimitPolicy.shouldLatchHoldingAtLimitBeforeSleep(config: maintain80, currentPercent: 80)
+                     && BatteryLimitPolicy.shouldLatchHoldingAtLimitBeforeSleep(config: holding80, currentPercent: 78)
+                     && !BatteryLimitPolicy.shouldLatchHoldingAtLimitBeforeSleep(config: maintain80, currentPercent: 60),
+                     "shouldLatchHoldingAtLimitBeforeSleep only latches holdingAtLimit when at/above cap or already holding")
+
+        // MARK: v1.14.3 charlie0129/batt Firmware bfF0/bfD0/bfE0 & Sleep/DarkWake/Missed-Loop Guards
+        let bf80 = BatteryLimitPolicy.firmwareLimitBytes(percent: 80)
+        let bf75 = BatteryLimitPolicy.firmwareLimitBytes(percent: 75)
+        suite.expect(bf80 == [0x50, 0x00, 0x00, 0x00]
+                     && BatteryLimitPolicy.decodeFirmwareLimitPercent(bf80) == 80
+                     && BatteryLimitPolicy.decodeFirmwareLimitPercent(bf75) == 75
+                     && BatteryLimitPolicy.decodeFirmwareLimitPercent([0x65, 0x00, 0x00, 0x00]) == nil
+                     && BatteryLimitPolicy.firmwareActivationBytes(active: true) == [0x02]
+                     && BatteryLimitPolicy.firmwareActivationBytes(active: false) == [0x00]
+                     && BatteryLimitPolicy.isChargingInhibited(family: .firmwareBF, bytes: [0x02]) == true
+                     && BatteryLimitPolicy.isChargingInhibited(family: .firmwareBF, bytes: [0x00]) == false,
+                     "firmware bfF0/bfD0/bfE0 little-endian codecs and activation flags round-trip accurately")
+
+        suite.expect(!BatteryLimitPolicy.hasMissedLoops(timestamps: [100, 110, 120], now: 130)
+                     && BatteryLimitPolicy.hasMissedLoops(timestamps: [100, 110, 120], now: 155)
+                     && BatteryLimitPolicy.hasMissedLoops(timestamps: [100, 140, 150], now: 160),
+                     "hasMissedLoops detects silent sleep or DarkWake gaps exceeding 1.8x the 10s loop interval")
+
+        suite.expect(BatteryLimitPolicy.applySleepWakeGuard(action: .allowCharging, mode: .maintain, isInPreSleepHold: true, isInDarkWake: false, postWakeHoldRemainingTicks: 0, missedLoopDetected: false) == .inhibitCharging
+                     && BatteryLimitPolicy.applySleepWakeGuard(action: .allowCharging, mode: .maintain, isInPreSleepHold: false, isInDarkWake: true, postWakeHoldRemainingTicks: 0, missedLoopDetected: false) == .inhibitCharging
+                     && BatteryLimitPolicy.applySleepWakeGuard(action: .allowCharging, mode: .maintain, isInPreSleepHold: false, isInDarkWake: false, postWakeHoldRemainingTicks: 2, missedLoopDetected: false) == .inhibitCharging
+                     && BatteryLimitPolicy.applySleepWakeGuard(action: .noChange, mode: .maintain, isInPreSleepHold: false, isInDarkWake: false, postWakeHoldRemainingTicks: 0, missedLoopDetected: true) == .inhibitCharging
+                     && BatteryLimitPolicy.applySleepWakeGuard(action: .allowCharging, mode: .maintain, isInPreSleepHold: false, isInDarkWake: false, postWakeHoldRemainingTicks: 0, missedLoopDetected: false) == .allowCharging
+                     && BatteryLimitPolicy.applySleepWakeGuard(action: .allowCharging, mode: .topUpToFull, isInPreSleepHold: false, isInDarkWake: false, postWakeHoldRemainingTicks: 3, missedLoopDetected: false) == .allowCharging,
+                     "applySleepWakeGuard blocks allowCharging across pre-sleep, DarkWake, post-wake, and missed-loop windows in maintain mode")
+
+        suite.expect(BatteryLimitPolicy.shouldCancelIdleSystemSleep(config: maintain80, currentPercent: 70, externalConnected: true, isCharging: false, holdingAtLimit: false, heatProtectionActive: false, postWakeHoldRemainingTicks: 2)
+                     && !BatteryLimitPolicy.shouldCancelIdleSystemSleep(config: maintain80, currentPercent: 80, externalConnected: true, isCharging: false, holdingAtLimit: true, heatProtectionActive: false, postWakeHoldRemainingTicks: 2),
+                     "shouldCancelIdleSystemSleep cancels idle sleep during active charging or post-wake stabilization below cap")
+
+        let battConflict = BatteryLimitConflictDetector.detect(
+            runningBundleIDs: [],
+            fileExists: { $0 == "/Library/LaunchDaemons/cc.chl.batt.plist" }
+        )
+        suite.expect(battConflict == ["batt"],
+                     "BatteryLimitConflictDetector detects system-level batt LaunchDaemon conflict")
 
         suite.expect(BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 65, externalConnected: true, isCharging: true, holdingAtLimit: false, heatProtectionActive: false)
                      && !BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 65, externalConnected: true, isCharging: false, holdingAtLimit: false, heatProtectionActive: false)

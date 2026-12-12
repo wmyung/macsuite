@@ -471,6 +471,7 @@ struct AIDJSpeechClip: Equatable {
     let text: String
     let spokenText: String
     let lang: String
+    var isStarNews: Bool = false
 }
 
 struct AIDJLetterReaction: Equatable {
@@ -1054,6 +1055,16 @@ enum AIDJVoiceSupport {
         // Special corner: "별그대소식" (오늘의 밤하늘 별자리 이야기)
         if cornerKind == .starNews {
             let fact = AIDJRadioCornerSupport.computeStarNews(date: date, city: cast.resolvedWeatherCity)
+            let starClips = AIDJRadioCornerSupport.buildStarNewsClips(
+                fact: fact,
+                cast: cast,
+                korean: korean,
+                useStyleFallback: useStyleFallback,
+                nextTrack: nextTrack
+            )
+            guard cast.speakBetweenTracks, !recentTracks.isEmpty else {
+                return starClips
+            }
             let recapSlot: AIDJHostSlot = cast.duoMode ? .secondary : .primary
             let recapHost = cast.profile(for: recapSlot).effectiveDisplayName(
                 for: recapSlot,
@@ -1066,13 +1077,6 @@ enum AIDJVoiceSupport {
                 text: recap.display,
                 spokenText: sanitizeForTTS(recap.spoken, korean: korean),
                 lang: lang
-            )
-            let starClips = AIDJRadioCornerSupport.buildStarNewsClips(
-                fact: fact,
-                cast: cast,
-                korean: korean,
-                useStyleFallback: useStyleFallback,
-                nextTrack: nextTrack
             )
             return [recapClip] + starClips
         }

@@ -576,6 +576,10 @@ struct EnergySettings: View {
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         }
+                        Text(batteryLimitHardwareDiagnosticText())
+                            .font(.caption)
+                            .foregroundStyle(batteryLimiter.lastError != nil ? .orange : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(strings.forceDischargeSafetyNote)
                             .font(.caption)
                             .foregroundStyle(.tertiary)
@@ -585,6 +589,38 @@ struct EnergySettings: View {
                 }
             }
         }
+    }
+
+    private func batteryLimitHardwareDiagnosticText() -> String {
+        let isKo = l10n.language == .ko
+        let snap = batteryLimiter.snapshot
+        let backendLabel: String = {
+            switch snap.chargingKeyFamily {
+            case .firmwareBF:
+                return isKo ? "bfF0 펌웨어 상한" : "bfF0 firmware limit"
+            case .legacyCH0B:
+                return "CH0B+CH0C"
+            case .tahoeCHTE:
+                return "CHTE"
+            case .unsupported:
+                return isKo ? "SMC 키 미감지" : "No SMC key"
+            }
+        }()
+        var parts: [String] = [
+            isKo ? "제어 방식: \(backendLabel)" : "SMC backend: \(backendLabel)",
+        ]
+        if let pct = snap.chargePercent {
+            parts.append(isKo ? "현재 \(pct)%" : "Now \(pct)%")
+        }
+        if snap.isChargingInhibited {
+            parts.append(isKo ? "충전 차단 활성" : "Charge inhibit active")
+        } else if snap.isCharging {
+            parts.append(isKo ? "충전 진행 중" : "Charging")
+        }
+        if let err = batteryLimiter.lastError {
+            parts.append(isKo ? "오류: \(err.rawValue)" : "Error: \(err.rawValue)")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func calibrationDetailText(mode: BatteryLimitMode) -> String {

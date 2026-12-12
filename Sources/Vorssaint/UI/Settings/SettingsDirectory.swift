@@ -950,6 +950,8 @@ enum SettingsDirectory {
                                                  skyObservatory.modeCycle,
                                                  skyObservatory.modeNASAPhoto,
                                                  skyObservatory.nasaGallerySection,
+                                                 skyObservatory.nasaPhotoIntervalLabel,
+                                                 skyObservatory.wallpaperCycleIntervalLabel,
                                                  skyObservatory.nasaNextRandomButton,
                                                  skyObservatory.applyStaticWallpaperButton,
                                                  skyObservatory.startScreenSaverButton,

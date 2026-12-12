@@ -107,7 +107,7 @@ import * as THREE from './three.js';
 
   let activeMode = 'ground';
   let cycleIndex = 0;
-  let lastCycleAt = performance.now();
+  let lastCycleAt = Date.now();
   let cycleFadeTimer = null;
   let userPaused = false;
   let paused = false;
@@ -1673,7 +1673,7 @@ vec3 refr(vec3 d){
     CFG.spaceDistance = clamp(finiteOr(CFG.spaceDistance, 14.5), 3.0, 160.0);
     CFG.spaceTheta = finiteOrNull(CFG.spaceTheta);
     CFG.spacePhi = CFG.spacePhi == null ? null : clamp(finiteOr(CFG.spacePhi, 1.18), 0.15, Math.PI - 0.15);
-    CFG.cycleIntervalSec = clamp(finiteOr(CFG.cycleIntervalSec, 180), 15, 3600);
+    CFG.cycleIntervalSec = clamp(finiteOr(CFG.cycleIntervalSec, 180), 15, 86400);
     CFG.timeScale = clamp(finiteOr(CFG.timeScale, 1), 1, 3600);
 
     document.body.classList.toggle('interactive', !!CFG.interactive);
@@ -1696,7 +1696,7 @@ vec3 refr(vec3 d){
       if (CFG.mode === 'cycle') {
         if (prevMode !== 'cycle') {
           cycleIndex = 0;
-          lastCycleAt = performance.now();
+          lastCycleAt = Date.now();
           switchActiveMode(CYCLE_ORDER[0], false);
         } else if ((activeMode === 'earth' && earthCamChanged) || (activeMode === 'space' && spaceCamChanged)) {
           aimOrbitForMode(activeMode, !!CFG.snapshotMode);
@@ -1722,8 +1722,9 @@ vec3 refr(vec3 d){
   function renderFrame(now, dtSec) {
     if (!ready) return;
     if (CFG.mode === 'cycle' && !CFG.snapshotMode) {
-      if (now - lastCycleAt >= CFG.cycleIntervalSec * 1000) {
-        lastCycleAt = now;
+      const wallNow = Date.now();
+      if (wallNow - lastCycleAt >= CFG.cycleIntervalSec * 1000) {
+        lastCycleAt = wallNow;
         cycleIndex = (cycleIndex + 1) % CYCLE_ORDER.length;
         switchActiveMode(CYCLE_ORDER[cycleIndex], true);
       }
@@ -1844,7 +1845,7 @@ vec3 refr(vec3 d){
     computeState();
     if (CFG.mode === 'cycle') {
       cycleIndex = 0;
-      lastCycleAt = performance.now();
+      lastCycleAt = Date.now();
       switchActiveMode(CYCLE_ORDER[0], false);
     } else {
       switchActiveMode(CFG.mode, false);

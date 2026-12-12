@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-/// Smooth, interactive 3D orthographic globe matching `games.snumood.com`'s aesthetic and feel:
+/// Smooth, interactive 3D orthographic globe with atmospheric styling:
 /// - Atmospheric blue outer glow, radial deep-ocean gradient, horizon-clamped even-odd landmass fills,
 ///   subtle country borders, zoom-scaled emerald city dots, golden tuned city halo, and glowing reticle.
 /// - Native scroll-wheel zoom, trackpad pinch (`magnify`), double-click zoom (`0.75x .. 40x`),
@@ -384,7 +384,7 @@ final class WorldRadioGlobeNSView: NSView {
         return best
     }
 
-    // MARK: - CoreGraphics Drawing (games.snumood.com aesthetic)
+    // MARK: - CoreGraphics Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }

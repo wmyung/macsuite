@@ -1011,31 +1011,67 @@ enum AIPlaylistTests {
             korean: true,
             nextTrack: track3
         )
-        suite.expect(starClips.count == 2
+        let alternatingDuo = starClips.count == 5
+            && starClips.map(\.hostSlot) == [.primary, .secondary, .primary, .secondary, .primary]
+        let noDigitsInStarSpoken = starClips.allSatisfy {
+            $0.spokenText.range(of: "[0-9]", options: .regularExpression) == nil
+        }
+        suite.expect(alternatingDuo
                      && starClips[0].text.contains("별그대소식")
-                     && starClips[0].text.contains(decSky.featuredConstellation.nameKo)
-                     && starClips[1].text.contains("사건의 지평선")
-                     && starClips[0].spokenText.range(of: "[0-9]", options: .regularExpression) == nil,
-                     "buildStarNewsClips creates TTS-safe duo 별그대소식 clips with constellation story and next-track handoff")
+                     && starClips[0].text.contains("보검")
+                     && starClips[1].text.contains(decSky.featuredConstellation.nameKo)
+                     && starClips[4].text.contains("사건의 지평선")
+                     && noDigitsInStarSpoken,
+                     "buildStarNewsClips creates a TTS-safe 5-turn alternating duo dialogue with constellation story and next-track handoff")
 
-        // Transition corner cadence & buildTransitionClips integration
-        suite.expect(AIDJRadioCornerSupport.cornerForTransition(talkSlot: 0, cast: duoCornerCast) == .dateWeather
-                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 2, cast: duoCornerCast) == .starNews
-                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 1, cast: duoCornerCast) == .none,
-                     "cornerForTransition interleaves Date/Weather and 별그대소식 naturally across DJ talk slots")
+        var soloCornerCast = duoCornerCast
+        soloCornerCast.duoMode = false
+        let soloStarClips = AIDJRadioCornerSupport.buildStarNewsClips(
+            fact: decSky,
+            cast: soloCornerCast,
+            korean: true,
+            nextTrack: track3
+        )
+        suite.expect(soloStarClips.count == 2
+                     && soloStarClips.allSatisfy { $0.hostSlot == .primary }
+                     && soloStarClips[0].text.contains("별그대소식"),
+                     "buildStarNewsClips creates a concise 2-clip solo segment when duo mode is off")
+
+        // Once-per-day 7-song Star News gating & Date/Weather cadence
+        let dec12DayKey = AIDJRadioCornerSupport.dayKey(for: dec12, timeZone: duoCornerCast.resolvedWeatherCity.timeZone)
+        suite.expect(!AIDJRadioCornerSupport.shouldTriggerDailyStarNews(completedTracks: 6, lastStarNewsDay: nil, date: dec12, cast: duoCornerCast)
+                     && AIDJRadioCornerSupport.shouldTriggerDailyStarNews(completedTracks: 7, lastStarNewsDay: nil, date: dec12, cast: duoCornerCast)
+                     && !AIDJRadioCornerSupport.shouldTriggerDailyStarNews(completedTracks: 7, lastStarNewsDay: dec12DayKey, date: dec12, cast: duoCornerCast)
+                     && !AIDJRadioCornerSupport.shouldTriggerDailyStarNews(completedTracks: 14, lastStarNewsDay: dec12DayKey, date: dec12, cast: duoCornerCast),
+                     "shouldTriggerDailyStarNews fires strictly once per calendar day after 7 completed songs")
+
+        suite.expect(AIDJRadioCornerSupport.cornerForTransition(talkSlot: 0, cast: duoCornerCast, completedTracks: 1, lastStarNewsDay: nil, date: dec12) == .dateWeather
+                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 2, cast: duoCornerCast, completedTracks: 7, lastStarNewsDay: nil, date: dec12) == .starNews
+                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 2, cast: duoCornerCast, completedTracks: 8, lastStarNewsDay: dec12DayKey, date: dec12) == .none
+                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 1, cast: duoCornerCast, completedTracks: 3, lastStarNewsDay: nil, date: dec12) == .none,
+                     "cornerForTransition schedules Date/Weather on cadence and Star News once daily at 7 completed tracks")
 
         let starTransitionClips = AIDJVoiceSupport.buildTransitionClips(
             recentTracks: [sampleTrack1],
             nextTrack: track3,
-            trackNumber: 5,
+            trackNumber: 8,
             cast: duoCornerCast,
             korean: true,
             hour: 21,
             cornerKind: .starNews,
             date: dec12
         )
-        suite.expect(starTransitionClips.count == 3 && starTransitionClips[1].text.contains("별그대소식"),
-                     "buildTransitionClips weaves 별그대소식 cleanly between track recap and next track")
+        suite.expect(starTransitionClips.count == 6
+                     && starTransitionClips[0].hostSlot == .secondary
+                     && starTransitionClips[1].hostSlot == .primary
+                     && starTransitionClips[1].text.contains("별그대소식"),
+                     "buildTransitionClips weaves 5-turn duo 별그대소식 seamlessly after secondary-host recap")
+
+        let koAIPlaylistStrings = FeatureStrings.aiPlaylistDJ(.ko)
+        let enAIPlaylistStrings = FeatureStrings.aiPlaylistDJ(.enUS)
+        suite.expect(!koAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains("snumood")
+                     && !enAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains("snumood"),
+                     "user-facing Star News strings contain no internal site names")
 
         let weatherTransitionClips = AIDJVoiceSupport.buildTransitionClips(
             recentTracks: [sampleTrack1],

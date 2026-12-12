@@ -264,6 +264,7 @@ final class AIPlaylistService: ObservableObject {
         let voiceFingerprint: String
         let generationToken: UInt64
         let talkSlot: Int
+        let corner: AIDJRadioCornerKind
     }
 
     private struct QueuedLetterPackage {
@@ -315,6 +316,8 @@ final class AIPlaylistService: ObservableObject {
     private var tracksPlayedSinceLastDJTalk: Int = 0
     private var recentPlayedTracksSinceLastDJTalk: [AIPlaylistTrack] = []
     private var djTalkSlotIndex: Int = 0
+    private var tracksCompletedTodayForStarNews: Int = 0
+    private var starNewsCountDayKey: String = ""
     private var queuedShuffleNextIndex: Int?
     private var directURLToken: UInt64 = 0
 
@@ -326,6 +329,8 @@ final class AIPlaylistService: ObservableObject {
     private init() {
         let savedVol = UserDefaults.standard.object(forKey: DefaultsKey.aiPlaylistVolume) as? Double
         self.volume = Float(min(max(savedVol ?? 0.8, 0), 1))
+        self.starNewsCountDayKey = UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJDailyTrackCountDay) ?? ""
+        self.tracksCompletedTodayForStarNews = max(0, UserDefaults.standard.integer(forKey: DefaultsKey.aiPlaylistDJDailyTrackCount))
         let storedDJFlag = UserDefaults.standard.object(forKey: DefaultsKey.aiPlaylistDJEnabled) as? Bool
         let storedVoiceRaw = UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJVoiceEngine)
         self.djModeEnabled = AIPlaylistSupport.initialDJModeEnabled(
@@ -1938,8 +1943,32 @@ final class AIPlaylistService: ObservableObject {
         return nil
     }
 
+    private func recordCompletedTrackForDailyStarNews(nowDate: Date, timeZone: TimeZone) -> String {
+        let todayKey = AIDJRadioCornerSupport.dayKey(for: nowDate, timeZone: timeZone)
+        if starNewsCountDayKey != todayKey {
+            starNewsCountDayKey = todayKey
+            tracksCompletedTodayForStarNews = 0
+        }
+        tracksCompletedTodayForStarNews += 1
+        UserDefaults.standard.set(starNewsCountDayKey, forKey: DefaultsKey.aiPlaylistDJDailyTrackCountDay)
+        UserDefaults.standard.set(tracksCompletedTodayForStarNews, forKey: DefaultsKey.aiPlaylistDJDailyTrackCount)
+        return todayKey
+    }
+
     func nextTrack(allowDJTransition: Bool = false) {
         guard !tracks.isEmpty else { return }
+
+        // Count every naturally finished song toward today's 7-song Star News threshold
+        // (even if a listener postcard interrupts or the playlist reached its final song).
+        let transitionNow = Date()
+        var countedTodayKey: String?
+        if allowDJTransition, let curIdx = currentTrackIndex, curIdx >= 0, curIdx < tracks.count {
+            let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+            countedTodayKey = recordCompletedTrackForDailyStarNews(
+                nowDate: transitionNow,
+                timeZone: voiceSnap.cast.resolvedWeatherCity.timeZone
+            )
+        }
 
         // If a listener postcard was queued for the next natural song boundary, play it first!
         if djModeEnabled, allowDJTransition, let queuedLetter = pendingLetterPackage {
@@ -1961,6 +1990,9 @@ final class AIPlaylistService: ObservableObject {
             let fromTrack = tracks[curIdx]
             let toTrack = tracks[targetIdx]
             let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+            let nowDate = transitionNow
+            let todayKey = countedTodayKey ?? AIDJRadioCornerSupport.dayKey(for: nowDate, timeZone: voiceSnap.cast.resolvedWeatherCity.timeZone)
+            let lastStarNewsDay = UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJLastStarNewsDay)
 
             // Record this finished track in the current interval window
             tracksPlayedSinceLastDJTalk += 1
@@ -1972,21 +2004,39 @@ final class AIPlaylistService: ObservableObject {
                 }
             }
 
-            if voiceSnap.isReady && AIDJVoiceSupport.shouldSpeakTransition(
+            let starNewsDue = AIDJRadioCornerSupport.shouldTriggerDailyStarNews(
+                completedTracks: tracksCompletedTodayForStarNews,
+                lastStarNewsDay: lastStarNewsDay,
+                date: nowDate,
+                cast: voiceSnap.cast
+            )
+            let regularTalkDue = AIDJVoiceSupport.shouldSpeakTransition(
                 cast: voiceSnap.cast,
                 tracksCompletedSinceLastTalk: tracksPlayedSinceLastDJTalk
-            ) {
+            )
+
+            if voiceSnap.isReady && (starNewsDue || regularTalkDue) {
                 let recentSnapshot = recentPlayedTracksSinceLastDJTalk
                 let recentIDs = recentSnapshot.map(\.id)
                 let talkSlot = djTalkSlotIndex
-                djTalkSlotIndex += 1
+                let corner = AIDJRadioCornerSupport.cornerForTransition(
+                    talkSlot: talkSlot,
+                    cast: voiceSnap.cast,
+                    completedTracks: tracksCompletedTodayForStarNews,
+                    lastStarNewsDay: lastStarNewsDay,
+                    date: nowDate
+                )
+                if corner != .starNews {
+                    djTalkSlotIndex += 1
+                }
                 stateLock.lock()
                 let expectedKey = PreparedTransitionKey(
                     recentTrackIDs: recentIDs,
                     toTrackID: toTrack.id,
                     voiceFingerprint: voiceSnap.fingerprint,
                     generationToken: generationToken,
-                    talkSlot: talkSlot
+                    talkSlot: talkSlot,
+                    corner: corner
                 )
                 let readyClips = (preparedTransitionKey == expectedKey) ? preparedTransitionClips : []
                 if preparedTransitionKey == expectedKey {
@@ -2004,8 +2054,18 @@ final class AIPlaylistService: ObservableObject {
                 tearDownPlayer()
                 MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
 
+                let starNewsClipStartedHandler: ((AIDJSpeechClip) -> Void)? = (corner == .starNews) ? { clip in
+                    if clip.isStarNews {
+                        UserDefaults.standard.set(todayKey, forKey: DefaultsKey.aiPlaylistDJLastStarNewsDay)
+                    }
+                } : nil
+
                 if !readyClips.isEmpty {
-                    playDJSpeechSequence(clips: readyClips, token: tok) { [weak self] in
+                    playDJSpeechSequence(
+                        clips: readyClips,
+                        token: tok,
+                        onClipStarted: starNewsClipStartedHandler
+                    ) { [weak self] in
                         self?.playTrack(at: targetIdx)
                     }
                     return
@@ -2013,9 +2073,7 @@ final class AIPlaylistService: ObservableObject {
 
                 // On-the-fly synthesis fallback (fetches weather off-main when dateWeather corner is due)
                 let isKo = (L10n.shared.language == .ko)
-                let nowDate = Date()
                 let hour = Calendar.current.component(.hour, from: nowDate)
-                let corner = AIDJRadioCornerSupport.cornerForTransition(talkSlot: talkSlot, cast: voiceSnap.cast)
                 playbackState = .loading
                 loadingHint = corner == .starNews
                     ? (isKo ? "별그대소식 밤하늘 코너 준비 중…" : "Preparing Star News corner…")
@@ -2062,7 +2120,11 @@ final class AIPlaylistService: ObservableObject {
                         if prepared.isEmpty || !self.djModeEnabled {
                             self.playTrack(at: targetIdx)
                         } else {
-                            self.playDJSpeechSequence(clips: prepared, token: tok) { [weak self] in
+                            self.playDJSpeechSequence(
+                                clips: prepared,
+                                token: tok,
+                                onClipStarted: starNewsClipStartedHandler
+                            ) { [weak self] in
                                 self?.playTrack(at: targetIdx)
                             }
                         }
@@ -2135,6 +2197,7 @@ final class AIPlaylistService: ObservableObject {
     private func playDJSpeechSequence(
         clips: [PreparedSpeechClip],
         token: UInt64,
+        onClipStarted: ((AIDJSpeechClip) -> Void)? = nil,
         onComplete: @escaping () -> Void
     ) {
         stopDJSpeechOnly(invokeCompletion: false)
@@ -2143,10 +2206,15 @@ final class AIPlaylistService: ObservableObject {
             return
         }
         activeDJCompletion = onComplete
-        playDJClipAt(index: 0, in: clips, token: token)
+        playDJClipAt(index: 0, in: clips, token: token, onClipStarted: onClipStarted)
     }
 
-    private func playDJClipAt(index: Int, in clips: [PreparedSpeechClip], token: UInt64) {
+    private func playDJClipAt(
+        index: Int,
+        in clips: [PreparedSpeechClip],
+        token: UInt64,
+        onClipStarted: ((AIDJSpeechClip) -> Void)? = nil
+    ) {
         stateLock.lock()
         let stale = (playbackToken != token)
         stateLock.unlock()
@@ -2168,7 +2236,7 @@ final class AIPlaylistService: ObservableObject {
             let delegate = AIDJAudioPlayerDelegate()
             delegate.onFinish = { [weak self] in
                 guard let self else { return }
-                self.playDJClipAt(index: index + 1, in: clips, token: token)
+                self.playDJClipAt(index: index + 1, in: clips, token: token, onClipStarted: onClipStarted)
             }
             audioPlayer.delegate = delegate
             djAudioPlayer = audioPlayer
@@ -2178,11 +2246,13 @@ final class AIPlaylistService: ObservableObject {
             activeDJSubtitle = item.clip.text
             playbackState = .playing
             publishToDynamicIsland()
-            if !audioPlayer.play() {
-                playDJClipAt(index: index + 1, in: clips, token: token)
+            if audioPlayer.play() {
+                onClipStarted?(item.clip)
+            } else {
+                playDJClipAt(index: index + 1, in: clips, token: token, onClipStarted: onClipStarted)
             }
         } catch {
-            playDJClipAt(index: index + 1, in: clips, token: token)
+            playDJClipAt(index: index + 1, in: clips, token: token, onClipStarted: onClipStarted)
         }
     }
 
@@ -2205,17 +2275,29 @@ final class AIPlaylistService: ObservableObject {
         guard djModeEnabled else { return }
         let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
         guard voiceSnap.isReady,
-              voiceSnap.cast.speakBetweenTracks,
               let curIdx = currentTrackIndex,
               curIdx >= 0, curIdx < tracks.count else {
             return
         }
-        // Only pre-synthesize when the currently playing track will complete the user's X-track interval.
+        let nowDate = Date()
+        let todayKey = AIDJRadioCornerSupport.dayKey(for: nowDate, timeZone: voiceSnap.cast.resolvedWeatherCity.timeZone)
+        let currentDailyCount = (starNewsCountDayKey == todayKey) ? tracksCompletedTodayForStarNews : 0
+        let projectedDailyCompleted = currentDailyCount + 1
+        let lastStarNewsDay = UserDefaults.standard.string(forKey: DefaultsKey.aiPlaylistDJLastStarNewsDay)
+        let starNewsDue = AIDJRadioCornerSupport.shouldTriggerDailyStarNews(
+            completedTracks: projectedDailyCompleted,
+            lastStarNewsDay: lastStarNewsDay,
+            date: nowDate,
+            cast: voiceSnap.cast
+        )
+        // Only pre-synthesize when the currently playing track will trigger daily Star News
+        // or complete the user's X-track DJ commentary interval.
         let projectedCompleted = tracksPlayedSinceLastDJTalk + 1
-        guard AIDJVoiceSupport.shouldSpeakTransition(
+        let regularTalkDue = voiceSnap.cast.speakBetweenTracks && AIDJVoiceSupport.shouldSpeakTransition(
             cast: voiceSnap.cast,
             tracksCompletedSinceLastTalk: projectedCompleted
-        ) else {
+        )
+        guard starNewsDue || regularTalkDue else {
             return
         }
 
@@ -2234,6 +2316,13 @@ final class AIPlaylistService: ObservableObject {
         let recentIDs = recentBlock.map(\.id)
 
         let upcomingTalkSlot = djTalkSlotIndex
+        let corner = AIDJRadioCornerSupport.cornerForTransition(
+            talkSlot: upcomingTalkSlot,
+            cast: voiceSnap.cast,
+            completedTracks: projectedDailyCompleted,
+            lastStarNewsDay: lastStarNewsDay,
+            date: nowDate
+        )
         stateLock.lock()
         let genTok = generationToken
         let transTok = djTransitionToken
@@ -2242,16 +2331,15 @@ final class AIPlaylistService: ObservableObject {
             toTrackID: toTrack.id,
             voiceFingerprint: voiceSnap.fingerprint,
             generationToken: genTok,
-            talkSlot: upcomingTalkSlot
+            talkSlot: upcomingTalkSlot,
+            corner: corner
         )
         let alreadyReady = (preparedTransitionKey == key && !preparedTransitionClips.isEmpty)
         stateLock.unlock()
         guard !alreadyReady else { return }
 
         let isKo = (L10n.shared.language == .ko)
-        let nowDate = Date()
         let hour = Calendar.current.component(.hour, from: nowDate)
-        let corner = AIDJRadioCornerSupport.cornerForTransition(talkSlot: upcomingTalkSlot, cast: voiceSnap.cast)
 
         djSynthQueue.async { [weak self] in
             guard let self else { return }

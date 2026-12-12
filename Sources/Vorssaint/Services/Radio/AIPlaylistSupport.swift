@@ -1511,7 +1511,7 @@ enum AIPlaylistSupport {
         return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Match-gated precision scorer modeled directly after `games.snumood.com`'s `dj_mood.py` (`_pick`).
+    /// Match-gated precision scorer for curated YouTube track resolution.
     /// Returns `nil` if the candidate fails strict duration (`75...600s`), disqualified-title checks,
     /// or artist/title match gates BEFORE applying official/Topic bonuses.
     static func scoreSeedCandidate(

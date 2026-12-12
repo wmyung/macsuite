@@ -191,7 +191,7 @@ struct WorldRadioGlobeBasis {
 }
 
 /// Pure, unit-testable station parser, URL validator, city clusterer, country searcher,
-/// and 3D globe geometry decoder inspired by games.snumood.com's World Radio.
+/// and 3D globe geometry decoder for World Radio.
 enum WorldRadioSupport {
     static let mirrors = ["de1", "de2", "fi1", "nl1", "at1"]
     static let userAgent = "MacSuite-WorldRadio/1.2"

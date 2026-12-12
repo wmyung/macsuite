@@ -1177,6 +1177,10 @@ enum DefaultsKey {
     static let aiPlaylistDJLocalAssets = "aiPlaylistDJLocalAssets"
     static let aiPlaylistDJHostPrompt = "aiPlaylistDJHostPrompt"
     static let aiPlaylistDJEnabled = "aiPlaylistDJEnabled"
+    static let aiPlaylistDJLastStarNewsDay = "aiPlaylistDJLastStarNewsDay"
+    static let aiPlaylistDJDailyTrackCount = "aiPlaylistDJDailyTrackCount"
+    static let aiPlaylistDJDailyTrackCountDay = "aiPlaylistDJDailyTrackCountDay"
+    static let skyObservatoryLastNASARotationEpoch = "skyObservatoryLastNASARotationEpoch"
 
     // MacAmp Classic MP3 Player (Winamp Homage)
     static let winampVolume = "winampVolume"

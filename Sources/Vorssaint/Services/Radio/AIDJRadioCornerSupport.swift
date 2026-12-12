@@ -130,45 +130,54 @@ struct AIDJStarNewsFact: Equatable {
 enum AIDJRadioCornerSupport {
     static let maxWeatherResponseBytes = 64 * 1024
     static let allowedWeatherHost = "api.open-meteo.com"
+    /// Number of completed songs after which the once-daily "별그대소식" corner plays.
+    static let starNewsTriggerTrackCount = 7
 
     // MARK: - Scheduling
 
+    /// Returns a stable `YYYY-MM-DD` calendar key in the given time zone for once-daily corner gating.
+    static func dayKey(for date: Date, timeZone: TimeZone) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let comps = cal.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+    }
+
+    /// Returns `true` when the once-per-day "별그대소식" corner should play after 7 completed songs.
+    static func shouldTriggerDailyStarNews(
+        completedTracks: Int,
+        lastStarNewsDay: String?,
+        date: Date,
+        cast: AIDJVoiceCastConfig
+    ) -> Bool {
+        guard cast.speakStarNews, completedTracks >= starNewsTriggerTrackCount else {
+            return false
+        }
+        let today = dayKey(for: date, timeZone: cast.resolvedWeatherCity.timeZone)
+        return lastStarNewsDay != today
+    }
+
     /// Decides which special radio corner (if any) accompanies a given inter-track DJ transition slot.
-    /// `talkSlot` starts at 0 for the first inter-track DJ talk of a playlist and increments by 1 each talk.
+    /// - "별그대소식" runs strictly once per calendar day once `completedTracks >= 7`.
+    /// - Date & Weather runs periodically on slots `0, 4, 8...` when enabled.
     static func cornerForTransition(
         talkSlot: Int,
-        cast: AIDJVoiceCastConfig
+        cast: AIDJVoiceCastConfig,
+        completedTracks: Int = 0,
+        lastStarNewsDay: String? = nil,
+        date: Date = Date()
     ) -> AIDJRadioCornerKind {
+        if shouldTriggerDailyStarNews(
+            completedTracks: completedTracks,
+            lastStarNewsDay: lastStarNewsDay,
+            date: date,
+            cast: cast
+        ) {
+            return .starNews
+        }
+        guard cast.speakDateAndWeather else { return .none }
         let slot = max(0, talkSlot)
-        let wantWeather = cast.speakDateAndWeather
-        let wantStar = cast.speakStarNews
-        guard wantWeather || wantStar else { return .none }
-
-        if wantWeather && wantStar {
-            // Mirror dj_mood.py cadence: date/weather on slots 0, 4, 8..., star news between them (slots 2, 6, 10...
-            // or slots 1, 3, 5... when the user sets commentary interval >= 3 so star news still arrives around song 5-6).
-            if slot % 4 == 0 {
-                return .dateWeather
-            }
-            if cast.clampedCommentaryInterval >= 3 {
-                if slot % 4 == 1 || slot % 4 == 3 {
-                    return .starNews
-                }
-            } else if slot % 4 == 2 {
-                return .starNews
-            }
-            return .none
-        }
-
-        if wantWeather {
-            return (slot % 4 == 0) ? .dateWeather : .none
-        }
-
-        // Only star news enabled: play on slots 1, 5, 9... (or 0, 3, 6... when interval >= 3)
-        if cast.clampedCommentaryInterval >= 3 {
-            return (slot % 3 == 0) ? .starNews : .none
-        }
-        return (slot % 4 == 1) ? .starNews : .none
+        return (slot % 4 == 0) ? .dateWeather : .none
     }
 
     // MARK: - Korean Phonetic Helpers (TTS-safe)
@@ -746,8 +755,8 @@ enum AIDJRadioCornerSupport {
         )
     }
 
-    /// Builds warm, poetic, TTS-safe "별그대소식 (오늘의 밤하늘)" DJ radio corner clips
-    /// modeled directly after `games.snumood.com`'s DJ Star News segment.
+    /// Builds warm, poetic, TTS-safe "별그대소식 (오늘의 밤하늘)" DJ radio corner clips.
+    /// In two-host mode (`cast.duoMode == true`), generates a natural multi-turn dialogue between both DJs.
     static func buildStarNewsClips(
         fact: AIDJStarNewsFact,
         cast: AIDJVoiceCastConfig,
@@ -786,11 +795,7 @@ enum AIDJRadioCornerSupport {
         }
 
         if korean {
-            let cornerTitle = cast.duoMode
-                ? "\(koreanParticle(host1, consonant: "과", vowel: "와")) \(host2)의 별그대소식, 오늘의 밤하늘 코너입니다."
-                : "\(host1)의 별그대소식, 오늘의 밤하늘 코너입니다."
-
-            let sceneLine = "오늘 밤 아홉 시쯤 \(star.directionKo)을 올려다보시면 \(star.nameKo)가 환하게 빛나고 있어요. \(star.storyKo)"
+            let sceneLine = "오늘 밤 아홉 시쯤 \(star.directionKo)을 올려다보시면 \(koreanParticle(star.nameKo, consonant: "이", vowel: "가")) 환하게 빛나고 있어요. \(star.storyKo)"
 
             let skyExtraLine: String
             if let shower = fact.activeShower {
@@ -809,33 +814,63 @@ enum AIDJRadioCornerSupport {
             } else if let asterism = fact.asterismKo {
                 let fullSoon = fact.daysToFullMoon <= 2.5
                     ? "며칠 안에 둥근 보름달도 만나실 수 있어요."
-                    : "오늘은 \(fact.moonPhaseKo)이 밤하늘에 잔잔하게 떠 있어요."
+                    : "오늘은 \(koreanParticle(fact.moonPhaseKo, consonant: "이", vowel: "가")) 밤하늘에 잔잔하게 떠 있어요."
                 skyExtraLine = "\(star.brightestStarKo) 주변으로 \(asterism)도 함께 그려져요. \(fullSoon)"
             } else {
-                skyExtraLine = "\(star.brightestStarKo) 빛이 참 고운 밤이에요. 오늘은 \(fact.moonPhaseKo)과 함께 밤하늘이 차분하게 열려 있어요."
+                skyExtraLine = "\(star.brightestStarKo) 빛이 참 고운 밤이에요. 오늘은 \(koreanParticle(fact.moonPhaseKo, consonant: "과", vowel: "와")) 함께 밤하늘이 차분하게 열려 있어요."
             }
 
             if cast.duoMode {
-                let line1 = "\(cornerTitle) \(sceneLine)"
-                let line2 = "\(skyExtraLine) \(nextTrackLeadDisplay)"
-                let line2Spoken = "\(skyExtraLine) \(nextTrackLeadSpoken)"
+                let turn1 = "지금부터는 하루 한 번 찾아오는 별그대소식, 오늘의 밤하늘 시간이에요. \(host2) 씨, 오늘 밤에는 어떤 별자리를 먼저 찾아보면 좋을까요?"
+                let turn2 = sceneLine
+                let turn3 = "와, \(star.brightestStarKo) 이야기만 들어도 오늘 밤 하늘이 궁금해지네요. 달 모양이나 다른 볼거리도 함께 보일까요?"
+                let turn4 = "네, \(skyExtraLine)"
+                let turn5Display = "하늘이 맑다면 잠깐 고개를 들어 보시면 참 좋겠어요. \(nextTrackLeadDisplay)"
+                let turn5Spoken = "하늘이 맑다면 잠깐 고개를 들어 보시면 참 좋겠어요. \(nextTrackLeadSpoken)"
                 return [
                     AIDJSpeechClip(
                         hostSlot: .primary,
                         hostName: host1,
-                        text: line1,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(line1, korean: true),
-                        lang: lang
+                        text: turn1,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn1, korean: true),
+                        lang: lang,
+                        isStarNews: true
                     ),
                     AIDJSpeechClip(
                         hostSlot: .secondary,
                         hostName: host2,
-                        text: line2,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(line2Spoken, korean: true),
-                        lang: lang
+                        text: turn2,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn2, korean: true),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: turn3,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn3, korean: true),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .secondary,
+                        hostName: host2,
+                        text: turn4,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn4, korean: true),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: turn5Display,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn5Spoken, korean: true),
+                        lang: lang,
+                        isStarNews: true
                     ),
                 ]
             } else {
+                let cornerTitle = "\(host1)의 별그대소식, 오늘의 밤하늘 코너입니다."
                 let line1 = "\(cornerTitle) \(sceneLine)"
                 let line2 = "\(skyExtraLine) \(nextTrackLeadDisplay)"
                 let line2Spoken = "\(skyExtraLine) \(nextTrackLeadSpoken)"
@@ -845,21 +880,20 @@ enum AIDJRadioCornerSupport {
                         hostName: host1,
                         text: line1,
                         spokenText: AIDJVoiceSupport.sanitizeForTTS(line1, korean: true),
-                        lang: lang
+                        lang: lang,
+                        isStarNews: true
                     ),
                     AIDJSpeechClip(
                         hostSlot: .primary,
                         hostName: host1,
                         text: line2,
                         spokenText: AIDJVoiceSupport.sanitizeForTTS(line2Spoken, korean: true),
-                        lang: lang
+                        lang: lang,
+                        isStarNews: true
                     ),
                 ]
             }
         } else {
-            let cornerTitle = cast.duoMode
-                ? "Welcome to \(host1) and \(host2)'s Star News, tonight's night-sky corner."
-                : "Welcome to \(host1)'s Star News, tonight's night-sky corner."
             let sceneLine = "Around nine tonight, look \(star.directionEn) to spot \(star.nameEn). \(star.storyEn)"
             let extraLine: String
             if let shower = fact.activeShower {
@@ -869,27 +903,79 @@ enum AIDJRadioCornerSupport {
             } else {
                 extraLine = "Tonight's sky features a gentle \(fact.moonPhaseEn) alongside \(star.brightestStarEn)."
             }
-            let secondSlot: AIDJHostSlot = cast.duoMode ? .secondary : .primary
-            let secondName = cast.duoMode ? host2 : host1
-            let line1 = "\(cornerTitle) \(sceneLine)"
-            let line2 = "\(extraLine) \(nextTrackLeadDisplay)"
-            let line2Spoken = "\(extraLine) \(nextTrackLeadSpoken)"
-            return [
-                AIDJSpeechClip(
-                    hostSlot: .primary,
-                    hostName: host1,
-                    text: line1,
-                    spokenText: AIDJVoiceSupport.sanitizeForTTS(line1, korean: false),
-                    lang: lang
-                ),
-                AIDJSpeechClip(
-                    hostSlot: secondSlot,
-                    hostName: secondName,
-                    text: line2,
-                    spokenText: AIDJVoiceSupport.sanitizeForTTS(line2Spoken, korean: false),
-                    lang: lang
-                ),
-            ]
+            if cast.duoMode {
+                let turn1 = "Time for our daily Star News, tonight's night-sky corner. \(host2), what should we look for first in tonight's sky?"
+                let turn2 = sceneLine
+                let turn3 = "That makes me want to step outside and spot \(star.brightestStarEn). How is the moonlight looking tonight?"
+                let turn4 = extraLine
+                let turn5Display = nextTrackLeadDisplay
+                let turn5Spoken = nextTrackLeadSpoken
+                return [
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: turn1,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn1, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .secondary,
+                        hostName: host2,
+                        text: turn2,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn2, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: turn3,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn3, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .secondary,
+                        hostName: host2,
+                        text: turn4,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn4, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: turn5Display,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn5Spoken, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                ]
+            } else {
+                let cornerTitle = "Welcome to \(host1)'s Star News, tonight's night-sky corner."
+                let line1 = "\(cornerTitle) \(sceneLine)"
+                let line2 = "\(extraLine) \(nextTrackLeadDisplay)"
+                let line2Spoken = "\(extraLine) \(nextTrackLeadSpoken)"
+                return [
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: line1,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(line1, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: line2,
+                        spokenText: AIDJVoiceSupport.sanitizeForTTS(line2Spoken, korean: false),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                ]
+            }
         }
     }
 }

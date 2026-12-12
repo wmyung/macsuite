@@ -345,6 +345,38 @@ struct SkyObservatorySettings: View {
                 .frame(width: 240)
             }
 
+            if service.config.wallpaperMode == .cycle {
+                HStack {
+                    Text(strings.wallpaperCycleIntervalLabel)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { SkyObservatoryPhotoInterval.nearest(to: service.config.cycleIntervalSeconds) },
+                        set: { newVal in service.updateConfig { $0.cycleIntervalSeconds = newVal.rawValue } }
+                    )) {
+                        ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
+                            Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+            } else if service.config.wallpaperMode == .nasaPhoto {
+                HStack {
+                    Text(strings.nasaPhotoIntervalLabel)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { SkyObservatoryPhotoInterval(rawValue: service.config.nasaPhotoIntervalSeconds) ?? .fiveMinutes },
+                        set: { newVal in service.updateConfig { $0.nasaPhotoIntervalSeconds = newVal.rawValue } }
+                    )) {
+                        ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
+                            Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+            }
+
             Toggle(strings.wallpaperAllDisplaysToggle, isOn: binding(\.wallpaperAllDisplays))
 
             if !service.config.wallpaperMode.isNASAPhotoMode {
@@ -421,6 +453,23 @@ struct SkyObservatorySettings: View {
                 }
                 .labelsHidden()
                 .frame(width: 240)
+            }
+
+            if service.config.screenSaverMode == .cycle {
+                HStack {
+                    Text(strings.wallpaperCycleIntervalLabel)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { SkyObservatoryPhotoInterval.nearest(to: service.config.cycleIntervalSeconds) },
+                        set: { newVal in service.updateConfig { $0.cycleIntervalSeconds = newVal.rawValue } }
+                    )) {
+                        ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
+                            Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
             }
 
             HStack {
