@@ -924,5 +924,131 @@ enum AIPlaylistTests {
         let titleOccurrences = openingSpoken.components(separatedBy: "밤편지").count - 1
         suite.expect(titleOccurrences == 1 && openingSpoken.contains("조용한 밤에 듣기 좋은"),
                      "opening DJ script announces the song title exactly once without repeating it in reason")
+
+        // MARK: v1.14.2 Stage-2 Adherence + Date/Weather + 별그대소식 Star News Corner
+        suite.expect(AIPlaylistSupport.shouldFetchMoodReferences(for: "비 오는 밤 재즈")
+                     && !AIPlaylistSupport.shouldFetchMoodReferences(for: "90년대 김광석이랑 유재하 위주로만 잔잔하게 틀어줘")
+                     && !AIPlaylistSupport.shouldFetchMoodReferences(for: "피아노만")
+                     && !AIPlaylistSupport.shouldFetchMoodReferences(for: "instrumental jazz without vocals"),
+                     "shouldFetchMoodReferences keeps short broad moods and disables noisy playlists for specific/constrained instructions")
+
+        let stage2AnchoredPrompt = AIPlaylistSupport.buildCurationPrompt(
+            keyword: "90년대 한국 포크 발라드만",
+            count: 15,
+            korean: true,
+            avoid: ["김광석 - 서른 즈음에"],
+            continuationNote: "앞선 첫 5곡과 정확히 같은 지시를 유지하세요.",
+            includeDJ: true,
+            anchorTracks: ["김광석 - 서른 즈음에", "유재하 - 사랑하기 때문에"]
+        )
+        suite.expect(stage2AnchoredPrompt.contains("<anchor_songs>")
+                     && stage2AnchoredPrompt.contains("김광석 - 서른 즈음에")
+                     && stage2AnchoredPrompt.contains("STRICT INSTRUCTION ADHERENCE"),
+                     "Stage 2 curation prompt carries anchor_songs and strict full-list instruction adherence")
+
+        // Korean Sino-number TTS helper
+        suite.expect(AIDJRadioCornerSupport.koreanSinoNumber(0) == "영"
+                     && AIDJRadioCornerSupport.koreanSinoNumber(7) == "칠"
+                     && AIDJRadioCornerSupport.koreanSinoNumber(12) == "십이"
+                     && AIDJRadioCornerSupport.koreanSinoNumber(24) == "이십사"
+                     && AIDJRadioCornerSupport.koreanSinoNumber(-3) == "영하 삼",
+                     "koreanSinoNumber formats positive, zero, and sub-zero temperatures cleanly for Korean TTS")
+
+        // Open-Meteo URL & JSON parser
+        let meteoURL = AIDJRadioCornerSupport.openMeteoURL(for: .seoul)
+        suite.expect(meteoURL?.scheme == "https" && meteoURL?.host == "api.open-meteo.com",
+                     "openMeteoURL strictly targets HTTPS api.open-meteo.com")
+        let meteoJSON = Data(#"{"current":{"temperature_2m":4.2,"weather_code":0}}"#.utf8)
+        let parsedWeather = AIDJRadioCornerSupport.parseOpenMeteoJSON(meteoJSON)
+        suite.expect(parsedWeather?.weatherCode == 0 && parsedWeather?.temperatureC == 4.2,
+                     "parseOpenMeteoJSON decodes valid current temperature and WMO weather code")
+        suite.expect(AIDJRadioCornerSupport.parseOpenMeteoJSON(Data(#"{"current":{"temperature_2m":999,"weather_code":0}}"#.utf8)) == nil,
+                     "parseOpenMeteoJSON rejects out-of-range temperature values")
+
+        // Date & Weather briefing (online + offline fallback)
+        var seoulCal = Calendar(identifier: .gregorian)
+        seoulCal.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        let dec12 = seoulCal.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 20, minute: 30))!
+        let dwOnline = AIDJRadioCornerSupport.buildDateWeatherBriefing(
+            date: dec12,
+            city: .seoul,
+            weather: parsedWeather,
+            korean: true,
+            variantSeed: 0
+        )
+        suite.expect(dwOnline.display.contains("12월 12일")
+                     && dwOnline.display.contains("서울")
+                     && dwOnline.spoken.contains("십이월 십이일")
+                     && dwOnline.spoken.contains("사 도")
+                     && dwOnline.spoken.range(of: "[0-9]", options: .regularExpression) == nil,
+                     "Korean date/weather briefing speaks Hangul numerals without Arabic digits")
+
+        let dwOffline = AIDJRadioCornerSupport.buildDateWeatherBriefing(
+            date: dec12,
+            city: .seoul,
+            weather: nil,
+            korean: true,
+            variantSeed: 1
+        )
+        suite.expect(dwOffline.spoken.contains("십이월 십이일") && !dwOffline.spoken.contains("기온"),
+                     "offline date/weather briefing gracefully announces today's date without stalling on weather")
+
+        // "별그대소식" astronomical night-sky engine (Dec 12 in Seoul: winter constellations + Geminid shower)
+        let decSky = AIDJRadioCornerSupport.computeStarNews(date: dec12, city: .seoul)
+        suite.expect(!decSky.featuredConstellation.nameKo.isEmpty
+                     && decSky.featuredConstellation.altitudeDeg >= 22.0
+                     && decSky.activeShower?.nameKo == "쌍둥이자리 유성우"
+                     && (0...100).contains(decSky.moonIlluminationPercent),
+                     "computeStarNews computes visible winter constellation, moon illumination, and active Geminid shower on Dec 12")
+
+        var duoCornerCast = AIDJVoiceCastConfig.default
+        duoCornerCast.duoMode = true
+        duoCornerCast.host1.displayName = "제니"
+        duoCornerCast.host2.displayName = "보검"
+        let starClips = AIDJRadioCornerSupport.buildStarNewsClips(
+            fact: decSky,
+            cast: duoCornerCast,
+            korean: true,
+            nextTrack: track3
+        )
+        suite.expect(starClips.count == 2
+                     && starClips[0].text.contains("별그대소식")
+                     && starClips[0].text.contains(decSky.featuredConstellation.nameKo)
+                     && starClips[1].text.contains("사건의 지평선")
+                     && starClips[0].spokenText.range(of: "[0-9]", options: .regularExpression) == nil,
+                     "buildStarNewsClips creates TTS-safe duo 별그대소식 clips with constellation story and next-track handoff")
+
+        // Transition corner cadence & buildTransitionClips integration
+        suite.expect(AIDJRadioCornerSupport.cornerForTransition(talkSlot: 0, cast: duoCornerCast) == .dateWeather
+                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 2, cast: duoCornerCast) == .starNews
+                     && AIDJRadioCornerSupport.cornerForTransition(talkSlot: 1, cast: duoCornerCast) == .none,
+                     "cornerForTransition interleaves Date/Weather and 별그대소식 naturally across DJ talk slots")
+
+        let starTransitionClips = AIDJVoiceSupport.buildTransitionClips(
+            recentTracks: [sampleTrack1],
+            nextTrack: track3,
+            trackNumber: 5,
+            cast: duoCornerCast,
+            korean: true,
+            hour: 21,
+            cornerKind: .starNews,
+            date: dec12
+        )
+        suite.expect(starTransitionClips.count == 3 && starTransitionClips[1].text.contains("별그대소식"),
+                     "buildTransitionClips weaves 별그대소식 cleanly between track recap and next track")
+
+        let weatherTransitionClips = AIDJVoiceSupport.buildTransitionClips(
+            recentTracks: [sampleTrack1],
+            nextTrack: track3,
+            trackNumber: 2,
+            cast: duoCornerCast,
+            korean: true,
+            hour: 20,
+            cornerKind: .dateWeather,
+            date: dec12,
+            weather: parsedWeather
+        )
+        suite.expect(weatherTransitionClips.count == 3 && weatherTransitionClips[1].text.contains("서울"),
+                     "buildTransitionClips inserts Date/Weather briefing cleanly between recap and next song")
     }
 }

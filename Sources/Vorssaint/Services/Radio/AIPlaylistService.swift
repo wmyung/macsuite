@@ -263,6 +263,7 @@ final class AIPlaylistService: ObservableObject {
         let toTrackID: String
         let voiceFingerprint: String
         let generationToken: UInt64
+        let talkSlot: Int
     }
 
     private struct QueuedLetterPackage {
@@ -313,6 +314,7 @@ final class AIPlaylistService: ObservableObject {
     private var pendingLetterPackage: QueuedLetterPackage?
     private var tracksPlayedSinceLastDJTalk: Int = 0
     private var recentPlayedTracksSinceLastDJTalk: [AIPlaylistTrack] = []
+    private var djTalkSlotIndex: Int = 0
     private var queuedShuffleNextIndex: Int?
     private var directURLToken: UInt64 = 0
 
@@ -497,6 +499,7 @@ final class AIPlaylistService: ObservableObject {
         pendingOpeningIntro = nil
         tracksPlayedSinceLastDJTalk = 0
         recentPlayedTracksSinceLastDJTalk = []
+        djTalkSlotIndex = 0
         djNotice = nil
         stopPlaybackOnly()
 
@@ -527,8 +530,9 @@ final class AIPlaylistService: ObservableObject {
             self.loadPersistentStoresIfNeeded()
             let recentAvoid = self.recentAvoidList(limit: 30)
 
-            // Fetch real community mood playlist songs (bounded <= 3.5s, cached 12h) just like dj_mood.py.
-            let referenceTracks = (engine == .youtubeDirect)
+            // Fetch community mood playlist songs only for short, broad mood phrases;
+            // detailed or constrained user instructions skip noisy community playlists so tracks 6+ never drift.
+            let referenceTracks = (engine == .youtubeDirect || !AIPlaylistSupport.shouldFetchMoodReferences(for: keyword))
                 ? []
                 : Self.fetchMoodReferenceTracks(keyword: keyword, korean: isKo, isCancelled: isStale)
             if isStale() { return }
@@ -569,7 +573,8 @@ final class AIPlaylistService: ObservableObject {
                         self.generationState = .resolving(resolved: 0, total: totalTarget, engineLabel: curated1.engineDetail)
                     }
 
-                    // Launch Stage 2 curation in parallel while Stage 1 tracks resolve!
+                    // Launch Stage 2 curation in parallel while Stage 1 tracks resolve,
+                    // anchoring Stage 2 strictly to Stage 1's tracks & user instruction so tracks 6+ never drift!
                     var stage2Plan: AIPlaylistCurationPlan?
                     let stage2Group = DispatchGroup()
                     if useTwoStage {
@@ -578,6 +583,9 @@ final class AIPlaylistService: ObservableObject {
                         let stage1Avoid = plan1.seeds.map { $0.artist.isEmpty ? $0.title : "\($0.artist) - \($0.title)" }
                         let combinedAvoid = Array((stage1Avoid + recentAvoid).prefix(40))
                         let stage2Engine = curated1.engineUsed
+                        let stage2Continuity = isKo
+                            ? "앞선 첫 5곡과 정확히 같은 지시·장르·시대·언어·분위기를 끝까지 엄격히 유지해 이어서 선곡하세요. 무관한 장르나 임의의 인기곡으로 벗어나지 마세요."
+                            : "Strictly maintain the exact same listener instruction, genre, era, language, and mood established by the first 5 tracks; never drift into unrelated songs."
                         stage2Group.enter()
                         self.stage2Queue.async {
                             defer { stage2Group.leave() }
@@ -589,10 +597,12 @@ final class AIPlaylistService: ObservableObject {
                                 preferredOllamaModel: preferredOllamaModel,
                                 korean: isKo,
                                 avoid: combinedAvoid,
+                                continuationNote: stage2Continuity,
                                 djToneHint: djToneHint,
                                 djHostingPrompt: djHostingPrompt,
                                 includeDJ: djEnabled,
                                 referenceTracks: referenceTracks,
+                                anchorTracks: stage1Avoid,
                                 isCancelled: isStale
                             ) {
                                 stage2Plan = res2.plan
@@ -643,11 +653,11 @@ final class AIPlaylistService: ObservableObject {
                         }
                     }
 
-                    // Wait for Stage 2 and stream remaining tracks seamlessly (with leftover Stage 1 seeds as backup)
+                    // Wait for Stage 2 and stream remaining tracks seamlessly (resolve high-confidence Stage 1 leftovers first!)
                     if useTwoStage {
                         stage2Group.wait()
                         if isStale() { return }
-                        let stage2Seeds = (stage2Plan?.seeds ?? []) + leftoverStage1Seeds
+                        let stage2Seeds = leftoverStage1Seeds + (stage2Plan?.seeds ?? [])
                         if !stage2Seeds.isEmpty {
                             let newTotal = min(clampedCount, max(clampedCount, resolvedCount + stage2Seeds.count))
                             for seed in stage2Seeds {
@@ -1181,10 +1191,11 @@ final class AIPlaylistService: ObservableObject {
                 continueToneHint = nil
                 continueHostPrompt = nil
             }
-            let referenceTracks = (engine == .youtubeDirect)
+            let refKeyword = trimmedNote.isEmpty ? baseKeyword : "\(baseKeyword) \(trimmedNote)"
+            let referenceTracks = (engine == .youtubeDirect || !AIPlaylistSupport.shouldFetchMoodReferences(for: refKeyword))
                 ? []
                 : Self.fetchMoodReferenceTracks(
-                    keyword: trimmedNote.isEmpty ? baseKeyword : "\(baseKeyword) \(trimmedNote)",
+                    keyword: refKeyword,
                     korean: isKo,
                     isCancelled: isStale
                 )
@@ -1202,6 +1213,7 @@ final class AIPlaylistService: ObservableObject {
                     djHostingPrompt: continueHostPrompt,
                     includeDJ: djEnabled,
                     referenceTracks: referenceTracks,
+                    anchorTracks: Array(avoidCurrent.prefix(12)),
                     isCancelled: isStale
                 ) {
                     for seed in curated.plan.seeds {
@@ -1564,6 +1576,7 @@ final class AIPlaylistService: ObservableObject {
         openingIntroSpokenForToken = genToken
         tracksPlayedSinceLastDJTalk = 0
         recentPlayedTracksSinceLastDJTalk = []
+        djTalkSlotIndex = 0
         let isKo = (L10n.shared.language == .ko)
         let firstTrack = tracks[index]
         let hour = Calendar.current.component(.hour, from: Date())
@@ -1790,6 +1803,79 @@ final class AIPlaylistService: ObservableObject {
         stopDJSpeechOnly(invokeCompletion: true)
     }
 
+    /// Plays today's "별그대소식 (오늘의 밤하늘 별자리)" DJ corner immediately on demand.
+    func playStarNewsNow() {
+        guard djModeEnabled else { return }
+        let isKo = (L10n.shared.language == .ko)
+        let voiceSnap = AIDJVoiceService.shared.synthesisSnapshot()
+        let fact = AIDJRadioCornerSupport.computeStarNews(date: Date(), city: voiceSnap.cast.resolvedWeatherCity)
+        let clips = AIDJRadioCornerSupport.buildStarNewsClips(
+            fact: fact,
+            cast: voiceSnap.cast,
+            korean: isKo,
+            useStyleFallback: voiceSnap.engine == .supertonic3,
+            nextTrack: nil
+        )
+        guard !clips.isEmpty else { return }
+
+        guard voiceSnap.isReady else {
+            activeDJSpeakerName = clips.first?.hostName ?? "DJ"
+            activeDJSubtitle = clips.map(\.text).joined(separator: " ")
+            djNotice = isKo
+                ? "DJ 음성이 꺼져 있어 별그대소식을 자막으로 표시했습니다."
+                : "Voice engine is off; displaying Star News as captions."
+            return
+        }
+
+        let wasPlayingTrackIndex = (playbackState == .playing && !isDJSpeaking) ? currentTrackIndex : nil
+        stateLock.lock()
+        playbackToken &+= 1
+        let tok = playbackToken
+        stateLock.unlock()
+
+        tearDownPlayer()
+        MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
+        playbackState = .loading
+        loadingHint = isKo ? "별그대소식 밤하늘 코너 준비 중…" : "Preparing Star News corner…"
+        djNotice = nil
+
+        djSynthQueue.async { [weak self] in
+            guard let self else { return }
+            let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                return self.playbackToken != tok
+            }
+            DispatchQueue.main.async {
+                self.stateLock.lock()
+                let stale = (self.playbackToken != tok)
+                self.stateLock.unlock()
+                guard !stale else { return }
+                self.loadingHint = ""
+                guard !prepared.isEmpty else {
+                    self.activeDJSpeakerName = clips.first?.hostName ?? "DJ"
+                    self.activeDJSubtitle = clips.map(\.text).joined(separator: " ")
+                    if let resumeIdx = wasPlayingTrackIndex, resumeIdx < self.tracks.count {
+                        self.playTrack(at: resumeIdx)
+                    } else {
+                        self.playbackState = .stopped
+                        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+                    }
+                    return
+                }
+                self.playDJSpeechSequence(clips: prepared, token: tok) { [weak self] in
+                    guard let self else { return }
+                    if let resumeIdx = wasPlayingTrackIndex, resumeIdx < self.tracks.count {
+                        self.playTrack(at: resumeIdx)
+                    } else {
+                        self.playbackState = .stopped
+                        NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+                    }
+                }
+            }
+        }
+    }
+
     func togglePlayPause() {
         if isDJSpeaking, let dj = djAudioPlayer {
             if dj.isPlaying {
@@ -1892,12 +1978,15 @@ final class AIPlaylistService: ObservableObject {
             ) {
                 let recentSnapshot = recentPlayedTracksSinceLastDJTalk
                 let recentIDs = recentSnapshot.map(\.id)
+                let talkSlot = djTalkSlotIndex
+                djTalkSlotIndex += 1
                 stateLock.lock()
                 let expectedKey = PreparedTransitionKey(
                     recentTrackIDs: recentIDs,
                     toTrackID: toTrack.id,
                     voiceFingerprint: voiceSnap.fingerprint,
-                    generationToken: generationToken
+                    generationToken: generationToken,
+                    talkSlot: talkSlot
                 )
                 let readyClips = (preparedTransitionKey == expectedKey) ? preparedTransitionClips : []
                 if preparedTransitionKey == expectedKey {
@@ -1922,45 +2011,64 @@ final class AIPlaylistService: ObservableObject {
                     return
                 }
 
-                // On-the-fly synthesis fallback (e.g. if shuffle/track ended before pre-synthesis finished)
+                // On-the-fly synthesis fallback (fetches weather off-main when dateWeather corner is due)
                 let isKo = (L10n.shared.language == .ko)
-                let hour = Calendar.current.component(.hour, from: Date())
-                let clips = AIDJVoiceSupport.buildTransitionClips(
-                    recentTracks: recentSnapshot,
-                    nextTrack: toTrack,
-                    trackNumber: targetIdx + 1,
-                    cast: voiceSnap.cast,
-                    korean: isKo,
-                    hour: hour,
-                    useStyleFallback: voiceSnap.engine == .supertonic3
-                )
-                if !clips.isEmpty {
-                    playbackState = .loading
-                    loadingHint = isKo ? "DJ 멘트 준비 중…" : "Preparing DJ commentary…"
-                    djSynthQueue.async { [weak self] in
-                        guard let self else { return }
-                        let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
-                            self.stateLock.lock()
-                            defer { self.stateLock.unlock() }
-                            return self.playbackToken != tok
-                        }
+                let nowDate = Date()
+                let hour = Calendar.current.component(.hour, from: nowDate)
+                let corner = AIDJRadioCornerSupport.cornerForTransition(talkSlot: talkSlot, cast: voiceSnap.cast)
+                playbackState = .loading
+                loadingHint = corner == .starNews
+                    ? (isKo ? "별그대소식 밤하늘 코너 준비 중…" : "Preparing Star News corner…")
+                    : (isKo ? "DJ 멘트 준비 중…" : "Preparing DJ commentary…")
+                djSynthQueue.async { [weak self] in
+                    guard let self else { return }
+                    let weather: AIDJWeatherReading? = (corner == .dateWeather)
+                        ? AIDJWeatherFetcher.shared.fetchSync(for: voiceSnap.cast.resolvedWeatherCity)
+                        : nil
+                    let clips = AIDJVoiceSupport.buildTransitionClips(
+                        recentTracks: recentSnapshot,
+                        nextTrack: toTrack,
+                        trackNumber: targetIdx + 1,
+                        cast: voiceSnap.cast,
+                        korean: isKo,
+                        hour: hour,
+                        useStyleFallback: voiceSnap.engine == .supertonic3,
+                        cornerKind: corner,
+                        date: nowDate,
+                        weather: weather
+                    )
+                    guard !clips.isEmpty else {
                         DispatchQueue.main.async {
                             self.stateLock.lock()
                             let stale = (self.playbackToken != tok)
                             self.stateLock.unlock()
                             guard !stale else { return }
                             self.loadingHint = ""
-                            if prepared.isEmpty || !self.djModeEnabled {
-                                self.playTrack(at: targetIdx)
-                            } else {
-                                self.playDJSpeechSequence(clips: prepared, token: tok) { [weak self] in
-                                    self?.playTrack(at: targetIdx)
-                                }
+                            self.playTrack(at: targetIdx)
+                        }
+                        return
+                    }
+                    let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
+                        self.stateLock.lock()
+                        defer { self.stateLock.unlock() }
+                        return self.playbackToken != tok
+                    }
+                    DispatchQueue.main.async {
+                        self.stateLock.lock()
+                        let stale = (self.playbackToken != tok)
+                        self.stateLock.unlock()
+                        guard !stale else { return }
+                        self.loadingHint = ""
+                        if prepared.isEmpty || !self.djModeEnabled {
+                            self.playTrack(at: targetIdx)
+                        } else {
+                            self.playDJSpeechSequence(clips: prepared, token: tok) { [weak self] in
+                                self?.playTrack(at: targetIdx)
                             }
                         }
                     }
-                    return
                 }
+                return
             }
         }
 
@@ -2125,6 +2233,7 @@ final class AIPlaylistService: ObservableObject {
         }
         let recentIDs = recentBlock.map(\.id)
 
+        let upcomingTalkSlot = djTalkSlotIndex
         stateLock.lock()
         let genTok = generationToken
         let transTok = djTransitionToken
@@ -2132,32 +2241,44 @@ final class AIPlaylistService: ObservableObject {
             recentTrackIDs: recentIDs,
             toTrackID: toTrack.id,
             voiceFingerprint: voiceSnap.fingerprint,
-            generationToken: genTok
+            generationToken: genTok,
+            talkSlot: upcomingTalkSlot
         )
         let alreadyReady = (preparedTransitionKey == key && !preparedTransitionClips.isEmpty)
         stateLock.unlock()
         guard !alreadyReady else { return }
 
         let isKo = (L10n.shared.language == .ko)
-        let hour = Calendar.current.component(.hour, from: Date())
-        let clips = AIDJVoiceSupport.buildTransitionClips(
-            recentTracks: recentBlock,
-            nextTrack: toTrack,
-            trackNumber: targetIdx + 1,
-            cast: voiceSnap.cast,
-            korean: isKo,
-            hour: hour,
-            useStyleFallback: voiceSnap.engine == .supertonic3
-        )
-        guard !clips.isEmpty else { return }
+        let nowDate = Date()
+        let hour = Calendar.current.component(.hour, from: nowDate)
+        let corner = AIDJRadioCornerSupport.cornerForTransition(talkSlot: upcomingTalkSlot, cast: voiceSnap.cast)
 
         djSynthQueue.async { [weak self] in
             guard let self else { return }
-            let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap) {
+            let isCancelledCheck: () -> Bool = {
                 self.stateLock.lock()
                 defer { self.stateLock.unlock() }
                 return self.generationToken != genTok || self.djTransitionToken != transTok
             }
+            if isCancelledCheck() { return }
+            let weather: AIDJWeatherReading? = (corner == .dateWeather)
+                ? AIDJWeatherFetcher.shared.fetchSync(for: voiceSnap.cast.resolvedWeatherCity)
+                : nil
+            if isCancelledCheck() { return }
+            let clips = AIDJVoiceSupport.buildTransitionClips(
+                recentTracks: recentBlock,
+                nextTrack: toTrack,
+                trackNumber: targetIdx + 1,
+                cast: voiceSnap.cast,
+                korean: isKo,
+                hour: hour,
+                useStyleFallback: voiceSnap.engine == .supertonic3,
+                cornerKind: corner,
+                date: nowDate,
+                weather: weather
+            )
+            guard !clips.isEmpty else { return }
+            let prepared = self.synthesizeClipsSync(clips, snapshot: voiceSnap, isCancelled: isCancelledCheck)
             guard !prepared.isEmpty else { return }
             self.stateLock.lock()
             if self.generationToken == genTok && self.djTransitionToken == transTok {
@@ -2211,6 +2332,7 @@ final class AIPlaylistService: ObservableObject {
         consecutiveFailures = 0
         tracksPlayedSinceLastDJTalk = 0
         recentPlayedTracksSinceLastDJTalk = []
+        djTalkSlotIndex = 0
         if autoplay && !tracks.isEmpty {
             playTrack(at: 0)
         } else {
@@ -2738,7 +2860,10 @@ final class AIPlaylistService: ObservableObject {
                 onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
                 onNext: { [weak self] in self?.skipDJTalk() },
                 onPrevious: nil,
-                onSeek: nil
+                onSeek: nil,
+                onOpenPlayer: {
+                    (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.aiPlaylistDJ))
+                }
             )
             NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
             return
@@ -2775,7 +2900,10 @@ final class AIPlaylistService: ObservableObject {
             onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
             onNext: { [weak self] in self?.nextTrack(allowDJTransition: false) },
             onPrevious: { [weak self] in self?.previousTrack() },
-            onSeek: { [weak self] pos in self?.seek(to: pos) }
+            onSeek: { [weak self] pos in self?.seek(to: pos) },
+            onOpenPlayer: {
+                (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.aiPlaylistDJ))
+            }
         )
         NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
     }

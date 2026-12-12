@@ -4360,6 +4360,14 @@ enum NotchTests {
                 && pb.track.artist == "아이유",
             "makeNotchPlayback constructs a directly controllable Dynamic Island playback model"
         )
+
+        var openedPlayer = false
+        let actionsWithOpen = MacSuiteInternalPlaybackActions(
+            onTogglePlayPause: {},
+            onOpenPlayer: { openedPlayer = true }
+        )
+        actionsWithOpen.onOpenPlayer?()
+        suite.expect(openedPlayer, "MacSuiteInternalPlaybackActions binds and invokes onOpenPlayer handler")
     }
 
 }

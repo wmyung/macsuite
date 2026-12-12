@@ -24,6 +24,7 @@ final class BatteryLimitService: ObservableObject {
     @Published private(set) var lastError: BatteryLimitErrorCode?
     @Published private(set) var lastRegistrationMessage: String?
     @Published private(set) var usingFallbackDaemon = false
+    @Published private(set) var helperUpdateRequired = false
     @Published private(set) var isWorking = false
     @Published private(set) var detectedConflicts: [String] = []
 
@@ -95,6 +96,7 @@ final class BatteryLimitService: ObservableObject {
         let heatMax = d.object(forKey: DefaultsKey.batteryLimitHeatMaxCelsius) as? Int ?? BatteryLimitPolicy.defaultHeatMaxCelsius
         let schedEnabled = d.bool(forKey: DefaultsKey.batteryLimitScheduledTopUp)
         let schedMin = d.object(forKey: DefaultsKey.batteryLimitScheduledTopUpMinutes) as? Int ?? BatteryLimitPolicy.defaultScheduledTopUpMinutes
+        let preventSleep = d.object(forKey: DefaultsKey.batteryLimitPreventSleepWhileCharging) as? Bool ?? true
         return BatteryLimitConfiguration(
             enabled: enabled,
             limitPercent: limit,
@@ -104,7 +106,8 @@ final class BatteryLimitService: ObservableObject {
             heatProtectionEnabled: heatEnabled,
             heatProtectionMaxCelsius: heatMax,
             scheduledTopUpEnabled: schedEnabled,
-            scheduledTopUpMinutes: schedMin
+            scheduledTopUpMinutes: schedMin,
+            preventSleepWhileCharging: preventSleep
         ).sanitized
     }
 
@@ -140,6 +143,7 @@ final class BatteryLimitService: ObservableObject {
     func refresh() {
         refreshAccessState()
         refreshConflicts()
+        checkFallbackHelperBinaryDrift()
         if accessState == .enabled, Self.isHardwareSupported {
             sendStatus()
         } else {
@@ -321,6 +325,7 @@ final class BatteryLimitService: ObservableObject {
                     self.isWorking = false
                     if ok && self.accessState == .enabled {
                         UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
+                        self.helperUpdateRequired = false
                         self.lastError = nil
                         self.lastRegistrationMessage = nil
                         self.applyCurrentConfiguration()
@@ -508,6 +513,11 @@ final class BatteryLimitService: ObservableObject {
     func setScheduledTopUpMinutes(_ minutesFromMidnight: Int) {
         let clamped = min(max(minutesFromMidnight, 0), 1439)
         UserDefaults.standard.set(clamped, forKey: DefaultsKey.batteryLimitScheduledTopUpMinutes)
+        if currentConfiguration.enabled { applyCurrentConfiguration() }
+    }
+
+    func setPreventSleepWhileCharging(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.batteryLimitPreventSleepWhileCharging)
         if currentConfiguration.enabled { applyCurrentConfiguration() }
     }
 
@@ -716,9 +726,45 @@ final class BatteryLimitService: ObservableObject {
             UserDefaults.standard.set(Self.helperVersion, forKey: DefaultsKey.batteryLimitHelperVersion)
             refreshAccessState()
         }
-        // Always query daemon status first so an authoritative daemon mode change
-        // (e.g. sleep abort or completed Top-Up while the app was closed) is synced before applying.
-        sendStatus()
+        checkFallbackHelperBinaryDrift()
+        // Query daemon status first so an authoritative daemon mode change (e.g. sleep abort or
+        // completed Top-Up) is synced, then reconcile if user settings drifted from the daemon config.
+        send { proxy, reply in
+            proxy.status(withReply: reply)
+        } completion: { [weak self] response in
+            guard let self else { return }
+            self.handleResponse(response)
+            if let response,
+               BatteryLimitPolicy.requiresReapplyOnSync(
+                appConfig: self.currentConfiguration,
+                daemonConfig: response.snapshot.activeConfiguration
+               ) {
+                self.applyCurrentConfiguration()
+            }
+        }
+    }
+
+    private func checkFallbackHelperBinaryDrift() {
+        guard usingFallbackDaemon else {
+            helperUpdateRequired = false
+            return
+        }
+        let bundled = Self.bundledHelperURL
+        let installed = URL(fileURLWithPath: BatteryLimitHelperSupport.fallbackHelperBinaryPath(helperID: BatteryLimitIdentifiers.helperID))
+        probeQueue.async { [weak self] in
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: bundled.path),
+                  fm.fileExists(atPath: installed.path),
+                  let bundledData = try? Data(contentsOf: bundled, options: .mappedIfSafe),
+                  let installedData = try? Data(contentsOf: installed, options: .mappedIfSafe) else {
+                DispatchQueue.main.async { self?.helperUpdateRequired = false }
+                return
+            }
+            let drifted = (bundledData != installedData)
+            DispatchQueue.main.async {
+                self?.helperUpdateRequired = drifted
+            }
+        }
     }
 
     private func refreshAccessState() {
@@ -841,7 +887,11 @@ final class BatteryLimitService: ObservableObject {
         let center = NSWorkspace.shared.notificationCenter
         let wake = center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.accessState == .enabled else { return }
-            self.sendStatus()
+            self.ensureHelperVersionCurrentAndApply()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                guard let self, self.accessState == .enabled else { return }
+                self.sendStatus()
+            }
         }
         let sleep = center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.currentConfiguration.mode.requiresForceDischarge else { return }

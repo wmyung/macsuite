@@ -81,6 +81,7 @@ enum AIPlaylistLLMClient {
         djHostingPrompt: String? = nil,
         includeDJ: Bool = true,
         referenceTracks: [String] = [],
+        anchorTracks: [String] = [],
         isCancelled: () -> Bool
     ) throws -> AIPlaylistCurationResult? {
         let prompt = AIPlaylistSupport.buildCurationPrompt(
@@ -92,7 +93,8 @@ enum AIPlaylistLLMClient {
             djToneHint: djToneHint,
             djHostingPrompt: djHostingPrompt,
             includeDJ: includeDJ,
-            referenceTracks: referenceTracks
+            referenceTracks: referenceTracks,
+            anchorTracks: anchorTracks
         )
 
         guard let response = try runPrompt(

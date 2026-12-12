@@ -22,6 +22,9 @@ final class BatteryLimitHardware {
     let chargingKeyFamily: BatteryLimitChargingKeyFamily
     let dischargeKeyFamily: BatteryLimitDischargeKeyFamily
     let supportsMagSafeLED: Bool
+    /// True when legacy `CH0B` (1-byte) also exists alongside `CHTE` on M1/M2/M3 Macs running macOS Tahoe,
+    /// allowing fallback mirroring if `CHTE` alone does not stop charging after sleep/wake.
+    let hasLegacyCH0BKey: Bool
 
     init() {
         let client = SMCClient()
@@ -33,9 +36,12 @@ final class BatteryLimitHardware {
             }
             self.batteryTempKeys = tempKeys
 
+            let hasCH0B = (client.key(named: "CH0B")?.dataSize == 1)
+            self.hasLegacyCH0BKey = hasCH0B
+
             if let chte = client.key(named: "CHTE"), chte.dataSize == 4 {
                 self.chargingKeyFamily = .tahoeCHTE
-            } else if let ch0b = client.key(named: "CH0B"), ch0b.dataSize == 1 {
+            } else if hasCH0B {
                 self.chargingKeyFamily = .legacyCH0B
             } else {
                 self.chargingKeyFamily = .unsupported
@@ -54,6 +60,7 @@ final class BatteryLimitHardware {
             self.supportsMagSafeLED = (client.key(named: "ACLC")?.dataSize == 1)
         } else {
             self.batteryTempKeys = []
+            self.hasLegacyCH0BKey = false
             self.chargingKeyFamily = .unsupported
             self.dischargeKeyFamily = .unsupported
             self.supportsMagSafeLED = false
@@ -105,20 +112,43 @@ final class BatteryLimitHardware {
         return PowerReading(querySucceeded: true, hasBattery: true, chargePercent: percent, externalConnected: external, isCharging: charging)
     }
 
-    func readChargingInhibited() -> Bool? {
+    func readChargingInhibited(requireLegacyMirror: Bool = false) -> Bool? {
         guard let smc else { return nil }
-        let keyName: String
         switch chargingKeyFamily {
-        case .tahoeCHTE: keyName = "CHTE"
-        case .legacyCH0B: keyName = "CH0B"
-        case .unsupported: return nil
-        }
-        guard let key = smc.key(named: keyName),
-              let bytes = smc.readBytes(key),
-              let inhibited = BatteryLimitPolicy.isChargingInhibited(family: chargingKeyFamily, bytes: bytes) else {
+        case .tahoeCHTE:
+            guard let key = smc.key(named: "CHTE"),
+                  let bytes = smc.readBytes(key),
+                  let inhibited = BatteryLimitPolicy.isChargingInhibited(family: .tahoeCHTE, bytes: bytes) else {
+                return nil
+            }
+            if requireLegacyMirror && hasLegacyCH0BKey {
+                guard let legacyInhibited = readLegacyCH0BInhibited() else { return nil }
+                return inhibited && legacyInhibited
+            }
+            return inhibited
+        case .legacyCH0B:
+            return readLegacyCH0BInhibited()
+        case .unsupported:
             return nil
         }
-        return inhibited
+    }
+
+    private func readLegacyCH0BInhibited() -> Bool? {
+        guard let smc,
+              let ch0b = smc.key(named: "CH0B"),
+              let ch0bBytes = smc.readBytes(ch0b),
+              let ch0bInhibited = BatteryLimitPolicy.isChargingInhibited(family: .legacyCH0B, bytes: ch0bBytes) else {
+            return nil
+        }
+        // Verify CH0C as well when present; fail closed (nil) if CH0C exists but fails to read.
+        if let ch0c = smc.key(named: "CH0C"), ch0c.dataSize == 1 {
+            guard let ch0cBytes = smc.readBytes(ch0c),
+                  let ch0cInhibited = BatteryLimitPolicy.isChargingInhibited(family: .legacyCH0B, bytes: ch0cBytes) else {
+                return nil
+            }
+            return ch0bInhibited && ch0cInhibited
+        }
+        return ch0bInhibited
     }
 
     func readDischargingForced() -> Bool? {
@@ -165,8 +195,52 @@ final class BatteryLimitHardware {
         )
     }
 
+    /// Returns `true` if ANY existing whitelisted charging key (`CHTE`, `CH0B`, `CH0C`) is currently
+    /// inhibiting charging (non-zero). Returns `false` ONLY when every existing key reads back clear (`0`).
+    /// Returns `nil` if SMC is unavailable or any existing charging key fails to read.
+    func readAnyChargingKeyInhibited() -> Bool? {
+        guard let smc, chargingKeyFamily != .unsupported else { return nil }
+        var anyInhibited = false
+        var checkedAny = false
+
+        if chargingKeyFamily == .tahoeCHTE {
+            guard let key = smc.key(named: "CHTE"),
+                  let bytes = smc.readBytes(key),
+                  let inhibited = BatteryLimitPolicy.isChargingInhibited(family: .tahoeCHTE, bytes: bytes) else {
+                return nil
+            }
+            checkedAny = true
+            anyInhibited = anyInhibited || inhibited
+        }
+
+        if hasLegacyCH0BKey {
+            guard let ch0b = smc.key(named: "CH0B"),
+                  let ch0bBytes = smc.readBytes(ch0b),
+                  let ch0bInhibited = BatteryLimitPolicy.isChargingInhibited(family: .legacyCH0B, bytes: ch0bBytes) else {
+                return nil
+            }
+            checkedAny = true
+            anyInhibited = anyInhibited || ch0bInhibited
+
+            if let ch0c = smc.key(named: "CH0C"), ch0c.dataSize == 1 {
+                guard let ch0cBytes = smc.readBytes(ch0c),
+                      let ch0cInhibited = BatteryLimitPolicy.isChargingInhibited(family: .legacyCH0B, bytes: ch0cBytes) else {
+                    return nil
+                }
+                anyInhibited = anyInhibited || ch0cInhibited
+            }
+        }
+
+        return checkedAny ? anyInhibited : nil
+    }
+
     /// Writes the whitelisted charging key(s) and verifies via read-back.
-    func setChargingInhibited(_ inhibit: Bool) -> BatteryLimitErrorCode? {
+    /// - When `inhibit == true`: verifies all required inhibit keys read back inhibited (including
+    ///   `CH0B`/`CH0C` if `mirrorLegacyCH0B` is enabled on a dual-key Mac).
+    /// - When `inhibit == false`: clears EVERY existing charging key (`CHTE`, `CH0B`, `CH0C`),
+    ///   propagates write errors, and verifies via `readAnyChargingKeyInhibited() == false` so
+    ///   disable/unregister/restore never reports success while any key still blocks charging.
+    func setChargingInhibited(_ inhibit: Bool, mirrorLegacyCH0B: Bool = false) -> BatteryLimitErrorCode? {
         guard let smc, chargingKeyFamily != .unsupported else {
             return .unsupportedHardware
         }
@@ -185,7 +259,28 @@ final class BatteryLimitHardware {
                 return .smcWriteFailed
             }
         }
-        guard let observed = readChargingInhibited(), observed == inhibit else { return .readBackMismatch }
+        if chargingKeyFamily == .tahoeCHTE && hasLegacyCH0BKey && (mirrorLegacyCH0B || !inhibit) {
+            for entry in BatteryLimitPolicy.chargingBytes(family: .legacyCH0B, inhibit: inhibit) {
+                guard let key = smc.key(named: entry.key), Int(key.dataSize) == entry.bytes.count else {
+                    if entry.key == "CH0C" { continue }
+                    return .smcWriteFailed
+                }
+                do {
+                    try smc.writeBytes(entry.bytes, to: key)
+                } catch {
+                    return .smcWriteFailed
+                }
+            }
+        }
+        if inhibit {
+            guard let observed = readChargingInhibited(requireLegacyMirror: mirrorLegacyCH0B), observed == true else {
+                return .readBackMismatch
+            }
+        } else {
+            guard let anyStillInhibited = readAnyChargingKeyInhibited(), anyStillInhibited == false else {
+                return .readBackMismatch
+            }
+        }
         return nil
     }
 

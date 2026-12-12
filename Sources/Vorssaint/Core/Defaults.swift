@@ -1070,6 +1070,7 @@ enum DefaultsKey {
     static let batteryLimitHeatMaxCelsius = "batteryChargeLimitHeatMaxCelsius"
     static let batteryLimitScheduledTopUp = "batteryChargeLimitScheduledTopUp"
     static let batteryLimitScheduledTopUpMinutes = "batteryChargeLimitScheduledTopUpMinutes"
+    static let batteryLimitPreventSleepWhileCharging = "batteryChargeLimitPreventSleepWhileCharging"
 
     // Menu Bar Organizer (Normal inline & Enhanced floating bar)
     static let menuBarOrganizerEnabled = "menuBarOrganizerEnabled"
@@ -2277,6 +2278,7 @@ enum Defaults {
         DefaultsKey.batteryLimitHeatMaxCelsius: BatteryLimitPolicy.defaultHeatMaxCelsius,
         DefaultsKey.batteryLimitScheduledTopUp: false,
         DefaultsKey.batteryLimitScheduledTopUpMinutes: BatteryLimitPolicy.defaultScheduledTopUpMinutes,
+        DefaultsKey.batteryLimitPreventSleepWhileCharging: true,
         DefaultsKey.menuBarOrganizerEnabled: false,
         DefaultsKey.menuBarOrganizerMode: MenuBarOrganizerMode.enhanced.rawValue,
         DefaultsKey.menuBarOrganizerSymbol: MenuBarOrganizerSymbol.ellipsis.rawValue,

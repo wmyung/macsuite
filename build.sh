@@ -731,6 +731,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Radio/AIPlaylistSupport.swift
         Sources/Vorssaint/Services/Radio/AIDJVoiceStyleCatalog.swift
         Sources/Vorssaint/Services/Radio/AIDJVoiceSupport.swift
+        Sources/Vorssaint/Services/Radio/AIDJRadioCornerSupport.swift
         Sources/Vorssaint/Core/AIPlaylistStrings.swift
         Sources/Vorssaint/Services/Radio/WinampPlayerSupport.swift
         Sources/Vorssaint/Core/WinampPlayerStrings.swift

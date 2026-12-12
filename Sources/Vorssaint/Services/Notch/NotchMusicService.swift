@@ -128,6 +128,33 @@ final class NotchMusicService: ObservableObject {
         }
     }
 
+    /// Opens MacSuite's own built-in player window/panel if `track` belongs to the
+    /// active internal audio engine (AI Playlist DJ, World Radio, or MacAmp).
+    /// Returns `true` when handled internally, `false` for external macOS players.
+    @discardableResult
+    func openInternalPlayerIfActive(for track: RadialNowPlayingSnapshot?) -> Bool {
+        guard let track,
+              track.appPID == ownPID,
+              let open = internalEntry?.actions.onOpenPlayer else {
+            return false
+        }
+        NotchService.shared.collapse()
+        open()
+        return true
+    }
+
+    /// Opens the source player UI for `track`. When the track is playing from one of
+    /// MacSuite's own built-in audio engines (AI Playlist DJ, World Radio, or MacAmp),
+    /// routes directly to that in-app player window/panel instead of only activating the app.
+    @discardableResult
+    func openPlayer(for track: RadialNowPlayingSnapshot) -> Bool {
+        if openInternalPlayerIfActive(for: track) {
+            return true
+        }
+        RadialNowPlayingApplication.open(track)
+        return false
+    }
+
     /// Clears built-in playback for `ownerID` when that player stops (without disturbing another active player).
     func clearInternalPlayback(ownerID: String) {
         if !Thread.isMainThread {

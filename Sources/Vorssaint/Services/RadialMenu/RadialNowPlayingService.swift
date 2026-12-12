@@ -67,7 +67,7 @@ final class RadialNowPlayingService {
         dismissDetails()
         let card = RadialNowPlayingCard(snapshot: snapshot) { [weak self] in
             self?.dismissDetails()
-            RadialNowPlayingApplication.open(snapshot)
+            NotchMusicService.shared.openPlayer(for: snapshot)
         }
         let host = NSHostingController(rootView: card)
         host.view.layoutSubtreeIfNeeded()

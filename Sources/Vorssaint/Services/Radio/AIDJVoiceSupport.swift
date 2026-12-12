@@ -158,6 +158,9 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
     var speakOpeningIntro: Bool
     var speakBetweenTracks: Bool
     var commentaryIntervalTracks: Int
+    var speakDateAndWeather: Bool
+    var speakStarNews: Bool
+    var weatherCityID: String
 
     init(
         duoMode: Bool,
@@ -165,7 +168,10 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
         host2: AIDJHostProfile,
         speakOpeningIntro: Bool,
         speakBetweenTracks: Bool,
-        commentaryIntervalTracks: Int = 1
+        commentaryIntervalTracks: Int = 1,
+        speakDateAndWeather: Bool = true,
+        speakStarNews: Bool = true,
+        weatherCityID: String = AIDJWeatherCity.seoul.id
     ) {
         self.duoMode = duoMode
         self.host1 = host1
@@ -173,6 +179,9 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
         self.speakOpeningIntro = speakOpeningIntro
         self.speakBetweenTracks = speakBetweenTracks
         self.commentaryIntervalTracks = min(max(commentaryIntervalTracks, Self.minCommentaryInterval), Self.maxCommentaryInterval)
+        self.speakDateAndWeather = speakDateAndWeather
+        self.speakStarNews = speakStarNews
+        self.weatherCityID = AIDJWeatherCity.resolved(id: weatherCityID).id
     }
 
     init(from decoder: Decoder) throws {
@@ -184,6 +193,13 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
         speakBetweenTracks = try c.decodeIfPresent(Bool.self, forKey: .speakBetweenTracks) ?? true
         let rawInterval = try c.decodeIfPresent(Int.self, forKey: .commentaryIntervalTracks) ?? 1
         commentaryIntervalTracks = min(max(rawInterval, Self.minCommentaryInterval), Self.maxCommentaryInterval)
+        speakDateAndWeather = try c.decodeIfPresent(Bool.self, forKey: .speakDateAndWeather) ?? true
+        speakStarNews = try c.decodeIfPresent(Bool.self, forKey: .speakStarNews) ?? true
+        weatherCityID = AIDJWeatherCity.resolved(id: try c.decodeIfPresent(String.self, forKey: .weatherCityID)).id
+    }
+
+    var resolvedWeatherCity: AIDJWeatherCity {
+        AIDJWeatherCity.resolved(id: weatherCityID)
     }
 
     var clampedCommentaryInterval: Int {
@@ -196,7 +212,10 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
         host2: .defaultProfile(for: .secondary),
         speakOpeningIntro: true,
         speakBetweenTracks: true,
-        commentaryIntervalTracks: 1
+        commentaryIntervalTracks: 1,
+        speakDateAndWeather: true,
+        speakStarNews: true,
+        weatherCityID: AIDJWeatherCity.seoul.id
     )
 
     func profile(for slot: AIDJHostSlot) -> AIDJHostProfile {
@@ -230,6 +249,9 @@ struct AIDJVoiceCastConfig: Codable, Equatable {
             speakOpeningIntro ? "1" : "0",
             speakBetweenTracks ? "1" : "0",
             "int:\(clampedCommentaryInterval)",
+            speakDateAndWeather ? "dw1" : "dw0",
+            speakStarNews ? "st1" : "st0",
+            "city:\(resolvedWeatherCity.id)",
         ].joined(separator: "|")
     }
 }
@@ -933,7 +955,8 @@ enum AIDJVoiceSupport {
     }
 
     /// Builds either a single-track bridge (`recentTracks.count == 1`) or a summarized multi-track
-    /// recap + next-track introduction (`recentTracks.count >= 2`) when commentary runs every X songs.
+    /// recap + next-track introduction (`recentTracks.count >= 2`) when commentary runs every X songs,
+    /// optionally weaving in a Date & Weather briefing or the "별그대소식" constellation segment.
     static func buildTransitionClips(
         recentTracks: [AIPlaylistTrack],
         nextTrack: AIPlaylistTrack,
@@ -941,7 +964,10 @@ enum AIDJVoiceSupport {
         cast: AIDJVoiceCastConfig,
         korean: Bool,
         hour: Int,
-        useStyleFallback: Bool = true
+        useStyleFallback: Bool = true,
+        cornerKind: AIDJRadioCornerKind = .none,
+        date: Date = Date(),
+        weather: AIDJWeatherReading? = nil
     ) -> [AIDJSpeechClip] {
         guard cast.speakBetweenTracks, !recentTracks.isEmpty else { return [] }
         let lang = korean ? "ko" : "en"
@@ -959,7 +985,7 @@ enum AIDJVoiceSupport {
             spokenTitle: nextSpkTitle,
             korean: korean
         )
-        let timeNote = (trackNumber > 1 && trackNumber % 4 == 0)
+        let timeNote = (cornerKind == .none && trackNumber > 1 && trackNumber % 4 == 0)
             ? " " + timeOfDayGreeting(hour: hour, korean: korean)
             : ""
 
@@ -1025,6 +1051,57 @@ enum AIDJVoiceSupport {
 
         let recap = formatRecapPair(recentTracks)
 
+        // Special corner: "별그대소식" (오늘의 밤하늘 별자리 이야기)
+        if cornerKind == .starNews {
+            let fact = AIDJRadioCornerSupport.computeStarNews(date: date, city: cast.resolvedWeatherCity)
+            let recapSlot: AIDJHostSlot = cast.duoMode ? .secondary : .primary
+            let recapHost = cast.profile(for: recapSlot).effectiveDisplayName(
+                for: recapSlot,
+                korean: korean,
+                useStyleFallback: useStyleFallback
+            )
+            let recapClip = AIDJSpeechClip(
+                hostSlot: recapSlot,
+                hostName: recapHost,
+                text: recap.display,
+                spokenText: sanitizeForTTS(recap.spoken, korean: korean),
+                lang: lang
+            )
+            let starClips = AIDJRadioCornerSupport.buildStarNewsClips(
+                fact: fact,
+                cast: cast,
+                korean: korean,
+                useStyleFallback: useStyleFallback,
+                nextTrack: nextTrack
+            )
+            return [recapClip] + starClips
+        }
+
+        // Optional Date & Weather briefing clip inserted cleanly between recap and next song
+        let dateWeatherClip: AIDJSpeechClip? = {
+            guard cornerKind == .dateWeather else { return nil }
+            let dw = AIDJRadioCornerSupport.buildDateWeatherBriefing(
+                date: date,
+                city: cast.resolvedWeatherCity,
+                weather: weather,
+                korean: korean,
+                variantSeed: trackNumber
+            )
+            let dwSlot: AIDJHostSlot = cast.duoMode ? ((trackNumber % 2 == 0) ? .secondary : .primary) : .primary
+            let dwHost = cast.profile(for: dwSlot).effectiveDisplayName(
+                for: dwSlot,
+                korean: korean,
+                useStyleFallback: useStyleFallback
+            )
+            return AIDJSpeechClip(
+                hostSlot: dwSlot,
+                hostName: dwHost,
+                text: dw.display,
+                spokenText: sanitizeForTTS(dw.spoken, korean: korean),
+                lang: lang
+            )
+        }()
+
         if cast.duoMode {
             let firstSlot: AIDJHostSlot = (trackNumber % 2 == 0) ? .primary : .secondary
             let secondSlot: AIDJHostSlot = (firstSlot == .primary) ? .secondary : .primary
@@ -1050,12 +1127,41 @@ enum AIDJVoiceSupport {
                 introSpoken = sanitizeForTTS("Up next, \(spkSong).\(reasonTail)", korean: false)
             }
 
-            return [
+            var clips: [AIDJSpeechClip] = [
                 AIDJSpeechClip(hostSlot: firstSlot, hostName: firstName, text: recapDisplay, spokenText: recapSpoken, lang: lang),
-                AIDJSpeechClip(hostSlot: secondSlot, hostName: secondName, text: introDisplay, spokenText: introSpoken, lang: lang),
             ]
+            if let dateWeatherClip {
+                clips.append(dateWeatherClip)
+            }
+            clips.append(
+                AIDJSpeechClip(hostSlot: secondSlot, hostName: secondName, text: introDisplay, spokenText: introSpoken, lang: lang)
+            )
+            return clips
         } else {
             let hostName = cast.host1.effectiveDisplayName(for: .primary, korean: korean, useStyleFallback: useStyleFallback)
+            if let dateWeatherClip {
+                let introDisplay: String
+                let introSpoken: String
+                if korean {
+                    let yearPrefix = nextTrack.year.map { "\($0)년 발표된 " } ?? ""
+                    let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
+                    let dispSong = nextDispArtist.isEmpty ? koreanCopula(nextDispTitle) : "\(nextDispArtist)의 \(koreanCopula(nextDispTitle))"
+                    let spkSong = nextSpkArtist.isEmpty ? koreanCopula(nextSpkTitle) : "\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle))"
+                    introDisplay = "이어서 들려드릴 곡은 \(yearPrefix)\(dispSong).\(reasonTail)"
+                    introSpoken = sanitizeForTTS("이어서 들려드릴 곡은 \(yearPrefix)\(spkSong).\(reasonTail)", korean: true)
+                } else {
+                    let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
+                    let dispSong = nextDispArtist.isEmpty ? nextDispTitle : "\(nextDispTitle) by \(nextDispArtist)"
+                    let spkSong = nextSpkArtist.isEmpty ? nextSpkTitle : "\(nextSpkTitle) by \(nextSpkArtist)"
+                    introDisplay = "Up next, \(dispSong).\(reasonTail)"
+                    introSpoken = sanitizeForTTS("Up next, \(spkSong).\(reasonTail)", korean: false)
+                }
+                return [
+                    AIDJSpeechClip(hostSlot: .primary, hostName: hostName, text: recap.display, spokenText: sanitizeForTTS(recap.spoken, korean: korean), lang: lang),
+                    dateWeatherClip,
+                    AIDJSpeechClip(hostSlot: .primary, hostName: hostName, text: introDisplay, spokenText: introSpoken, lang: lang),
+                ]
+            }
             let display: String
             let spoken: String
             if korean {

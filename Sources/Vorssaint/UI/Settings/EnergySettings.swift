@@ -25,6 +25,7 @@ struct EnergySettings: View {
     @AppStorage(DefaultsKey.batteryLimitHeatMaxCelsius) private var batteryLimitHeatMaxCelsius = BatteryLimitPolicy.defaultHeatMaxCelsius
     @AppStorage(DefaultsKey.batteryLimitScheduledTopUp) private var batteryLimitScheduledTopUp = false
     @AppStorage(DefaultsKey.batteryLimitScheduledTopUpMinutes) private var batteryLimitScheduledTopUpMinutes = BatteryLimitPolicy.defaultScheduledTopUpMinutes
+    @AppStorage(DefaultsKey.batteryLimitPreventSleepWhileCharging) private var batteryLimitPreventSleepWhileCharging = true
     @AppStorage(DefaultsKey.brightnessControlEnabled) private var brightnessEnabled = false
     @AppStorage(DefaultsKey.brightnessKeysEnabled) private var brightnessKeysEnabled = false
     @AppStorage(DefaultsKey.brightnessOSDEnabled) private var brightnessOSDEnabled = false
@@ -400,6 +401,27 @@ struct EnergySettings: View {
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
+                if batteryLimiter.accessState == .enabled && batteryLimiter.helperUpdateRequired {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text(strings.helperUpdateAvailableMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(strings.helperUpdateButton) {
+                            batteryLimiter.installWithAdminFallback()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(batteryLimiter.isWorking)
+                    }
+                    .padding(10)
+                    .background(Color.accentColor.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
                 SettingsRow(symbol: "battery.75percent", title: strings.enable,
                             caption: batteryLimitStatusText(strings: strings, mode: mode)) {
                     Toggle(strings.enable, isOn: Binding(
@@ -446,6 +468,16 @@ struct EnergySettings: View {
                         Toggle(strings.magsafeLED, isOn: Binding(
                             get: { batteryLimitMagSafeLED },
                             set: { batteryLimiter.setMagSafeLED($0) }
+                        ))
+                        .labelsHidden()
+                    }
+
+                    SettingsRow(symbol: "moon.zzz",
+                                title: strings.preventSleepWhileChargingTitle,
+                                caption: strings.preventSleepWhileChargingCaption) {
+                        Toggle(strings.preventSleepWhileChargingTitle, isOn: Binding(
+                            get: { batteryLimitPreventSleepWhileCharging },
+                            set: { batteryLimiter.setPreventSleepWhileCharging($0) }
                         ))
                         .labelsHidden()
                     }

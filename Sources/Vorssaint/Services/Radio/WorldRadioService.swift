@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 MacSuite Contributors
 
+import AppKit
 import AVFoundation
 import Combine
 import Foundation
@@ -418,7 +419,10 @@ final class WorldRadioService: NSObject, ObservableObject {
             onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
             onNext: hasSiblings ? { [weak self] in self?.nextStationInPlace(step: 1) } : nil,
             onPrevious: hasSiblings ? { [weak self] in self?.nextStationInPlace(step: -1) } : nil,
-            onSeek: nil
+            onSeek: nil,
+            onOpenPlayer: {
+                (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.worldRadio))
+            }
         )
         NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
     }

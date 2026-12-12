@@ -347,5 +347,70 @@ enum BatteryLimitTests {
                          helperCodeRequirement: "   "
                      ) == nil,
                      "builds root-verified codesign/plutil install & uninstall commands without user temp plists and rejects invalid inputs")
+
+        // MARK: v1.14.2 Sleep/Wake Hysteresis Latch & Idle-Sleep Assertion Policy
+        var holding80 = maintain80
+        holding80.holdingAtLimit = true
+        let postSleepReset = BatteryLimitPolicy.evaluate(
+            config: holding80,
+            currentPercent: 78,
+            externalConnected: true,
+            currentlyInhibiting: false,
+            currentlyDischarging: false,
+            batteryTemperatureC: 30,
+            previouslyHeatPaused: false,
+            nowEpoch: 2000
+        )
+        suite.expect(postSleepReset.action == .inhibitCharging && postSleepReset.nextHoldingAtLimit,
+                     "holdingAtLimit latch immediately re-inhibits charging inside hysteresis deadband if SMC reset during sleep")
+
+        let dropToResume = BatteryLimitPolicy.evaluate(
+            config: holding80,
+            currentPercent: 75,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: 30,
+            previouslyHeatPaused: false,
+            nowEpoch: 2030
+        )
+        suite.expect(dropToResume.action == .allowCharging && !dropToResume.nextHoldingAtLimit,
+                     "dropping to resume threshold clears holdingAtLimit latch and resumes charging")
+
+        let heatRecoverInDeadband = BatteryLimitPolicy.evaluate(
+            config: maintain80,
+            currentPercent: 78,
+            externalConnected: true,
+            currentlyInhibiting: true,
+            currentlyDischarging: false,
+            batteryTemperatureC: 35.0,
+            previouslyHeatPaused: true,
+            nowEpoch: 2060
+        )
+        suite.expect(heatRecoverInDeadband.action == .allowCharging && !heatRecoverInDeadband.nextHoldingAtLimit,
+                     "recovering from heat protection inside deadband resumes charging without falsely latching holdingAtLimit")
+
+        suite.expect(BatteryLimitPolicy.shouldInhibitBeforeSleep(config: holding80, currentPercent: 78, currentlyInhibiting: false)
+                     && BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 80, currentlyInhibiting: false)
+                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 79, currentlyInhibiting: false)
+                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: topUp, currentPercent: 90, currentlyInhibiting: false)
+                     && !BatteryLimitPolicy.shouldInhibitBeforeSleep(config: maintain80, currentPercent: 60, currentlyInhibiting: false),
+                     "shouldInhibitBeforeSleep latches SMC inhibit when holding or at/above cap without latching early below cap")
+
+        suite.expect(BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 65, externalConnected: true, isCharging: true, holdingAtLimit: false, heatProtectionActive: false)
+                     && !BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 65, externalConnected: true, isCharging: false, holdingAtLimit: false, heatProtectionActive: false)
+                     && !BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 65, externalConnected: true, isCharging: true, holdingAtLimit: false, heatProtectionActive: true)
+                     && !BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 80, externalConnected: true, isCharging: true, holdingAtLimit: true, heatProtectionActive: false)
+                     && !BatteryLimitPolicy.shouldHoldChargingSleepAssertion(config: maintain80, currentPercent: 65, externalConnected: false, isCharging: false, holdingAtLimit: false, heatProtectionActive: false),
+                     "shouldHoldChargingSleepAssertion prevents idle sleep only while plugged in, actively charging below cap, and not heat-paused")
+
+        var daemonDrifted = maintain80
+        daemonDrifted.limitPercent = 90
+        var daemonModeOnly = maintain80
+        daemonModeOnly.mode = .topUpToFull
+        daemonModeOnly.holdingAtLimit = true
+        suite.expect(BatteryLimitPolicy.requiresReapplyOnSync(appConfig: maintain80, daemonConfig: daemonDrifted)
+                     && !BatteryLimitPolicy.requiresReapplyOnSync(appConfig: maintain80, daemonConfig: daemonModeOnly),
+                     "requiresReapplyOnSync detects user config drift without overwriting daemon-owned runtime state")
     }
 }

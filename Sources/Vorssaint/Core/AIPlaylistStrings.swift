@@ -57,6 +57,12 @@ struct AIPlaylistStrings {
     var directURLPlaceholder: String = "Paste a YouTube video or playlist URL (https://youtu.be/... or playlist?list=...)"
     var directURLPlayNowButton: String = "Play in background"
     var directURLAddButton: String = "Add to playlist"
+    var voiceDateWeatherLabel: String = "Date & weather between tracks"
+    var voiceDateWeatherCaption: String = "Naturally weaves today’s date and current local weather into DJ transitions."
+    var voiceStarNewsLabel: String = "Star News (tonight’s constellations)"
+    var voiceStarNewsCaption: String = "Plays a short night-sky constellation, moon phase, and meteor shower corner between songs like games.snumood.com."
+    var voiceWeatherCityLabel: String = "Weather & night-sky city"
+    var playStarNewsNowButton: String = "Play Star News now"
 }
 
 extension FeatureStrings {
@@ -160,6 +166,12 @@ private extension AIPlaylistStrings {
         directURLSection: "유튜브 주소 바로 재생 · 재생목록 추가",
         directURLPlaceholder: "유튜브 영상 또는 재생목록 주소 붙여넣기 (https://youtu.be/... / playlist?list=...)",
         directURLPlayNowButton: "백그라운드 바로 재생",
-        directURLAddButton: "재생목록에 추가"
+        directURLAddButton: "재생목록에 추가",
+        voiceDateWeatherLabel: "곡 사이 날짜·날씨 안내",
+        voiceDateWeatherCaption: "곡 사이에 오늘 날짜와 현재 날씨·기온 멘트를 자연스럽게 들려줍니다.",
+        voiceStarNewsLabel: "별그대소식 (오늘의 밤하늘 별자리)",
+        voiceStarNewsCaption: "games.snumood.com처럼 곡 사이에 오늘 밤 보이는 별자리·달 모양·유성우 이야기를 들려줍니다.",
+        voiceWeatherCityLabel: "날씨·밤하늘 기준 도시",
+        playStarNewsNowButton: "별그대소식 지금 듣기"
     )
 }

@@ -832,6 +832,47 @@ struct AIPlaylistSettings: View {
                             .frame(width: 145)
                         }
                     }
+
+                    SettingsRow(
+                        symbol: "cloud.sun",
+                        title: strings.voiceDateWeatherLabel,
+                        caption: strings.voiceDateWeatherCaption
+                    ) {
+                        Toggle(strings.voiceDateWeatherLabel, isOn: $voice.castConfig.speakDateAndWeather)
+                            .labelsHidden()
+                    }
+
+                    SettingsRow(
+                        symbol: "sparkles.tv",
+                        title: strings.voiceStarNewsLabel,
+                        caption: strings.voiceStarNewsCaption
+                    ) {
+                        HStack(spacing: 8) {
+                            Button(strings.playStarNewsNowButton) {
+                                service.playStarNewsNow()
+                            }
+                            .controlSize(.small)
+                            .disabled(service.isDJSpeaking)
+                            Toggle(strings.voiceStarNewsLabel, isOn: $voice.castConfig.speakStarNews)
+                                .labelsHidden()
+                        }
+                    }
+
+                    if voice.castConfig.speakDateAndWeather || voice.castConfig.speakStarNews {
+                        SettingsRow(
+                            symbol: "location.circle",
+                            title: strings.voiceWeatherCityLabel
+                        ) {
+                            Picker("", selection: $voice.castConfig.weatherCityID) {
+                                ForEach(AIDJWeatherCity.presets) { city in
+                                    Text(city.displayName(korean: isKo)).tag(city.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 145)
+                        }
+                    }
                 }
 
                 if voice.engineKind == .supertonic3 {

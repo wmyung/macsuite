@@ -267,7 +267,7 @@ struct NotchMusicView: View {
     private func player(_ playback: NotchPlayback) -> some View {
         VStack(spacing: 0) {
             head(corner: !band.besideCamera && (showsLyrics || showsQueue || band.pageSectionsButton)) {
-                Button { RadialNowPlayingApplication.open(playback.track) } label: {
+                Button { service.openPlayer(for: playback.track) } label: {
                     NotchArtwork(image: service.artwork, size: NotchLayout.musicArtworkSize, source: playback.track)
                         .scaleEffect(playback.isPlaying || reduceMotion ? 1 : 0.94)
                         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: playback.isPlaying)
@@ -276,17 +276,23 @@ struct NotchMusicView: View {
                 .help(text.mediaNowPlaying)
                 .accessibilityLabel(text.mediaNowPlaying)
             } titles: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(playback.track.title ?? text.mediaNowPlaying)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
-                        .help(playback.track.title ?? text.mediaNowPlaying)
-                    Text(service.commandFailed ? FeatureStrings.notchMusicExtras(l10n.language).playbackFailed
-                         : playback.track.artist ?? playback.track.album ?? text.mediaNowPlaying)
-                        .font(.system(size: 13))
-                        .foregroundStyle(service.commandFailed ? .orange : .secondary)
-                        .lineLimit(1)
+                Button { service.openPlayer(for: playback.track) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(playback.track.title ?? text.mediaNowPlaying)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                            .help(playback.track.title ?? text.mediaNowPlaying)
+                        Text(service.commandFailed ? FeatureStrings.notchMusicExtras(l10n.language).playbackFailed
+                             : playback.track.artist ?? playback.track.album ?? text.mediaNowPlaying)
+                            .font(.system(size: 13))
+                            .foregroundStyle(service.commandFailed ? .orange : .secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(playback.track.title ?? text.mediaNowPlaying)
             } accessory: {
                 // Which player the buttons drive, by its icon, when there is a choice.
                 if service.sources.count > 1 || !service.sourceIsAutomatic {
@@ -542,7 +548,7 @@ private struct NotchMusicTransport: View {
                     Button { service.refreshAutomation() } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel(FeatureStrings.notchMusicExtras(l10n.language).refresh)
                 } else {
-                    Button(FeatureStrings.notchMusicExtras(l10n.language).openPlayer) { RadialNowPlayingApplication.open(playback.track) }
+                    Button(FeatureStrings.notchMusicExtras(l10n.language).openPlayer) { service.openPlayer(for: playback.track) }
                 }
             }
             .buttonStyle(.borderless).font(.caption).frame(height: height)
@@ -753,8 +759,10 @@ struct NotchMusicControlsView: View {
         let openTitle = player.map { NotchPreferredPlayer.openTitle(for: $0) } ?? ""
         HStack(spacing: 12) {
             // With nothing playing, the cover opens the music app instead.
+            // When playing from a built-in MacSuite player, clicking jumps straight to that player.
             Button {
                 if isIdle, NotchPreferredPlayer.open() { return }
+                if music.openInternalPlayerIfActive(for: music.playback?.track) { return }
                 notch.select(.music)
             } label: {
                 NotchArtwork(image: music.artwork, size: max(40, height - 24), source: music.playback?.track)
@@ -786,7 +794,10 @@ struct NotchMusicControlsView: View {
     }
 
     private func titles(artist: Bool) -> some View {
-        Button { notch.select(.music) } label: {
+        Button {
+            if music.openInternalPlayerIfActive(for: music.playback?.track) { return }
+            notch.select(.music)
+        } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(music.playback?.track.title ?? (music.awaitingPlayback ? text.mediaNowPlaying : text.mediaNothingPlaying))
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1)

@@ -250,6 +250,21 @@ struct MacSuiteInternalPlaybackActions {
     let onNext: (() -> Void)?
     let onPrevious: (() -> Void)?
     let onSeek: ((Double) -> Void)?
+    let onOpenPlayer: (() -> Void)?
+
+    init(
+        onTogglePlayPause: @escaping () -> Void,
+        onNext: (() -> Void)? = nil,
+        onPrevious: (() -> Void)? = nil,
+        onSeek: ((Double) -> Void)? = nil,
+        onOpenPlayer: (() -> Void)? = nil
+    ) {
+        self.onTogglePlayPause = onTogglePlayPause
+        self.onNext = onNext
+        self.onPrevious = onPrevious
+        self.onSeek = onSeek
+        self.onOpenPlayer = onOpenPlayer
+    }
 }
 
 /// Pure, testable reconciliation policy merging MacSuite's built-in audio players

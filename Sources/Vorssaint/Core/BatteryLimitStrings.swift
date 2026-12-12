@@ -41,6 +41,10 @@ struct BatteryLimitStrings {
     var helperAdminInstallPrompt: String = "MacSuite needs administrator permission once to register the battery charge limit helper."
     var helperUnstableLocationMessage: String = "Move MacSuite.app into /Applications first, then enable the battery helper."
     var helperAdminFallbackFailedMessage: String = "Could not register the battery helper. Please confirm the administrator password prompt and try again."
+    var helperUpdateAvailableMessage: String = "A newer MacSuite battery helper is available (includes sleep/wake charge-limit fixes). Update it once to apply."
+    var helperUpdateButton: String = "Update Helper"
+    var preventSleepWhileChargingTitle: String = "Keep awake until charge limit"
+    var preventSleepWhileChargingCaption: String = "Prevents idle sleep while plugged in and charging below your limit so SMC locks charging before sleep (does not block lid-close sleep). For best results, turn off macOS Optimized Battery Charging."
 }
 
 extension FeatureStrings {
@@ -133,7 +137,11 @@ extension BatteryLimitStrings {
         helperAdminInstallButton: "관리자 암호로 직접 등록",
         helperAdminInstallPrompt: "MacSuite 배터리 충전 제한 헬퍼를 시스템에 등록하려면 관리자 암호가 1회 필요합니다.",
         helperUnstableLocationMessage: "MacSuite.app을 응용 프로그램(/Applications) 폴더로 옮긴 뒤 다시 시도해 주세요.",
-        helperAdminFallbackFailedMessage: "배터리 헬퍼 등록에 실패했습니다. 관리자 암호 승인 후 다시 시도해 주세요."
+        helperAdminFallbackFailedMessage: "배터리 헬퍼 등록에 실패했습니다. 관리자 암호 승인 후 다시 시도해 주세요.",
+        helperUpdateAvailableMessage: "잠자기·깨우기 충전 제한 안정화가 포함된 최신 배터리 헬퍼가 있습니다. 한 번 업데이트해 적용해 주세요.",
+        helperUpdateButton: "헬퍼 업데이트",
+        preventSleepWhileChargingTitle: "상한 도달 전까지 자동 잠자기 방지",
+        preventSleepWhileChargingCaption: "전원이 연결되어 목표 비율까지 충전되는 동안 자동 잠자기를 막아 상한 도달 후 SMC 차단을 확실히 걸고 잠자기를 허용합니다(덮개 닫기는 막지 않음). macOS ‘최적화된 배터리 충전’은 끄는 것을 권장합니다."
     )
 
     static let ptBR = BatteryLimitStrings(

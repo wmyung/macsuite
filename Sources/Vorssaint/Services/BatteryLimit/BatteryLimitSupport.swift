@@ -38,6 +38,12 @@ struct BatteryLimitConfiguration: Codable, Equatable {
     var scheduledTopUpMinutes: Int
     var lastScheduledTopUpDay: String?
     var calibrationHoldStartedEpoch: TimeInterval?
+    /// Daemon-persisted hysteresis latch: remembers that the charge limit was already reached
+    /// so an SMC reset during sleep/wake inside the hysteresis band immediately re-inhibits charging.
+    var holdingAtLimit: Bool
+    /// Prevents idle system sleep while actively charging below the limit so the MacBook reaches
+    /// the target cap and latches SMC inhibit before going to sleep (never blocks lid-close sleep).
+    var preventSleepWhileCharging: Bool
 
     init(
         enabled: Bool,
@@ -50,7 +56,9 @@ struct BatteryLimitConfiguration: Codable, Equatable {
         scheduledTopUpEnabled: Bool = false,
         scheduledTopUpMinutes: Int = BatteryLimitPolicy.defaultScheduledTopUpMinutes,
         lastScheduledTopUpDay: String? = nil,
-        calibrationHoldStartedEpoch: TimeInterval? = nil
+        calibrationHoldStartedEpoch: TimeInterval? = nil,
+        holdingAtLimit: Bool = false,
+        preventSleepWhileCharging: Bool = true
     ) {
         self.enabled = enabled
         self.limitPercent = limitPercent
@@ -63,6 +71,8 @@ struct BatteryLimitConfiguration: Codable, Equatable {
         self.scheduledTopUpMinutes = scheduledTopUpMinutes
         self.lastScheduledTopUpDay = lastScheduledTopUpDay
         self.calibrationHoldStartedEpoch = calibrationHoldStartedEpoch
+        self.holdingAtLimit = holdingAtLimit
+        self.preventSleepWhileCharging = preventSleepWhileCharging
     }
 
     init(from decoder: Decoder) throws {
@@ -78,6 +88,8 @@ struct BatteryLimitConfiguration: Codable, Equatable {
         scheduledTopUpMinutes = try c.decodeIfPresent(Int.self, forKey: .scheduledTopUpMinutes) ?? BatteryLimitPolicy.defaultScheduledTopUpMinutes
         lastScheduledTopUpDay = try c.decodeIfPresent(String.self, forKey: .lastScheduledTopUpDay)
         calibrationHoldStartedEpoch = try c.decodeIfPresent(TimeInterval.self, forKey: .calibrationHoldStartedEpoch)
+        holdingAtLimit = try c.decodeIfPresent(Bool.self, forKey: .holdingAtLimit) ?? false
+        preventSleepWhileCharging = try c.decodeIfPresent(Bool.self, forKey: .preventSleepWhileCharging) ?? true
     }
 
     static let `default` = BatteryLimitConfiguration(
@@ -105,7 +117,9 @@ struct BatteryLimitConfiguration: Codable, Equatable {
             scheduledTopUpEnabled: scheduledTopUpEnabled,
             scheduledTopUpMinutes: clampedMinutes,
             lastScheduledTopUpDay: lastScheduledTopUpDay,
-            calibrationHoldStartedEpoch: effectiveMode == .calibrationHoldFull ? calibrationHoldStartedEpoch : nil
+            calibrationHoldStartedEpoch: effectiveMode == .calibrationHoldFull ? calibrationHoldStartedEpoch : nil,
+            holdingAtLimit: enabled && effectiveMode == .maintain ? holdingAtLimit : false,
+            preventSleepWhileCharging: preventSleepWhileCharging
         )
     }
 
@@ -280,6 +294,78 @@ enum BatteryLimitPolicy {
         let nextMode: BatteryLimitMode
         let heatProtectionActive: Bool
         let calibrationHoldStartedEpoch: TimeInterval?
+        let nextHoldingAtLimit: Bool
+
+        init(
+            action: BatteryLimitAction,
+            nextMode: BatteryLimitMode,
+            heatProtectionActive: Bool,
+            calibrationHoldStartedEpoch: TimeInterval?,
+            nextHoldingAtLimit: Bool = false
+        ) {
+            self.action = action
+            self.nextMode = nextMode
+            self.heatProtectionActive = heatProtectionActive
+            self.calibrationHoldStartedEpoch = calibrationHoldStartedEpoch
+            self.nextHoldingAtLimit = nextHoldingAtLimit
+        }
+    }
+
+    /// Returns whether the daemon should re-assert SMC charging inhibit right before entering sleep
+    /// so the MacBook does not enter sleep while holding at the cap.
+    static func shouldInhibitBeforeSleep(
+        config: BatteryLimitConfiguration,
+        currentPercent: Int,
+        currentlyInhibiting: Bool
+    ) -> Bool {
+        let cfg = config.sanitized
+        guard cfg.enabled, cfg.mode == .maintain else { return false }
+        return currentPercent >= cfg.limitPercent
+            || cfg.holdingAtLimit
+            || currentlyInhibiting
+    }
+
+    /// Returns whether the daemon should hold a `PreventUserIdleSystemSleep` assertion while
+    /// plugged in and actively charging below the cap, releasing it as soon as charging pauses,
+    /// heat protection activates, the charger disconnects, or the cap is reached.
+    static func shouldHoldChargingSleepAssertion(
+        config: BatteryLimitConfiguration,
+        currentPercent: Int,
+        externalConnected: Bool,
+        isCharging: Bool,
+        holdingAtLimit: Bool,
+        heatProtectionActive: Bool = false
+    ) -> Bool {
+        let cfg = config.sanitized
+        guard cfg.enabled,
+              cfg.preventSleepWhileCharging,
+              cfg.mode == .maintain,
+              externalConnected,
+              isCharging,
+              !heatProtectionActive,
+              !holdingAtLimit else {
+            return false
+        }
+        return currentPercent < cfg.limitPercent
+    }
+
+    /// Compares user-controlled preference fields between the app and daemon to detect drift
+    /// (for example after a fresh daemon start or missing config file) without overwriting daemon-owned modes.
+    static func requiresReapplyOnSync(
+        appConfig: BatteryLimitConfiguration,
+        daemonConfig: BatteryLimitConfiguration
+    ) -> Bool {
+        let a = appConfig.sanitized
+        let d = daemonConfig.sanitized
+        return a.enabled != d.enabled
+            || a.limitPercent != d.limitPercent
+            || a.hysteresisPercent != d.hysteresisPercent
+            || a.controlMagSafeLED != d.controlMagSafeLED
+            || a.heatProtectionEnabled != d.heatProtectionEnabled
+            || a.heatProtectionMaxCelsius != d.heatProtectionMaxCelsius
+            || a.scheduledTopUpEnabled != d.scheduledTopUpEnabled
+            || a.scheduledTopUpMinutes != d.scheduledTopUpMinutes
+            || a.preventSleepWhileCharging != d.preventSleepWhileCharging
     }
 
     /// Computes the next charging action and updated mode given live battery readings.
@@ -329,7 +415,8 @@ enum BatteryLimitPolicy {
                         action: .inhibitCharging,
                         nextMode: safeMode,
                         heatProtectionActive: true,
-                        calibrationHoldStartedEpoch: safeMode == .calibrationHoldFull ? cfg.calibrationHoldStartedEpoch : nil
+                        calibrationHoldStartedEpoch: safeMode == .calibrationHoldFull ? cfg.calibrationHoldStartedEpoch : nil,
+                        nextHoldingAtLimit: cfg.holdingAtLimit
                     )
                 }
             } else if previouslyHeatPaused {
@@ -338,7 +425,8 @@ enum BatteryLimitPolicy {
                     action: .inhibitCharging,
                     nextMode: safeMode,
                     heatProtectionActive: true,
-                    calibrationHoldStartedEpoch: safeMode == .calibrationHoldFull ? cfg.calibrationHoldStartedEpoch : nil
+                    calibrationHoldStartedEpoch: safeMode == .calibrationHoldFull ? cfg.calibrationHoldStartedEpoch : nil,
+                    nextHoldingAtLimit: cfg.holdingAtLimit
                 )
             }
         }
@@ -416,20 +504,63 @@ enum BatteryLimitPolicy {
 
         case .maintain:
             if currentlyDischarging {
+                let reachedCap = currentPercent >= cfg.limitPercent
                 return PolicyDecision(
-                    action: currentPercent >= cfg.limitPercent ? .inhibitCharging : .allowCharging,
+                    action: reachedCap ? .inhibitCharging : .allowCharging,
                     nextMode: .maintain,
                     heatProtectionActive: false,
-                    calibrationHoldStartedEpoch: nil
+                    calibrationHoldStartedEpoch: nil,
+                    nextHoldingAtLimit: reachedCap
                 )
             }
             if currentPercent >= cfg.limitPercent {
-                return PolicyDecision(action: .inhibitCharging, nextMode: .maintain, heatProtectionActive: false, calibrationHoldStartedEpoch: nil)
+                return PolicyDecision(
+                    action: .inhibitCharging,
+                    nextMode: .maintain,
+                    heatProtectionActive: false,
+                    calibrationHoldStartedEpoch: nil,
+                    nextHoldingAtLimit: true
+                )
             }
             if currentPercent <= cfg.resumePercent {
-                return PolicyDecision(action: .allowCharging, nextMode: .maintain, heatProtectionActive: false, calibrationHoldStartedEpoch: nil)
+                return PolicyDecision(
+                    action: .allowCharging,
+                    nextMode: .maintain,
+                    heatProtectionActive: false,
+                    calibrationHoldStartedEpoch: nil,
+                    nextHoldingAtLimit: false
+                )
             }
-            return PolicyDecision(action: .noChange, nextMode: .maintain, heatProtectionActive: false, calibrationHoldStartedEpoch: nil)
+            // Inside hysteresis deadband (resumePercent < currentPercent < limitPercent):
+            // 1. If we just recovered from heat protection and had NOT reached the limit beforehand,
+            //    resume charging instead of mistaking heat-inhibit for holdingAtLimit.
+            if previouslyHeatPaused && !cfg.holdingAtLimit {
+                return PolicyDecision(
+                    action: .allowCharging,
+                    nextMode: .maintain,
+                    heatProtectionActive: false,
+                    calibrationHoldStartedEpoch: nil,
+                    nextHoldingAtLimit: false
+                )
+            }
+            // 2. If we were already holding at the limit and SMC reset charging inhibit across sleep/wake,
+            //    immediately re-assert `.inhibitCharging` instead of letting it charge to 100%.
+            if cfg.holdingAtLimit && !currentlyInhibiting {
+                return PolicyDecision(
+                    action: .inhibitCharging,
+                    nextMode: .maintain,
+                    heatProtectionActive: false,
+                    calibrationHoldStartedEpoch: nil,
+                    nextHoldingAtLimit: true
+                )
+            }
+            return PolicyDecision(
+                action: .noChange,
+                nextMode: .maintain,
+                heatProtectionActive: false,
+                calibrationHoldStartedEpoch: nil,
+                nextHoldingAtLimit: cfg.holdingAtLimit || currentlyInhibiting
+            )
         }
     }
 

@@ -1001,7 +1001,8 @@ final class WinampPlayerService: ObservableObject {
             onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
             onNext: { [weak self] in self?.nextTrack(manualSkip: true) },
             onPrevious: { [weak self] in self?.previousTrack() },
-            onSeek: { [weak self] pos in self?.seek(to: pos) }
+            onSeek: { [weak self] pos in self?.seek(to: pos) },
+            onOpenPlayer: { [weak self] in self?.openFloatingWindow() }
         )
         NotchMusicService.shared.updateInternalPlayback(state, actions: actions)
     }
