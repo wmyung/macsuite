@@ -14,50 +14,57 @@ struct CleanerSettings: View {
     @State private var tool = Tool.system
 
     private enum Tool: String {
-        case system, whatsApp
+        case system, devCaches, whatsApp
     }
 
     /// A panel surface can ask for a specific tool; the hint is one-shot.
     private func consumeToolHint() {
         guard let hint = router.cleanerTool else { return }
         router.cleanerTool = nil
-        guard whatsAppEnabled, let wanted = Tool(rawValue: hint) else { return }
+        guard let wanted = Tool(rawValue: hint) else { return }
+        if wanted == .whatsApp && !whatsAppEnabled { return }
         tool = wanted
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if whatsAppEnabled {
-                Picker("", selection: $tool) {
-                    Label(l10n.s.cleanerName, systemImage: "sparkles")
-                        .tag(Tool.system)
+            Picker("", selection: $tool) {
+                Label(l10n.s.cleanerName, systemImage: "sparkles")
+                    .tag(Tool.system)
+                Label(FeatureStrings.devCache(l10n.language).tabTitle,
+                      systemImage: "externaldrive.badge.timemachine")
+                    .tag(Tool.devCaches)
+                if whatsAppEnabled {
                     Label(FeatureStrings.whatsAppDownloads(l10n.language).title,
                           systemImage: "arrow.down.doc")
                         .tag(Tool.whatsApp)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 14)
-
-                Divider()
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: whatsAppEnabled ? 560 : 420)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+
+            Divider()
 
             if whatsAppEnabled, tool == .whatsApp {
                 WhatsAppDownloadsSettings()
+            } else if tool == .devCaches {
+                DevCacheCleanerView()
             } else {
                 CleanerView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
-            if !whatsAppEnabled { tool = .system }
+            if !whatsAppEnabled && tool == .whatsApp { tool = .system }
             consumeToolHint()
         }
         .onChange(of: router.cleanerTool) { _, _ in consumeToolHint() }
         .onChange(of: whatsAppEnabled) { _, enabled in
-            tool = enabled ? .whatsApp : .system
+            if !enabled && tool == .whatsApp { tool = .system }
+            else if enabled { tool = .whatsApp }
             WhatsAppDownloadScheduler.shared.syncWithPreferences()
             WhatsAppDownloadOrganizer.shared.syncWithPreferences()
             if !enabled {

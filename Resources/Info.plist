@@ -41,7 +41,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.15.0</string>
+	<string>1.16.0</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>MacOSX</string>
@@ -58,7 +58,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>47</string>
+	<string>48</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -76,7 +76,9 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>MacSuite uses Bluetooth only to read the battery level of connected peripherals. Nothing leaves your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>MacSuite records your microphone only when you turn it on for a screen recording. The audio stays on your Mac unless you choose to share it.</string>
+	<string>MacSuite records your microphone only when you start Voice Dictation or enable microphone capture in a screen recording. On-device recognition is enforced by default so audio stays on your Mac unless you explicitly disable on-device-only mode.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>MacSuite uses Apple Speech Recognition (on-device by default) to transcribe your Voice Dictation.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Show your upcoming appointments in the notch. Calendar events stay on this Mac.</string>
 	<key>NSCameraUsageDescription</key>

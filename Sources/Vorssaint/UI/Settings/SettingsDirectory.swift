@@ -288,6 +288,9 @@ enum SettingsDirectory {
         let aiPlaylistDJ = FeatureStrings.aiPlaylistDJ(language)
         let winampPlayer = FeatureStrings.winampPlayer(language)
         let skyObservatory = FeatureStrings.skyObservatory(language)
+        let voiceDictation = FeatureStrings.voiceDictation(language)
+        let presentationTools = FeatureStrings.presentationTools(language)
+        let devCache = FeatureStrings.devCache(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
         let bluetooth = FeatureStrings.bluetoothSleep(language)
@@ -656,6 +659,11 @@ enum SettingsDirectory {
                                                  s.homebrewName]),
                 SettingsDirectoryItem(page: .cleaner, title: s.cleanerName, icon: "sparkles",
                                       keywords: [s.cleanerScheduleTitle,
+                                                 devCache.tabTitle,
+                                                 devCache.introTitle,
+                                                 "Xcode", "DerivedData", "node_modules", ".venv", "conda", "pip", "uv",
+                                                 "HuggingFace", "Ollama", "Docker", "Cargo", "Homebrew",
+                                                 "개발자 캐시", "딥 캐시", "AI 모델 캐시", "디스크 정리",
                                                  FeatureStrings.whatsAppDownloads(language).title,
                                                  FeatureStrings.whatsAppDownloads(language).automatic,
                                                  FeatureStrings.whatsAppDownloads(language).fileTypes]),
@@ -961,6 +969,33 @@ enum SettingsDirectory {
                                                  "NASA", "JWST", "James Webb", "Hubble", "Nebula", "Galaxy", "Space Photo",
                                                  "별그대", "별그대 관측소", "천구", "지구", "실시간 하늘", "바탕화면", "잠금화면", "화면보호기", "별자리", "은하수",
                                                  "나사", "제임스 웹", "허블", "천문 사진", "랜덤 사진"]),
+                SettingsDirectoryItem(page: .voiceDictation,
+                                      title: voiceDictation.pageTitle,
+                                      icon: "waveform.and.mic",
+                                      keywords: [voiceDictation.recognitionSection,
+                                                 voiceDictation.polishSection,
+                                                 voiceDictation.permissionsSection,
+                                                 voiceDictation.historySection,
+                                                 voiceDictation.vocabularyLabel,
+                                                 voiceDictation.onDeviceOnlyToggle,
+                                                 "Voice Dictation", "Speech to Text", "On-Device", "Whisper", "SuperWhisper", "Wispr",
+                                                 "AI Polish", "Auto Paste", "Microphone",
+                                                 "음성 받아쓰기", "받아쓰기", "음성 입력", "온디바이스", "AI 정제", "군더더기 제거", "자동 붙여넣기"]),
+                SettingsDirectoryItem(page: .presentationTools,
+                                      title: presentationTools.pageTitle,
+                                      icon: "pencil.tip.crop.circle",
+                                      keywords: [presentationTools.liveControlsSection,
+                                                 presentationTools.drawSettingsSection,
+                                                 presentationTools.spotlightSettingsSection,
+                                                 presentationTools.focusDimSettingsSection,
+                                                 presentationTools.drawModeTitle,
+                                                 presentationTools.spotlightModeTitle,
+                                                 presentationTools.focusDimModeTitle,
+                                                 presentationTools.fadeInkToggle,
+                                                 "Presentation", "Screen Annotation", "Live Draw", "Highlighter", "Laser Pointer",
+                                                 "Cursor Spotlight", "Window Focus Dim", "HazeOver", "Presentify",
+                                                 "발표 도구", "화면 판서", "실시간 판서", "형광펜", "화살표", "커서 스포트라이트",
+                                                 "스포트라이트", "비활성 창 디밍", "집중 모드"]),
                 SettingsDirectoryItem(page: .keyboardMapper,
                                       title: keyboardMapper.pageTitle,
                                       icon: "keyboard.badge.ellipsis",

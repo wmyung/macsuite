@@ -1207,6 +1207,22 @@ enum DefaultsKey {
     // Sky Observatory Live Wallpaper & Screen Saver
     static let skyObservatoryConfig = "skyObservatoryConfig"
 
+    // On-Device Voice Dictation & AI Polish
+    static let voiceDictationEnabled = "voiceDictationEnabled"
+    static let voiceDictationShortcut = "voiceDictationShortcut"
+    static let voiceDictationConfig = "voiceDictationConfig"
+
+    // Presentation & Focus Overlay Tools (Live Annotation, Cursor Spotlight, Window Focus Dim)
+    static let presentationToolsEnabled = "presentationToolsEnabled"
+    static let presentationDrawShortcut = "presentationDrawShortcut"
+    static let presentationSpotlightShortcut = "presentationSpotlightShortcut"
+    static let presentationFocusDimShortcut = "presentationFocusDimShortcut"
+    static let presentationToolsConfig = "presentationToolsConfig"
+
+    // Developer & Researcher Deep Cache Cleaner
+    static let devCacheScanRoots = "devCacheScanRoots"
+    static let devCacheAgeFilter = "devCacheAgeFilter"
+
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
     static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"
@@ -1730,6 +1746,14 @@ enum Defaults {
         DefaultsKey.notchCalendarWeekNumbers: false,
         DefaultsKey.notchCalendarExcluded: [String](),
         DefaultsKey.notchExcludedApps: [String](),
+        DefaultsKey.voiceDictationEnabled: false,
+        DefaultsKey.voiceDictationShortcut: GlobalShortcut.voiceDictationDefault.storageValue,
+        DefaultsKey.presentationToolsEnabled: false,
+        DefaultsKey.presentationDrawShortcut: GlobalShortcut.presentationDrawDefault.storageValue,
+        DefaultsKey.presentationSpotlightShortcut: GlobalShortcut.presentationSpotlightDefault.storageValue,
+        DefaultsKey.presentationFocusDimShortcut: GlobalShortcut.presentationFocusDimDefault.storageValue,
+        DefaultsKey.devCacheScanRoots: [String](),
+        DefaultsKey.devCacheAgeFilter: 0,
         DefaultsKey.notchAgentsEnabled: false,
         DefaultsKey.notchAgentsClaude: true,
         DefaultsKey.notchAgentsClaudeProfile: "",

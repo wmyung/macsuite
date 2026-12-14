@@ -28,7 +28,7 @@ enum AppFeature: String, CaseIterable {
     // Tools
     case quickLauncher, quickToggles, quitApps, colorPicker, screenOCR, cleaningMode, mediaTools,
          cleaner, uninstaller, homebrew, appUpdates, screenshot, cameraPreview, radialMenu, scratchpad,
-         commandBar, screenRecorder, wallpaper, skyObservatory, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer
+         commandBar, screenRecorder, wallpaper, skyObservatory, voiceDictation, presentationTools, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer
     // Dynamic Island, then its extensions
     case notch, notchCalendar, notchNotifications, notchGestures, notchTimer, notchAccessories, notchLyrics,
          notchQueue, notchLiveEqualizer, notchDownloads, notchAgents, notchWatch, notchMascot
@@ -82,7 +82,7 @@ extension AppFeature {
                     ).isEmpty)
         // Watch asks when an area is chosen and checks on every reading. The
         // companion uses no permission at all.
-        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .notchWatch,
+        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .notchWatch,
              .notchMascot:
             return false
         default:
@@ -115,7 +115,7 @@ extension AppFeature {
             return .energyDisplay
         case .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .killProcess, .portManager, .menuBarOrganizer,
+             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .killProcess, .portManager, .menuBarOrganizer,
              .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer:
             return .tools
         case .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
@@ -196,6 +196,8 @@ extension AppFeature {
         case .cameraPreview: return "web.camera"
         case .wallpaper: return "photo.on.rectangle"
         case .skyObservatory: return "moon.stars.fill"
+        case .voiceDictation: return "waveform.and.mic"
+        case .presentationTools: return "pencil.tip.crop.circle"
         case .notchGestures: return "hand.draw"
         case .notchTimer: return "timer"
         case .notchAccessories: return "battery.25percent"
@@ -310,6 +312,8 @@ extension AppFeature {
         case .tailIME: return [DefaultsKey.tailIMEEnabled]
         case .keyboardMapper: return [DefaultsKey.keyboardMapperEnabled, DefaultsKey.keyboardMapperHIDEnabled]
         case .aiTokenBar: return [DefaultsKey.aiTokenBarEnabled]
+        case .voiceDictation: return [DefaultsKey.voiceDictationEnabled]
+        case .presentationTools: return [DefaultsKey.presentationToolsEnabled]
         case .brightness: return [DefaultsKey.brightnessControlEnabled]
         case .extraBrightness: return [DefaultsKey.extraBrightnessEnabled]
         case .bluetoothSleep: return [DefaultsKey.bluetoothSleepEnabled]
@@ -399,6 +403,8 @@ extension AppFeature {
         // typing timing.
         case .screenRecorder: return [.screenRecording, .accessibility, .audioCapture, .microphone]
         case .cameraPreview: return [.camera]
+        case .voiceDictation: return [.microphone, .accessibility]
+        case .presentationTools: return []
         case .keepAwake: return [.accessibility]
         case .brightness: return [.accessibility]
         case .cleaner: return [.fullDiskAccess, .filesAndFolders, .notifications]
@@ -429,7 +435,7 @@ extension AppFeature {
         switch self {
         case .keepAwake, .brightness, .radialMenu, .quickToggles, .cleaner,
              .uninstaller, .homebrew, .appUpdates, .mixer, .cameraPreview,
-             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory:
+             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory, .voiceDictation, .presentationTools:
             return []
         default:
             return permissions.filter { $0 == .accessibility || $0 == .screenRecording }
@@ -509,7 +515,7 @@ extension AppFeature {
              .keepAwake, .batteryLimit, .brightness, .extraBrightness, .displayMode, .bluetoothSleep,
              .quickLauncher, .quickToggles, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .skyObservatory, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer,
+             .scratchpad, .commandBar, .screenRecorder, .skyObservatory, .voiceDictation, .presentationTools, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer,
              .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,

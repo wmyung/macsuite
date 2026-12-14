@@ -249,6 +249,16 @@ struct GlobalShortcut: Equatable, Hashable {
     // layer, matching how the system numbers its own capture keys.
     static let screenRecorderDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_5),
                                                       modifiers: [.control, .option, .command])
+    // On-device Voice Dictation & AI Polish (⌃⌥⌘R: Record/Dictate)
+    static let voiceDictationDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_R),
+                                                      modifiers: [.control, .option, .command])
+    // Live Presentation & Focus Overlay tools (free ⌃⌥⌘ letters A/G/F)
+    static let presentationDrawDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_A),
+                                                        modifiers: [.control, .option, .command])
+    static let presentationSpotlightDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_G),
+                                                             modifiers: [.control, .option, .command])
+    static let presentationFocusDimDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_F),
+                                                            modifiers: [.control, .option, .command])
 
     static func saved(for key: String, fallback: GlobalShortcut) -> GlobalShortcut {
         if let raw = UserDefaults.standard.string(forKey: key),
@@ -1052,6 +1062,8 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         // Window layout keeps one shortcut per action instead of a role, so it
         // is the one holder of global keys the list above cannot reach.
         if seen.insert(.windowLayout).inserted { features.append(.windowLayout) }
+        if seen.insert(.voiceDictation).inserted { features.append(.voiceDictation) }
+        if seen.insert(.presentationTools).inserted { features.append(.presentationTools) }
         return features
     }
 

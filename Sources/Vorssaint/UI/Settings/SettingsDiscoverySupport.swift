@@ -103,6 +103,17 @@ enum FeatureDiscoverySupport {
                 "NASA", "허블", "웹", "JWST", "화면보호기", "바탕화면", "라이브 배경화면",
                 "astronomy", "sky", "screen saver", "live wallpaper",
             ]
+        case .voiceDictation:
+            return [
+                "음성 받아쓰기", "음성 입력", "받아쓰기", "마이크 입력", "AI 정제", "온디바이스 음성",
+                "SuperWhisper", "Wispr", "dictation", "voice typing", "speech to text", "whisper",
+            ]
+        case .presentationTools:
+            return [
+                "발표 도구", "화면 판서", "판서", "형광펜", "화살표", "레이저 포인터",
+                "커서 스포트라이트", "스포트라이트", "비활성 창 디밍", "집중 모드",
+                "Presentify", "HazeOver", "annotation", "spotlight", "focus dim",
+            ]
         case .youtubeDownloader:
             return [
                 "유튜브", "YouTube", "다운로드", "다운로더", "영상 저장", "음성 추출", "음원 추출",

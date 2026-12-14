@@ -737,6 +737,12 @@ if (( TEST )); then
         Sources/Vorssaint/Core/WinampPlayerStrings.swift
         Sources/Vorssaint/Services/SkyObservatory/SkyObservatorySupport.swift
         Sources/Vorssaint/Core/SkyObservatoryStrings.swift
+        Sources/Vorssaint/Services/VoiceDictation/VoiceDictationSupport.swift
+        Sources/Vorssaint/Core/VoiceDictationStrings.swift
+        Sources/Vorssaint/Services/Presentation/PresentationToolsSupport.swift
+        Sources/Vorssaint/Core/PresentationToolsStrings.swift
+        Sources/Vorssaint/Services/Cleaner/DevCacheSupport.swift
+        Sources/Vorssaint/Core/DevCacheStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift

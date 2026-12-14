@@ -1408,6 +1408,8 @@ extension AppFeature {
         case .aiPlaylistDJ: return FeatureStrings.aiPlaylistDJ(language).pageTitle
         case .winampPlayer: return FeatureStrings.winampPlayer(language).pageTitle
         case .skyObservatory: return FeatureStrings.skyObservatory(language).pageTitle
+        case .voiceDictation: return FeatureStrings.voiceDictation(language).pageTitle
+        case .presentationTools: return FeatureStrings.presentationTools(language).pageTitle
         case .keyboardMapper: return FeatureStrings.keyboardMapper(language).pageTitle
         case .homebrew: return s.homebrewName
         case .appUpdates: return FeatureStrings.appUpdates(language).pageTitle
@@ -1518,6 +1520,8 @@ extension AppFeature {
         case .aiPlaylistDJ: return FeatureStrings.aiPlaylistDJ(L10n.shared.language).hubDescription
         case .winampPlayer: return FeatureStrings.winampPlayer(L10n.shared.language).hubDescription
         case .skyObservatory: return FeatureStrings.skyObservatory(L10n.shared.language).hubDescription
+        case .voiceDictation: return FeatureStrings.voiceDictation(L10n.shared.language).hubDescription
+        case .presentationTools: return FeatureStrings.presentationTools(L10n.shared.language).hubDescription
         case .keyboardMapper: return FeatureStrings.keyboardMapper(L10n.shared.language).hubDescription
         case .homebrew: return hub.descHomebrew
         case .appUpdates: return FeatureStrings.appUpdates(L10n.shared.language).hubDescription

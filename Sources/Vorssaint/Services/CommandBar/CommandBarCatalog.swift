@@ -500,6 +500,57 @@ enum CommandBarCatalog {
                 icon: .symbol("photo.stack.fill"),
                 run: { _ in SkyObservatoryService.shared.nextRandomNASAPhoto() }))
         }
+        if AppFeature.voiceDictation.isAvailable {
+            let vd = FeatureStrings.voiceDictation(language)
+            entries.append(CommandBarEntry(
+                id: "action.voiceDictationToggle",
+                title: VoiceDictationService.shared.phase == .listening ? vd.stopNowButton : vd.startNowButton,
+                subtitle: area(.voiceDictation, under: vd.pageTitle),
+                keywords: [vd.pageTitle, "dictation", "voice", "speech", "mic", "whisper", "받아쓰기", "음성 입력"].joined(separator: " "),
+                icon: .symbol("waveform.and.mic"),
+                isActive: VoiceDictationService.shared.phase != .idle,
+                run: { _ in afterBeat(0.12) { VoiceDictationService.shared.toggleDictation() } }))
+        }
+        if AppFeature.presentationTools.isAvailable {
+            let pt = FeatureStrings.presentationTools(language)
+            entries.append(CommandBarEntry(
+                id: "action.presentationDraw",
+                title: pt.drawModeTitle,
+                subtitle: area(.presentationTools, under: pt.pageTitle),
+                keywords: [pt.pageTitle, pt.drawModeTitle, "draw", "annotate", "pen", "highlighter", "판서", "형광펜", "화살표"].joined(separator: " "),
+                icon: .symbol("pencil.tip.crop.circle"),
+                isActive: PresentationToolsService.shared.isDrawActive,
+                run: { _ in afterBeat(0.12) { PresentationToolsService.shared.toggleDraw() } }))
+            entries.append(CommandBarEntry(
+                id: "action.presentationSpotlight",
+                title: pt.spotlightModeTitle,
+                subtitle: area(.presentationTools, under: pt.pageTitle),
+                keywords: [pt.pageTitle, pt.spotlightModeTitle, "spotlight", "cursor", "pointer", "스포트라이트", "커서"].joined(separator: " "),
+                icon: .symbol("flashlight.on.fill"),
+                isActive: PresentationToolsService.shared.isSpotlightActive,
+                run: { _ in afterBeat(0.12) { PresentationToolsService.shared.toggleSpotlight() } }))
+            entries.append(CommandBarEntry(
+                id: "action.presentationFocusDim",
+                title: pt.focusDimModeTitle,
+                subtitle: area(.presentationTools, under: pt.pageTitle),
+                keywords: [pt.pageTitle, pt.focusDimModeTitle, "hazeover", "focus", "dim", "비활성 창", "집중 모드"].joined(separator: " "),
+                icon: .symbol("macwindow.on.rectangle"),
+                isActive: PresentationToolsService.shared.isFocusDimActive,
+                run: { _ in afterBeat(0.12) { PresentationToolsService.shared.toggleFocusDim() } }))
+        }
+        if AppFeature.cleaner.isAvailable {
+            let dc = FeatureStrings.devCache(language)
+            entries.append(CommandBarEntry(
+                id: "action.devCacheCleaner",
+                title: dc.tabTitle,
+                subtitle: area(.cleaner, under: s.cleanerName),
+                keywords: [dc.tabTitle, "xcode", "deriveddata", "node_modules", "venv", "conda", "huggingface", "ollama", "docker", "개발자 캐시", "딥 캐시"].joined(separator: " "),
+                icon: .symbol("externaldrive.badge.timemachine"),
+                run: { _ in
+                    SettingsRouter.shared.cleanerTool = "devCaches"
+                    (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.cleaner))
+                }))
+        }
         if AppFeature.cameraPreview.isAvailable {
             entries.append(CommandBarEntry(
                 id: "action.cameraPreview",

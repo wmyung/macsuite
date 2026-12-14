@@ -743,6 +743,8 @@ struct SettingsView: View {
         case .aiPlaylistDJ: AIPlaylistSettings()
         case .winampPlayer: WinampPlayerSettings()
         case .skyObservatory: SkyObservatorySettings()
+        case .voiceDictation: VoiceDictationSettings()
+        case .presentationTools: PresentationToolsSettings()
         case .urlCleaner: URLCleanerSettings()
         case .cleaner: CleanerSettings()
         case .homebrew: HomebrewSettings()

@@ -442,6 +442,191 @@ enum AIPlaylistLLMClient {
         case nil: throw ClientError.generationFailed("Ollama 응답이 비어 있습니다.")
         }
     }
+
+    // MARK: - Strictly Local Plain-Text Polishing (Voice Dictation)
+
+    static func isStrictlyLocalOllamaModel(_ name: String) -> Bool {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if lower.contains("embed") { return false }
+        // Exclude Ollama remote/cloud-proxied models (e.g., "deepseek-v3.1:671b-cloud", "qwen3-coder:cloud")
+        if lower.hasSuffix(":cloud") || lower.hasSuffix("-cloud") || lower.contains(":cloud-") || lower.contains("-cloud:") || lower.contains("/cloud") {
+            return false
+        }
+        return true
+    }
+
+    static func probeLocalTextEngine(completion: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            if isAppleOnDeviceAvailable() {
+                DispatchQueue.main.async { completion("Apple Intelligence") }
+                return
+            }
+            let models = fetchLocalOllamaModelsSync(timeout: 1.2)
+            let label = models.first.map { "Ollama (\($0))" }
+            DispatchQueue.main.async { completion(label) }
+        }
+    }
+
+    private static func fetchLocalOllamaModelsSync(timeout: TimeInterval) -> [String] {
+        guard let url = URL(string: "http://127.0.0.1:11434/api/tags") else { return [] }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "GET"
+
+        let sem = DispatchSemaphore(value: 0)
+        let box = LockedResultBox<[String]>()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout
+        let redirectBlocker = LocalOnlyRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        session.dataTask(with: req) { data, resp, _ in
+            defer { sem.signal() }
+            guard let data,
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let models = root["models"] as? [[String: Any]] else {
+                return
+            }
+            let names = models.compactMap { entry -> String? in
+                guard let name = entry["name"] as? String else { return nil }
+                // Skip entries declaring a remote_host or cloud tag.
+                if let remoteHost = entry["remote_host"] as? String, !remoteHost.isEmpty { return nil }
+                return isStrictlyLocalOllamaModel(name) ? name : nil
+            }
+            box.set(names)
+        }.resume()
+        _ = sem.wait(timeout: .now() + timeout + 0.5)
+        return box.get() ?? []
+    }
+
+    /// Runs plain-text polishing strictly on-device (Apple FoundationModels -> Local Ollama).
+    /// Never invokes external cloud APIs or external CLI tools.
+    static func polishTextLocally(
+        prompt: String,
+        instructions: String,
+        timeoutSeconds: TimeInterval = 20,
+        completion: @escaping (Result<(text: String, engineLabel: String), Error>) -> Void
+    ) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            if isAppleOnDeviceAvailable() {
+                do {
+                    let text = try runAppleOnDeviceText(prompt: prompt, instructions: instructions, timeout: timeoutSeconds)
+                    DispatchQueue.main.async { completion(.success((text, "Apple Intelligence"))) }
+                    return
+                } catch {
+                    // Fall through to local Ollama if available.
+                }
+            }
+            do {
+                let (text, model) = try runOllamaPlainText(prompt: prompt, timeout: timeoutSeconds)
+                DispatchQueue.main.async { completion(.success((text, "Ollama (\(model))"))) }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
+        }
+    }
+
+    private static func runAppleOnDeviceText(prompt: String, instructions: String, timeout: TimeInterval) throws -> String {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            guard SystemLanguageModel.default.isAvailable else {
+                throw ClientError.engineUnavailable("Apple On-Device AI is unavailable.")
+            }
+            let sem = DispatchSemaphore(value: 0)
+            let box = LockedResultBox<Result<String, Error>>()
+            let task = Task.detached(priority: .userInitiated) {
+                do {
+                    let session = LanguageModelSession(instructions: instructions)
+                    let response = try await session.respond(to: prompt)
+                    box.set(.success(response.content))
+                } catch {
+                    box.set(.failure(error))
+                }
+                sem.signal()
+            }
+            if sem.wait(timeout: .now() + timeout) == .timedOut {
+                task.cancel()
+                throw ClientError.generationFailed("Apple On-Device AI timed out.")
+            }
+            switch box.get() {
+            case .success(let text): return text
+            case .failure(let err): throw err
+            case nil: throw ClientError.generationFailed("Empty response.")
+            }
+        }
+        #endif
+        throw ClientError.engineUnavailable("Apple On-Device AI requires macOS 26+.")
+    }
+
+    private static func runOllamaPlainText(prompt: String, timeout: TimeInterval) throws -> (String, String) {
+        let models = fetchLocalOllamaModelsSync(timeout: 1.5)
+        guard let chosenModel = models.first else {
+            throw ClientError.engineUnavailable("No strictly local Ollama models running.")
+        }
+        guard let url = URL(string: "http://127.0.0.1:11434/api/generate") else {
+            throw ClientError.engineUnavailable("Invalid local Ollama URL.")
+        }
+        let payload: [String: Any] = [
+            "model": chosenModel,
+            "prompt": prompt,
+            "stream": false,
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+
+        let sem = DispatchSemaphore(value: 0)
+        let box = LockedResultBox<Result<String, Error>>()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout + 3
+        let redirectBlocker = LocalOnlyRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        session.dataTask(with: req) { data, resp, err in
+            defer { sem.signal() }
+            if let err {
+                box.set(.failure(err))
+                return
+            }
+            guard let data,
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let text = root["response"] as? String else {
+                box.set(.failure(ClientError.generationFailed("Could not parse Ollama response.")))
+                return
+            }
+            box.set(.success(text))
+        }.resume()
+
+        if sem.wait(timeout: .now() + timeout + 4) == .timedOut {
+            throw ClientError.generationFailed("Ollama timed out.")
+        }
+        switch box.get() {
+        case .success(let text): return (text, chosenModel)
+        case .failure(let err): throw err
+        case nil: throw ClientError.generationFailed("Empty Ollama response.")
+        }
+    }
+}
+
+private final class LocalOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        // Refuse all HTTP redirects so local loopback calls can never be redirected off-device.
+        completionHandler(nil)
+    }
 }
 
 private final class LockedResultBox<T>: @unchecked Sendable {
