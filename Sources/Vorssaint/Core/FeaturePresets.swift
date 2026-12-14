@@ -34,7 +34,7 @@ enum FeaturePreset: String, CaseIterable, Identifiable {
             return [.mixer, .keepAwake,
                     .tailIME, .keyboardMapper, .mouseButtonShortcuts, .batteryLimit, .musicBlock, .menuBarOrganizer,
                     .displayMode, .bluetoothAudio, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator,
-                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory, .voiceDictation, .presentationTools,
+                    .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory, .voiceDictation, .presentationTools, .appLock,
                     .monitorCPU, .monitorGPU, .monitorMemory,
                     .monitorNetwork, .monitorDisk, .monitorPower]
         case .windows:
@@ -156,7 +156,7 @@ extension AppFeature {
              .bluetoothAudio, .bluetoothSleep, .keepAwake, .batteryLimit, .displayMode, .quickLauncher,
              .quickToggles, .quitApps, .colorPicker,
              .screenOCR, .cleaningMode, .mediaTools, .cleaner, .uninstaller, .homebrew, .screenshot,
-             .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .fanControl,
+             .cameraPreview, .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .fanControl,
              .diskImageInstaller, .killProcess, .portManager, .menuBarOrganizer, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .worldRadio, .aiPlaylistDJ, .winampPlayer:
             return .idle
         case .appUpdates:

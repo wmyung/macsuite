@@ -130,8 +130,17 @@ struct FeatureHubSettings: View {
                                     set: { if !$0 { confirmingPreset = nil } }),
                presenting: confirmingPreset) { preset in
             Button(hub.presetConfirmApply) {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    FeatureRuntime.shared.apply(preset)
+                let applyBlock = {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        FeatureRuntime.shared.apply(preset)
+                    }
+                }
+                if !preset.features.contains(.appLock) && AppLockAuthGate.requiresAuthentication() {
+                    AppLockAuthGate.authorize { allowed in
+                        if allowed { applyBlock() }
+                    }
+                } else {
+                    applyBlock()
                 }
             }
             Button(hub.presetConfirmCancel, role: .cancel) {}
@@ -291,7 +300,15 @@ struct FeatureHubSettings: View {
                 }
                 .disabled(features.availableCount == features.installableCount)
                 Button(hub.uninstallAllButton) {
-                    FeatureRuntime.shared.setAllAvailable(false)
+                    if AppLockAuthGate.requiresAuthentication() {
+                        AppLockAuthGate.authorize { allowed in
+                            if allowed {
+                                FeatureRuntime.shared.setAllAvailable(false)
+                            }
+                        }
+                    } else {
+                        FeatureRuntime.shared.setAllAvailable(false)
+                    }
                 }
                 .disabled(features.availableCount == 0)
             }
@@ -1039,8 +1056,18 @@ private struct FeatureHubRow: View {
     }
 
     private func flip(to install: Bool, alongside companions: [AppFeature] = []) {
-        withAnimation(.easeOut(duration: 0.22)) {
-            FeatureRuntime.shared.setAvailable([feature] + companions, install)
+        let targets = [feature] + companions
+        let commit = {
+            withAnimation(.easeOut(duration: 0.22)) {
+                FeatureRuntime.shared.setAvailable(targets, install)
+            }
+        }
+        if !install && targets.contains(.appLock) && AppLockAuthGate.requiresAuthentication() {
+            AppLockAuthGate.authorize { allowed in
+                if allowed { commit() }
+            }
+        } else {
+            commit()
         }
     }
 }
@@ -1410,6 +1437,7 @@ extension AppFeature {
         case .skyObservatory: return FeatureStrings.skyObservatory(language).pageTitle
         case .voiceDictation: return FeatureStrings.voiceDictation(language).pageTitle
         case .presentationTools: return FeatureStrings.presentationTools(language).pageTitle
+        case .appLock: return FeatureStrings.appLock(language).pageTitle
         case .keyboardMapper: return FeatureStrings.keyboardMapper(language).pageTitle
         case .homebrew: return s.homebrewName
         case .appUpdates: return FeatureStrings.appUpdates(language).pageTitle
@@ -1522,6 +1550,7 @@ extension AppFeature {
         case .skyObservatory: return FeatureStrings.skyObservatory(L10n.shared.language).hubDescription
         case .voiceDictation: return FeatureStrings.voiceDictation(L10n.shared.language).hubDescription
         case .presentationTools: return FeatureStrings.presentationTools(L10n.shared.language).hubDescription
+        case .appLock: return FeatureStrings.appLock(L10n.shared.language).hubDescription
         case .keyboardMapper: return FeatureStrings.keyboardMapper(L10n.shared.language).hubDescription
         case .homebrew: return hub.descHomebrew
         case .appUpdates: return FeatureStrings.appUpdates(L10n.shared.language).hubDescription

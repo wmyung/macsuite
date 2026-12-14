@@ -745,6 +745,7 @@ struct SettingsView: View {
         case .skyObservatory: SkyObservatorySettings()
         case .voiceDictation: VoiceDictationSettings()
         case .presentationTools: PresentationToolsSettings()
+        case .appLock: AppLockSettings()
         case .urlCleaner: URLCleanerSettings()
         case .cleaner: CleanerSettings()
         case .homebrew: HomebrewSettings()

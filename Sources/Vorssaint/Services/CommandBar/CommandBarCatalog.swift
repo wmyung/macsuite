@@ -538,6 +538,17 @@ enum CommandBarCatalog {
                 isActive: PresentationToolsService.shared.isFocusDimActive,
                 run: { _ in afterBeat(0.12) { PresentationToolsService.shared.toggleFocusDim() } }))
         }
+        if AppFeature.appLock.isAvailable {
+            let al = FeatureStrings.appLock(language)
+            entries.append(CommandBarEntry(
+                id: "action.appLockAllNow",
+                title: al.lockAllNowButton,
+                subtitle: area(.appLock, under: al.pageTitle),
+                keywords: [al.pageTitle, al.lockAllNowButton, "app lock", "touch id", "lock", "privacy", "앱 잠금", "지문", "비밀번호", "잠그기"].joined(separator: " "),
+                icon: .symbol("lock.shield.fill"),
+                isActive: AppLockService.shared.isMonitoring,
+                run: { _ in afterBeat(0.12) { AppLockService.shared.lockAllNow(showBanner: true) } }))
+        }
         if AppFeature.cleaner.isAvailable {
             let dc = FeatureStrings.devCache(language)
             entries.append(CommandBarEntry(

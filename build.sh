@@ -743,6 +743,8 @@ if (( TEST )); then
         Sources/Vorssaint/Core/PresentationToolsStrings.swift
         Sources/Vorssaint/Services/Cleaner/DevCacheSupport.swift
         Sources/Vorssaint/Core/DevCacheStrings.swift
+        Sources/Vorssaint/Services/AppLock/AppLockSupport.swift
+        Sources/Vorssaint/Core/AppLockStrings.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift

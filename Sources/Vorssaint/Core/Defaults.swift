@@ -1224,6 +1224,11 @@ enum DefaultsKey {
     static let devCacheScanRoots = "devCacheScanRoots"
     static let devCacheAgeFilter = "devCacheAgeFilter"
 
+    // Touch ID / Apple Watch / Password App Lock
+    static let appLockEnabled = "appLockEnabled"
+    static let appLockConfig = "appLockConfig"
+    static let appLockNowShortcut = "appLockNowShortcut"
+
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
     static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"
@@ -1755,6 +1760,8 @@ enum Defaults {
         DefaultsKey.presentationFocusDimShortcut: GlobalShortcut.presentationFocusDimDefault.storageValue,
         DefaultsKey.devCacheScanRoots: [String](),
         DefaultsKey.devCacheAgeFilter: 0,
+        DefaultsKey.appLockEnabled: false,
+        DefaultsKey.appLockNowShortcut: GlobalShortcut.appLockNowDefault.storageValue,
         DefaultsKey.notchAgentsEnabled: false,
         DefaultsKey.notchAgentsClaude: true,
         DefaultsKey.notchAgentsClaudeProfile: "",

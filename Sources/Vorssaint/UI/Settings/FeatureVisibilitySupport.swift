@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, cloudDriveMount, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer, skyObservatory, voiceDictation, presentationTools, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, cloudDriveMount, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer, skyObservatory, voiceDictation, presentationTools, appLock, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -431,6 +431,7 @@ extension AppFeature {
         case .skyObservatory: return FeatureSettingsDestination(.skyObservatory)
         case .voiceDictation: return FeatureSettingsDestination(.voiceDictation)
         case .presentationTools: return FeatureSettingsDestination(.presentationTools)
+        case .appLock: return FeatureSettingsDestination(.appLock)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
         case .screenshot:
@@ -516,6 +517,7 @@ enum FeatureVisibilitySupport {
         case .skyObservatory: return [.skyObservatory]
         case .voiceDictation: return [.voiceDictation]
         case .presentationTools: return [.presentationTools]
+        case .appLock: return [.appLock]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .tailIME: return [.tailIME]

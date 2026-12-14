@@ -114,6 +114,11 @@ enum FeatureDiscoverySupport {
                 "커서 스포트라이트", "스포트라이트", "비활성 창 디밍", "집중 모드",
                 "Presentify", "HazeOver", "annotation", "spotlight", "focus dim",
             ]
+        case .appLock:
+            return [
+                "앱 잠금", "지문인식", "지문", "Touch ID", "Face ID", "비밀번호", "암호 잠금",
+                "Apple Watch", "블러 쉴드", "프라이버시", "app lock", "app locker", "biometric",
+            ]
         case .youtubeDownloader:
             return [
                 "유튜브", "YouTube", "다운로드", "다운로더", "영상 저장", "음성 추출", "음원 추출",

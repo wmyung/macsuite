@@ -501,6 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             VoiceDictationService.shared.suspend()
             PresentationToolsService.shared.stopAll()
             PresentationToolsService.shared.suspend()
+            AppLockService.shared.suspend()
             DevCacheCleanerService.shared.cancelScan()
             MicMuteService.shared.unmuteForTeardown()
             NSApp.terminate(nil)
@@ -616,6 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         VoiceDictationService.shared.suspend()
         PresentationToolsService.shared.stopAll()
         PresentationToolsService.shared.suspend()
+        AppLockService.shared.suspend()
         DevCacheCleanerService.shared.cancelScan()
         // Restore a singular preferred-microphone override. An active
         // microphone priority selection remains the system input on quit.

@@ -386,7 +386,7 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub catalog
 
-        suite.expect(AppFeature.allCases.count == 99, "feature catalog has 99 features")
+        suite.expect(AppFeature.allCases.count == 100, "feature catalog has 100 features")
         suite.expect(Set(AppFeature.allCases.map(\.rawValue)).count == AppFeature.allCases.count,
                "feature ids are unique")
         suite.expect(AppFeature.allCases.map(\.rawValue) == [
@@ -399,7 +399,7 @@ enum FeatureCatalogTests {
             "keepAwake", "batteryLimit", "brightness", "extraBrightness", "displayMode", "bluetoothSleep",
             "quickLauncher", "quickToggles", "quitApps", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
             "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview",
-            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "skyObservatory", "voiceDictation", "presentationTools", "killProcess", "portManager", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "winampPlayer", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
+            "radialMenu", "scratchpad", "commandBar", "screenRecorder", "wallpaper", "skyObservatory", "voiceDictation", "presentationTools", "appLock", "killProcess", "portManager", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "winampPlayer", "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories", "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch", "notchMascot",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",
             "connectedDevices", "fanControl",
         ], "feature ids are stable (they persist inside availability keys)")
@@ -574,7 +574,7 @@ enum FeatureCatalogTests {
             "keepAwake", "batteryLimit", "brightness", "extraBrightness", "displayMode", "bluetoothSleep",
             "quickLauncher", "quickToggles", "colorPicker", "screenOCR", "cleaningMode", "mediaTools",
             "cleaner", "uninstaller", "homebrew", "appUpdates", "screenshot", "cameraPreview", "radialMenu",
-            "scratchpad", "commandBar", "screenRecorder", "skyObservatory", "voiceDictation", "presentationTools", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "winampPlayer",
+            "scratchpad", "commandBar", "screenRecorder", "skyObservatory", "voiceDictation", "presentationTools", "appLock", "menuBarOrganizer", "tailscaleQuick", "youtubeDownloader", "pdfFileTools", "aiTokenBar", "worldRadio", "aiPlaylistDJ", "winampPlayer",
             "notch", "notchCalendar", "notchNotifications", "notchGestures", "notchTimer", "notchAccessories",
             "notchLyrics", "notchQueue", "notchLiveEqualizer", "notchDownloads", "notchAgents", "notchWatch",
             "monitorCPU", "monitorGPU", "monitorMemory", "monitorNetwork", "monitorDisk", "monitorPower",

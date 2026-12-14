@@ -290,6 +290,7 @@ enum SettingsDirectory {
         let skyObservatory = FeatureStrings.skyObservatory(language)
         let voiceDictation = FeatureStrings.voiceDictation(language)
         let presentationTools = FeatureStrings.presentationTools(language)
+        let appLock = FeatureStrings.appLock(language)
         let devCache = FeatureStrings.devCache(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
@@ -996,6 +997,15 @@ enum SettingsDirectory {
                                                  "Cursor Spotlight", "Window Focus Dim", "HazeOver", "Presentify",
                                                  "발표 도구", "화면 판서", "실시간 판서", "형광펜", "화살표", "커서 스포트라이트",
                                                  "스포트라이트", "비활성 창 디밍", "집중 모드"]),
+                SettingsDirectoryItem(page: .appLock,
+                                      title: appLock.pageTitle,
+                                      icon: "lock.shield.fill",
+                                      keywords: [appLock.masterSection,
+                                                 appLock.lockedAppsSection,
+                                                 appLock.policySection,
+                                                 appLock.lockAllNowButton,
+                                                 "App Lock", "Touch ID", "Face ID", "Apple Watch", "Password", "Biometric", "Privacy Shield",
+                                                 "앱 잠금", "지문인식", "지문", "비밀번호", "암호 잠금", "앱 보호", "프라이버시"]),
                 SettingsDirectoryItem(page: .keyboardMapper,
                                       title: keyboardMapper.pageTitle,
                                       icon: "keyboard.badge.ellipsis",

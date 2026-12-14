@@ -372,6 +372,7 @@ final class FeatureRuntime: ObservableObject {
         .skyObservatory: { SkyObservatoryService.shared.syncWithPreferences() },
         .voiceDictation: { VoiceDictationService.shared.syncWithPreferences() },
         .presentationTools: { PresentationToolsService.shared.syncWithPreferences() },
+        .appLock: { AppLockService.shared.syncWithPreferences() },
         .radialMenu: { RadialMenuService.shared.syncWithPreferences() },
         .notch: { NotchService.shared.syncWithPreferences() },
         .notchGestures: {

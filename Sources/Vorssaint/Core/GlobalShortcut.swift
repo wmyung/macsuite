@@ -259,6 +259,9 @@ struct GlobalShortcut: Equatable, Hashable {
                                                              modifiers: [.control, .option, .command])
     static let presentationFocusDimDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_F),
                                                             modifiers: [.control, .option, .command])
+    // App Lock: Lock All Protected Apps Now (free ⌃⌥⌘B)
+    static let appLockNowDefault = GlobalShortcut(keyCode: Int64(kVK_ANSI_B),
+                                                  modifiers: [.control, .option, .command])
 
     static func saved(for key: String, fallback: GlobalShortcut) -> GlobalShortcut {
         if let raw = UserDefaults.standard.string(forKey: key),
@@ -1064,6 +1067,7 @@ enum GlobalShortcutRole: CaseIterable, Identifiable {
         if seen.insert(.windowLayout).inserted { features.append(.windowLayout) }
         if seen.insert(.voiceDictation).inserted { features.append(.voiceDictation) }
         if seen.insert(.presentationTools).inserted { features.append(.presentationTools) }
+        if seen.insert(.appLock).inserted { features.append(.appLock) }
         return features
     }
 

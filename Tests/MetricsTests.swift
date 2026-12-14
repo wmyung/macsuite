@@ -283,6 +283,7 @@ struct MetricsTests {
             ("voice-dictation", { VoiceDictationTests.run(suite) }),
             ("presentation-tools", { PresentationToolsTests.run(suite) }),
             ("dev-cache", { DevCacheTests.run(suite) }),
+            ("app-lock", { AppLockTests.run(suite) }),
             ("archive-manager", { ArchiveManagerTests.run(suite) }),
             ("tailscale-display", { TailscaleDisplayTests.run(suite) }),
             ("resumable-download", { ResumableDownloadTests.run(suite) }),
