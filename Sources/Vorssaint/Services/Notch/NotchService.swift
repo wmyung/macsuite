@@ -1184,6 +1184,8 @@ final class NotchService: ObservableObject {
         // Paused while the island is away, the section still stops at once
         // when it is turned off.
         if !NotchAgentSupport.usageTrackingActive() { AgentUsageService.shared.stop() }
+        NotchMusicService.shared.refreshExcludedApps()
+        NotchNotificationService.shared.refreshExcludedApps()
         guard !suspended else {
             if session.canRunTimer { NotchTimerService.shared.syncWithPreferences() }
             else { NotchTimerService.shared.suspend() }
@@ -4342,8 +4344,9 @@ final class NotchService: ObservableObject {
         }
         if NotchSupport.routes(.clipboard) {
             let history = ClipboardHistoryService.shared
-            history.capturedEntry.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            history.capturedEntry.receive(on: DispatchQueue.main).sink { [weak self] entry in
                 guard let self else { return }
+                guard !NotchExcludedApps.isExcluded(bundleIdentifier: entry.sourceBundleID) else { return }
                 let text = FeatureStrings.clipboard(L10n.shared.language)
                 self.show(NotchNotice(event: .clipboard, title: text.copied,
                                       detail: text.title, symbol: "doc.on.clipboard"))

@@ -96,6 +96,7 @@ final class NotchMusicService: ObservableObject {
         return (id?.isEmpty == false) ? id! : "com.wmyung.macsuite"
     }
     private var externalReading: Reading?
+    private var autoFallbackSourcePID: Int32?
     private var internalEntry: (playback: MacSuiteInternalPlayback, actions: MacSuiteInternalPlaybackActions)?
     private var internalContextKey: String?
     private var internalRevision = UUID()
@@ -327,7 +328,12 @@ final class NotchMusicService: ObservableObject {
                 // A pipe reply may still be decoding when the player stops
                 // or restarts. Only the accepted adapter may start or cancel
                 // a lookup, including while a chosen source is restored.
-                self.requestBrowserArtwork(for: next)
+                let excludedIDs = NotchExcludedApps.excludedBundleIDs()
+                let nextForArtwork = NotchExcludedApps.isExcluded(
+                    bundleIdentifier: next?.track.appBundleIdentifier,
+                    in: excludedIDs
+                ) ? nil : next
+                self.requestBrowserArtwork(for: nextForArtwork)
                 self.receive(Reading(playback: next, artwork: image, tint: tint, sources: sources,
                                      automatic: automatic, selectedPID: selectedPID))
             }
@@ -387,32 +393,56 @@ final class NotchMusicService: ObservableObject {
     /// extend the grace period.
     private func receive(_ reading: Reading) {
         externalReading = reading
+        let excludedIDs = NotchExcludedApps.excludedBundleIDs()
+        if let chosen = chosenSource,
+           NotchExcludedApps.isExcluded(bundleIdentifier: chosen.bundleIdentifier, in: excludedIDs) {
+            chosenSource = nil
+            if process?.isRunning == true {
+                _ = send(.source(nil))
+            }
+        }
         let resolution = NotchInternalPlaybackMerge.resolve(
             internalPlayback: internalEntry?.playback,
             externalPlayback: reading.playback,
             externalSources: reading.sources,
             chosenSource: chosenSource,
             ownPID: ownPID,
-            ownBundleIdentifier: ownBundleIdentifier
+            ownBundleIdentifier: ownBundleIdentifier,
+            excludedBundleIDs: excludedIDs
         )
         if resolution.useInternal {
+            autoFallbackSourcePID = nil
             endPlaybackGap()
             publishReconciledState()
             return
         }
+        if resolution.externalWasExcluded {
+            // If the adapter selected an excluded app while another non-excluded player has a track,
+            // ask the adapter to switch to that non-excluded player once so playback still appears.
+            let externalFallback = resolution.sources.first(where: { $0.pid != ownPID && $0.hasTrack && $0.isPlaying })
+                ?? resolution.sources.first(where: { $0.pid != ownPID && $0.hasTrack })
+            if let fallback = externalFallback, autoFallbackSourcePID != fallback.pid, process?.isRunning == true {
+                autoFallbackSourcePID = fallback.pid
+                _ = send(.source(fallback.selection))
+            }
+        } else {
+            autoFallbackSourcePID = nil
+        }
+        let effectivePlayback = resolution.effectiveExternalPlayback
         let mergedReading = Reading(
-            playback: reading.playback,
-            artwork: reading.artwork,
-            tint: reading.tint,
+            playback: effectivePlayback,
+            artwork: effectivePlayback == nil ? nil : reading.artwork,
+            tint: effectivePlayback == nil ? nil : reading.tint,
             sources: resolution.sources,
             automatic: chosenSource == nil ? (reading.automatic ?? true) : false,
-            selectedPID: chosenSource?.pid ?? reading.selectedPID
+            selectedPID: effectivePlayback == nil ? nil : (chosenSource?.pid ?? reading.selectedPID)
         )
         // A player that still lists a song when another player's paused song
         // takes its place was paused. During a gap it had left, the song it
         // lists again can be its next one, still loading.
         let listing = gapWork == nil ? mergedReading.sources : []
-        if let current = playback, !awaitingPlayback,
+        if !resolution.externalWasExcluded,
+           let current = playback, !awaitingPlayback,
            current.track.appPID != ownPID,
            NotchTrackChange.isBetweenSongs(mergedReading.playback, after: current, sources: listing) {
             gapReading = mergedReading
@@ -431,16 +461,37 @@ final class NotchMusicService: ObservableObject {
         apply(mergedReading)
     }
 
+    func refreshExcludedApps() {
+        autoFallbackSourcePID = nil
+        endPlaybackGap()
+        let excludedIDs = NotchExcludedApps.excludedBundleIDs()
+        if let chosen = chosenSource,
+           NotchExcludedApps.isExcluded(bundleIdentifier: chosen.bundleIdentifier, in: excludedIDs) {
+            chosenSource = nil
+            if process?.isRunning == true {
+                _ = send(.source(nil))
+            }
+        }
+        if wantsPlayback {
+            publishReconciledState()
+            requestBrowserArtwork(for: playback)
+        } else {
+            requestBrowserArtwork(for: nil)
+        }
+    }
+
     private func publishReconciledState() {
         guard wantsPlayback else { return }
         let ext = externalReading
+        let excludedIDs = NotchExcludedApps.excludedBundleIDs()
         let resolution = NotchInternalPlaybackMerge.resolve(
             internalPlayback: internalEntry?.playback,
             externalPlayback: ext?.playback,
             externalSources: ext?.sources ?? [],
             chosenSource: chosenSource,
             ownPID: ownPID,
-            ownBundleIdentifier: ownBundleIdentifier
+            ownBundleIdentifier: ownBundleIdentifier,
+            excludedBundleIDs: excludedIDs
         )
         if resolution.useInternal, let entry = internalEntry {
             endPlaybackGap()
@@ -461,13 +512,22 @@ final class NotchMusicService: ObservableObject {
             )
             apply(reading)
         } else if let ext {
+            let effectivePlayback = resolution.effectiveExternalPlayback
+            if resolution.externalWasExcluded {
+                let externalFallback = resolution.sources.first(where: { $0.pid != ownPID && $0.hasTrack && $0.isPlaying })
+                    ?? resolution.sources.first(where: { $0.pid != ownPID && $0.hasTrack })
+                if let fallback = externalFallback, autoFallbackSourcePID != fallback.pid, process?.isRunning == true {
+                    autoFallbackSourcePID = fallback.pid
+                    _ = send(.source(fallback.selection))
+                }
+            }
             let merged = Reading(
-                playback: ext.playback,
-                artwork: ext.artwork,
-                tint: ext.tint,
+                playback: effectivePlayback,
+                artwork: effectivePlayback == nil ? nil : ext.artwork,
+                tint: effectivePlayback == nil ? nil : ext.tint,
                 sources: resolution.sources,
                 automatic: chosenSource == nil ? (ext.automatic ?? true) : false,
-                selectedPID: chosenSource?.pid ?? ext.selectedPID
+                selectedPID: effectivePlayback == nil ? nil : (chosenSource?.pid ?? ext.selectedPID)
             )
             apply(merged)
         } else {
@@ -546,7 +606,9 @@ final class NotchMusicService: ObservableObject {
     /// `playback` itself stays put, since a changed track would reset a scrub
     /// in progress. The next reply carries the cover from the lookup anyway.
     private func applyBrowserArtwork() {
-        guard let playback, let cover = NotchBrowserArtwork.shared.artwork(for: playback),
+        guard let playback,
+              !NotchExcludedApps.isExcluded(bundleIdentifier: playback.track.appBundleIdentifier),
+              let cover = NotchBrowserArtwork.shared.artwork(for: playback),
               let image = ImageThumbnailer.thumbnail(data: cover, pointSize: 160, scale: 2) else { return }
         updateArtwork(image, tint: Self.artworkTint(of: image), playback: playback.withArtwork(cover))
     }
@@ -636,6 +698,7 @@ final class NotchMusicService: ObservableObject {
         input = nil
         output = nil
         externalReading = nil
+        autoFallbackSourcePID = nil
         playback = nil
         sources = []
         sourceIsAutomatic = true

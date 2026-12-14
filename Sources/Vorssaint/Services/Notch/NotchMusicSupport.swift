@@ -267,6 +267,47 @@ struct MacSuiteInternalPlaybackActions {
     }
 }
 
+/// Per-app exclusion list for Dynamic Island: apps listed here have their
+/// media playback state, notifications, clipboard toasts, and preferred-player
+/// launches kept out of Dynamic Island.
+enum NotchExcludedApps {
+    static func excludedBundleIDs(in defaults: UserDefaults = .standard) -> Set<String> {
+        let raw = defaults.stringArray(forKey: DefaultsKey.notchExcludedApps) ?? []
+        let sanitized = Defaults.sanitizedBundleIdentifierList(raw)
+        return Set(sanitized.map { $0.lowercased() })
+    }
+
+    static func isExcluded(bundleIdentifier: String?, in excluded: Set<String>) -> Bool {
+        guard !excluded.isEmpty,
+              let normalized = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return false
+        }
+        return excluded.contains(normalized)
+    }
+
+    static func isExcluded(bundleIdentifier: String?, defaults: UserDefaults = .standard) -> Bool {
+        isExcluded(bundleIdentifier: bundleIdentifier, in: excludedBundleIDs(in: defaults))
+    }
+
+    static func isNotificationExcluded(
+        bundleIdentifier: String?,
+        appName: String?,
+        excludedBundleIDs: Set<String>,
+        excludedAppNames: Set<String>
+    ) -> Bool {
+        if isExcluded(bundleIdentifier: bundleIdentifier, in: excludedBundleIDs) {
+            return true
+        }
+        guard !excludedAppNames.isEmpty,
+              let name = appName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !name.isEmpty else {
+            return false
+        }
+        return excludedAppNames.contains(name)
+    }
+}
+
 /// Pure, testable reconciliation policy merging MacSuite's built-in audio players
 /// with external macOS MediaRemote players in Dynamic Island.
 enum NotchInternalPlaybackMerge {
@@ -302,6 +343,8 @@ enum NotchInternalPlaybackMerge {
     struct Resolution: Equatable {
         let useInternal: Bool
         let sources: [NotchPlaybackSource]
+        let effectiveExternalPlayback: NotchPlayback?
+        let externalWasExcluded: Bool
     }
 
     static func resolve(
@@ -310,46 +353,90 @@ enum NotchInternalPlaybackMerge {
         externalSources: [NotchPlaybackSource],
         chosenSource: NotchPlaybackSource.Selection?,
         ownPID: Int32,
-        ownBundleIdentifier: String
+        ownBundleIdentifier: String,
+        excludedBundleIDs: Set<String> = []
     ) -> Resolution {
+        let ownExcluded = NotchExcludedApps.isExcluded(bundleIdentifier: ownBundleIdentifier, in: excludedBundleIDs)
+        let allowedInternal: MacSuiteInternalPlayback? = ownExcluded ? nil : internalPlayback
+
+        let extExcluded = NotchExcludedApps.isExcluded(
+            bundleIdentifier: externalPlayback?.track.appBundleIdentifier,
+            in: excludedBundleIDs
+        )
+        let effectiveExternal: NotchPlayback? = extExcluded ? nil : externalPlayback
+
         var merged = externalSources.filter { entry in
-            internalPlayback == nil || entry.pid != ownPID
+            guard !NotchExcludedApps.isExcluded(bundleIdentifier: entry.bundleIdentifier, in: excludedBundleIDs) else {
+                return false
+            }
+            return allowedInternal == nil || entry.pid != ownPID
         }
-        if let internalPlayback {
+        if let allowedInternal {
             let ownSource = NotchPlaybackSource(
                 pid: ownPID,
                 bundleIdentifier: ownBundleIdentifier,
                 isMusicApp: true,
-                isPlaying: internalPlayback.isPlaying,
+                isPlaying: allowedInternal.isPlaying,
                 hasTrack: true,
-                displayName: internalPlayback.displayName
+                displayName: allowedInternal.displayName
             )
             merged.append(ownSource)
         }
         merged.sort { $0.pid < $1.pid }
 
-        guard let internalPlayback else {
-            return Resolution(useInternal: false, sources: merged)
+        guard let allowedInternal else {
+            return Resolution(
+                useInternal: false,
+                sources: merged,
+                effectiveExternalPlayback: effectiveExternal,
+                externalWasExcluded: extExcluded
+            )
         }
 
-        if let chosenSource {
+        if let chosenSource,
+           !NotchExcludedApps.isExcluded(bundleIdentifier: chosenSource.bundleIdentifier, in: excludedBundleIDs) {
             if chosenSource.pid == ownPID {
-                return Resolution(useInternal: true, sources: merged)
+                return Resolution(
+                    useInternal: true,
+                    sources: merged,
+                    effectiveExternalPlayback: effectiveExternal,
+                    externalWasExcluded: extExcluded
+                )
             }
-            if let externalPlayback, externalPlayback.track.appPID == chosenSource.pid {
-                return Resolution(useInternal: false, sources: merged)
+            if let effectiveExternal, effectiveExternal.track.appPID == chosenSource.pid {
+                return Resolution(
+                    useInternal: false,
+                    sources: merged,
+                    effectiveExternalPlayback: effectiveExternal,
+                    externalWasExcluded: extExcluded
+                )
             }
         }
 
-        if internalPlayback.isPlaying {
-            return Resolution(useInternal: true, sources: merged)
+        if allowedInternal.isPlaying {
+            return Resolution(
+                useInternal: true,
+                sources: merged,
+                effectiveExternalPlayback: effectiveExternal,
+                externalWasExcluded: extExcluded
+            )
         }
 
-        // Internal player is paused: yield only if an external player is actively playing.
-        if let externalPlayback, externalPlayback.isPlaying, externalPlayback.track.appPID != ownPID {
-            return Resolution(useInternal: false, sources: merged)
+        // Internal player is paused: yield only if an external non-excluded player is actively playing.
+        if let effectiveExternal, effectiveExternal.isPlaying, effectiveExternal.track.appPID != ownPID {
+            return Resolution(
+                useInternal: false,
+                sources: merged,
+                effectiveExternalPlayback: effectiveExternal,
+                externalWasExcluded: extExcluded
+            )
         }
-        return Resolution(useInternal: true, sources: merged)
+        return Resolution(
+            useInternal: true,
+            sources: merged,
+            effectiveExternalPlayback: effectiveExternal,
+            externalWasExcluded: extExcluded
+        )
     }
 
     static func makeNotchPlayback(

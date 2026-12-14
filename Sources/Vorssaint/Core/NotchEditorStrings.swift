@@ -70,6 +70,10 @@ struct NotchEditorStrings {
     let scratchpadSummary: String
     let agentsSummary: String
     let watchSummary: String
+    var excludedAppsTitle: String = "Hidden apps"
+    var excludedAppsCaption: String = "Media playback, notifications, and clipboard indicators from these apps will not appear in Dynamic Island."
+    var excludedAppsAddButton: String = "Add app"
+    var excludedAppsRemoveButton: String = "Remove"
 
     func enableFeature(_ title: String) -> String { String(format: enableFeatureFormat, title) }
     func enableSetting(_ title: String) -> String { String(format: enableSettingFormat, title) }
@@ -847,7 +851,11 @@ extension FeatureStrings {
             downloadsSummary: "진행 중이거나 방금 끝난 다운로드.",
             scratchpadSummary: "저절로 저장되는 빠른 메모.",
             agentsSummary: "Claude Code, Codex, OpenCode, GitHub Copilot, Cursor의 사용량, 한도, 비용.",
-            watchSummary: "윈도우의 원하는 부분을 실시간으로 읽고 바뀌면 알려 줍니다."
+            watchSummary: "윈도우의 원하는 부분을 실시간으로 읽고 바뀌면 알려 줍니다.",
+            excludedAppsTitle: "표시 제외 앱",
+            excludedAppsCaption: "지정한 앱의 음악·영상 재생 상태, 알림, 클립보드 표시가 Dynamic Island에 나타나지 않습니다.",
+            excludedAppsAddButton: "앱 추가",
+            excludedAppsRemoveButton: "제거"
         )
         case .zhHans: return NotchEditorStrings(
             layout: "布局",

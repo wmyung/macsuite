@@ -21,6 +21,8 @@ struct SkyObservatoryStrings {
     var wallpaperCycleIntervalLabel: String = "View cycle interval"
     let wallpaperPauseFullscreenToggle: String
     let wallpaperHUDToggle: String
+    var lockScreenToggle: String = "Show Sky Observatory on Lock Screen"
+    var lockScreenCaption: String = "Automatically syncs a high-resolution image of your current Sky Observatory 3D sky or NASA photo to the macOS Lock Screen wallpaper."
     let applyStaticWallpaperButton: String
     let applyNASAPhotoStaticButton: String
     let staticWallpaperApplying: String
@@ -135,11 +137,18 @@ struct SkyObservatoryStrings {
     }
 
     func fpsLabel(_ fps: SkyObservatoryFPS, language: AppLanguage) -> String {
+        let isKo = (language == .ko)
         switch fps {
-        case .powerSaver: return language == .ko ? "15 fps (절전)" : "15 fps (Power saver)"
-        case .balanced: return language == .ko ? "24 fps (균형)" : "24 fps (Balanced)"
-        case .smooth: return language == .ko ? "30 fps (부드러움)" : "30 fps (Smooth)"
-        case .fluid: return language == .ko ? "60 fps (최고)" : "60 fps (Fluid)"
+        case .fluid: return isKo ? "60 fps (최고)" : "60 fps (Fluid)"
+        case .smooth: return isKo ? "30 fps (부드러움)" : "30 fps (Smooth)"
+        case .balanced: return isKo ? "24 fps (균형)" : "24 fps (Balanced)"
+        case .powerSaver: return isKo ? "15 fps (절전)" : "15 fps (Power saver)"
+        case .everyOneMinute: return isKo ? "1분마다 (초절전)" : "Every 1 min (Ultra low power)"
+        case .everyFiveMinutes: return isKo ? "5분마다 (초절전)" : "Every 5 min (Ultra low power)"
+        case .everyTenMinutes: return isKo ? "10분마다 (초절전)" : "Every 10 min (Ultra low power)"
+        case .everyThirtyMinutes: return isKo ? "30분마다 (초절전)" : "Every 30 min (Ultra low power)"
+        case .everyOneHour: return isKo ? "1시간마다 (초절전)" : "Every 1 hour (Ultra low power)"
+        case .everyTwentyFourHours: return isKo ? "24시간마다 (초절전)" : "Every 24 hours (Ultra low power)"
         }
     }
 }
@@ -161,10 +170,12 @@ extension FeatureStrings {
                 wallpaperEnableToggle: "실시간 하늘 바탕화면 사용",
                 wallpaperModeLabel: "바탕화면 보기 모드",
                 wallpaperAllDisplaysToggle: "모든 디스플레이에 표시",
-                wallpaperFPSLabel: "바탕화면 프레임 속도",
+                wallpaperFPSLabel: "바탕화면 갱신 주기 (프레임 속도)",
                 wallpaperCycleIntervalLabel: "바탕화면 전환 간격",
                 wallpaperPauseFullscreenToggle: "전체화면 앱 사용 시 자동 일시정지",
                 wallpaperHUDToggle: "바탕화면에 시계·관측 정보 표시",
+                lockScreenToggle: "잠금화면에도 별그대 화면 표시",
+                lockScreenCaption: "현재 별그대 3D 하늘·지구 또는 NASA 사진을 고해상도 배경으로 자동 동기화해 macOS 잠금화면에 표시합니다.",
                 applyStaticWallpaperButton: "현재 시점을 정지 바탕화면으로 적용",
                 applyNASAPhotoStaticButton: "현재 NASA 사진을 정지 바탕화면으로 적용",
                 staticWallpaperApplying: "바탕화면 이미지 준비 중…",

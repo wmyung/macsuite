@@ -4368,6 +4368,45 @@ enum NotchTests {
         )
         actionsWithOpen.onOpenPlayer?()
         suite.expect(openedPlayer, "MacSuiteInternalPlaybackActions binds and invokes onOpenPlayer handler")
+
+        // 5. Per-app exclusions suppress external playback, sources, internal playback, and notifications.
+        let excludedSet: Set<String> = ["com.spotify.client"]
+        suite.expect(NotchExcludedApps.isExcluded(bundleIdentifier: "COM.SPOTIFY.CLIENT", in: excludedSet)
+                     && !NotchExcludedApps.isExcluded(bundleIdentifier: "com.apple.Music", in: excludedSet)
+                     && NotchExcludedApps.isNotificationExcluded(bundleIdentifier: nil, appName: "Google Chrome", excludedBundleIDs: [], excludedAppNames: ["google chrome"]),
+                     "NotchExcludedApps matches excluded bundle identifiers and notification app names case-insensitively")
+
+        let excludedSpotifyPlaying = NotchPlayback(
+            track: RadialNowPlayingSnapshot(title: "Track", artist: "Artist", album: nil, artworkData: nil,
+                                            appBundleIdentifier: "com.spotify.client", appPID: 999),
+            isPlaying: true, elapsed: 5, duration: 180, rate: 1, sampledAt: now, canSeek: true
+        )
+        let rExcluded = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: nil,
+            externalPlayback: excludedSpotifyPlaying,
+            externalSources: [spotifySource],
+            chosenSource: spotifySource.selection,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle,
+            excludedBundleIDs: excludedSet
+        )
+        suite.expect(!rExcluded.useInternal
+                     && rExcluded.effectiveExternalPlayback == nil
+                     && rExcluded.externalWasExcluded
+                     && rExcluded.sources.isEmpty,
+                     "excluded external app playback and source entries are filtered out of Dynamic Island")
+
+        let rOwnExcluded = NotchInternalPlaybackMerge.resolve(
+            internalPlayback: internalPaused,
+            externalPlayback: nil,
+            externalSources: [],
+            chosenSource: nil,
+            ownPID: ownPID,
+            ownBundleIdentifier: ownBundle,
+            excludedBundleIDs: [ownBundle.lowercased()]
+        )
+        suite.expect(!rOwnExcluded.useInternal && rOwnExcluded.sources.isEmpty,
+                     "excluding MacSuite itself suppresses internal built-in playback from Dynamic Island")
     }
 
 }

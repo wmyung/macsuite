@@ -27,11 +27,16 @@ enum NotchPreferredPlayer {
     }
 
     static func current() -> String? {
-        resolve(choice: choice(), lastPlayed: lastPlayed) { InstalledApps.url(for: $0) != nil }
+        let excluded = NotchExcludedApps.excludedBundleIDs()
+        return resolve(choice: choice(), lastPlayed: lastPlayed) {
+            !NotchExcludedApps.isExcluded(bundleIdentifier: $0, in: excluded)
+                && InstalledApps.url(for: $0) != nil
+        }
     }
 
     static func remember(_ playback: NotchPlayback?, in sources: [NotchPlaybackSource]) {
         guard let playback, playback.isPlaying, let bundle = playback.track.appBundleIdentifier,
+              !NotchExcludedApps.isExcluded(bundleIdentifier: bundle),
               known.contains(bundle) || sources.contains(where: { $0.bundleIdentifier == bundle && $0.isMusicApp }) else { return }
         lastPlayed = bundle
     }

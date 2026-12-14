@@ -2683,7 +2683,7 @@ def main():
           + "var wantsPlayback = false\nvar includeOtherPlayers = false\nvar awaitingPlayback = false\nvar restartCount = 0\nvar restartWork: DispatchWorkItem?\nvar launches = 0\n"
           + "var selectedSourcePID: Int32?\nvar chosenSource: NotchPlaybackSource.Selection?\nvar restoringSource = false\n"
           + "let ownPID: Int32 = 99999\nlet ownBundleIdentifier = \"com.wmyung.macsuite\"\n"
-          + "var externalReading: Reading?\n"
+          + "var externalReading: Reading?\nvar autoFallbackSourcePID: Int32?\n"
           + "var internalEntry: (playback: MacSuiteInternalPlayback, actions: MacSuiteInternalPlaybackActions)?\n"
           + "var internalRevision = UUID()\nvar internalArtworkData: Data?\nvar internalArtworkImage: NSImage?\nvar internalArtworkTint: NotchArtworkTint?\n"
           + "var launchedAt: TimeInterval?\nvar uptime: TimeInterval = 0\nvar trackChange = NotchTrackChange()\n"

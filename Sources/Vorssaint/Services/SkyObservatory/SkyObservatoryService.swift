@@ -90,11 +90,17 @@ final class SkyObservatoryService: ObservableObject {
     private var snapshotHost: SkyObservatoryWebHost?
     private let snapshotGenerationLock = NSLock()
     private var snapshotToken = UUID()
+    private var activeSnapshotIsSilent = false
+    private var pendingSilentLockScreenSync = false
 
     private var idlePollTimer: Timer?
     private var nasaRotationTimer: Timer?
     private var nasaRotationTimerInterval: TimeInterval?
     private var lastNASARotationDate: Date?
+    private var lockScreenSyncTimer: Timer?
+    private var lockScreenSyncTimerInterval: TimeInterval?
+    private var lockScreenDebounceWork: DispatchWorkItem?
+    private var lastLockScreenSyncDate: Date?
     private var nasaFetchToken = UUID()
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
@@ -152,6 +158,12 @@ final class SkyObservatoryService: ObservableObject {
 
         updateIdleTimer()
         updateNASARotationTimer()
+        if config.lockScreenEnabled && resolvedLastLockScreenSyncDate() == nil {
+            scheduleLockScreenSync(delay: 0.5)
+            updateLockScreenSyncTimer(forceReschedule: true)
+        } else {
+            updateLockScreenSyncTimer()
+        }
     }
 
     func stopAll() {
@@ -163,6 +175,12 @@ final class SkyObservatoryService: ObservableObject {
         nasaRotationTimer?.invalidate()
         nasaRotationTimer = nil
         nasaRotationTimerInterval = nil
+        lockScreenDebounceWork?.cancel()
+        lockScreenDebounceWork = nil
+        pendingSilentLockScreenSync = false
+        lockScreenSyncTimer?.invalidate()
+        lockScreenSyncTimer = nil
+        lockScreenSyncTimerInterval = nil
         nasaFetchToken = UUID()
         isLoadingNASAPhoto = false
         SkyObservatoryNASAGalleryStore.shared.cancelAllDownloads()
@@ -216,6 +234,47 @@ final class SkyObservatoryService: ObservableObject {
 
         updateIdleTimer()
         updateNASARotationTimer()
+        if next.lockScreenEnabled {
+            let visualChanged = old.wallpaperMode != next.wallpaperMode
+                || old.wallpaperAllDisplays != next.wallpaperAllDisplays
+                || old.location != next.location
+                || old.landscape != next.landscape
+                || old.lightPollution != next.lightPollution
+                || old.showConstellations != next.showConstellations
+                || old.showLabels != next.showLabels
+                || old.showMilkyWay != next.showMilkyWay
+                || old.showAtmosphere != next.showAtmosphere
+                || old.showPlanets != next.showPlanets
+                || old.showHorizon != next.showHorizon
+                || old.showObserverMarker != next.showObserverMarker
+                || old.azimuth != next.azimuth
+                || old.altitude != next.altitude
+                || old.fov != next.fov
+                || old.earthDistance != next.earthDistance
+                || old.earthTheta != next.earthTheta
+                || old.earthPhi != next.earthPhi
+                || old.spaceDistance != next.spaceDistance
+                || old.spaceTheta != next.spaceTheta
+                || old.spacePhi != next.spacePhi
+            var scheduledImmediate = false
+            if !old.lockScreenEnabled {
+                scheduleLockScreenSync(delay: 0.2)
+                scheduledImmediate = true
+            } else if visualChanged {
+                scheduleLockScreenSync(delay: 1.2)
+                scheduledImmediate = true
+            }
+            updateLockScreenSyncTimer(
+                forceReschedule: scheduledImmediate
+                    || old.wallpaperFPS != next.wallpaperFPS
+                    || old.wallpaperMode != next.wallpaperMode
+            )
+        } else {
+            lockScreenDebounceWork?.cancel()
+            lockScreenDebounceWork = nil
+            pendingSilentLockScreenSync = false
+            updateLockScreenSyncTimer()
+        }
     }
 
     /// Saves camera/zoom adjustments from the interactive Settings 3D Preview directly into
@@ -293,6 +352,9 @@ final class SkyObservatoryService: ObservableObject {
                     self.recordNASARotationTimestamp(Date())
                     self.updateNASARotationTimer(forceReschedule: true)
                 }
+                if self.config.lockScreenEnabled && self.config.wallpaperMode == .nasaPhoto {
+                    self.applyCurrentSkyAsStaticWallpaper(mode: .nasaPhoto, silent: true)
+                }
             }
         }
     }
@@ -313,7 +375,8 @@ final class SkyObservatoryService: ObservableObject {
     private func updateNASARotationTimer(forceReschedule: Bool = false) {
         let wallpaperNeedsNASA = isWallpaperRunning && wallpaperUsesNASAMode && !isWallpaperPaused
         let screenSaverNeedsNASA = isScreenSaverActive && screenSaverUsesNASAMode
-        guard isAvailable, wallpaperNeedsNASA || screenSaverNeedsNASA else {
+        let lockScreenNeedsNASA = config.lockScreenEnabled && config.wallpaperMode == .nasaPhoto && !isScreenLocked && !isDisplayAsleep
+        guard isAvailable, wallpaperNeedsNASA || screenSaverNeedsNASA || lockScreenNeedsNASA else {
             nasaRotationTimer?.invalidate()
             nasaRotationTimer = nil
             nasaRotationTimerInterval = nil
@@ -492,6 +555,7 @@ final class SkyObservatoryService: ObservableObject {
     private func refreshWallpaperPauseState() {
         guard !wallpaperSurfaces.isEmpty else {
             isWallpaperPaused = false
+            updateNASARotationTimer()
             return
         }
         let hasFullscreen = config.wallpaperPauseOnFullscreen ? detectFullscreenAppOnMainSpace() : false
@@ -770,19 +834,114 @@ final class SkyObservatoryService: ObservableObject {
         }
     }
 
+    // MARK: - Automatic Lock Screen Wallpaper Sync
+
+    private func resolvedLastLockScreenSyncDate() -> Date? {
+        if let cached = lastLockScreenSyncDate { return cached }
+        let stored = UserDefaults.standard.double(forKey: DefaultsKey.skyObservatoryLastLockScreenSyncEpoch)
+        guard stored > 0 else { return nil }
+        let d = Date(timeIntervalSince1970: stored)
+        lastLockScreenSyncDate = d
+        return d
+    }
+
+    private func recordLockScreenSyncTimestamp(_ date: Date) {
+        lastLockScreenSyncDate = date
+        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: DefaultsKey.skyObservatoryLastLockScreenSyncEpoch)
+    }
+
+    private func scheduleLockScreenSync(delay: TimeInterval) {
+        lockScreenDebounceWork?.cancel()
+        lockScreenDebounceWork = nil
+        guard isAvailable, config.lockScreenEnabled else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isAvailable, self.config.lockScreenEnabled else { return }
+            self.lockScreenDebounceWork = nil
+            self.applyCurrentSkyAsStaticWallpaper(mode: self.config.wallpaperMode, silent: true)
+        }
+        lockScreenDebounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: work)
+    }
+
+    private func updateLockScreenSyncTimer(forceReschedule: Bool = false) {
+        // NASA photo mode syncs automatically on every photo load driven by updateNASARotationTimer.
+        guard isAvailable, config.lockScreenEnabled, config.wallpaperMode != .nasaPhoto else {
+            lockScreenSyncTimer?.invalidate()
+            lockScreenSyncTimer = nil
+            lockScreenSyncTimerInterval = nil
+            return
+        }
+        let interval = config.lockScreenSyncIntervalSeconds()
+        if !forceReschedule && lockScreenSyncTimer != nil && lockScreenSyncTimerInterval == interval {
+            return
+        }
+        let now = Date()
+        let remaining = SkyObservatoryConfig.remainingRotationDelay(
+            intervalSeconds: Int(interval.rounded()),
+            lastRotationAt: resolvedLastLockScreenSyncDate(),
+            now: now
+        )
+        if !forceReschedule && remaining <= 0.5 && !isDisplayAsleep {
+            applyCurrentSkyAsStaticWallpaper(mode: config.wallpaperMode, silent: true)
+            scheduleNextLockScreenSyncTimer(delay: interval, interval: interval)
+            return
+        }
+        scheduleNextLockScreenSyncTimer(delay: forceReschedule ? interval : max(1.0, remaining), interval: interval)
+    }
+
+    private func scheduleNextLockScreenSyncTimer(delay: TimeInterval, interval: TimeInterval) {
+        lockScreenSyncTimer?.invalidate()
+        lockScreenSyncTimer = nil
+        lockScreenSyncTimerInterval = interval
+
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.lockScreenSyncTimer = nil
+            self.lockScreenSyncTimerInterval = nil
+            guard self.isAvailable, self.config.lockScreenEnabled, self.config.wallpaperMode != .nasaPhoto else {
+                return
+            }
+            if self.isDisplayAsleep { return }
+            let remaining = SkyObservatoryConfig.remainingRotationDelay(
+                intervalSeconds: Int(self.config.lockScreenSyncIntervalSeconds().rounded()),
+                lastRotationAt: self.resolvedLastLockScreenSyncDate(),
+                now: Date()
+            )
+            if remaining > 1.0 {
+                self.scheduleNextLockScreenSyncTimer(delay: remaining, interval: interval)
+                return
+            }
+            self.applyCurrentSkyAsStaticWallpaper(mode: self.config.wallpaperMode, silent: true)
+            self.scheduleNextLockScreenSyncTimer(delay: interval, interval: interval)
+        }
+        timer.tolerance = min(30.0, delay * 0.1)
+        RunLoop.main.add(timer, forMode: .common)
+        lockScreenSyncTimer = timer
+    }
+
     // MARK: - 1-Click Static Sky / NASA Wallpaper Snapshot
 
-    func applyCurrentSkyAsStaticWallpaper(mode: SkyObservatoryViewMode? = nil) {
+    func applyCurrentSkyAsStaticWallpaper(mode: SkyObservatoryViewMode? = nil, silent: Bool = false) {
         guard isAvailable else { return }
+        if silent && isCapturingSnapshot && !activeSnapshotIsSilent {
+            pendingSilentLockScreenSync = true
+            return
+        }
+        if silent {
+            pendingSilentLockScreenSync = false
+        }
         let strings = FeatureStrings.skyObservatory(L10n.shared.language)
         let targetMode = (mode ?? config.wallpaperMode).snapshotMode
 
         cancelSnapshotCapture()
         let token = UUID()
         setSnapshotGeneration(token)
+        activeSnapshotIsSilent = silent
         isCapturingSnapshot = true
-        lastError = nil
-        statusMessage = strings.staticWallpaperApplying
+        if !silent {
+            lastError = nil
+            statusMessage = strings.staticWallpaperApplying
+        }
 
         if targetMode == .nasaPhoto {
             applyStaticNASAPhotoWallpaper(token: token)
@@ -884,19 +1043,31 @@ final class SkyObservatoryService: ObservableObject {
     private func failStaticWallpaperSnapshot(token: UUID) {
         guard currentSnapshotGeneration() == token else { return }
         let strings = FeatureStrings.skyObservatory(L10n.shared.language)
+        let wasSilent = activeSnapshotIsSilent
         setSnapshotGeneration(UUID())
         teardownSnapshotHost()
+        activeSnapshotIsSilent = false
         isCapturingSnapshot = false
-        statusMessage = nil
-        lastError = strings.staticWallpaperFailed
+        if !wasSilent {
+            statusMessage = nil
+            lastError = strings.staticWallpaperFailed
+            if pendingSilentLockScreenSync && config.lockScreenEnabled {
+                pendingSilentLockScreenSync = false
+                scheduleLockScreenSync(delay: 0.2)
+            }
+        }
     }
 
     private func cancelSnapshotCapture() {
+        let wasSilent = activeSnapshotIsSilent
         setSnapshotGeneration(UUID())
         teardownSnapshotHost()
+        activeSnapshotIsSilent = false
         if isCapturingSnapshot {
             isCapturingSnapshot = false
-            statusMessage = nil
+            if !wasSilent {
+                statusMessage = nil
+            }
         }
     }
 
@@ -935,10 +1106,12 @@ final class SkyObservatoryService: ObservableObject {
     private func finishApplyingStaticWallpaperFile(_ fileURL: URL, token: UUID) {
         let strings = FeatureStrings.skyObservatory(L10n.shared.language)
         let appliedAllDisplaysMode = config.wallpaperAllDisplays
+        let wasSilent = activeSnapshotIsSilent
         applyDesktopImageURL(fileURL, token: token) { [weak self] applied, safeToSweepOld in
             guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else {
                 return
             }
+            self.activeSnapshotIsSilent = false
             self.isCapturingSnapshot = false
             if applied {
                 if safeToSweepOld {
@@ -946,12 +1119,27 @@ final class SkyObservatoryService: ObservableObject {
                 } else if !appliedAllDisplaysMode {
                     self.pruneExcessSingleDisplaySnapshots(protecting: fileURL)
                 }
-                self.lastError = nil
-                self.statusMessage = strings.staticWallpaperSuccess
+                if !wasSilent {
+                    self.lastError = nil
+                    self.statusMessage = strings.staticWallpaperSuccess
+                }
+                if !wasSilent && self.pendingSilentLockScreenSync && self.config.lockScreenEnabled {
+                    self.pendingSilentLockScreenSync = false
+                    self.scheduleLockScreenSync(delay: 0.2)
+                } else if self.config.lockScreenEnabled || wasSilent {
+                    self.recordLockScreenSyncTimestamp(Date())
+                    self.updateLockScreenSyncTimer(forceReschedule: true)
+                }
             } else {
                 try? FileManager.default.removeItem(at: fileURL)
-                self.statusMessage = nil
-                self.lastError = strings.staticWallpaperFailed
+                if !wasSilent {
+                    self.statusMessage = nil
+                    self.lastError = strings.staticWallpaperFailed
+                    if self.pendingSilentLockScreenSync && self.config.lockScreenEnabled {
+                        self.pendingSilentLockScreenSync = false
+                        self.scheduleLockScreenSync(delay: 0.2)
+                    }
+                }
             }
         }
     }
@@ -1105,6 +1293,8 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.isDisplayAsleep = false
             self.refreshWallpaperPauseState()
+            self.updateLockScreenSyncTimer()
+            self.flushPendingLockScreenSyncIfNeeded()
         }
         wsnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -1116,6 +1306,8 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.isDisplayAsleep = false
             self.refreshWallpaperPauseState()
+            self.updateLockScreenSyncTimer()
+            self.flushPendingLockScreenSyncIfNeeded()
         }
         wsnc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshWallpaperPauseState()
@@ -1129,11 +1321,22 @@ final class SkyObservatoryService: ObservableObject {
             self.isScreenLocked = true
             self.stopScreenSaver()
             self.refreshWallpaperPauseState()
+            if self.isAvailable && self.config.lockScreenEnabled && self.config.wallpaperMode != .nasaPhoto {
+                let staleThreshold = min(300.0, self.config.lockScreenSyncIntervalSeconds())
+                let isStale = self.resolvedLastLockScreenSyncDate().map {
+                    Date().timeIntervalSince($0) >= staleThreshold
+                } ?? true
+                if isStale {
+                    self.applyCurrentSkyAsStaticWallpaper(mode: self.config.wallpaperMode, silent: true)
+                }
+            }
         }
         dnc.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isScreenLocked = false
             self.refreshWallpaperPauseState()
+            self.updateLockScreenSyncTimer()
+            self.flushPendingLockScreenSyncIfNeeded()
         }
 
         languageObserver = L10n.shared.$language
@@ -1150,12 +1353,23 @@ final class SkyObservatoryService: ObservableObject {
             }
     }
 
+    private func flushPendingLockScreenSyncIfNeeded() {
+        guard isAvailable, config.lockScreenEnabled, pendingSilentLockScreenSync, !isDisplayAsleep, !isScreenLocked else {
+            return
+        }
+        pendingSilentLockScreenSync = false
+        scheduleLockScreenSync(delay: 0.5)
+    }
+
     private func handleMemoryReclaim(_ trigger: IdleMemoryReclaimTrigger) -> Bool {
         switch trigger {
         case .systemSleep:
             isDisplayAsleep = true
             let hadScreenSaver = isScreenSaverActive
             let hadSnapshot = snapshotHost != nil || isCapturingSnapshot
+            if isCapturingSnapshot && activeSnapshotIsSilent && config.lockScreenEnabled {
+                pendingSilentLockScreenSync = true
+            }
             stopScreenSaver()
             refreshWallpaperPauseState()
             cancelSnapshotCapture()

@@ -389,12 +389,20 @@ struct SkyObservatorySettings: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 190)
+                    .frame(width: 220)
                 }
             }
 
             Toggle(strings.wallpaperPauseFullscreenToggle, isOn: binding(\.wallpaperPauseOnFullscreen))
             Toggle(strings.wallpaperHUDToggle, isOn: binding(\.wallpaperShowHUD))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(strings.lockScreenToggle, isOn: binding(\.lockScreenEnabled))
+                Text(strings.lockScreenCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Divider()
 
@@ -497,7 +505,7 @@ struct SkyObservatorySettings: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 190)
+                    .frame(width: 220)
                 }
             }
 

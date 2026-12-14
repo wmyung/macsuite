@@ -55,12 +55,24 @@ enum SkyObservatoryLightPollution: String, CaseIterable, Codable, Identifiable {
 }
 
 enum SkyObservatoryFPS: Int, CaseIterable, Codable, Identifiable {
-    case powerSaver = 15
-    case balanced = 24
-    case smooth = 30
     case fluid = 60
+    case smooth = 30
+    case balanced = 24
+    case powerSaver = 15
+    case everyOneMinute = -60
+    case everyFiveMinutes = -300
+    case everyTenMinutes = -600
+    case everyThirtyMinutes = -1800
+    case everyOneHour = -3600
+    case everyTwentyFourHours = -86400
 
     var id: Int { rawValue }
+
+    var isPeriodicInterval: Bool { rawValue < 0 }
+
+    var frameIntervalSeconds: Double {
+        rawValue > 0 ? (1.0 / Double(rawValue)) : Double(-rawValue)
+    }
 }
 
 enum SkyObservatoryIdleTimeout: Int, CaseIterable, Codable, Identifiable {
@@ -206,6 +218,7 @@ struct SkyObservatoryConfig: Codable, Equatable {
     var wallpaperFPS: SkyObservatoryFPS = .balanced
     var wallpaperPauseOnFullscreen: Bool = true
     var wallpaperShowHUD: Bool = false
+    var lockScreenEnabled: Bool = false
 
     var screenSaverEnabled: Bool = false
     var screenSaverMode: SkyObservatoryViewMode = .cycle
@@ -257,6 +270,7 @@ struct SkyObservatoryConfig: Codable, Equatable {
         wallpaperFPS = try c.decodeIfPresent(SkyObservatoryFPS.self, forKey: .wallpaperFPS) ?? .balanced
         wallpaperPauseOnFullscreen = try c.decodeIfPresent(Bool.self, forKey: .wallpaperPauseOnFullscreen) ?? true
         wallpaperShowHUD = try c.decodeIfPresent(Bool.self, forKey: .wallpaperShowHUD) ?? false
+        lockScreenEnabled = try c.decodeIfPresent(Bool.self, forKey: .lockScreenEnabled) ?? false
 
         screenSaverEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenSaverEnabled) ?? false
         screenSaverMode = try c.decodeIfPresent(SkyObservatoryViewMode.self, forKey: .screenSaverMode) ?? .cycle
@@ -390,10 +404,22 @@ struct SkyObservatoryConfig: Codable, Equatable {
         return next.sanitized()
     }
 
+    /// Computes how often the macOS Lock Screen static snapshot should refresh in the background
+    /// when `lockScreenEnabled` is active.
+    func lockScreenSyncIntervalSeconds() -> TimeInterval {
+        if wallpaperMode == .nasaPhoto {
+            return TimeInterval(min(max(Self.minRotationIntervalSeconds, nasaPhotoIntervalSeconds), Self.maxRotationIntervalSeconds))
+        }
+        if wallpaperFPS.isPeriodicInterval {
+            return wallpaperFPS.frameIntervalSeconds
+        }
+        return 1800.0
+    }
+
     func javascriptDictionary(for surface: SkyObservatorySurface, language: AppLanguage) -> [String: Any] {
         let safe = sanitized()
         let mode: SkyObservatoryViewMode
-        let fps: Int
+        let selectedFPS: SkyObservatoryFPS
         let showHUD: Bool
         let interactive: Bool
         let snapshotMode: Bool
@@ -401,30 +427,32 @@ struct SkyObservatoryConfig: Codable, Equatable {
         switch surface {
         case .wallpaper:
             mode = safe.wallpaperMode.isThreeDMode ? safe.wallpaperMode : .earth
-            fps = safe.wallpaperFPS.rawValue
+            selectedFPS = safe.wallpaperFPS
             showHUD = safe.wallpaperShowHUD
             interactive = false
             snapshotMode = false
         case .screenSaver:
             mode = safe.screenSaverMode.isThreeDMode ? safe.screenSaverMode : .earth
-            fps = safe.screenSaverFPS.rawValue
+            selectedFPS = safe.screenSaverFPS
             showHUD = safe.screenSaverShowHUD
             interactive = false
             snapshotMode = false
         case .preview(let previewMode):
             mode = previewMode.isThreeDMode ? previewMode : .earth
-            fps = 30
+            selectedFPS = .smooth
             showHUD = false
             interactive = true
             snapshotMode = false
         case .snapshot(let snapMode):
             let concrete = snapMode.snapshotMode
             mode = concrete.isThreeDMode ? concrete : .earth
-            fps = 30
+            selectedFPS = .smooth
             showHUD = false
             interactive = false
             snapshotMode = true
         }
+
+        let fpsValue = selectedFPS.isPeriodicInterval ? 0 : selectedFPS.rawValue
 
         return [
             "mode": mode.rawValue,
@@ -444,7 +472,8 @@ struct SkyObservatoryConfig: Codable, Equatable {
             "showHUD": showHUD,
             "autoDrift": safe.autoDrift,
             "interactive": interactive,
-            "fps": fps,
+            "fps": fpsValue,
+            "frameIntervalSec": selectedFPS.frameIntervalSeconds,
             "azimuth": safe.azimuth,
             "altitude": safe.altitude,
             "fov": safe.fov,

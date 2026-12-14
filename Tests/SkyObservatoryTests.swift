@@ -49,6 +49,29 @@ enum SkyObservatoryTests {
                      && SkyObservatoryConfig.remainingRotationDelay(intervalSeconds: 86_400, lastRotationAt: rotBase, now: rotBase.addingTimeInterval(90_000)) == 0
                      && abs(SkyObservatoryConfig.remainingRotationDelay(intervalSeconds: 15, lastRotationAt: nil, now: rotBase) - 15) < 0.01,
                      "remainingRotationDelay preserves elapsed time across pauses/sleep for long 6h-24h intervals")
+
+        // Low-power periodic refresh cadences (5m, 10m, 30m, 1h, 24h) & Lock Screen sync config
+        suite.expect(SkyObservatoryFPS.everyFiveMinutes.isPeriodicInterval
+                     && SkyObservatoryFPS.everyFiveMinutes.frameIntervalSeconds == 300
+                     && SkyObservatoryFPS.everyTenMinutes.frameIntervalSeconds == 600
+                     && SkyObservatoryFPS.everyThirtyMinutes.frameIntervalSeconds == 1800
+                     && SkyObservatoryFPS.everyOneHour.frameIntervalSeconds == 3600
+                     && SkyObservatoryFPS.everyTwentyFourHours.frameIntervalSeconds == 86_400
+                     && !SkyObservatoryFPS.balanced.isPeriodicInterval
+                     && koSkyStrings.fpsLabel(.everyTwentyFourHours, language: .ko).contains("24시간"),
+                     "SkyObservatoryFPS supports ultra-low-power periodic intervals from 1m up to 24h")
+        var lowPowerCfg = SkyObservatoryConfig()
+        lowPowerCfg.wallpaperMode = .earth
+        lowPowerCfg.wallpaperFPS = .everyTwentyFourHours
+        lowPowerCfg.lockScreenEnabled = true
+        let lowPowerDict = lowPowerCfg.javascriptDictionary(for: .wallpaper, language: .ko)
+        let lowPowerRoundTrip = SkyObservatoryConfig.decode(lowPowerCfg.encode())
+        suite.expect((lowPowerDict["fps"] as? Int) == 0
+                     && ((lowPowerDict["frameIntervalSec"] as? Double) ?? 0) == 86_400
+                     && lowPowerCfg.lockScreenSyncIntervalSeconds() == 86_400
+                     && lowPowerRoundTrip.lockScreenEnabled == true
+                     && lowPowerRoundTrip.wallpaperFPS == .everyTwentyFourHours,
+                     "periodic low-power FPS and lockScreenEnabled serialize cleanly to JS bridge and JSON")
         suite.expect(clean.screenSaverIdleSeconds == SkyObservatoryIdleTimeout.fiveMinutes.rawValue,
                      "unrecognized idle timeout falls back to 5 minutes")
 

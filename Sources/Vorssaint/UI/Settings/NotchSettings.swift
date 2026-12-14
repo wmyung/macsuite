@@ -773,6 +773,8 @@ struct NotchSettings: View {
             }
             SettingsCard(title: editor.privacy) {
                 switchRow("camera.viewfinder", text.showInCaptures, isOn: $showInCaptures)
+                Divider()
+                NotchExcludedAppsList(editor: editor)
             }
         }
     }
@@ -1198,6 +1200,35 @@ struct NotchSettings: View {
 }
 
 extension NotchControlItem: PanelOrderItem {}
+
+private struct NotchExcludedAppsList: View {
+    let editor: NotchEditorStrings
+    @State private var apps: [String] = Self.savedApps
+
+    var body: some View {
+        AppBundleList(title: editor.excludedAppsTitle,
+                      caption: editor.excludedAppsCaption,
+                      addTitle: editor.excludedAppsAddButton,
+                      removeLabel: editor.excludedAppsRemoveButton,
+                      bundleIDs: apps,
+                      reachesEveryApp: true,
+                      onAdd: { save(apps + [$0]) },
+                      onRemove: { bundleID in save(apps.filter { $0 != bundleID }) })
+    }
+
+    private static var savedApps: [String] {
+        Defaults.sanitizedBundleIdentifierList(
+            UserDefaults.standard.stringArray(forKey: DefaultsKey.notchExcludedApps) ?? [])
+    }
+
+    private func save(_ bundleIDs: [String]) {
+        let sanitized = Defaults.sanitizedBundleIdentifierList(bundleIDs)
+        UserDefaults.standard.set(sanitized, forKey: DefaultsKey.notchExcludedApps)
+        apps = sanitized
+        NotchMusicService.shared.refreshExcludedApps()
+        NotchNotificationService.shared.refreshExcludedApps()
+    }
+}
 
 /// A standard menu bar on a display without a camera, at half size, with
 /// the resting island in it.

@@ -37,6 +37,8 @@ final class NotchNotificationService: ObservableObject {
     private var hidesNative = false
     private var heldCheck: NotchNotificationInbox.ArrivalCheck?
     private var heldWork: DispatchWorkItem?
+    private let exclusionLock = NSLock()
+    private var excludedSnapshot: (ids: Set<String>, names: Set<String>) = ([], [])
     private let notifications = [kAXWindowCreatedNotification, kAXLayoutChangedNotification,
                                  kAXUIElementDestroyedNotification, kAXFocusedWindowChangedNotification]
 
@@ -164,10 +166,92 @@ final class NotchNotificationService: ObservableObject {
 
     func icon(for app: String) -> NSImage? { appIcons[app] }
 
+    private func excludedNotificationAppNames(for bundleIDs: Set<String>) -> Set<String> {
+        guard !bundleIDs.isEmpty else { return [] }
+        var names = Set<String>()
+        for rawID in UserDefaults.standard.stringArray(forKey: DefaultsKey.notchExcludedApps) ?? [] {
+            let cleaned = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, bundleIDs.contains(cleaned.lowercased()) else { continue }
+            let installedName = InstalledApps.name(for: cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !installedName.isEmpty && installedName.lowercased() != cleaned.lowercased() {
+                names.insert(installedName.lowercased())
+            }
+            for running in NSRunningApplication.runningApplications(withBundleIdentifier: cleaned) {
+                if let localized = running.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !localized.isEmpty {
+                    names.insert(localized.lowercased())
+                }
+            }
+        }
+        return names
+    }
+
+    private func updateExcludedSnapshot(ids: Set<String>, names: Set<String>) {
+        exclusionLock.lock()
+        excludedSnapshot = (ids: ids, names: names)
+        exclusionLock.unlock()
+    }
+
+    private func isExcludedFromBackgroundQueue(bundleIdentifier: String?, appName: String) -> Bool {
+        let latestIDs = NotchExcludedApps.excludedBundleIDs()
+        exclusionLock.lock()
+        let snapshot = excludedSnapshot
+        exclusionLock.unlock()
+        let combinedIDs = latestIDs.union(snapshot.ids)
+        return NotchExcludedApps.isNotificationExcluded(
+            bundleIdentifier: bundleIdentifier,
+            appName: appName,
+            excludedBundleIDs: combinedIDs,
+            excludedAppNames: snapshot.names
+        )
+    }
+
+    func refreshExcludedApps() {
+        let excludedIDs = NotchExcludedApps.excludedBundleIDs()
+        let excludedNames = excludedNotificationAppNames(for: excludedIDs)
+        updateExcludedSnapshot(ids: excludedIDs, names: excludedNames)
+        guard !excludedIDs.isEmpty else {
+            if monitoring { scheduleScan() }
+            return
+        }
+        let toRemove = (items + inbox.pendingItems).filter { item in
+            let bundle = sourceApplications[item.id]
+                ?? NotchNotificationSources.source(for: [item.content.app])?.bundleIdentifier
+            return NotchExcludedApps.isNotificationExcluded(
+                bundleIdentifier: bundle,
+                appName: item.content.app,
+                excludedBundleIDs: excludedIDs,
+                excludedAppNames: excludedNames
+            )
+        }
+        for item in toRemove {
+            inbox.dismiss(item.id)
+            shownIDs.remove(item.id)
+            closingIDs.remove(item.id)
+        }
+        trimIcons()
+        if monitoring {
+            placeNative()
+            scheduleScan()
+        }
+    }
+
     private func accept(_ live: [NotchSystemNotification]) {
+        let excludedIDs = NotchExcludedApps.excludedBundleIDs()
+        let excludedNames = excludedNotificationAppNames(for: excludedIDs)
+        updateExcludedSnapshot(ids: excludedIDs, names: excludedNames)
         let sources = Dictionary(uniqueKeysWithValues: Set(live.map { $0.content.app }).map {
             ($0, NotchNotificationSources.source(for: [$0])?.bundleIdentifier)
         })
+        let filteredLive = live.filter { item in
+            let bundle = sources[item.content.app] ?? nil
+            return !NotchExcludedApps.isNotificationExcluded(
+                bundleIdentifier: bundle,
+                appName: item.content.app,
+                excludedBundleIDs: excludedIDs,
+                excludedAppNames: excludedNames
+            )
+        }
         for (name, identifier) in sources {
             guard let identifier else { appIcons[name] = nil; continue }
             if appIcons[name] == nil {
@@ -175,13 +259,13 @@ final class NotchNotificationService: ObservableObject {
                     ?? InstalledApps.url(for: identifier).map { NSWorkspace.shared.icon(forFile: $0.path) }
             }
         }
-        for item in live {
+        for item in filteredLive {
             if let identifier = sources[item.content.app] ?? nil { sourceApplications[item.id] = identifier }
         }
-        let liveIDs = Set(live.map(\.id))
+        let liveIDs = Set(filteredLive.map(\.id))
         shownIDs.formIntersection(liveIDs)
         closingIDs.formIntersection(liveIDs)
-        let arrivals = inbox.update(live)
+        let arrivals = inbox.update(filteredLive)
         trimIcons()
         for item in arrivals { received.send(item) }
         scheduleArrivalCheck()
@@ -291,8 +375,25 @@ final class NotchNotificationService: ObservableObject {
         let requested = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + NotchNotificationSupport.nativeCloseGrace) { [weak self] in
             guard let self, self.generation == requested, self.monitoring, let reader = self.reader,
-                  NotchNotificationSupport.dismissesNative() else { return }
-            self.queue.async { _ = reader.closeNative(id) }
+                  NotchNotificationSupport.dismissesNative(),
+                  self.closingIDs.contains(id),
+                  let item = self.items.first(where: { $0.id == id }) else { return }
+            let excludedIDs = NotchExcludedApps.excludedBundleIDs()
+            let excludedNames = self.excludedNotificationAppNames(for: excludedIDs)
+            self.updateExcludedSnapshot(ids: excludedIDs, names: excludedNames)
+            let appName = item.content.app
+            let bundle = self.sourceApplications[id]
+                ?? NotchNotificationSources.source(for: [appName])?.bundleIdentifier
+            guard !NotchExcludedApps.isNotificationExcluded(
+                bundleIdentifier: bundle,
+                appName: appName,
+                excludedBundleIDs: excludedIDs,
+                excludedAppNames: excludedNames
+            ) else { return }
+            self.queue.async { [weak self] in
+                guard let self, !self.isExcludedFromBackgroundQueue(bundleIdentifier: bundle, appName: appName) else { return }
+                _ = reader.closeNative(id)
+            }
         }
     }
 

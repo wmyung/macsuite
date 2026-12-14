@@ -161,12 +161,17 @@ import * as THREE from './three.js';
     e.preventDefault();
     contextLost = true;
     paused = true;
+    rescheduleRenderLoop();
     notifyReady(false);
   }, false);
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
     paused = userPaused;
     dirty = true;
+    if (ready && !paused && isPeriodicMode()) {
+      renderFrame(performance.now(), 0);
+    }
+    rescheduleRenderLoop();
   }, false);
 
   function notifyReady(ok) {
@@ -184,6 +189,9 @@ import * as THREE from './three.js';
       () => {
         loadedTexSuccess++;
         dirty = true;
+        if (ready && !paused && isPeriodicMode()) {
+          renderFrame(performance.now(), 0);
+        }
         checkAllReady();
       },
       undefined,
@@ -1613,6 +1621,9 @@ vec3 refr(vec3 d){
     renderer.setSize(VW, VH, false);
     for (const m of THICK) m.uniforms.uRes.value.set(VW, VH);
     dirty = true;
+    if (ready && !paused && isPeriodicMode()) {
+      renderFrame(performance.now(), 0);
+    }
   }
   window.addEventListener('resize', resize);
 
@@ -1634,6 +1645,9 @@ vec3 refr(vec3 d){
       }
       lastHudSec = -1;
       dirty = true;
+      if (ready && !paused && isPeriodicMode()) {
+        renderFrame(performance.now(), 0);
+      }
     };
     if (fade && target !== activeMode) {
       stageEl.classList.add('fading');
@@ -1663,7 +1677,21 @@ vec3 refr(vec3 d){
     Object.assign(CFG, patch);
     CFG.lat = clamp(finiteOr(CFG.lat, 37.5665), -90, 90);
     CFG.lon = clamp(finiteOr(CFG.lon, 126.9780), -180, 180);
-    CFG.fps = clamp(finiteOr(CFG.fps, 24), 5, 60);
+    if (patch && patch.frameIntervalSec != null && Number.isFinite(Number(patch.frameIntervalSec))) {
+      const iv = Number(patch.frameIntervalSec);
+      if (iv >= 1) {
+        CFG.frameIntervalSec = clamp(iv, 1, 86400);
+        CFG.fps = 0;
+      } else {
+        CFG.fps = clamp(finiteOr(CFG.fps, 24), 5, 60);
+        CFG.frameIntervalSec = 1 / CFG.fps;
+      }
+    } else if (CFG.fps === 0 && Number.isFinite(CFG.frameIntervalSec) && CFG.frameIntervalSec >= 1) {
+      CFG.frameIntervalSec = clamp(CFG.frameIntervalSec, 1, 86400);
+    } else {
+      CFG.fps = clamp(finiteOr(CFG.fps, 24), 5, 60);
+      CFG.frameIntervalSec = 1 / CFG.fps;
+    }
     CFG.fov = clamp(finiteOr(CFG.fov, 72), 22, 115);
     CFG.altitude = clamp(finiteOr(CFG.altitude, 24), -20, 85);
     CFG.azimuth = A.norm360(finiteOr(CFG.azimuth, 180));
@@ -1693,31 +1721,88 @@ vec3 refr(vec3 d){
         cycleFadeTimer = null;
         stageEl.classList.remove('fading');
       }
+      const snapOrbit = !!CFG.snapshotMode || isPeriodicMode();
       if (CFG.mode === 'cycle') {
         if (prevMode !== 'cycle') {
           cycleIndex = 0;
           lastCycleAt = Date.now();
           switchActiveMode(CYCLE_ORDER[0], false);
         } else if ((activeMode === 'earth' && earthCamChanged) || (activeMode === 'space' && spaceCamChanged)) {
-          aimOrbitForMode(activeMode, !!CFG.snapshotMode);
+          aimOrbitForMode(activeMode, snapOrbit);
         }
       } else if (CFG.mode !== activeMode) {
         switchActiveMode(CFG.mode, false);
       } else if (activeMode === 'earth' && (earthCamChanged || !dragState.active)) {
-        aimOrbitForMode('earth', !!CFG.snapshotMode);
+        aimOrbitForMode('earth', snapOrbit);
       } else if (activeMode === 'space' && (spaceCamChanged || !dragState.active)) {
-        aimOrbitForMode('space', !!CFG.snapshotMode);
+        aimOrbitForMode('space', snapOrbit);
       }
       lastHudSec = -1;
       dirty = true;
+      lastPeriodicRenderAt = Date.now();
       renderFrame(performance.now(), 0);
+      rescheduleRenderLoop();
     }
   }
 
-  // ---------------- Render Loop (FPS-capped & Pause-aware) ----------------
+  // ---------------- Render Loop (FPS-capped, Periodic Low-Power & Pause-aware) ----------------
   let lastFrameAt = 0;
   let lastComputeAt = 0;
+  let lastPeriodicRenderAt = Date.now();
   let rafId = null;
+  let periodicTimerId = null;
+
+  function isPeriodicMode() {
+    return !CFG.interactive && !CFG.snapshotMode
+      && Number.isFinite(CFG.frameIntervalSec) && CFG.frameIntervalSec >= 1;
+  }
+
+  function rescheduleRenderLoop() {
+    if (periodicTimerId) {
+      clearTimeout(periodicTimerId);
+      periodicTimerId = null;
+    }
+    if (paused || !ready || CFG.snapshotMode) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      return;
+    }
+    if (isPeriodicMode()) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      const intervalMs = Math.round(clamp(CFG.frameIntervalSec, 1, 86400) * 1000);
+      const elapsedMs = Math.max(0, Date.now() - lastPeriodicRenderAt);
+      const delayMs = Math.max(250, intervalMs - elapsedMs);
+      periodicTimerId = setTimeout(() => {
+        periodicTimerId = null;
+        if (paused || !ready || document.hidden || !isPeriodicMode()) return;
+        lastPeriodicRenderAt = Date.now();
+        lastComputeAt = 0;
+        renderFrame(performance.now(), 0);
+        rescheduleRenderLoop();
+      }, delayMs);
+    } else {
+      if (!rafId) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ready && !paused && isPeriodicMode()) {
+      const intervalMs = Math.round(clamp(CFG.frameIntervalSec, 1, 86400) * 1000);
+      if (Date.now() - lastPeriodicRenderAt >= intervalMs) {
+        lastPeriodicRenderAt = Date.now();
+        lastComputeAt = 0;
+        renderFrame(performance.now(), 0);
+      }
+      rescheduleRenderLoop();
+    }
+  });
 
   function renderFrame(now, dtSec) {
     if (!ready) return;
@@ -1745,8 +1830,12 @@ vec3 refr(vec3 d){
   }
 
   function tick(now) {
+    if (isPeriodicMode() || paused || CFG.snapshotMode) {
+      rafId = null;
+      return;
+    }
     rafId = requestAnimationFrame(tick);
-    if (paused || !ready || document.hidden) return;
+    if (!ready || document.hidden) return;
     const minInterval = 1000 / Math.max(5, CFG.fps);
     const elapsed = now - lastFrameAt;
     if (!dirty && elapsed < minInterval) return;
@@ -1783,7 +1872,16 @@ vec3 refr(vec3 d){
       if (!paused && ready) {
         lastFrameAt = performance.now();
         dirty = true;
+        if (isPeriodicMode()) {
+          const intervalMs = Math.round(clamp(CFG.frameIntervalSec, 1, 86400) * 1000);
+          if (Date.now() - lastPeriodicRenderAt >= intervalMs) {
+            lastPeriodicRenderAt = Date.now();
+            lastComputeAt = 0;
+            renderFrame(performance.now(), 0);
+          }
+        }
       }
+      rescheduleRenderLoop();
     },
     zoomBy(factor) {
       if (!ready) return;
@@ -1850,9 +1948,10 @@ vec3 refr(vec3 d){
     } else {
       switchActiveMode(CFG.mode, false);
     }
+    lastPeriodicRenderAt = Date.now();
     renderFrame(performance.now(), 0);
     checkAllReady();
-    if (!rafId) rafId = requestAnimationFrame(tick);
+    rescheduleRenderLoop();
   }).catch(() => {
     fallbackEl.classList.add('show');
     notifyReady(false);
