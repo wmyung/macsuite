@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// Canonical macOS virtual key codes and HID usage IDs relevant to Korean/English switching.
 public enum VirtualKeyCode {
@@ -53,11 +54,127 @@ public enum VirtualKeyCode {
         lang1Hangul, lang2Eisu
     ])
 
-    public static let allModifierKeys: Set<Int64> = [
+    public static let standardModifierKeys: Set<Int64> = [
         leftCommand, rightCommand, leftOption, rightOption,
         leftControl, rightControl, leftShift, rightShift,
-        capsLock, functionKey, globe
+        capsLock
     ]
+
+    public static let allModifierKeys: Set<Int64> = standardModifierKeys.union([
+        functionKey, globe
+    ])
+
+    /// Navigation & lower function keys (F1..F12, Arrows, Home/End/PageUp/PageDown/ForwardDelete/Help)
+    /// whose CoreGraphics events legitimately carry `.maskSecondaryFn` by default on macOS.
+    public static let navAndLowerFunctionKeys: Set<Int64> = [
+        96, 97, 98, 99, 100, 101, 103, 109, 111, 118, 120, 122, // F1..F12
+        114, 115, 116, 117, 119, 121,                           // Help, Home, PgUp, FwdDel, End, PgDn
+        123, 124, 125, 126                                      // Left, Right, Down, Up arrows
+    ]
+
+    /// Standard typing keys (ANSI/ISO/JIS letters, digits, punctuation, Space, Return, Tab, Delete, Escape,
+    /// and keypad digits/operators) that NEVER legitimately carry `.maskSecondaryFn` unless Fn/Globe is
+    /// genuinely held down. Explicitly excludes F1..F20, arrows/navigation, Lang1/Lang2, and all modifier keys.
+    public static let regularTypingKeys: Set<Int64> = {
+        var set = Set<Int64>(0...53)
+        // JIS Yen (93), JIS Underscore (94), and numeric keypad character/operator keys
+        set.formUnion([65, 67, 69, 71, 75, 76, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 94])
+        return set
+    }()
+
+    public static func isRegularTypingKey(_ keyCode: Int64) -> Bool {
+        regularTypingKeys.contains(keyCode)
+    }
+
+    public static func isPhysicalFnOrGlobeHeld() -> Bool {
+        CGEventSource.keyState(.hidSystemState, key: CGKeyCode(functionKey))
+            || CGEventSource.keyState(.hidSystemState, key: CGKeyCode(globe))
+    }
+
+    private static let remoteFnOrGlobeHeldLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+    /// Tracks explicit non-synthetic `flagsChanged(Fn/Globe)` state observed by event taps
+    /// so intentional remote `Fn+key` holds (e.g. via RustDesk) are respected across taps and delayed checks.
+    public static func setRemoteFnOrGlobeHeld(_ held: Bool) {
+        remoteFnOrGlobeHeldLock.withLock { $0 = held }
+    }
+
+    public static func isRemoteFnOrGlobeHeld() -> Bool {
+        remoteFnOrGlobeHeldLock.withLock { $0 }
+    }
+
+    public static func isAnyFnOrGlobeHeld() -> Bool {
+        isPhysicalFnOrGlobeHeld() || isRemoteFnOrGlobeHeld()
+    }
+
+    public static func isSecondaryFnLatched() -> Bool {
+        CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
+            || CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn)
+    }
+
+    /// Standard modifier bits preserved when posting a synthetic Fn-unlatch `flagsChanged` event.
+    public static let standardModifierMask: CGEventFlags = [
+        .maskCommand, .maskControl, .maskAlternate, .maskShift, .maskAlphaShift
+    ]
+
+    /// Computes the exact standard modifier flags to preserve when clearing a phantom `.maskSecondaryFn` latch:
+    /// - During a `flagsChanged` transition (`isModifierTransition == true`), `eventFlags` is the authoritative
+    ///   post-transition modifier set so a releasing modifier is never accidentally re-latched.
+    /// - During `keyDown`/`keyUp`/delayed cleanup (`isModifierTransition == false`), unions `eventFlags`,
+    ///   `combinedFlags`, and `physicalFlags` so neither local nor remote held modifiers are ever dropped.
+    /// Always strips `.maskSecondaryFn`.
+    public static func preservedStandardModifiers(
+        eventFlags: CGEventFlags?,
+        combinedFlags: CGEventFlags,
+        physicalFlags: CGEventFlags,
+        isModifierTransition: Bool
+    ) -> CGEventFlags {
+        if isModifierTransition {
+            return (eventFlags ?? combinedFlags).intersection(standardModifierMask)
+        }
+        return (eventFlags ?? [])
+            .union(combinedFlags)
+            .union(physicalFlags)
+            .intersection(standardModifierMask)
+    }
+
+    private static let secondaryFnClearCooldownLock = OSAllocatedUnfairLock<TimeInterval>(initialState: 0)
+
+    /// Clears a phantom `.maskSecondaryFn` (`0x800000`) latch in macOS WindowServer when neither
+    /// physical nor explicit remote Fn (63) / Globe (179) is held — e.g. after a remote desktop server
+    /// (RustDesk) injects a `nil`-source `CGEvent` for F16/F17/F18 or navigation keys on macOS 26.
+    /// Always preserves currently held standard modifiers (`⌘⌃⌥⇧⇪`) so remote Control/Option/Cmd holds
+    /// are never accidentally released.
+    @discardableResult
+    public static func clearLatchedSecondaryFnIfUnheld(
+        preserving activeFlags: CGEventFlags? = nil,
+        isModifierTransition: Bool = false,
+        syntheticMarker: Int64
+    ) -> Bool {
+        guard !isAnyFnOrGlobeHeld(), isSecondaryFnLatched() else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        let allowed = secondaryFnClearCooldownLock.withLock { last -> Bool in
+            guard now - last >= 0.025 else { return false }
+            last = now
+            return true
+        }
+        guard allowed,
+              let source = CGEventSource(stateID: .privateState),
+              let clear = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(functionKey), keyDown: false) else {
+            return false
+        }
+        let preserved = preservedStandardModifiers(
+            eventFlags: activeFlags,
+            combinedFlags: CGEventSource.flagsState(.combinedSessionState),
+            physicalFlags: currentPhysicalModifierFlags(),
+            isModifierTransition: isModifierTransition
+        )
+        clear.type = .flagsChanged
+        clear.flags = preserved
+        clear.setIntegerValueField(.eventSourceUserData, value: syntheticMarker)
+        clear.post(tap: .cghidEventTap)
+        return true
+    }
 
     /// Reads the live physical keyboard matrix via `.hidSystemState` for all 8 standard modifiers
     /// plus real Caps Lock state, intentionally omitting `.maskSecondaryFn` so synthetic `keyUp`

@@ -1203,6 +1203,7 @@ enum DefaultsKey {
     static let cloudDriveOpenFinderOnConnect = "cloudDriveOpenFinderOnConnect"
     static let cloudDriveShowDesktopShortcuts = "cloudDriveShowDesktopShortcuts"
     static let cloudDriveGoogleClientID = "cloudDriveGoogleClientID" // non-secret OAuth Client ID (secret stays in Keychain)
+    static let cloudDriveHasGoogleClientSecret = "cloudDriveHasGoogleClientSecret" // non-secret presence flag to avoid Keychain prompts on launch
 
     // Sky Observatory Live Wallpaper & Screen Saver
     static let skyObservatoryConfig = "skyObservatoryConfig"

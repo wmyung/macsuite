@@ -11,11 +11,11 @@ enum VoiceDictationTests {
         cfg.polishMode = .aiNatural
         cfg.deliveryMode = .copyOnly
         cfg.autoStopSilenceSeconds = 0.2
-        cfg.customVocabulary = "MacSuite, SNUMOOD\nfMRI ; Tailscale"
+        cfg.customVocabulary = "MacSuite, SwiftUI\nTypeScript ; Docker"
         let decoded = VoiceDictationConfig.decode(cfg.encode())
         suite.expect(decoded == cfg
                      && decoded.sanitizedSilenceSeconds == 1.0
-                     && decoded.vocabularyTerms == ["MacSuite", "SNUMOOD", "fMRI", "Tailscale"],
+                     && decoded.vocabularyTerms == ["MacSuite", "SwiftUI", "TypeScript", "Docker"],
                      "VoiceDictationConfig round-trips and clamps silence timeout & parses custom vocabulary")
 
         var manualCfg = VoiceDictationConfig()
@@ -38,10 +38,10 @@ enum VoiceDictationTests {
                      "English rule cleaner removes hesitations, stutters, spacing glitches, and applies custom vocabulary: got '\(enCleaned)'")
 
         let koCleaned = VoiceDictationTextCleaner.cleanRuleBased(
-            "음... 저기 오늘 오늘 snumood 회의 회의록 정리해 주세요",
-            vocabulary: ["SNUMOOD"]
+            "음... 저기 오늘 오늘 swiftui 회의 회의록 정리해 주세요",
+            vocabulary: ["SwiftUI"]
         )
-        suite.expect(koCleaned == "오늘 SNUMOOD 회의 회의록 정리해 주세요",
+        suite.expect(koCleaned == "오늘 SwiftUI 회의 회의록 정리해 주세요",
                      "Korean rule cleaner removes fillers, stutters, and preserves custom glossary terms: got '\(koCleaned)'")
 
         // 4. Audio RMS normalization bounds

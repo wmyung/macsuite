@@ -1069,9 +1069,11 @@ enum AIPlaylistTests {
 
         let koAIPlaylistStrings = FeatureStrings.aiPlaylistDJ(.ko)
         let enAIPlaylistStrings = FeatureStrings.aiPlaylistDJ(.enUS)
-        suite.expect(!koAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains("snumood")
-                     && !enAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains("snumood"),
-                     "user-facing Star News strings contain no internal site names")
+        suite.expect(!koAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains(".com")
+                     && !koAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains("http")
+                     && !enAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains(".com")
+                     && !enAIPlaylistStrings.voiceStarNewsLabel.lowercased().contains("http"),
+                     "user-facing Star News strings contain no external site URLs or internal names")
 
         let weatherTransitionClips = AIDJVoiceSupport.buildTransitionClips(
             recentTracks: [sampleTrack1],

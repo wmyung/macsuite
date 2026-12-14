@@ -120,9 +120,25 @@ final class CloudDriveMountService: ObservableObject {
     private var sleepEpoch: UInt64 = 0
 
     private static let keychainService = "com.wmyung.macsuite.cloud-drive"
-    private static let keychainAccount = "rclone-config-passphrase"
+    private static let vaultKeychainAccount = "cloud-drive-vault-v1"
+    private static let legacyPassphraseAccount = "rclone-config-passphrase"
+    private static let legacyGlobalGoogleSecretAccount = "global-google-oauth-client-secret"
+    private static let legacyRemoteSecretKeys = ["pass", "access_key_id", "secret_access_key"]
     private static let desktopShortcutXattrName = "com.wmyung.macsuite.cloud-drive-shortcut"
     private static let desktopShortcutXattrValue = "1"
+
+    /// Serializes all Keychain vault access & in-memory caching so concurrent auto-mounts
+    /// never race into duplicate Keychain prompts.
+    private let vaultQueue = DispatchQueue(label: "com.wmyung.macsuite.cloud-drive.vault", qos: .userInitiated)
+    private var cachedVault: CloudDriveSecretVault?
+    private var skippedConflictingLegacyAccounts: Set<String> = []
+
+    private enum KeychainReadOutcome<T> {
+        case found(T)
+        case notFound
+        case accessDenied(OSStatus)
+        case corrupt
+    }
 
     var mountsRootDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -186,7 +202,15 @@ final class CloudDriveMountService: ObservableObject {
         self.lockedShowDesktopShortcuts = showDesk
         self.desktopShortcutsEverEnabled = showDesk
         self.savedGoogleClientID = defaults.string(forKey: DefaultsKey.cloudDriveGoogleClientID) ?? ""
-        self.hasSavedGoogleClientSecret = (loadGlobalGoogleClientSecret() != nil)
+        if defaults.object(forKey: DefaultsKey.cloudDriveHasGoogleClientSecret) != nil {
+            self.hasSavedGoogleClientSecret = defaults.bool(forKey: DefaultsKey.cloudDriveHasGoogleClientSecret)
+        } else {
+            // Prompt-free Keychain attribute check so launching MacSuite NEVER triggers a Keychain dialog.
+            let hasLegacy = keychainItemExistsWithoutPrompt(account: Self.legacyGlobalGoogleSecretAccount)
+            let hasVaultWithClientID = !self.savedGoogleClientID.isEmpty
+                && keychainItemExistsWithoutPrompt(account: Self.vaultKeychainAccount)
+            self.hasSavedGoogleClientSecret = hasLegacy || hasVaultWithClientID
+        }
         loadSavedAccounts()
         refreshOfficialGoogleDrives()
         let found = CloudDriveMountSupport.resolveRclonePath(managedBinDir: managedBinDirectory)
@@ -1132,8 +1156,8 @@ final class CloudDriveMountService: ObservableObject {
         let isKo = L10n.shared.language == .ko
         guard let smbURL = CloudDriveMountSupport.buildSMBURL(host: host, share: "", username: username) else {
             errorMessage = isKo
-                ? "유효한 SMB 호스트(예: 100.92.212.68 또는 mac-pro-1)를 입력해 주세요."
-                : "Enter a valid SMB host (e.g. 100.92.212.68 or mac-pro-1)."
+                ? "유효한 SMB 호스트(예: nas.local 또는 192.168.1.10)를 입력해 주세요."
+                : "Enter a valid SMB host (e.g. nas.local or 192.168.1.10)."
             return
         }
         errorMessage = nil
@@ -1157,15 +1181,15 @@ final class CloudDriveMountService: ObservableObject {
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !cleanShare.isEmpty else {
             errorMessage = isKo
-                ? "SMB 공유 폴더 이름을 입력해 주세요. (예: hongisu, Public, Data)"
-                : "Enter an SMB share name (e.g. hongisu, Public, Data)."
+                ? "SMB 공유 폴더 이름을 입력해 주세요. (예: Public, Data)"
+                : "Enter an SMB share name (e.g. Public, Data)."
             return
         }
         guard let cleanHost = CloudDriveMountSupport.sanitizeHost(host),
               CloudDriveMountSupport.buildSMBURL(host: cleanHost, share: cleanShare, username: username) != nil else {
             errorMessage = isKo
-                ? "유효한 SMB 호스트(예: 100.92.212.68 또는 mac-pro-1)와 공유 이름을 입력해 주세요."
-                : "Enter a valid SMB host (e.g. 100.92.212.68 or mac-pro-1) and share name."
+                ? "유효한 SMB 호스트(예: nas.local 또는 192.168.1.10)와 공유 이름을 입력해 주세요."
+                : "Enter a valid SMB host (e.g. nas.local or 192.168.1.10) and share name."
             return
         }
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3553,154 +3577,387 @@ final class CloudDriveMountService: ObservableObject {
         }
         if let remoteName {
             let prefix = "RCLONE_CONFIG_\(remoteName.uppercased())_"
-            if let secret = loadCustomClientSecret(forRemote: remoteName), !secret.isEmpty {
-                env["\(prefix)CLIENT_SECRET"] = secret
-            }
-            if let obscuredPass = loadRemoteSecret(key: "pass", forRemote: remoteName), !obscuredPass.isEmpty {
-                env["\(prefix)PASS"] = obscuredPass
-            }
-            if let accessKey = loadRemoteSecret(key: "access_key_id", forRemote: remoteName), !accessKey.isEmpty {
-                env["\(prefix)ACCESS_KEY_ID"] = accessKey
-            }
-            if let secretKey = loadRemoteSecret(key: "secret_access_key", forRemote: remoteName), !secretKey.isEmpty {
-                env["\(prefix)SECRET_ACCESS_KEY"] = secretKey
+            if let vault = loadVault(additionalRemoteNames: [remoteName]) {
+                if let secret = vault.customClientSecret(forRemote: remoteName) {
+                    env["\(prefix)CLIENT_SECRET"] = secret
+                }
+                if let obscuredPass = vault.remoteSecret(key: "pass", forRemote: remoteName) {
+                    env["\(prefix)PASS"] = obscuredPass
+                }
+                if let accessKey = vault.remoteSecret(key: "access_key_id", forRemote: remoteName) {
+                    env["\(prefix)ACCESS_KEY_ID"] = accessKey
+                }
+                if let secretKey = vault.remoteSecret(key: "secret_access_key", forRemote: remoteName) {
+                    env["\(prefix)SECRET_ACCESS_KEY"] = secretKey
+                }
             }
         }
         return env
     }
 
-    private func saveRemoteSecret(_ value: String, key: String, forRemote remoteName: String) -> Bool {
-        let acct = "remote-\(remoteName)-\(key)"
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: acct,
-        ]
-        SecItemDelete(deleteQuery as CFDictionary)
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: acct,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(value.utf8),
-        ]
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
-    }
+    // MARK: - Unified Single-Item Keychain Vault (At Most 1 Prompt Per App Update)
 
-    private func loadRemoteSecret(key: String, forRemote remoteName: String) -> String? {
+    /// Checks whether a Keychain item exists using `kSecReturnAttributes` (NO `kSecReturnData`),
+    /// which reads public metadata only and NEVER prompts the user for Keychain access.
+    private func keychainItemExistsWithoutPrompt(account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: "remote-\(remoteName)-\(key)",
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    private func readRawKeychainData(account: String) -> KeychainReadOutcome<Data> {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var out: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data,
-              let str = String(data: data, encoding: .utf8),
-              !str.isEmpty else {
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound {
+            return .notFound
+        }
+        guard status == errSecSuccess else {
+            return .accessDenied(status)
+        }
+        guard let data = out as? Data else {
+            return .corrupt
+        }
+        return .found(data)
+    }
+
+    private func readLegacyKeychainString(account: String) -> KeychainReadOutcome<String> {
+        switch readRawKeychainData(account: account) {
+        case .found(let data):
+            guard let str = String(data: data, encoding: .utf8), !str.isEmpty else {
+                return .corrupt
+            }
+            return .found(str)
+        case .notFound:
+            return .notFound
+        case .accessDenied(let status):
+            return .accessDenied(status)
+        case .corrupt:
+            return .corrupt
+        }
+    }
+
+    private func deleteKeychainAccount(_ account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private func writeVaultToKeychainRaw(_ vault: CloudDriveSecretVault) -> Bool {
+        guard let data = vault.encode() else { return false }
+        let matchQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: Self.vaultKeychainAccount,
+        ]
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data,
+        ]
+        let updateStatus = SecItemUpdate(matchQuery as CFDictionary, updateAttributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus == errSecItemNotFound {
+            let addQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: Self.keychainService,
+                kSecAttrAccount as String: Self.vaultKeychainAccount,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                kSecValueData as String: data,
+            ]
+            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        }
+        return false
+    }
+
+    /// Discovers any remaining legacy split Keychain accounts via prompt-free attribute checks ONLY.
+    private func existingLegacyAccounts(additionalRemoteNames: [String]) -> (
+        hasPassphrase: Bool,
+        hasGlobalGoogle: Bool,
+        customClientRemotes: [String],
+        remoteSecretPairs: [(remote: String, key: String)]
+    ) {
+        let savedRemotes = lock.withLock { lockedAccounts.map(\.remoteName) }
+        var seen = Set<String>()
+        var allRemotes: [String] = []
+        for name in savedRemotes + additionalRemoteNames where !name.isEmpty {
+            if seen.insert(name).inserted {
+                allRemotes.append(name)
+            }
+        }
+        let hasPass = !skippedConflictingLegacyAccounts.contains(Self.legacyPassphraseAccount)
+            && keychainItemExistsWithoutPrompt(account: Self.legacyPassphraseAccount)
+        let hasGlobal = !skippedConflictingLegacyAccounts.contains(Self.legacyGlobalGoogleSecretAccount)
+            && keychainItemExistsWithoutPrompt(account: Self.legacyGlobalGoogleSecretAccount)
+        var customRemotes: [String] = []
+        var secretPairs: [(remote: String, key: String)] = []
+        for remote in allRemotes {
+            let clientAcct = "client-secret-\(remote)"
+            if !skippedConflictingLegacyAccounts.contains(clientAcct)
+                && keychainItemExistsWithoutPrompt(account: clientAcct) {
+                customRemotes.append(remote)
+            }
+            for key in Self.legacyRemoteSecretKeys {
+                let secretAcct = "remote-\(remote)-\(key)"
+                if !skippedConflictingLegacyAccounts.contains(secretAcct)
+                    && keychainItemExistsWithoutPrompt(account: secretAcct) {
+                    secretPairs.append((remote: remote, key: key))
+                }
+            }
+        }
+        return (hasPass, hasGlobal, customRemotes, secretPairs)
+    }
+
+    private func loadVaultOnQueue(additionalRemoteNames: [String] = []) -> KeychainReadOutcome<CloudDriveSecretVault> {
+        let legacy = existingLegacyAccounts(additionalRemoteNames: additionalRemoteNames)
+        let anyLegacyExists = legacy.hasPassphrase
+            || legacy.hasGlobalGoogle
+            || !legacy.customClientRemotes.isEmpty
+            || !legacy.remoteSecretPairs.isEmpty
+
+        if let cached = cachedVault, !anyLegacyExists {
+            return .found(cached)
+        }
+
+        var baseVault: CloudDriveSecretVault
+        let hadExistingVault: Bool
+        if let cached = cachedVault {
+            baseVault = cached
+            hadExistingVault = true
+        } else {
+            switch readRawKeychainData(account: Self.vaultKeychainAccount) {
+            case .found(let data):
+                guard let decoded = CloudDriveSecretVault.decode(data) else {
+                    return .corrupt
+                }
+                baseVault = decoded
+                hadExistingVault = true
+            case .notFound:
+                baseVault = CloudDriveSecretVault()
+                hadExistingVault = false
+            case .accessDenied(let status):
+                // Fail closed: never overwrite or replace a vault when Keychain access is denied/cancelled.
+                return .accessDenied(status)
+            case .corrupt:
+                return .corrupt
+            }
+        }
+
+        if anyLegacyExists {
+            var legacyVault = CloudDriveSecretVault()
+
+            if legacy.hasPassphrase {
+                switch readLegacyKeychainString(account: Self.legacyPassphraseAccount) {
+                case .found(let val):
+                    legacyVault.configPassphrase = val
+                case .accessDenied(let status):
+                    return .accessDenied(status)
+                case .corrupt:
+                    // Fail closed: never ignore a corrupt legacy passphrase and risk generating a replacement.
+                    return .corrupt
+                case .notFound:
+                    break
+                }
+            }
+            if legacy.hasGlobalGoogle {
+                switch readLegacyKeychainString(account: Self.legacyGlobalGoogleSecretAccount) {
+                case .found(let val):
+                    legacyVault.globalGoogleClientSecret = val
+                case .accessDenied(let status):
+                    return .accessDenied(status)
+                case .corrupt:
+                    return .corrupt
+                case .notFound:
+                    break
+                }
+            }
+            for remote in legacy.customClientRemotes {
+                let acct = "client-secret-\(remote)"
+                switch readLegacyKeychainString(account: acct) {
+                case .found(let val):
+                    legacyVault.setCustomClientSecret(val, forRemote: remote)
+                case .accessDenied(let status):
+                    return .accessDenied(status)
+                case .corrupt:
+                    return .corrupt
+                case .notFound:
+                    break
+                }
+            }
+            for pair in legacy.remoteSecretPairs {
+                let acct = "remote-\(pair.remote)-\(pair.key)"
+                switch readLegacyKeychainString(account: acct) {
+                case .found(let val):
+                    legacyVault.setRemoteSecret(val, key: pair.key, forRemote: pair.remote)
+                case .accessDenied(let status):
+                    return .accessDenied(status)
+                case .corrupt:
+                    return .corrupt
+                case .notFound:
+                    break
+                }
+            }
+
+            let mergedChanges = baseVault.mergeMissing(from: legacyVault)
+            if !baseVault.isEmpty && (!hadExistingVault || mergedChanges) {
+                guard writeVaultToKeychainRaw(baseVault),
+                      case .found(let readBackData) = readRawKeychainData(account: Self.vaultKeychainAccount),
+                      CloudDriveSecretVault.decode(readBackData) == baseVault else {
+                    // Fail closed: keep all legacy items untouched if unified vault write or read-back verification fails.
+                    return .accessDenied(errSecIO)
+                }
+            }
+            // Delete ONLY legacy accounts whose exact values are verified present in `baseVault`
+            // (never deleting a legacy item whose value conflicts with an existing vault value).
+            if !baseVault.isEmpty {
+                let safeToDelete = Set(baseVault.deletableLegacyAccounts(
+                    from: legacyVault,
+                    passphraseAccount: Self.legacyPassphraseAccount,
+                    globalGoogleAccount: Self.legacyGlobalGoogleSecretAccount
+                ))
+                for acct in safeToDelete {
+                    deleteKeychainAccount(acct)
+                }
+                // Record any intentionally preserved conflicting legacy accounts so they are not re-read in this session.
+                var inspectedAccounts: [String] = []
+                if legacy.hasPassphrase { inspectedAccounts.append(Self.legacyPassphraseAccount) }
+                if legacy.hasGlobalGoogle { inspectedAccounts.append(Self.legacyGlobalGoogleSecretAccount) }
+                for remote in legacy.customClientRemotes { inspectedAccounts.append("client-secret-\(remote)") }
+                for pair in legacy.remoteSecretPairs { inspectedAccounts.append("remote-\(pair.remote)-\(pair.key)") }
+                for acct in inspectedAccounts where !safeToDelete.contains(acct) {
+                    skippedConflictingLegacyAccounts.insert(acct)
+                }
+            }
+            if baseVault.globalGoogleClientSecret != nil {
+                UserDefaults.standard.set(true, forKey: DefaultsKey.cloudDriveHasGoogleClientSecret)
+            }
+            cachedVault = baseVault
+            return .found(baseVault)
+        }
+
+        if hadExistingVault {
+            cachedVault = baseVault
+            return .found(baseVault)
+        }
+        return .notFound
+    }
+
+    private func loadVault(additionalRemoteNames: [String] = []) -> CloudDriveSecretVault? {
+        vaultQueue.sync {
+            if case .found(let vault) = loadVaultOnQueue(additionalRemoteNames: additionalRemoteNames) {
+                return vault
+            }
             return nil
         }
-        return str
+    }
+
+    private func mutateVault(
+        additionalRemoteNames: [String] = [],
+        _ mutate: (inout CloudDriveSecretVault) -> Void
+    ) -> Bool {
+        vaultQueue.sync {
+            var vault: CloudDriveSecretVault
+            let wasNotFound: Bool
+            switch loadVaultOnQueue(additionalRemoteNames: additionalRemoteNames) {
+            case .found(let existing):
+                vault = existing
+                wasNotFound = false
+            case .notFound:
+                vault = CloudDriveSecretVault()
+                wasNotFound = true
+            case .accessDenied, .corrupt:
+                // Fail closed: never clobber an existing locked or unreadable vault.
+                return false
+            }
+            mutate(&vault)
+            if wasNotFound && vault.isEmpty {
+                // Do not create an empty Keychain item when deleting from a non-existent vault.
+                UserDefaults.standard.set(false, forKey: DefaultsKey.cloudDriveHasGoogleClientSecret)
+                return true
+            }
+            guard writeVaultToKeychainRaw(vault) else { return false }
+            cachedVault = vault
+            UserDefaults.standard.set(
+                !(vault.globalGoogleClientSecret?.isEmpty ?? true),
+                forKey: DefaultsKey.cloudDriveHasGoogleClientSecret
+            )
+            return true
+        }
+    }
+
+    private func saveRemoteSecret(_ value: String, key: String, forRemote remoteName: String) -> Bool {
+        mutateVault(additionalRemoteNames: [remoteName]) { vault in
+            vault.setRemoteSecret(value, key: key, forRemote: remoteName)
+        }
+    }
+
+    private func loadRemoteSecret(key: String, forRemote remoteName: String) -> String? {
+        loadVault(additionalRemoteNames: [remoteName])?.remoteSecret(key: key, forRemote: remoteName)
     }
 
     private func deleteAllRemoteSecrets(forRemote remoteName: String) {
-        deleteCustomClientSecret(forRemote: remoteName)
-        for key in ["pass", "access_key_id", "secret_access_key"] {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: Self.keychainService,
-                kSecAttrAccount as String: "remote-\(remoteName)-\(key)",
-            ]
-            SecItemDelete(query as CFDictionary)
+        let updated = mutateVault(additionalRemoteNames: [remoteName]) { vault in
+            vault.removeAllSecrets(forRemote: remoteName)
+        }
+        guard updated else { return }
+        // Clean up any residual legacy split accounts ONLY after verified vault update.
+        deleteKeychainAccount("client-secret-\(remoteName)")
+        for key in Self.legacyRemoteSecretKeys {
+            deleteKeychainAccount("remote-\(remoteName)-\(key)")
         }
     }
 
     private func saveGlobalGoogleClientSecret(_ secret: String) -> Bool {
-        let acct = "global-google-oauth-client-secret"
-        SecItemDelete([
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: acct,
-        ] as CFDictionary)
-        return SecItemAdd([
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: acct,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(secret.utf8),
-        ] as CFDictionary, nil) == errSecSuccess
+        mutateVault { vault in
+            vault.globalGoogleClientSecret = secret
+        }
     }
 
     private func loadGlobalGoogleClientSecret() -> String? {
-        var out: AnyObject?
-        guard SecItemCopyMatching([
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: "global-google-oauth-client-secret",
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ] as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data,
-              let str = String(data: data, encoding: .utf8),
-              !str.isEmpty else {
-            return nil
-        }
+        guard let str = loadVault()?.globalGoogleClientSecret, !str.isEmpty else { return nil }
         return str
     }
 
     private func deleteGlobalGoogleClientSecret() {
-        SecItemDelete([
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: "global-google-oauth-client-secret",
-        ] as CFDictionary)
+        let updated = mutateVault { vault in
+            vault.globalGoogleClientSecret = nil
+        }
+        if updated {
+            deleteKeychainAccount(Self.legacyGlobalGoogleSecretAccount)
+            UserDefaults.standard.set(false, forKey: DefaultsKey.cloudDriveHasGoogleClientSecret)
+        }
     }
 
     private func saveCustomClientSecret(_ secret: String, forRemote remoteName: String) -> Bool {
-        let acct = "client-secret-\(remoteName)"
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: acct,
-        ]
-        SecItemDelete(deleteQuery as CFDictionary)
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: acct,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(secret.utf8),
-        ]
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        mutateVault(additionalRemoteNames: [remoteName]) { vault in
+            vault.setCustomClientSecret(secret, forRemote: remoteName)
+        }
     }
 
     private func loadCustomClientSecret(forRemote remoteName: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: "client-secret-\(remoteName)",
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var out: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data,
-              let str = String(data: data, encoding: .utf8),
-              !str.isEmpty else {
-            return nil
-        }
-        return str
+        loadVault(additionalRemoteNames: [remoteName])?.customClientSecret(forRemote: remoteName)
     }
 
     private func deleteCustomClientSecret(forRemote remoteName: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: "client-secret-\(remoteName)",
-        ]
-        SecItemDelete(query as CFDictionary)
+        let updated = mutateVault(additionalRemoteNames: [remoteName]) { vault in
+            vault.setCustomClientSecret(nil, forRemote: remoteName)
+        }
+        guard updated else { return }
+        deleteKeychainAccount("client-secret-\(remoteName)")
     }
 
     private func checkConfigEncryptedSync(rcloneBin: String, passphrase: String) -> Bool {
@@ -3751,51 +4008,41 @@ final class CloudDriveMountService: ObservableObject {
     }
 
     private func loadExistingConfigPassphrase() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: Self.keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var out: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data,
-              let str = String(data: data, encoding: .utf8),
-              !str.isEmpty else {
-            return nil
-        }
+        guard let str = loadVault()?.configPassphrase, !str.isEmpty else { return nil }
         return str
     }
 
     private func loadOrCreateConfigPassphrase() -> String? {
-        if let existing = loadExistingConfigPassphrase() {
-            return existing
-        }
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-            return nil
-        }
-        let generated = Data(bytes)
-            .base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: Self.keychainAccount,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(generated.utf8),
-        ]
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
-        if status == errSecSuccess {
+        vaultQueue.sync {
+            var vault: CloudDriveSecretVault
+            switch loadVaultOnQueue() {
+            case .found(let existing):
+                if let pass = existing.configPassphrase, !pass.isEmpty {
+                    return pass
+                }
+                vault = existing
+            case .notFound:
+                vault = CloudDriveSecretVault()
+            case .accessDenied, .corrupt:
+                // Fail closed: never generate a replacement passphrase when the existing vault is locked.
+                return nil
+            }
+            var bytes = [UInt8](repeating: 0, count: 32)
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+                return nil
+            }
+            let generated = Data(bytes)
+                .base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            vault.configPassphrase = generated
+            guard writeVaultToKeychainRaw(vault) else {
+                return nil
+            }
+            cachedVault = vault
             return generated
         }
-        if status == errSecDuplicateItem {
-            return loadExistingConfigPassphrase()
-        }
-        return nil
     }
 
     // MARK: - Filesystem & State Helpers

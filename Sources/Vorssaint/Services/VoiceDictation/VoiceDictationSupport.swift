@@ -69,7 +69,7 @@ struct VoiceDictationConfig: Codable, Equatable {
     var autoStopSilenceSeconds: Double = 2.5
     var showFloatingHUD: Bool = true
     var playFeedbackSounds: Bool = true
-    /// Comma- or newline-separated domain terms (e.g., "MacSuite, fMRI, SNUMOOD")
+    /// Comma- or newline-separated domain terms (e.g., "MacSuite, SwiftUI, TypeScript")
     /// used for vocabulary normalization and AI polishing hints.
     var customVocabulary: String = ""
 

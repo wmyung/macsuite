@@ -726,9 +726,9 @@ struct CloudDriveMountSettings: View {
             SettingsRow(
                 symbol: "network",
                 title: strings.smbHostLabel,
-                caption: isKo ? "예: 100.92.212.68 (Mac Pro) 또는 nas.local" : "e.g. 100.92.212.68 or nas.local"
+                caption: isKo ? "예: nas.local 또는 192.168.1.10" : "e.g. nas.local or 192.168.1.10"
             ) {
-                TextField("100.92.212.68", text: $smbHost)
+                TextField("nas.local", text: $smbHost)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
@@ -736,9 +736,9 @@ struct CloudDriveMountSettings: View {
             SettingsRow(
                 symbol: "folder.badge.person.crop",
                 title: strings.smbShareLabel,
-                caption: isKo ? "예: hongisu, Public, Data — 이름을 모르면 아래 ‘공유 목록 보기’로 Finder에서 확인할 수 있습니다." : "e.g. hongisu, Public, Data — click ‘Browse Shares’ below if unsure."
+                caption: isKo ? "예: Public, Data — 이름을 모르면 아래 ‘공유 목록 보기’로 Finder에서 확인할 수 있습니다." : "e.g. Public, Data — click ‘Browse Shares’ below if unsure."
             ) {
-                TextField(isKo ? "예: hongisu" : "e.g. Data", text: $smbShare)
+                TextField(isKo ? "예: Data" : "e.g. Data", text: $smbShare)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
@@ -748,7 +748,7 @@ struct CloudDriveMountSettings: View {
                 title: strings.smbUsernameLabel,
                 caption: isKo ? "암호는 최초 연결 시 macOS 키체인 팝업에서 안전하게 입력·저장됩니다." : "Password is requested & saved natively by macOS Keychain on first connect."
             ) {
-                TextField(isKo ? "예: hongisu" : "e.g. user", text: $smbUsername)
+                TextField(isKo ? "예: user" : "e.g. user", text: $smbUsername)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
@@ -828,7 +828,7 @@ struct CloudDriveMountSettings: View {
                 caption: isKo ? "Tailscale IP 또는 도메인과 SSH 포트(기본 22)" : "Tailscale IP or hostname and SSH port (default 22)"
             ) {
                 HStack(spacing: 6) {
-                    TextField("100.96.114.23", text: $sftpHost)
+                    TextField("100.64.0.20", text: $sftpHost)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 158)
                     TextField("22", text: $sftpPort)
@@ -840,7 +840,7 @@ struct CloudDriveMountSettings: View {
             SettingsRow(
                 symbol: "person",
                 title: strings.sftpUsernameLabel,
-                caption: isKo ? "예: hongisu, ubuntu, root" : "e.g. hongisu, ubuntu, root"
+                caption: isKo ? "예: ubuntu, admin, user" : "e.g. ubuntu, admin, user"
             ) {
                 TextField("ubuntu", text: $sftpUsername)
                     .textFieldStyle(.roundedBorder)
@@ -876,7 +876,7 @@ struct CloudDriveMountSettings: View {
             SettingsRow(
                 symbol: "folder",
                 title: strings.sftpRemotePathLabel,
-                caption: isKo ? "예: /home/ubuntu 또는 /Users/hongisu (비우면 홈 디렉터리)" : "e.g. /home/ubuntu or /Users/hongisu (empty = home)"
+                caption: isKo ? "예: /home/ubuntu 또는 /Users/user (비우면 홈 디렉터리)" : "e.g. /home/ubuntu or /Users/user (empty = home)"
             ) {
                 TextField("/home/ubuntu", text: $sftpRemotePath)
                     .textFieldStyle(.roundedBorder)

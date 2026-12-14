@@ -152,7 +152,7 @@ struct CloudDriveAccount: Identifiable, Codable, Equatable {
     var smbHost: String
     var smbShare: String
     var smbUsername: String
-    /// Non-secret human-readable target summary shown in Settings (e.g. `100.92.212.68 · SFTP`).
+    /// Non-secret human-readable target summary shown in Settings (e.g. `100.64.0.10 · SFTP`).
     var endpointSummary: String
 
     init(
@@ -1288,5 +1288,125 @@ enum CloudDriveMountSupport {
             }
         }
         return text
+    }
+}
+
+/// Consolidated secret store persisted in a SINGLE macOS Keychain item (`cloud-drive-vault-v1`)
+/// so app updates trigger at most one Keychain authorization prompt instead of 4+ separate prompts.
+struct CloudDriveSecretVault: Codable, Equatable {
+    var configPassphrase: String?
+    var globalGoogleClientSecret: String?
+    var customClientSecrets: [String: String] = [:]     // remoteName -> clientSecret
+    var remoteSecrets: [String: [String: String]] = [:] // remoteName -> [secretKey: value]
+
+    var isEmpty: Bool {
+        (configPassphrase?.isEmpty ?? true)
+            && (globalGoogleClientSecret?.isEmpty ?? true)
+            && customClientSecrets.isEmpty
+            && remoteSecrets.isEmpty
+    }
+
+    func customClientSecret(forRemote remoteName: String) -> String? {
+        guard let value = customClientSecrets[remoteName], !value.isEmpty else { return nil }
+        return value
+    }
+
+    mutating func setCustomClientSecret(_ value: String?, forRemote remoteName: String) {
+        if let value, !value.isEmpty {
+            customClientSecrets[remoteName] = value
+        } else {
+            customClientSecrets.removeValue(forKey: remoteName)
+        }
+    }
+
+    func remoteSecret(key: String, forRemote remoteName: String) -> String? {
+        guard let value = remoteSecrets[remoteName]?[key], !value.isEmpty else { return nil }
+        return value
+    }
+
+    mutating func setRemoteSecret(_ value: String?, key: String, forRemote remoteName: String) {
+        if let value, !value.isEmpty {
+            var bucket = remoteSecrets[remoteName] ?? [:]
+            bucket[key] = value
+            remoteSecrets[remoteName] = bucket
+        } else {
+            remoteSecrets[remoteName]?[key] = nil
+            if remoteSecrets[remoteName]?.isEmpty == true {
+                remoteSecrets.removeValue(forKey: remoteName)
+            }
+        }
+    }
+
+    mutating func removeAllSecrets(forRemote remoteName: String) {
+        customClientSecrets.removeValue(forKey: remoteName)
+        remoteSecrets.removeValue(forKey: remoteName)
+    }
+
+    /// Merges legacy split Keychain secrets into this vault without overwriting any non-empty
+    /// value already present in the vault. Returns `true` if any field changed.
+    @discardableResult
+    mutating func mergeMissing(from legacy: CloudDriveSecretVault) -> Bool {
+        var changed = false
+        if (configPassphrase?.isEmpty ?? true), let p = legacy.configPassphrase, !p.isEmpty {
+            configPassphrase = p
+            changed = true
+        }
+        if (globalGoogleClientSecret?.isEmpty ?? true), let g = legacy.globalGoogleClientSecret, !g.isEmpty {
+            globalGoogleClientSecret = g
+            changed = true
+        }
+        for (remote, secret) in legacy.customClientSecrets where !secret.isEmpty {
+            if customClientSecret(forRemote: remote) == nil {
+                setCustomClientSecret(secret, forRemote: remote)
+                changed = true
+            }
+        }
+        for (remote, entries) in legacy.remoteSecrets {
+            for (key, value) in entries where !value.isEmpty {
+                if remoteSecret(key: key, forRemote: remote) == nil {
+                    setRemoteSecret(value, key: key, forRemote: remote)
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    func encode() -> Data? {
+        try? JSONEncoder().encode(self)
+    }
+
+    static func decode(_ data: Data) -> CloudDriveSecretVault? {
+        try? JSONDecoder().decode(CloudDriveSecretVault.self, from: data)
+    }
+
+    /// Returns ONLY the legacy Keychain account names whose values are identically represented in `self`.
+    /// Any legacy account whose value conflicts with a different existing value in `self` is NOT returned
+    /// so migration never silently deletes a conflicting credential.
+    func deletableLegacyAccounts(
+        from legacy: CloudDriveSecretVault,
+        passphraseAccount: String,
+        globalGoogleAccount: String
+    ) -> [String] {
+        var safe: [String] = []
+        if let legacyPass = legacy.configPassphrase, !legacyPass.isEmpty, configPassphrase == legacyPass {
+            safe.append(passphraseAccount)
+        }
+        if let legacyGlobal = legacy.globalGoogleClientSecret, !legacyGlobal.isEmpty, globalGoogleClientSecret == legacyGlobal {
+            safe.append(globalGoogleAccount)
+        }
+        for (remote, secret) in legacy.customClientSecrets where !secret.isEmpty {
+            if customClientSecret(forRemote: remote) == secret {
+                safe.append("client-secret-\(remote)")
+            }
+        }
+        for (remote, entries) in legacy.remoteSecrets {
+            for (key, value) in entries where !value.isEmpty {
+                if remoteSecret(key: key, forRemote: remote) == value {
+                    safe.append("remote-\(remote)-\(key)")
+                }
+            }
+        }
+        return safe.sorted()
     }
 }

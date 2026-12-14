@@ -1138,6 +1138,9 @@ final class LocalSwitchEngine {
 
         down.post(tap: .cgSessionEventTap)
         up.post(tap: .cgSessionEventTap)
+        if downFlags.contains(.maskSecondaryFn) {
+            _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(preserving: physicalFlags, syntheticMarker: syntheticMarker)
+        }
         return true
     }
 

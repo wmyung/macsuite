@@ -173,7 +173,7 @@ enum CloudDriveMountTests {
                      "classifyRcloneError detects OAuth callback port 53682 collisions")
 
         let ebusyErr = CloudDriveMountSupport.classifyRcloneError(
-            "mount: /Users/test/CloudDrives/smbhealer failed with 16: failed to mount NFS volume: exit status 16",
+            "mount: /Users/test/CloudDrives/my-drive failed with 16: failed to mount NFS volume: exit status 16",
             exitCode: 1,
             korean: true
         )
@@ -181,18 +181,18 @@ enum CloudDriveMountTests {
                      "classifyRcloneError detects macOS NFS EBUSY exit status 16 cleanly")
 
         let resolvedPrimary = CloudDriveMountSupport.resolveAvailableMountPoint(
-            preferredFolderName: "smbhealer",
+            preferredFolderName: "my-drive",
             baseDirectory: base,
             isBlocked: { _ in false }
         )
         let resolvedFallback = CloudDriveMountSupport.resolveAvailableMountPoint(
-            preferredFolderName: "smbhealer",
+            preferredFolderName: "my-drive",
             baseDirectory: base,
-            isBlocked: { $0.lastPathComponent == "smbhealer" }
+            isBlocked: { $0.lastPathComponent == "my-drive" }
         )
-        suite.expect(resolvedPrimary?.url.lastPathComponent == "smbhealer"
+        suite.expect(resolvedPrimary?.url.lastPathComponent == "my-drive"
                      && resolvedPrimary?.usedFallback == false
-                     && resolvedFallback?.url.lastPathComponent == "smbhealer (2)"
+                     && resolvedFallback?.url.lastPathComponent == "my-drive (2)"
                      && resolvedFallback?.usedFallback == true,
                      "resolveAvailableMountPoint falls back cleanly when primary path is kernel-wedged")
 
@@ -278,12 +278,12 @@ enum CloudDriveMountTests {
 
         // 11. Desktop shortcut safety guards (only direct children inside ~/CloudDrives/)
         let desktopDir = URL(fileURLWithPath: "/Users/test/Desktop", isDirectory: true)
-        let safeMP = URL(fileURLWithPath: "/Users/test/CloudDrives/smbhealer", isDirectory: true)
+        let safeMP = URL(fileURLWithPath: "/Users/test/CloudDrives/my-drive", isDirectory: true)
         let desktopLink = CloudDriveMountSupport.desktopShortcutURL(forMountPoint: safeMP, desktopDirectory: desktopDir)
-        suite.expect(desktopLink?.path == "/Users/test/Desktop/smbhealer",
+        suite.expect(desktopLink?.path == "/Users/test/Desktop/my-drive",
                      "desktopShortcutURL computes ~/Desktop/<mountFolderName>")
-        suite.expect(CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/smbhealer", mountsRoot: "/Users/test/CloudDrives")
-                     && CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/smbhealer (2)", mountsRoot: "/Users/test/CloudDrives")
+        suite.expect(CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/my-drive", mountsRoot: "/Users/test/CloudDrives")
+                     && CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/my-drive (2)", mountsRoot: "/Users/test/CloudDrives")
                      && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives", mountsRoot: "/Users/test/CloudDrives")
                      && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/a/b", mountsRoot: "/Users/test/CloudDrives")
                      && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Users/test/CloudDrives/../Documents/secret", mountsRoot: "/Users/test/CloudDrives")
@@ -304,15 +304,15 @@ enum CloudDriveMountTests {
         suite.expect(decodedLegacy?.provider == .googleDrive && decodedLegacy?.remoteSubpath == "" && decodedLegacy?.smbHost == "",
                      "CloudDriveAccount decodes legacy v1.8.x JSON cleanly defaulting provider to .googleDrive")
 
-        let smbURL = CloudDriveMountSupport.buildSMBURL(host: "100.92.212.68", share: "Mac Data", username: "hongisu")
-        suite.expect(smbURL?.absoluteString == "smb://hongisu@100.92.212.68/Mac%20Data"
+        let smbURL = CloudDriveMountSupport.buildSMBURL(host: "100.64.0.10", share: "Mac Data", username: "alice")
+        suite.expect(smbURL?.absoluteString == "smb://alice@100.64.0.10/Mac%20Data"
                      && CloudDriveMountSupport.buildSMBURL(host: "-bad", share: "s", username: "") == nil
-                     && CloudDriveMountSupport.buildSMBURL(host: "100.92.212.68", share: "../etc", username: "") == nil
-                     && CloudDriveMountSupport.buildSMBURL(host: "100.92.212.68", share: "Data", username: "user:pass") == nil,
+                     && CloudDriveMountSupport.buildSMBURL(host: "100.64.0.10", share: "../etc", username: "") == nil
+                     && CloudDriveMountSupport.buildSMBURL(host: "100.64.0.10", share: "Data", username: "user:pass") == nil,
                      "buildSMBURL builds percent-encoded smb:// URLs and rejects flags, traversal, and embedded passwords")
 
         suite.expect(CloudDriveMountSupport.validateWebDAVURL("https://nas.example.com:5006/dav") != nil
-                     && CloudDriveMountSupport.validateWebDAVURL("http://100.92.212.68:5005") != nil
+                     && CloudDriveMountSupport.validateWebDAVURL("http://100.64.0.10:5005") != nil
                      && CloudDriveMountSupport.validateWebDAVURL("http://192.168.1.50:5005") != nil
                      && CloudDriveMountSupport.validateWebDAVURL("http://public.example.com/dav") == nil
                      && CloudDriveMountSupport.validateWebDAVURL("https://user:secret@nas.example.com/dav") == nil,
@@ -326,11 +326,11 @@ enum CloudDriveMountTests {
 
         let sftpArgs = CloudDriveMountSupport.configCreateSFTPArguments(
             configPath: "/Users/test/rclone.conf", remoteName: "sftp_1234567890",
-            host: "100.96.114.23", port: 22, username: "ubuntu", keyFilePath: "~/.ssh/id_ed25519"
+            host: "100.64.0.20", port: 22, username: "ubuntu", keyFilePath: "~/.ssh/id_ed25519"
         )
         suite.expect(sftpArgs != nil
                      && sftpArgs?.contains("sftp") == true
-                     && sftpArgs?.contains("host=100.96.114.23") == true
+                     && sftpArgs?.contains("host=100.64.0.20") == true
                      && sftpArgs?.contains("user=ubuntu") == true
                      && sftpArgs?.contains(where: { $0.hasPrefix("pass=") }) == false,
                      "configCreateSFTPArguments builds non-interactive SFTP args with zero passwords in argv")
@@ -382,7 +382,7 @@ enum CloudDriveMountTests {
                      && !CloudDriveMountSupport.isMacSuiteRemoteExport("localhost:other_mount"),
                      "isMacSuiteRemoteExport strictly matches loopback MacSuite 10-hex remote exports only")
 
-        let s3Leaky = #"Error: secret_access_key="SUPERSECRET99" access_key_id=AKIA12345 smb://hongisu:MYPASS@100.92.212.68/Data"#
+        let s3Leaky = #"Error: secret_access_key="SUPERSECRET99" access_key_id=AKIA12345 smb://alice:MYPASS@100.64.0.10/Data"#
         let s3Redacted = CloudDriveMountSupport.redactSecrets(from: s3Leaky)
         suite.expect(!s3Redacted.contains("SUPERSECRET99")
                      && !s3Redacted.contains("AKIA12345")
@@ -393,7 +393,7 @@ enum CloudDriveMountTests {
         let cfgPath = "/Users/test/rclone.conf"
         let mountsRootPath = "/Users/test/CloudDrives"
         let sftpArgsCheck = CloudDriveMountSupport.configCreateSFTPArguments(
-            configPath: cfgPath, remoteName: "sftp_abc1234567", host: "100.96.114.23", port: 22, username: "ubuntu", keyFilePath: "~/.ssh/id_ed25519"
+            configPath: cfgPath, remoteName: "sftp_abc1234567", host: "100.64.0.20", port: 22, username: "ubuntu", keyFilePath: "~/.ssh/id_ed25519"
         )
         suite.expect(sftpArgsCheck?.contains("known_hosts_file=~/.ssh/known_hosts") == true,
                      "configCreateSFTPArguments enforces OpenSSH known_hosts_file verification")
@@ -443,13 +443,68 @@ enum CloudDriveMountTests {
                      && !CloudDriveMountSupport.isSafeDesktopShortcutTarget("/Volumes/../etc", mountsRoot: mountsRootPath),
                      "isSafeDesktopShortcutTarget safely allows direct /Volumes/<share> SMB targets while blocking escapes")
 
-        // 13. Localization & machine-local backup isolation
+        // 13. Single-Item Keychain Vault round-trip, secret CRUD, and legacy merge semantics
+        var vault = CloudDriveSecretVault()
+        suite.expect(vault.isEmpty, "fresh CloudDriveSecretVault is empty")
+        vault.configPassphrase = "pass-primary"
+        vault.globalGoogleClientSecret = "gsec-primary"
+        vault.setCustomClientSecret("csec-1", forRemote: "gdrive_1")
+        vault.setRemoteSecret("obs-pass", key: "pass", forRemote: "sftp_1")
+        vault.setRemoteSecret("ak-1", key: "access_key_id", forRemote: "s3_1")
+        vault.setRemoteSecret("sk-1", key: "secret_access_key", forRemote: "s3_1")
+        suite.expect(!vault.isEmpty
+                     && vault.customClientSecret(forRemote: "gdrive_1") == "csec-1"
+                     && vault.remoteSecret(key: "pass", forRemote: "sftp_1") == "obs-pass"
+                     && vault.remoteSecret(key: "access_key_id", forRemote: "s3_1") == "ak-1"
+                     && vault.remoteSecret(key: "secret_access_key", forRemote: "s3_1") == "sk-1",
+                     "CloudDriveSecretVault stores and retrieves all CloudDrive secret categories")
+
+        let encodedVault = vault.encode()
+        let decodedVault = encodedVault.flatMap(CloudDriveSecretVault.decode)
+        suite.expect(decodedVault == vault, "CloudDriveSecretVault JSON round-trip preserves all secrets")
+
+        // Legacy merge must fill missing keys WITHOUT overwriting existing vault entries
+        var legacy = CloudDriveSecretVault()
+        legacy.configPassphrase = "pass-old-should-not-overwrite"
+        legacy.globalGoogleClientSecret = "gsec-old-should-not-overwrite"
+        legacy.setCustomClientSecret("csec-2", forRemote: "gdrive_2")
+        legacy.setRemoteSecret("obs-webdav", key: "pass", forRemote: "webdav_1")
+        let changed = vault.mergeMissing(from: legacy)
+        suite.expect(changed
+                     && vault.configPassphrase == "pass-primary"
+                     && vault.globalGoogleClientSecret == "gsec-primary"
+                     && vault.customClientSecret(forRemote: "gdrive_2") == "csec-2"
+                     && vault.remoteSecret(key: "pass", forRemote: "webdav_1") == "obs-webdav",
+                     "CloudDriveSecretVault.mergeMissing fills absent legacy entries while preserving existing vault values")
+        suite.expect(!vault.mergeMissing(from: legacy),
+                     "CloudDriveSecretVault.mergeMissing is idempotent when all legacy entries are already present")
+
+        // Deletable legacy check MUST skip conflicting legacy credentials and ONLY list exact matches
+        let deletable = vault.deletableLegacyAccounts(
+            from: legacy,
+            passphraseAccount: "rclone-config-passphrase",
+            globalGoogleAccount: "global-google-oauth-client-secret"
+        )
+        suite.expect(!deletable.contains("rclone-config-passphrase")
+                     && !deletable.contains("global-google-oauth-client-secret")
+                     && deletable.contains("client-secret-gdrive_2")
+                     && deletable.contains("remote-webdav_1-pass"),
+                     "deletableLegacyAccounts preserves conflicting legacy credentials and only deletes verified identical entries")
+
+        vault.removeAllSecrets(forRemote: "s3_1")
+        suite.expect(vault.remoteSecret(key: "access_key_id", forRemote: "s3_1") == nil
+                     && vault.remoteSecret(key: "secret_access_key", forRemote: "s3_1") == nil
+                     && vault.remoteSecret(key: "pass", forRemote: "sftp_1") == "obs-pass",
+                     "CloudDriveSecretVault.removeAllSecrets removes only the target remote's secrets")
+
+        // 14. Localization & machine-local backup isolation
         for lang in AppLanguage.allCases {
             let s = FeatureStrings.cloudDriveMount(lang)
             suite.expect(!s.pageTitle.isEmpty && !s.accountsSection.isEmpty && !s.addAccountSection.isEmpty,
                          "CloudDriveMountStrings localized cleanly for \(lang.rawValue)")
         }
-        suite.expect(SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.cloudDriveAccounts),
-                     "cloudDriveAccounts stays machine-local and is never exported in portable backups")
+        suite.expect(SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.cloudDriveAccounts)
+                     && SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.cloudDriveHasGoogleClientSecret),
+                     "cloudDriveAccounts and cloudDriveHasGoogleClientSecret stay machine-local and are never exported in portable backups")
     }
 }

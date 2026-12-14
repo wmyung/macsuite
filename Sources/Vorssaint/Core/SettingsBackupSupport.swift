@@ -262,6 +262,7 @@ enum SettingsBackupSupport {
         DefaultsKey.winampWindowX,
         DefaultsKey.winampWindowY,
         DefaultsKey.cloudDriveAccounts,
+        DefaultsKey.cloudDriveHasGoogleClientSecret,
         DefaultsKey.resumableDownloadDirectory,
     ]
 

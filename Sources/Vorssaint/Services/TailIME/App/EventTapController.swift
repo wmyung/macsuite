@@ -374,10 +374,10 @@ final class EventTapController {
                   let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: false) else {
                 return
             }
-            var downFlags = modifiers.cgEventFlags.union(capsFlags)
-            if VirtualKeyCode.functionKeys.contains(keyCode) {
-                downFlags.insert(.maskSecondaryFn)
-            }
+            // Never insert `.maskSecondaryFn` on synthetic `.cghidEventTap` function-key events:
+            // macOS 26 WindowServer latches `SecondaryFn` (`0x800000`) when posted at HID level,
+            // breaking Control/Option shortcuts and turning Q/D into Quick Note / Dictation.
+            let downFlags = modifiers.cgEventFlags.union(capsFlags)
             down.flags = downFlags
             up.flags = physicalFlags
             for ev in [down, up] {
@@ -511,6 +511,7 @@ final class EventTapController {
         swallowedRemoteMouseButtons.removeAll()
         sessionSwallowedRemoteActionKeys.removeAll()
         sessionSwallowedRemoteMouseButtons.removeAll()
+        VirtualKeyCode.setRemoteFnOrGlobeHeld(false)
 
         if let rl = runLoop {
             if let src = hidSource { CFRunLoopRemoveSource(rl, src, .commonModes) }
@@ -532,6 +533,7 @@ final class EventTapController {
             matcher.resetGates()
             swallowedRemoteActionKeys.removeAll()
             swallowedRemoteMouseButtons.removeAll()
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(false)
             let drained = holdGate.flush(reason: .tapDisabled, discard: false)
             cancelHoldTimer()
             repostEvents(drained, tap: .cghidEventTap)
@@ -592,7 +594,44 @@ final class EventTapController {
         }
 
         let srcPID = event.getIntegerValueField(.eventSourceUnixProcessID)
-        if srcPID != 0 && isRemoteHostServerPID(srcPID) {
+        let isRemoteHostEvent = (srcPID != 0) && isRemoteHostServerPID(srcPID)
+
+        if type == .flagsChanged && (keyCode == VirtualKeyCode.functionKey || keyCode == VirtualKeyCode.globe) {
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(event.flags.contains(.maskSecondaryFn))
+        } else if !VirtualKeyCode.isAnyFnOrGlobeHeld() {
+            // 1. Prevent macOS 26 WindowServer from latching `SecondaryFn` (`0x800000`) when a remote
+            //    desktop server (e.g. RustDesk) injects `nil`-source `F13..F20` carrier/trigger events.
+            if isRemoteHostEvent
+                && (type == .keyDown || type == .keyUp)
+                && VirtualKeyCode.functionKeys.contains(keyCode)
+                && event.flags.contains(.maskSecondaryFn) {
+                event.flags.remove(.maskSecondaryFn)
+            }
+            // 2. Self-heal any phantom `.maskSecondaryFn` already latched on regular typing keys or
+            //    standard modifier transitions (`Control`, `Option`, `Command`, `Shift`, `CapsLock`)
+            //    so Ctrl/Opt shortcuts never break and `Q`/`D` never summon Notes/Dictation.
+            if event.flags.contains(.maskSecondaryFn)
+                && (((type == .keyDown || type == .keyUp) && VirtualKeyCode.isRegularTypingKey(keyCode))
+                    || (type == .flagsChanged && VirtualKeyCode.standardModifierKeys.contains(keyCode))) {
+                event.flags.remove(.maskSecondaryFn)
+                _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(
+                    preserving: event.flags,
+                    isModifierTransition: type == .flagsChanged,
+                    syntheticMarker: syntheticMarker
+                )
+            }
+            // 3. After remote-injected Arrows/Home/End/PageUp/PageDown/ForwardDelete/F1..F12 keyUp,
+            //    check briefly afterward and unlatch `SecondaryFn` if WindowServer latched it
+            //    (`clearLatchedSecondaryFnIfUnheld` re-checks `isAnyFnOrGlobeHeld()` at execution time).
+            if isRemoteHostEvent && type == .keyUp && VirtualKeyCode.navAndLowerFunctionKeys.contains(keyCode) {
+                let marker = syntheticMarker
+                actionQueue.asyncAfter(deadline: .now() + 0.008) {
+                    _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(syntheticMarker: marker)
+                }
+            }
+        }
+
+        if isRemoteHostEvent {
             return Unmanaged.passUnretained(event)
         }
 
@@ -803,6 +842,7 @@ final class EventTapController {
             if let sessionTap { CGEvent.tapEnable(tap: sessionTap, enable: true) }
             sessionSwallowedRemoteActionKeys.removeAll()
             sessionSwallowedRemoteMouseButtons.removeAll()
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(false)
             let drained = sessionHoldGate.flush(reason: .tapDisabled, discard: false)
             cancelSessionHoldTimer()
             repostEvents(drained, tap: .cgSessionEventTap)
@@ -884,6 +924,26 @@ final class EventTapController {
         }
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        if type == .flagsChanged && (keyCode == VirtualKeyCode.functionKey || keyCode == VirtualKeyCode.globe) {
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(event.flags.contains(.maskSecondaryFn))
+        } else if !VirtualKeyCode.isAnyFnOrGlobeHeld() {
+            if event.flags.contains(.maskSecondaryFn),
+               (((type == .keyDown || type == .keyUp) && VirtualKeyCode.isRegularTypingKey(keyCode))
+                   || (type == .flagsChanged && VirtualKeyCode.standardModifierKeys.contains(keyCode))) {
+                event.flags.remove(.maskSecondaryFn)
+                _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(
+                    preserving: event.flags,
+                    isModifierTransition: type == .flagsChanged,
+                    syntheticMarker: syntheticMarker
+                )
+            }
+            if hidTap == nil && type == .keyUp && VirtualKeyCode.navAndLowerFunctionKeys.contains(keyCode) {
+                let marker = syntheticMarker
+                actionQueue.asyncAfter(deadline: .now() + 0.008) {
+                    _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(syntheticMarker: marker)
+                }
+            }
+        }
         let mods = NormalizedModifiers(cgFlags: event.flags)
         let now = ProcessInfo.processInfo.systemUptime
         let repeated = (type == .keyDown) && (event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
@@ -901,6 +961,8 @@ final class EventTapController {
                     actionQueue.async { [weak self] in
                         self?.onInBandProbeReceived?(injectorName, now)
                     }
+                } else if type == .keyUp {
+                    _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(syntheticMarker: syntheticMarker)
                 }
                 return nil
             }
@@ -913,6 +975,8 @@ final class EventTapController {
                     actionQueue.async { [weak self] in
                         self?.onInBandCarrierReceived?(targetLang, injectorName, sessionGen)
                     }
+                } else if type == .keyUp {
+                    _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(syntheticMarker: syntheticMarker)
                 }
                 return nil
             }
@@ -923,6 +987,9 @@ final class EventTapController {
                     $0.kind == .ownedKey && $0.keyCode == keyCode && $0.modifiers == mods
                 }
                 if isOwnedTrigger {
+                    if type == .keyUp {
+                        _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(syntheticMarker: syntheticMarker)
+                    }
                     return nil
                 }
             }
@@ -944,6 +1011,7 @@ final class EventTapController {
                     $0.kind == .ownedKey && $0.keyCode == keyCode && $0.modifiers == mods
                 }
                 if matchesTrigger {
+                    _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(syntheticMarker: syntheticMarker)
                     return nil
                 }
             }

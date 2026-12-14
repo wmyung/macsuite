@@ -71,12 +71,12 @@ enum TailscaleDisplayTests {
 
         // 4. Tailscale CGNAT / IPv6 ULA / loopback peer allowlist
         suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "100.64.0.1"), "allows lower CGNAT bound")
-        suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "100.92.212.68"), "allows Tailscale IPv4")
+        suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "100.64.0.10"), "allows Tailscale IPv4")
         suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "100.127.255.254"), "allows upper CGNAT bound")
         suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "127.0.0.1"), "allows IPv4 loopback")
         suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "::1"), "allows IPv6 loopback")
         suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "fd7a:115c:a1e0::1234"), "allows Tailscale IPv6 ULA")
-        suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "::ffff:100.96.114.23"), "allows IPv4-mapped Tailscale IP")
+        suite.expect(TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "::ffff:100.64.0.20"), "allows IPv4-mapped Tailscale IP")
         suite.expect(!TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "100.63.255.255"), "rejects below CGNAT")
         suite.expect(!TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "100.128.0.1"), "rejects above CGNAT")
         suite.expect(!TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "192.168.1.42"), "rejects LAN RFC1918")
@@ -85,15 +85,15 @@ enum TailscaleDisplayTests {
         suite.expect(!TailscaleDisplaySecurity.isAllowedTailscalePeer(address: "fe80::1%en0"), "rejects link-local IPv6")
 
         // 5. DNS rebinding Host guard & CSWSH Origin guard
-        suite.expect(TailscaleDisplaySecurity.isValidHostHeader("100.92.212.68:54321", expectedHost: "100.92.212.68", expectedPort: 54321),
+        suite.expect(TailscaleDisplaySecurity.isValidHostHeader("100.64.0.10:54321", expectedHost: "100.64.0.10", expectedPort: 54321),
                      "accepts exact expected Host:port")
-        suite.expect(!TailscaleDisplaySecurity.isValidHostHeader("evil.attacker.com:54321", expectedHost: "100.92.212.68", expectedPort: 54321),
+        suite.expect(!TailscaleDisplaySecurity.isValidHostHeader("evil.attacker.com:54321", expectedHost: "100.64.0.10", expectedPort: 54321),
                      "rejects DNS rebinding Host header")
-        suite.expect(TailscaleDisplaySecurity.isValidWebSocketOrigin("http://100.92.212.68:54321", expectedHost: "100.92.212.68", expectedHTTPPort: 54321),
+        suite.expect(TailscaleDisplaySecurity.isValidWebSocketOrigin("http://100.64.0.10:54321", expectedHost: "100.64.0.10", expectedHTTPPort: 54321),
                      "accepts matching WS Origin")
-        suite.expect(!TailscaleDisplaySecurity.isValidWebSocketOrigin("https://evil.example", expectedHost: "100.92.212.68", expectedHTTPPort: 54321),
+        suite.expect(!TailscaleDisplaySecurity.isValidWebSocketOrigin("https://evil.example", expectedHost: "100.64.0.10", expectedHTTPPort: 54321),
                      "rejects cross-site WebSocket Origin")
-        suite.expect(!TailscaleDisplaySecurity.isValidWebSocketOrigin(nil, expectedHost: "100.92.212.68", expectedHTTPPort: 54321),
+        suite.expect(!TailscaleDisplaySecurity.isValidWebSocketOrigin(nil, expectedHost: "100.64.0.10", expectedHTTPPort: 54321),
                      "rejects missing WebSocket Origin")
 
         // 6. Session token generation & constant-time compare
@@ -105,7 +105,7 @@ enum TailscaleDisplayTests {
                         && !TailscaleDisplaySecurity.constantTimeEqual(t1, t2)
                         && !TailscaleDisplaySecurity.constantTimeEqual("", ""),
                      "constantTimeEqual matches identical non-empty tokens and rejects mismatches")
-        let url = TailscaleDisplaySecurity.connectionURLString(tailscaleIP: "100.92.212.68", httpPort: 54321, token: t1)
+        let url = TailscaleDisplaySecurity.connectionURLString(tailscaleIP: "100.64.0.10", httpPort: 54321, token: t1)
         suite.expect(url.contains("/#t=\(t1)") && !url.contains("?t="),
                      "connection URL carries token strictly in URL fragment (#t=), never query string")
 

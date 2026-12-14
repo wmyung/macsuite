@@ -258,7 +258,7 @@ enum SkyObservatoryTests {
         let entryURL = SkyObservatoryAssetResolver.entryURL(mode: .earth, language: .ko, showHUD: true)
         suite.expect(SkyObservatoryAssetResolver.isAllowedNavigationURL(entryURL),
                      "generated entry URL passes navigation allowlist")
-        suite.expect(!SkyObservatoryAssetResolver.isAllowedNavigationURL(URL(string: "https://games.snumood.com/")),
+        suite.expect(!SkyObservatoryAssetResolver.isAllowedNavigationURL(URL(string: "https://example.com/")),
                      "external HTTPS URLs are strictly blocked from Sky Observatory WebView")
         suite.expect(!SkyObservatoryAssetResolver.isAllowedNavigationURL(URL(string: "file:///etc/passwd")),
                      "file:// URLs are strictly blocked from Sky Observatory WebView")

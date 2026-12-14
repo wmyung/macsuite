@@ -2191,5 +2191,69 @@ enum TailIMETests {
                 try checkEqual(r?.truncated, false)
             }
         }
+
+        test(suite, "SecondaryFn key classification cleanly separates typing/modifier keys from Fn/Globe/Nav/F-keys") {
+            // Regular typing keys (A=0, D=2, Q=12, Space=49, Return=36, Tab=48, Delete=51, Esc=53)
+            for kc: Int64 in [0, 2, 8, 12, 36, 48, 49, 50, 51, 53, 93, 94] {
+                try check(VirtualKeyCode.isRegularTypingKey(kc), "keyCode \(kc) must be classified as regular typing key")
+                try check(!VirtualKeyCode.navAndLowerFunctionKeys.contains(kc), "keyCode \(kc) must not be in nav/F-key set")
+            }
+            // Function keys F13..F20, Arrows, Home/End/PgUp/PgDn/ForwardDelete, and all modifiers must NOT be regular typing keys
+            for kc: Int64 in [
+                VirtualKeyCode.f13, VirtualKeyCode.f16, VirtualKeyCode.f17, VirtualKeyCode.f18, VirtualKeyCode.f20,
+                VirtualKeyCode.functionKey, VirtualKeyCode.globe,
+                VirtualKeyCode.leftControl, VirtualKeyCode.rightControl,
+                VirtualKeyCode.leftOption, VirtualKeyCode.rightOption,
+                VirtualKeyCode.leftCommand, VirtualKeyCode.rightCommand,
+                VirtualKeyCode.leftShift, VirtualKeyCode.rightShift, VirtualKeyCode.capsLock,
+                VirtualKeyCode.lang1Hangul, VirtualKeyCode.lang2Eisu,
+                115, 117, 119, 123, 124, 125, 126
+            ] {
+                try check(!VirtualKeyCode.isRegularTypingKey(kc), "keyCode \(kc) must NOT be classified as regular typing key")
+            }
+            // Standard modifier set includes Control/Option/Command/Shift/CapsLock, and excludes Fn/Globe
+            try check(VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.leftControl))
+            try check(VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.rightControl))
+            try check(VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.leftOption))
+            try check(VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.rightOption))
+            try check(VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.leftCommand))
+            try check(VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.rightCommand))
+            try check(!VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.functionKey))
+            try check(!VirtualKeyCode.standardModifierKeys.contains(VirtualKeyCode.globe))
+            // Nav & lower F-keys include arrows, Home/End/FwdDel, F1..F12
+            for kc: Int64 in [115, 117, 119, 122, 123, 124, 125, 126] {
+                try check(VirtualKeyCode.navAndLowerFunctionKeys.contains(kc), "keyCode \(kc) must be in navAndLowerFunctionKeys")
+            }
+
+            // Remote Fn hold tracking preserves explicit remote Fn+key across taps
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(true)
+            try check(VirtualKeyCode.isRemoteFnOrGlobeHeld() && VirtualKeyCode.isAnyFnOrGlobeHeld(),
+                      "explicit remote Fn hold must be visible via isAnyFnOrGlobeHeld()")
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(false)
+            try check(!VirtualKeyCode.isRemoteFnOrGlobeHeld(), "clearing remote Fn hold must reset state")
+
+            // preservedStandardModifiers: keyDown/keyUp unions event + combined + physical and strips SecondaryFn
+            let keyDownPreserved = VirtualKeyCode.preservedStandardModifiers(
+                eventFlags: [.maskControl, .maskSecondaryFn],
+                combinedFlags: [.maskAlternate, .maskSecondaryFn],
+                physicalFlags: [.maskShift],
+                isModifierTransition: false
+            )
+            try check(keyDownPreserved.contains(.maskControl), "event Control must be preserved")
+            try check(keyDownPreserved.contains(.maskAlternate), "combined Option must be preserved")
+            try check(keyDownPreserved.contains(.maskShift), "physical Shift must be preserved")
+            try check(!keyDownPreserved.contains(.maskSecondaryFn), "SecondaryFn must always be stripped")
+
+            // preservedStandardModifiers: flagsChanged uses authoritative post-transition eventFlags so releasing Ctrl is not re-latched
+            let ctrlReleasePreserved = VirtualKeyCode.preservedStandardModifiers(
+                eventFlags: [.maskAlternate, .maskSecondaryFn],
+                combinedFlags: [.maskControl, .maskAlternate, .maskSecondaryFn],
+                physicalFlags: [.maskControl],
+                isModifierTransition: true
+            )
+            try check(!ctrlReleasePreserved.contains(.maskControl), "released Control in flagsChanged must not be re-latched")
+            try check(ctrlReleasePreserved.contains(.maskAlternate), "remaining Option in flagsChanged must be preserved")
+            try check(!ctrlReleasePreserved.contains(.maskSecondaryFn), "SecondaryFn must be stripped during flagsChanged")
+        }
     }
 }

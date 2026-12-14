@@ -774,6 +774,7 @@ final class KeyboardMapperService: ObservableObject {
 
         let mask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
             | (CGEventMask(1) << CGEventType.keyUp.rawValue)
+            | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
         let tapCallback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let svc = Unmanaged<KeyboardMapperService>.fromOpaque(userInfo).takeUnretainedValue()
@@ -839,6 +840,7 @@ final class KeyboardMapperService: ObservableObject {
         CFMachPortInvalidate(newTap)
         consumedKeyCodes.removeAll()
         activeInPlaceEdits.removeAll()
+        VirtualKeyCode.setRemoteFnOrGlobeHeld(false)
         cleanupTapThreadState(didRunLoop: true)
     }
 
@@ -866,6 +868,7 @@ final class KeyboardMapperService: ObservableObject {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             consumedKeyCodes.removeAll()
             activeInPlaceEdits.removeAll()
+            VirtualKeyCode.setRemoteFnOrGlobeHeld(false)
             tapLifecycleLock.lock()
             let port = tapPort
             let shouldRun = tapShouldRun
@@ -882,6 +885,26 @@ final class KeyboardMapperService: ObservableObject {
         }
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+
+        // Track explicit Fn/Globe modifier transitions even when TailIME is disabled, and guard
+        // against phantom macOS 26 `SecondaryFn` (`0x800000`) latches on regular typing keys.
+        if type == .flagsChanged {
+            if keyCode == VirtualKeyCode.functionKey || keyCode == VirtualKeyCode.globe {
+                VirtualKeyCode.setRemoteFnOrGlobeHeld(event.flags.contains(.maskSecondaryFn))
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        if (type == .keyDown || type == .keyUp),
+           event.flags.contains(.maskSecondaryFn),
+           VirtualKeyCode.isRegularTypingKey(keyCode),
+           !VirtualKeyCode.isAnyFnOrGlobeHeld() {
+            event.flags.remove(.maskSecondaryFn)
+            _ = VirtualKeyCode.clearLatchedSecondaryFnIfUnheld(
+                preserving: event.flags,
+                isModifierTransition: false,
+                syntheticMarker: Self.syntheticEventMarker
+            )
+        }
 
         if type == .keyUp {
             if consumedKeyCodes.remove(keyCode) != nil {
