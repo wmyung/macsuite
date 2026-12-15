@@ -42,6 +42,18 @@ enum PDFFileToolsConvertOutcome {
     case failure(String)
 }
 
+/// A PDF-ready input resolved from either an existing `.pdf` or an automatically converted
+/// document/image (e.g. `.hwp`, `.hwpx`, `.docx`, `.png`), preserving the user's original URL.
+struct PreparedPDFSource: Equatable {
+    let originalURL: URL
+    let pdfURL: URL
+    let pageCount: Int
+
+    var wasConverted: Bool {
+        originalURL.standardizedFileURL != pdfURL.standardizedFileURL
+    }
+}
+
 /// Native macOS PDF page editor (merge/split/extract/delete/rotate/PDF↔Images)
 /// and universal local file format converter (Images, Documents, CSV/JSON/TSV/PLIST, optional ffmpeg media).
 final class PDFFileToolsService: ObservableObject {
@@ -72,22 +84,78 @@ final class PDFFileToolsService: ObservableObject {
     private var activeProcess: Process?
     private var activeWebKitRenderer: WebKitPaginatedPDFRenderer?
     private var jobGeneration: UInt64 = 0
+    private let importStagingDirectory: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("macsuite-pdf-import-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString.prefix(8))", isDirectory: true)
 
     private init() {
         refreshTools()
+        let currentDirName = importStagingDirectory.lastPathComponent
+        workQueue.async {
+            Self.cleanupStaleImportStagingDirectories(keepingDirectoryName: currentDirName)
+        }
+    }
+
+    deinit {
+        cleanupImportStaging()
+    }
+
+    func cleanupImportStaging() {
+        try? FileManager.default.removeItem(at: importStagingDirectory)
+    }
+
+    /// Reclaims orphaned `macsuite-pdf-import-<pid>-*` temp directories left behind by prior crashes or force-quits.
+    private static func cleanupStaleImportStagingDirectories(keepingDirectoryName currentName: String) {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        guard let entries = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) else { return }
+        let prefix = "macsuite-pdf-import-"
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix(prefix), name != currentName else { continue }
+            let rest = name.dropFirst(prefix.count)
+            let pidToken = rest.split(separator: "-", maxSplits: 1).first.map(String.init) ?? ""
+            if let pid = Int32(pidToken), pid > 0 {
+                // Only remove if the owning process is definitely gone (ESRCH).
+                if kill(pid, 0) != 0 && errno == ESRCH {
+                    try? fm.removeItem(at: entry)
+                }
+            } else {
+                try? fm.removeItem(at: entry)
+            }
+        }
+    }
+
+    /// Empty string means save alongside each original file (default).
+    var customOutputDirectory: String {
+        get {
+            UserDefaults.standard.string(forKey: DefaultsKey.pdfToolsOutputDirectory)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        set {
+            UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                                      forKey: DefaultsKey.pdfToolsOutputDirectory)
+            objectWillChange.send()
+        }
+    }
+
+    var savesAlongsideSource: Bool {
+        customOutputDirectory.isEmpty
+    }
+
+    func resetOutputDirectoryToSource() {
+        customOutputDirectory = ""
     }
 
     var outputDirectory: String {
         get {
-            if let saved = UserDefaults.standard.string(forKey: DefaultsKey.pdfToolsOutputDirectory),
-               !saved.isEmpty {
-                return saved
+            let custom = customOutputDirectory
+            if !custom.isEmpty {
+                return custom
             }
             return (NSHomeDirectory() as NSString).appendingPathComponent("Downloads")
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: DefaultsKey.pdfToolsOutputDirectory)
-            objectWillChange.send()
+            customOutputDirectory = newValue
         }
     }
 
@@ -718,7 +786,8 @@ final class PDFFileToolsService: ObservableObject {
         sourceURL: URL,
         chapters: [PDFChapterSegment],
         exportMode: PDFChapterExportMode,
-        includeNumberPrefix: Bool
+        includeNumberPrefix: Bool,
+        originURL: URL? = nil
     ) {
         let isKo = L10n.shared.language == .ko
         let selectedPreview = chapters.filter(\.isSelected)
@@ -742,8 +811,9 @@ final class PDFFileToolsService: ObservableObject {
                 return
             }
 
-            let outRoot = self.ensuredOutputDirectory()
-            let stem = sourceURL.deletingPathExtension().lastPathComponent
+            let effectiveOrigin = originURL ?? sourceURL
+            let outRoot = self.resolvedOutputDirectory(forSource: effectiveOrigin)
+            let stem = effectiveOrigin.deletingPathExtension().lastPathComponent
             let fm = FileManager.default
 
             // Create a private job-owned staging directory inside `outRoot` so final commits are
@@ -884,12 +954,13 @@ final class PDFFileToolsService: ObservableObject {
         }
     }
 
-    /// Exports a single chapter atomically as a standalone PDF inside `outputDirectory` (zero partial file on cancel/failure),
+    /// Exports a single chapter atomically as a standalone PDF in the resolved output folder (default: alongside original file),
     /// using the exact deduplicated `preferredFileName` shown in the UI preview.
     func exportSingleChapter(
         sourceURL: URL,
         chapter: PDFChapterSegment,
-        preferredFileName: String
+        preferredFileName: String,
+        originURL: URL? = nil
     ) {
         let isKo = L10n.shared.language == .ko
         beginJob(isKo ? "선택한 챕터 PDF 저장 중…" : "Saving chapter PDF…") { [weak self] gen in
@@ -902,7 +973,7 @@ final class PDFFileToolsService: ObservableObject {
                 self.fail(isKo ? "유효하지 않은 챕터 페이지 범위입니다." : "Invalid chapter page range.", gen: gen)
                 return
             }
-            let outRoot = self.ensuredOutputDirectory()
+            let outRoot = self.resolvedOutputDirectory(forSource: originURL ?? sourceURL)
             let fm = FileManager.default
             let jobRoot = outRoot.appendingPathComponent(".macsuite-chapter-tmp-\(UUID().uuidString)", isDirectory: true)
             defer { try? fm.removeItem(at: jobRoot) }
@@ -977,6 +1048,7 @@ final class PDFFileToolsService: ObservableObject {
     /// Exports an ordered, rotated, filtered `PDFVisualPageItem` deck into a new PDF without mutating sources.
     func exportVisualDeck(pages: [PDFVisualPageItem],
                           stem: String,
+                          originURL: URL? = nil,
                           outputURL: URL? = nil) {
         let isKo = L10n.shared.language == .ko
         guard !pages.isEmpty else {
@@ -1023,7 +1095,8 @@ final class PDFFileToolsService: ObservableObject {
                 return
             }
             let safeStem = stem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "edited" : stem
-            let target = outputURL ?? self.defaultOutputURL(stem: "\(safeStem)_edited", ext: "pdf")
+            let outDir = self.resolvedOutputDirectory(forSource: originURL ?? pages.first?.sourceURL)
+            let target = outputURL ?? PDFFileToolsSupport.uniqueOutputURL(in: outDir, stem: "\(safeStem)_edited", ext: "pdf")
             try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard outDoc.write(to: target) else {
                 self.fail(isKo ? "편집된 PDF 저장에 실패했습니다." : "Failed to save edited PDF.", gen: gen)
@@ -1036,27 +1109,232 @@ final class PDFFileToolsService: ObservableObject {
         }
     }
 
-    // MARK: - PDF Merge
-
-    func mergePDFs(urls: [URL], outputURL: URL? = nil) {
-        guard urls.count >= 2 else {
-            state = .failed(L10n.shared.language == .ko ? "합칠 PDF 파일을 2개 이상 선택해 주세요." : "Select at least 2 PDF files to merge.")
+    /// Converts any non-PDF PDF-convertible files (HWP, HWPX, DOCX, DOC, PPTX, XLSX, images, HTML, MD, TXT…)
+    /// into temporary staged PDFs so they can be dropped directly into PDF Visual Editor, Chapter Split,
+    /// Split/Rotate/Delete, or PDF→Images while preserving each file's original URL and display name.
+    func prepareFilesAsPDFs(
+        _ urls: [URL],
+        completion: @escaping (Result<[PreparedPDFSource], Error>) -> Void
+    ) {
+        let isKo = L10n.shared.language == .ko
+        let eligible = urls.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+        guard !eligible.isEmpty else {
+            let err = simpleError(isKo ? "PDF로 열거나 변환할 수 있는 파일이 없습니다." : "No PDF or PDF-convertible files were provided.")
+            DispatchQueue.main.async { completion(.failure(err)) }
             return
         }
-        beginJob(L10n.shared.language == .ko ? "PDF 합치는 중…" : "Merging PDFs…") { [weak self] gen in
+
+        // Check busy state BEFORE both fast-path and slow-path so an incoming drop never races with
+        // an in-flight conversion or overwrites active `.working` status with `.failed`.
+        if state.isBusy {
+            let err = simpleError(isKo ? "다른 PDF·파일 변환 작업이 진행 중입니다." : "Another PDF or file conversion job is already running.")
+            DispatchQueue.main.async { completion(.failure(err)) }
+            return
+        }
+
+        // Fast-path when all dropped files are already PDFs (zero background conversion overhead).
+        if eligible.allSatisfy({ $0.pathExtension.lowercased() == "pdf" }) {
+            var ready: [PreparedPDFSource] = []
+            for url in eligible {
+                guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
+                    let msg = isKo ? "PDF를 읽을 수 없습니다: \(url.lastPathComponent)" : "Could not read PDF: \(url.lastPathComponent)"
+                    let err = simpleError(msg)
+                    DispatchQueue.main.async {
+                        if !self.state.isBusy { self.state = .failed(msg) }
+                        completion(.failure(err))
+                    }
+                    return
+                }
+                if doc.isLocked {
+                    let msg = isKo ? "암호로 보호된 PDF입니다: \(url.lastPathComponent)" : "PDF is password-protected: \(url.lastPathComponent)"
+                    let err = simpleError(msg)
+                    DispatchQueue.main.async {
+                        if !self.state.isBusy { self.state = .failed(msg) }
+                        completion(.failure(err))
+                    }
+                    return
+                }
+                ready.append(PreparedPDFSource(originalURL: url, pdfURL: url, pageCount: doc.pageCount))
+            }
+            DispatchQueue.main.async { completion(.success(ready)) }
+            return
+        }
+
+        let enginesSnapshot = DocumentEngineAvailability.detect()
+        if Thread.isMainThread {
+            documentEngines = enginesSnapshot
+        } else {
+            DispatchQueue.main.async { self.documentEngines = enginesSnapshot }
+        }
+
+        beginJob(isKo ? "PDF로 변환해 불러오는 중…" : "Converting files to PDF…") { [weak self] gen in
             guard let self else { return }
+            let cancelError = self.simpleError(isKo ? "작업이 취소되었습니다." : "Operation cancelled.")
+            let fm = FileManager.default
+            do {
+                try fm.createDirectory(at: self.importStagingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            } catch {
+                self.fail(error.localizedDescription, gen: gen)
+                DispatchQueue.main.async { completion(.failure(error)) }
+                return
+            }
+
+            var prepared: [PreparedPDFSource] = []
+            var createdStagingFiles: [URL] = []
+            func cleanupCreatedStaging() {
+                for url in createdStagingFiles {
+                    try? fm.removeItem(at: url)
+                }
+            }
+
+            for (idx, src) in eligible.enumerated() {
+                if self.isStale(gen) {
+                    cleanupCreatedStaging()
+                    DispatchQueue.main.async { completion(.failure(cancelError)) }
+                    return
+                }
+                do {
+                    let staged = try self.ensurePDFInputSync(
+                        src: src,
+                        stagingDir: self.importStagingDirectory,
+                        engines: enginesSnapshot,
+                        gen: gen
+                    )
+                    if staged.wasConverted {
+                        createdStagingFiles.append(staged.pdfURL)
+                    }
+                    prepared.append(staged)
+                    self.updateProgress(Double(idx + 1) / Double(eligible.count), gen: gen)
+                } catch {
+                    cleanupCreatedStaging()
+                    if self.isStale(gen) {
+                        DispatchQueue.main.async { completion(.failure(cancelError)) }
+                        return
+                    }
+                    let msg = "\(src.lastPathComponent): \(error.localizedDescription)"
+                    self.fail(msg, gen: gen)
+                    DispatchQueue.main.async { completion(.failure(self.simpleError(msg))) }
+                    return
+                }
+            }
+            if self.isStale(gen) {
+                cleanupCreatedStaging()
+                DispatchQueue.main.async { completion(.failure(cancelError)) }
+                return
+            }
+            DispatchQueue.main.async {
+                guard !self.isStale(gen) else {
+                    cleanupCreatedStaging()
+                    completion(.failure(cancelError))
+                    return
+                }
+                self.state = .idle
+                completion(.success(prepared))
+            }
+        }
+    }
+
+    private func ensurePDFInputSync(
+        src: URL,
+        stagingDir: URL,
+        engines: DocumentEngineAvailability,
+        gen: UInt64
+    ) throws -> PreparedPDFSource {
+        let isKo = L10n.shared.language == .ko
+        let ext = src.pathExtension.lowercased()
+        if ext == "pdf" {
+            guard let doc = PDFDocument(url: src), doc.pageCount > 0 else {
+                throw simpleError(isKo ? "PDF를 읽을 수 없습니다." : "Could not read PDF.")
+            }
+            if doc.isLocked {
+                throw simpleError(isKo ? "암호로 보호된 PDF입니다." : "PDF is password-protected.")
+            }
+            return PreparedPDFSource(originalURL: src, pdfURL: src, pageCount: doc.pageCount)
+        }
+        guard let category = PDFFileToolsSupport.detectCategory(forExtension: ext) else {
+            throw simpleError(isKo ? "PDF로 변환할 수 없는 형식입니다." : "File format cannot be converted to PDF.")
+        }
+        let stem = src.deletingPathExtension().lastPathComponent
+        let dest = PDFFileToolsSupport.uniqueOutputURL(
+            in: stagingDir,
+            stem: "\(stem)-\(UUID().uuidString.prefix(6))",
+            ext: "pdf"
+        )
+        var cleanupCandidate: URL? = dest
+        defer {
+            if let leftover = cleanupCandidate {
+                try? FileManager.default.removeItem(at: leftover)
+            }
+        }
+        let finalPDFURL: URL
+        switch category {
+        case .image:
+            try convertImage(src: src, dest: dest, target: .pdf, quality: 0.92)
+            finalPDFURL = dest
+        case .document:
+            let res = try convertDocument(src: src, dest: dest, target: .pdf, engines: engines, gen: gen)
+            finalPDFURL = URL(fileURLWithPath: res.outputPath)
+            if finalPDFURL.standardizedFileURL != dest.standardizedFileURL {
+                try? FileManager.default.removeItem(at: dest)
+                cleanupCandidate = finalPDFURL
+            }
+        case .data, .audioVideo:
+            throw simpleError(isKo ? "PDF로 변환할 수 없는 형식입니다." : "File format cannot be converted to PDF.")
+        }
+        guard let doc = PDFDocument(url: finalPDFURL), doc.pageCount > 0 else {
+            throw simpleError(isKo ? "변환된 PDF에 유효한 페이지가 없습니다." : "Converted PDF has no valid pages.")
+        }
+        cleanupCandidate = nil
+        return PreparedPDFSource(originalURL: src, pdfURL: finalPDFURL, pageCount: doc.pageCount)
+    }
+
+    // MARK: - PDF Merge (Supports PDF + Any PDF-Convertible Document or Image)
+
+    func mergePDFs(urls: [URL], outputURL: URL? = nil) {
+        let isKo = L10n.shared.language == .ko
+        guard urls.count >= 2 else {
+            state = .failed(isKo ? "합칠 파일을 2개 이상 선택해 주세요." : "Select at least 2 files to merge.")
+            return
+        }
+        let enginesSnapshot = DocumentEngineAvailability.detect()
+        if Thread.isMainThread {
+            documentEngines = enginesSnapshot
+        } else {
+            DispatchQueue.main.async { self.documentEngines = enginesSnapshot }
+        }
+        beginJob(isKo ? "PDF 합치는 중…" : "Merging into PDF…") { [weak self] gen in
+            guard let self else { return }
+            let fm = FileManager.default
+            let mergeTempDir = fm.temporaryDirectory
+                .appendingPathComponent("macsuite-pdf-merge-\(UUID().uuidString)", isDirectory: true)
+            try? fm.createDirectory(at: mergeTempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            defer { try? fm.removeItem(at: mergeTempDir) }
+
             let merged = PDFDocument()
             var insertIndex = 0
             for (fileIdx, url) in urls.enumerated() {
                 if self.isStale(gen) { return }
-                guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
-                    self.fail(L10n.shared.language == .ko
+                let prepared: PreparedPDFSource
+                do {
+                    prepared = try self.ensurePDFInputSync(
+                        src: url,
+                        stagingDir: mergeTempDir,
+                        engines: enginesSnapshot,
+                        gen: gen
+                    )
+                } catch {
+                    if self.isStale(gen) { return }
+                    self.fail("\(url.lastPathComponent): \(error.localizedDescription)", gen: gen)
+                    return
+                }
+                guard let doc = PDFDocument(url: prepared.pdfURL), doc.pageCount > 0 else {
+                    self.fail(isKo
                               ? "PDF를 읽을 수 없습니다: \(url.lastPathComponent)"
                               : "Could not read PDF: \(url.lastPathComponent)", gen: gen)
                     return
                 }
                 for pageIdx in 0..<doc.pageCount {
-                    if let page = doc.page(at: pageIdx) {
+                    if let rawPage = doc.page(at: pageIdx), let page = rawPage.copy() as? PDFPage {
                         merged.insert(page, at: insertIndex)
                         insertIndex += 1
                     }
@@ -1065,18 +1343,20 @@ final class PDFFileToolsService: ObservableObject {
             }
             if self.isStale(gen) { return }
 
-            let target = outputURL ?? self.defaultOutputURL(
+            let outDir = self.resolvedOutputDirectory(forSource: urls[0])
+            let target = outputURL ?? PDFFileToolsSupport.uniqueOutputURL(
+                in: outDir,
                 stem: "\(urls[0].deletingPathExtension().lastPathComponent)_merged",
                 ext: "pdf"
             )
-            try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard merged.write(to: target) else {
-                self.fail(L10n.shared.language == .ko ? "병합된 PDF 저장에 실패했습니다." : "Failed to write merged PDF.", gen: gen)
+                self.fail(isKo ? "병합된 PDF 저장에 실패했습니다." : "Failed to write merged PDF.", gen: gen)
                 return
             }
-            let summary = L10n.shared.language == .ko
-                ? "\(urls.count)개 PDF 병합 완료 (총 \(merged.pageCount)쪽)"
-                : "Merged \(urls.count) PDFs (\(merged.pageCount) pages)"
+            let summary = isKo
+                ? "\(urls.count)개 파일 PDF 병합 완료 (총 \(merged.pageCount)쪽)"
+                : "Merged \(urls.count) files into PDF (\(merged.pageCount) pages)"
             self.finish(summary: summary, paths: [target.path], gen: gen)
         }
     }
@@ -1087,7 +1367,8 @@ final class PDFFileToolsService: ObservableObject {
                     operation: PDFEditOperation,
                     pageRangeSpec: String,
                     splitEvery: Int,
-                    rotateDegrees: Int) {
+                    rotateDegrees: Int,
+                    originURL: URL? = nil) {
         beginJob(L10n.shared.language == .ko ? "PDF 편집 중…" : "Editing PDF…") { [weak self] gen in
             guard let self, !self.isStale(gen) else { return }
             guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
@@ -1095,8 +1376,9 @@ final class PDFFileToolsService: ObservableObject {
                 return
             }
             let total = doc.pageCount
-            let stem = url.deletingPathExtension().lastPathComponent
-            let outDir = self.ensuredOutputDirectory()
+            let effectiveOrigin = originURL ?? url
+            let stem = effectiveOrigin.deletingPathExtension().lastPathComponent
+            let outDir = self.resolvedOutputDirectory(forSource: effectiveOrigin)
 
             switch operation {
             case .extract:
@@ -1213,7 +1495,11 @@ final class PDFFileToolsService: ObservableObject {
 
     // MARK: - PDF ↔ Images
 
-    func exportPDFToImages(url: URL, pageRangeSpec: String, format: PDFExportImageFormat, dpi: Int) {
+    func exportPDFToImages(url: URL,
+                           pageRangeSpec: String,
+                           format: PDFExportImageFormat,
+                           dpi: Int,
+                           originURL: URL? = nil) {
         beginJob(L10n.shared.language == .ko ? "PDF를 이미지로 변환 중…" : "Exporting PDF pages…") { [weak self] gen in
             guard let self, !self.isStale(gen) else { return }
             guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
@@ -1226,8 +1512,9 @@ final class PDFFileToolsService: ObservableObject {
             }
             let requestedScale = CGFloat(max(72, min(dpi, 300))) / 72.0
             let maxPixelDimension: CGFloat = 4096
-            let outDir = self.ensuredOutputDirectory()
-            let stem = url.deletingPathExtension().lastPathComponent
+            let effectiveOrigin = originURL ?? url
+            let outDir = self.resolvedOutputDirectory(forSource: effectiveOrigin)
+            let stem = effectiveOrigin.deletingPathExtension().lastPathComponent
             let utType: CFString = (format == .png ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
             var paths: [String] = []
 
@@ -1303,7 +1590,9 @@ final class PDFFileToolsService: ObservableObject {
                 self.updateProgress(Double(idx + 1) / Double(urls.count), gen: gen)
             }
             if self.isStale(gen) { return }
-            let target = self.defaultOutputURL(
+            let outDir = self.resolvedOutputDirectory(forSource: urls[0])
+            let target = PDFFileToolsSupport.uniqueOutputURL(
+                in: outDir,
                 stem: "\(urls[0].deletingPathExtension().lastPathComponent)_images",
                 ext: "pdf"
             )
@@ -1324,6 +1613,7 @@ final class PDFFileToolsService: ObservableObject {
                       targetFormat: FileConversionFormat,
                       imageQuality: Double = 0.88,
                       outputDirectoryOverride: URL? = nil,
+                      preferSourceFolder: Bool = false,
                       onComplete: ((PDFFileToolsConvertOutcome) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
         if state.isBusy {
@@ -1350,7 +1640,6 @@ final class PDFFileToolsService: ObservableObject {
         }
         beginJob(L10n.shared.language == .ko ? "파일 변환 중…" : "Converting files…") { [weak self] gen in
             guard let self else { return }
-            let defaultOutDir = self.ensuredOutputDirectory()
             var outputs: [String] = []
             var usedEngines: [String] = []
 
@@ -1363,13 +1652,11 @@ final class PDFFileToolsService: ObservableObject {
                     DispatchQueue.main.async { onComplete?(.failure(msg)) }
                     return
                 }
-                let outDir: URL = {
-                    if let override = outputDirectoryOverride,
-                       FileManager.default.isWritableFile(atPath: override.path) {
-                        return override
-                    }
-                    return defaultOutDir
-                }()
+                let outDir = self.resolvedOutputDirectory(
+                    forSource: src,
+                    override: outputDirectoryOverride,
+                    preferSourceOverCustom: preferSourceFolder
+                )
                 let dest = PDFFileToolsSupport.uniqueOutputURL(
                     in: outDir,
                     stem: src.deletingPathExtension().lastPathComponent,
@@ -1485,30 +1772,77 @@ final class PDFFileToolsService: ObservableObject {
         let title = src.deletingPathExtension().lastPathComponent
         var currentInput = src
         var stagedAssetsDir: URL?
+        var effectiveEngineSummary = route.engineSummary
 
-        for (stepIdx, step) in route.steps.enumerated() {
-            if isStale(gen) { throw simpleError("Cancelled") }
-            let isFinalStep = (stepIdx == route.steps.count - 1)
-            let stepDir = jobWorkDir.appendingPathComponent("step-\(stepIdx)", isDirectory: true)
-            try fm.createDirectory(at: stepDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let runSteps: ([DocumentConversionStep], String) throws -> URL = { steps, runPrefix in
+            var stepInput = src
+            for (stepIdx, step) in steps.enumerated() {
+                if self.isStale(gen) { throw self.simpleError("Cancelled") }
+                let isFinalStep = (stepIdx == steps.count - 1)
+                let stepDir = jobWorkDir.appendingPathComponent("\(runPrefix)-step-\(stepIdx)", isDirectory: true)
+                try fm.createDirectory(at: stepDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-            let stepExt = expectedExtension(for: step, finalTarget: target, fallback: currentInput.pathExtension)
-            let stepOutput = stepDir.appendingPathComponent(
-                isFinalStep ? "final.\(stepExt)" : "intermediate.\(stepExt)",
-                isDirectory: false
-            )
+                let stepExt = self.expectedExtension(for: step, finalTarget: target, fallback: stepInput.pathExtension)
+                let stepOutput = stepDir.appendingPathComponent(
+                    isFinalStep ? "final.\(stepExt)" : "intermediate.\(stepExt)",
+                    isDirectory: false
+                )
 
-            try executeConversionStep(
-                step,
-                input: currentInput,
-                output: stepOutput,
-                stepDir: stepDir,
-                title: title,
-                stagedAssetsDir: &stagedAssetsDir,
-                engines: engines,
-                gen: gen
-            )
-            currentInput = stepOutput
+                try self.executeConversionStep(
+                    step,
+                    input: stepInput,
+                    output: stepOutput,
+                    stepDir: stepDir,
+                    title: title,
+                    stagedAssetsDir: &stagedAssetsDir,
+                    engines: engines,
+                    gen: gen
+                )
+                stepInput = stepOutput
+            }
+            guard fm.fileExists(atPath: stepInput.path) else {
+                throw self.simpleError(L10n.shared.language == .ko
+                                       ? "변환 엔진이 출력 파일을 생성하지 못했습니다."
+                                       : "Conversion engine did not produce an output file.")
+            }
+            if target == .pdf {
+                guard let parsed = PDFDocument(url: stepInput), parsed.pageCount > 0 else {
+                    throw self.simpleError(L10n.shared.language == .ko
+                                           ? "생성된 PDF가 비어 있거나 손상되었습니다."
+                                           : "Generated PDF is empty or unreadable.")
+                }
+            }
+            return stepInput
+        }
+
+        do {
+            currentInput = try runSteps(route.steps, "primary")
+        } catch {
+            if isStale(gen) { throw error }
+            // Graceful fallback for HWP/HWPX → PDF when primary external engine fails on an unusual document:
+            // try LibreOffice (if available and not already attempted), then built-in HWP → WebKit paginated PDF.
+            let lowerExt = src.pathExtension.lowercased()
+            if (lowerExt == "hwp" || lowerExt == "hwpx") && target == .pdf && route.primaryEngine != .webKit {
+                var fallbackResult: (URL, String)?
+                if route.primaryEngine != .libreOffice && engines.hasLibreOffice && engines.hasLibreOfficeH2Orestart {
+                    if let loOut = try? runSteps([.libreOfficeConvert(targetFilter: "pdf", inFilter: nil)], "fallback-lo") {
+                        fallbackResult = (loOut, "LibreOffice (H2Orestart)")
+                    }
+                }
+                if fallbackResult == nil, !isStale(gen) {
+                    if let wkOut = try? runSteps([.builtInHWPExtract(target: .html), .webKitHTMLToPDF], "fallback-wk") {
+                        fallbackResult = (wkOut, "MacSuite → WebKit")
+                    }
+                }
+                if let (fbURL, fbEngine) = fallbackResult {
+                    currentInput = fbURL
+                    effectiveEngineSummary = fbEngine
+                } else {
+                    throw error
+                }
+            } else {
+                throw error
+            }
         }
 
         // Publish staged final output atomically via RENAME_EXCL under processLock so cancel()
@@ -1554,7 +1888,7 @@ final class PDFFileToolsService: ObservableObject {
         if let publishError { throw publishError }
         guard let publishedURL else { throw simpleError("Cancelled") }
 
-        return (publishedURL.path, route.engineSummary)
+        return (publishedURL.path, effectiveEngineSummary)
     }
 
     private func expectedExtension(
@@ -1931,6 +2265,7 @@ final class PDFFileToolsService: ObservableObject {
     ) throws {
         if isStale(gen) { throw simpleError("Cancelled") }
         let sem = DispatchSemaphore(value: 0)
+        let renderStateLock = NSLock()
         var renderSuccess = false
         let renderer = WebKitPaginatedPDFRenderer()
 
@@ -1949,14 +2284,19 @@ final class PDFFileToolsService: ObservableObject {
             }
         }
 
+        // Render WebKit to its own isolated path so that if it times out, the CoreText fallback
+        // writing to `dest` can never race with a late-finishing NSPrintOperation.
+        let webkitDest = dest.deletingLastPathComponent()
+            .appendingPathComponent("webkit-\(UUID().uuidString.prefix(8)).pdf", isDirectory: false)
+
         DispatchQueue.main.async {
             if self.isStale(gen) {
                 renderer.cancel()
                 sem.signal()
                 return
             }
-            renderer.render(html: html, baseDirectory: baseDirectory, to: dest) { ok in
-                renderSuccess = ok
+            renderer.render(html: html, baseDirectory: baseDirectory, to: webkitDest) { ok in
+                renderStateLock.withLock { renderSuccess = ok }
                 sem.signal()
             }
         }
@@ -1964,16 +2304,22 @@ final class PDFFileToolsService: ObservableObject {
         let waitResult = sem.wait(timeout: .now() + 30)
         if waitResult == .timedOut {
             DispatchQueue.main.async { renderer.cancel() }
-            // Wait briefly for main-thread teardown before proceeding so nothing writes after timeout.
+            // Wait briefly for main-thread teardown before proceeding.
             _ = sem.wait(timeout: .now() + 1)
         }
         if isStale(gen) { throw simpleError("Cancelled") }
 
-        if renderSuccess, FileManager.default.fileExists(atPath: dest.path),
-           let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value,
-           size > 64 {
+        let didRenderOK = renderStateLock.withLock { renderSuccess }
+        let fm = FileManager.default
+        if didRenderOK, fm.fileExists(atPath: webkitDest.path),
+           let size = (try? fm.attributesOfItem(atPath: webkitDest.path)[.size] as? NSNumber)?.int64Value,
+           size > 64,
+           let parsed = PDFDocument(url: webkitDest), parsed.pageCount > 0 {
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: webkitDest, to: dest)
             return
         }
+        try? fm.removeItem(at: webkitDest)
 
         // Pure-Swift offline fallback (never calls NSAttributedString HTML importer on background thread).
         let fallbackText = PDFFileToolsSupport.htmlToMarkdown(html)
@@ -2211,8 +2557,40 @@ final class PDFFileToolsService: ObservableObject {
         return dir
     }
 
-    private func defaultOutputURL(stem: String, ext: String) -> URL {
-        PDFFileToolsSupport.uniqueOutputURL(in: ensuredOutputDirectory(), stem: stem, ext: ext)
+    private func downloadsFallbackDirectory() -> URL {
+        let dir = URL(fileURLWithPath: (NSHomeDirectory() as NSString).appendingPathComponent("Downloads"), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func resolvedOutputDirectory(
+        forSource sourceURL: URL?,
+        override: URL? = nil,
+        preferSourceOverCustom: Bool = false
+    ) -> URL {
+        let custom = customOutputDirectory
+        if !preferSourceOverCustom && !custom.isEmpty {
+            try? FileManager.default.createDirectory(
+                at: URL(fileURLWithPath: custom, isDirectory: true),
+                withIntermediateDirectories: true
+            )
+        }
+        let fallback = downloadsFallbackDirectory()
+        return PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: sourceURL,
+            override: override,
+            customOutputDirectory: custom.isEmpty ? nil : custom,
+            fallbackDirectory: fallback,
+            preferSourceOverCustom: preferSourceOverCustom
+        )
+    }
+
+    private func defaultOutputURL(stem: String, ext: String, forSource sourceURL: URL? = nil) -> URL {
+        PDFFileToolsSupport.uniqueOutputURL(
+            in: resolvedOutputDirectory(forSource: sourceURL),
+            stem: stem,
+            ext: ext
+        )
     }
 
     private func invalidRangeMessage(total: Int) -> String {
@@ -2253,6 +2631,9 @@ private final class WebKitPaginatedPDFRenderer: NSObject, WKNavigationDelegate {
     private var allowedBaseDir: URL?
     private var completion: ((Bool) -> Void)?
     private var didComplete = false
+    /// Keeps `self` alive while AppKit's `NSConcretePrintOperation` holds an unretained delegate pointer
+    /// on its background print thread, preventing use-after-free if the caller times out or cancels.
+    private var selfRetainForPrintOp: WebKitPaginatedPDFRenderer?
 
     func render(html: String, baseDirectory: URL?, to dest: URL, completion: @escaping (Bool) -> Void) {
         self.destURL = dest
@@ -2351,12 +2732,18 @@ private final class WebKitPaginatedPDFRenderer: NSObject, WKNavigationDelegate {
         win.isReleasedWhenClosed = false
         win.alphaValue = 0
         win.ignoresMouseEvents = true
+        win.contentView = webView
         self.offscreenWindow = win
 
         let op = webView.printOperation(with: printInfo)
         op.showsPrintPanel = false
         op.showsProgressPanel = false
+        // NOTE: Keep default `canSpawnSeparateThread = true` because WKWebView's printOperation
+        // performs IPC with the WebContent process on the main run loop (setting it false deadlocks).
+        // Because AppKit invokes `printOperationDidRun` on that background print thread, `printOperationDidRun`
+        // and `finish(ok:)` always hop back to `DispatchQueue.main.async` before touching `NSWindow`/`WKWebView`.
         op.view?.frame = NSRect(x: 0, y: 0, width: 595.28 - 72, height: 841.89 - 72)
+        self.selfRetainForPrintOp = self
         op.runModal(
             for: win,
             delegate: self,
@@ -2366,15 +2753,32 @@ private final class WebKitPaginatedPDFRenderer: NSObject, WKNavigationDelegate {
     }
 
     @objc private func printOperationDidRun(_ op: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        finish(ok: success)
+        // Always defer teardown onto the next main run-loop turn so AppKit's NSConcretePrintOperation
+        // finishes unwinding its modal operation cleanly before we detach and close the offscreen window.
+        DispatchQueue.main.async {
+            let alreadyCompleted = self.didComplete
+            let orphanDest = self.destURL
+            self.finish(ok: success)
+            if alreadyCompleted, let orphanDest {
+                try? FileManager.default.removeItem(at: orphanDest)
+            }
+            self.selfRetainForPrintOp = nil
+        }
     }
 
     private func finish(ok: Bool) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.finish(ok: ok)
+            }
+            return
+        }
         guard !didComplete else { return }
         didComplete = true
         webView?.navigationDelegate = nil
         webView?.stopLoading()
         webView = nil
+        offscreenWindow?.contentView = nil
         offscreenWindow?.orderOut(nil)
         offscreenWindow?.close()
         offscreenWindow = nil

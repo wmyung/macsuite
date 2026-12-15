@@ -247,5 +247,94 @@ enum PDFFileToolsTests {
                         && Defaults.registeredDefaults[DefaultsKey.screenOCRShortcutEnabled] as? Bool == true
                         && Defaults.registeredDefaults[DefaultsKey.screenshotScrollingShortcutEnabled] as? Bool == true,
                      "capture & OCR defaults use ⌥⌘3/4/6/7 and start enabled while remaining user-editable")
+        // 9. Universal PDF-convertible eligibility for PDF editor drop/pick targets
+        let expectedPDFEligible = ["pdf", "PDF", "hwp", "hwpx", "docx", "doc", "odt", "rtf", "pptx", "ppt", "xlsx", "xls", "html", "htm", "md", "markdown", "txt", "png", "jpg", "jpeg", "heic", "tiff", "bmp", "gif", "webp"]
+        suite.expect(expectedPDFEligible.allSatisfy { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0) },
+                     "all PDF, document, and image formats are accepted in PDF editing and merging workflows")
+        let expectedPDFRejected = ["mp4", "mp3", "mov", "csv", "tsv", "json", "plist", "zip", "dmg", ""]
+        suite.expect(expectedPDFRejected.allSatisfy { !PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0) },
+                     "non-PDF-convertible data, media, and archive formats are rejected from PDF editor drop targets")
+
+        // 10. Output directory resolution (defaults to original file's own folder)
+        let srcFile = URL(fileURLWithPath: "/Users/example/Documents/Report/draft.hwp")
+        let srcDir = URL(fileURLWithPath: "/Users/example/Documents/Report", isDirectory: true)
+        let fallbackDir = URL(fileURLWithPath: "/Users/example/Downloads", isDirectory: true)
+        let customDir = "/Users/example/Desktop/Converted"
+        let explicitOverride = URL(fileURLWithPath: "/Users/example/Projects/Out", isDirectory: true)
+
+        let defaultOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: nil,
+            customOutputDirectory: nil,
+            fallbackDirectory: fallbackDir,
+            isWritable: { _ in true }
+        )
+        suite.expect(defaultOut.standardizedFileURL.path == srcDir.standardizedFileURL.path,
+                     "default conversion saves in the original file's own folder")
+
+        let unwritableSourceOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: nil,
+            customOutputDirectory: nil,
+            fallbackDirectory: fallbackDir,
+            isWritable: { path in path != srcDir.path }
+        )
+        suite.expect(unwritableSourceOut.standardizedFileURL.path == fallbackDir.standardizedFileURL.path,
+                     "falls back to fallback directory when source folder is not writable")
+
+        let customOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: nil,
+            customOutputDirectory: customDir,
+            fallbackDirectory: fallbackDir,
+            preferSourceOverCustom: false,
+            isWritable: { _ in true }
+        )
+        suite.expect(customOut.standardizedFileURL.path == URL(fileURLWithPath: customDir, isDirectory: true).standardizedFileURL.path,
+                     "respects explicitly configured custom output folder when set")
+
+        let finderQuickOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: nil,
+            customOutputDirectory: customDir,
+            fallbackDirectory: fallbackDir,
+            preferSourceOverCustom: true,
+            isWritable: { _ in true }
+        )
+        suite.expect(finderQuickOut.standardizedFileURL.path == srcDir.standardizedFileURL.path,
+                     "preferSourceOverCustom keeps Finder quick-convert output alongside each source file")
+
+        let finderQuickUnwritableOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: nil,
+            customOutputDirectory: customDir,
+            fallbackDirectory: fallbackDir,
+            preferSourceOverCustom: true,
+            isWritable: { path in path != srcDir.path }
+        )
+        suite.expect(finderQuickUnwritableOut.standardizedFileURL.path == fallbackDir.standardizedFileURL.path,
+                     "preferSourceOverCustom falls back directly to Downloads when source folder is unwritable instead of jumping to custom folder")
+
+        let bothUnwritableOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: nil,
+            customOutputDirectory: customDir,
+            fallbackDirectory: fallbackDir,
+            preferSourceOverCustom: false,
+            isWritable: { path in path == fallbackDir.path }
+        )
+        suite.expect(bothUnwritableOut.standardizedFileURL.path == fallbackDir.standardizedFileURL.path,
+                     "falls back to Downloads when both custom folder and source folder are unwritable")
+
+        let overrideOut = PDFFileToolsSupport.resolveOutputDirectory(
+            forSource: srcFile,
+            override: explicitOverride,
+            customOutputDirectory: customDir,
+            fallbackDirectory: fallbackDir,
+            preferSourceOverCustom: true,
+            isWritable: { _ in true }
+        )
+        suite.expect(overrideOut.standardizedFileURL.path == explicitOverride.standardizedFileURL.path,
+                     "explicit output directory override takes highest priority")
     }
 }

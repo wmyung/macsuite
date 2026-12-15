@@ -682,15 +682,6 @@ final class FinderContextMenuService: ObservableObject {
         guard !files.isEmpty,
               PDFFileToolsSupport.commonTargets(for: files).contains(format) else { return }
 
-        let parentDirs = Set(files.map { $0.deletingLastPathComponent().standardizedFileURL })
-        let destOverride: URL? = {
-            if parentDirs.count == 1, let only = parentDirs.first,
-               FileManager.default.isWritableFile(atPath: only.path) {
-                return only
-            }
-            return nil
-        }()
-
         let label = FinderContextMenuPlanner.formatDisplayLabel(format.rawValue)
         QuickToolHUD.show(
             icon: "arrow.triangle.2.circlepath",
@@ -699,7 +690,8 @@ final class FinderContextMenuService: ObservableObject {
         PDFFileToolsService.shared.convertFiles(
             urls: files,
             targetFormat: format,
-            outputDirectoryOverride: destOverride
+            outputDirectoryOverride: nil,
+            preferSourceFolder: true
         ) { result in
             switch result {
             case .success(let outputPaths):

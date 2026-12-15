@@ -23,6 +23,7 @@ struct PDFFileToolsSettings: View {
 
     // Split / Edit PDF state
     @State private var editPDFURL: URL?
+    @State private var editOriginURL: URL?
     @State private var editOperation: PDFEditOperation = .extract
     @State private var pageRangeText = ""
     @State private var splitEveryPages = 1
@@ -30,6 +31,7 @@ struct PDFFileToolsSettings: View {
 
     // PDF <-> Images state
     @State private var exportPDFURL: URL?
+    @State private var exportOriginURL: URL?
     @State private var exportPageRange = ""
     @State private var exportFormat: PDFExportImageFormat = .png
     @State private var exportDPI = 150
@@ -41,6 +43,9 @@ struct PDFFileToolsSettings: View {
     @State private var imageQuality: Double = 0.88
 
     private var strings: PDFFileToolsStrings { FeatureStrings.pdfFileTools(l10n.language) }
+    private var pdfOrConvertibleExtensions: Set<String> {
+        PDFFileToolsSupport.pdfConvertibleExtensions.union(["pdf"])
+    }
 
     var body: some View {
         ScrollView {
@@ -72,11 +77,22 @@ struct PDFFileToolsSettings: View {
                     SettingsRow(
                         symbol: "folder",
                         title: strings.outputFolderLabel,
-                        caption: (service.outputDirectory as NSString).abbreviatingWithTildeInPath
+                        caption: service.savesAlongsideSource
+                            ? (l10n.language == .ko ? "원본 파일과 같은 폴더 (기본)" : "Same folder as original file (default)")
+                            : (service.outputDirectory as NSString).abbreviatingWithTildeInPath
                     ) {
                         HStack(spacing: 6) {
-                            Button(strings.openFolderButton) { service.openOutputFolder() }
-                            Button(strings.chooseFolderButton) { chooseOutputFolder() }
+                            if !service.savesAlongsideSource {
+                                Button(l10n.language == .ko ? "원본 폴더 사용" : "Use Source Folder") {
+                                    service.resetOutputDirectoryToSource()
+                                }
+                                Button(strings.openFolderButton) { service.openOutputFolder() }
+                            }
+                            Button(service.savesAlongsideSource
+                                   ? (l10n.language == .ko ? "다른 폴더 지정…" : "Choose Folder…")
+                                   : strings.chooseFolderButton) {
+                                chooseOutputFolder()
+                            }
                         }
                     }
                 }
@@ -134,27 +150,29 @@ struct PDFFileToolsSettings: View {
         activeTab = req.tab
         switch req.tab {
         case .visualEditPDF:
-            let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
-            if !pdfs.isEmpty { loadVisualPDFs(pdfs, replace: true) }
+            let eligible = req.urls.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+            if !eligible.isEmpty { loadVisualPDFs(eligible, replace: true) }
         case .chapterSplitPDF:
-            if let pdf = req.urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
-                chapterSplitExternalURL = pdf
+            if let file = req.urls.first(where: { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }) {
+                chapterSplitExternalURL = file
             }
         case .mergePDF:
-            let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
-            if !pdfs.isEmpty { mergeURLs = pdfs }
+            let eligible = req.urls.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+            if !eligible.isEmpty { mergeURLs = eligible }
         case .splitEditPDF:
-            if let pdf = req.urls.first(where: { $0.pathExtension.lowercased() == "pdf" }) {
-                editPDFURL = pdf
+            if let file = req.urls.first(where: { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }) {
+                loadSingleEditInput(file)
             }
             if let op = req.editOperation { editOperation = op }
         case .pdfImages:
             let pdfs = req.urls.filter { $0.pathExtension.lowercased() == "pdf" }
             let images = req.urls.filter { PDFFileToolsSupport.imageExtensions.contains($0.pathExtension.lowercased()) }
             if let pdf = pdfs.first {
-                exportPDFURL = pdf
+                loadSingleExportInput(pdf)
             } else if !images.isEmpty {
                 imageToPDFURLs = images
+            } else if let convertible = req.urls.first(where: { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }) {
+                loadSingleExportInput(convertible)
             }
         case .fileConverter:
             let supported = req.urls.filter { PDFFileToolsSupport.detectCategory(forExtension: $0.pathExtension) != nil }
@@ -204,28 +222,45 @@ struct PDFFileToolsSettings: View {
         let hasSelection = !visualDeck.selectedIDs.isEmpty
         return SettingsCard(title: strings.tabVisualEditPDF) {
             if visualDeck.isEmpty {
-                dropZone(hint: strings.visualEmptyHint, allowedExtensions: ["pdf"]) { dropped in
+                dropZone(
+                    hint: isKo
+                        ? "PDF 또는 HWP·HWPX·DOCX·PPTX·XLSX·이미지 등 PDF로 변환 가능한 파일을 끌어다 놓으세요"
+                        : "Drop PDF, HWP, HWPX, DOCX, PPTX, XLSX, HTML, Markdown, or image files here",
+                    allowedExtensions: pdfOrConvertibleExtensions
+                ) { dropped in
                     loadVisualPDFs(dropped, replace: true)
                 }
                 HStack {
                     Button(strings.visualOpenButton) {
-                        pickFiles(types: [.pdf], multiple: true) { loadVisualPDFs($0, replace: true) }
+                        pickFiles(types: [], multiple: true) { picked in
+                            let eligible = picked.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+                            loadVisualPDFs(eligible, replace: true)
+                        }
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(service.state.isBusy)
                     Spacer()
                 }
             } else {
                 // Top toolbar: file loading, Undo/Redo, Reverse, and summary
                 HStack(spacing: 6) {
                     Button(strings.visualOpenButton) {
-                        pickFiles(types: [.pdf], multiple: false) { loadVisualPDFs($0, replace: true) }
+                        pickFiles(types: [], multiple: true) { picked in
+                            let eligible = picked.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+                            loadVisualPDFs(eligible, replace: true)
+                        }
                     }
                     .controlSize(.small)
+                    .disabled(service.state.isBusy)
 
                     Button(strings.visualAppendButton) {
-                        pickFiles(types: [.pdf], multiple: true) { loadVisualPDFs($0, replace: false) }
+                        pickFiles(types: [], multiple: true) { picked in
+                            let eligible = picked.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+                            loadVisualPDFs(eligible, replace: false)
+                        }
                     }
                     .controlSize(.small)
+                    .disabled(service.state.isBusy)
 
                     Button {
                         _ = visualDeck.undo()
@@ -297,8 +332,13 @@ struct PDFFileToolsSettings: View {
                         .disabled(visualDeck.selectedIDs.count >= visualDeck.count)
 
                         Button(strings.visualExtractSelectedButton) {
-                            let stem = visualDeck.primarySourceURL?.deletingPathExtension().lastPathComponent ?? "pages"
-                            service.exportVisualDeck(pages: visualDeck.selectedPagesInOrder, stem: "\(stem)_selected")
+                            let stem = (visualDeck.primaryOriginURL ?? visualDeck.primarySourceURL)?
+                                .deletingPathExtension().lastPathComponent ?? "pages"
+                            service.exportVisualDeck(
+                                pages: visualDeck.selectedPagesInOrder,
+                                stem: "\(stem)_selected",
+                                originURL: visualDeck.primaryOriginURL
+                            )
                         }
                         .controlSize(.small)
                         .disabled(service.state.isBusy)
@@ -307,8 +347,13 @@ struct PDFFileToolsSettings: View {
                     Spacer()
 
                     Button(strings.visualSaveButton) {
-                        let stem = visualDeck.primarySourceURL?.deletingPathExtension().lastPathComponent ?? "document"
-                        service.exportVisualDeck(pages: visualDeck.pages, stem: stem)
+                        let stem = (visualDeck.primaryOriginURL ?? visualDeck.primarySourceURL)?
+                            .deletingPathExtension().lastPathComponent ?? "document"
+                        service.exportVisualDeck(
+                            pages: visualDeck.pages,
+                            stem: stem,
+                            originURL: visualDeck.primaryOriginURL
+                        )
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -318,8 +363,8 @@ struct PDFFileToolsSettings: View {
                 Divider()
 
                 Text(isKo
-                     ? "카드를 드래그해 페이지 순서를 바꾸거나, 클릭해 여러 페이지를 선택·회전·복제·삭제하세요. 다른 PDF 파일을 그리드에 끌어다 놓으면 뒤에 페이지가 추가됩니다."
-                     : "Drag cards to reorder pages, click to select multiple pages, or use card controls to rotate, duplicate, and delete. Drop more PDFs onto the grid to append pages.")
+                     ? "카드를 드래그해 페이지 순서를 바꾸거나, 클릭해 여러 페이지를 선택·회전·복제·삭제하세요. 다른 PDF·HWP·DOCX·이미지 등 PDF 변환 가능 파일을 그리드에 끌어다 놓으면 자동으로 변환해 뒤에 페이지가 추가됩니다."
+                     : "Drag cards to reorder pages, click to select multiple pages, or use card controls to rotate, duplicate, and delete. Drop more PDFs or PDF-convertible files (HWP, DOCX, images…) onto the grid to convert and append pages.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -364,7 +409,8 @@ struct PDFFileToolsSettings: View {
                         group.enter()
                         _ = provider.loadObject(ofClass: URL.self) { url, _ in
                             defer { group.leave() }
-                            guard let url, url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
+                            guard let url, url.isFileURL,
+                                  PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: url.pathExtension) else { return }
                             lock.lock()
                             collected.append(url)
                             lock.unlock()
@@ -382,14 +428,60 @@ struct PDFFileToolsSettings: View {
     }
 
     private func loadVisualPDFs(_ urls: [URL], replace: Bool) {
-        var didReplace = false
-        for url in urls {
-            guard let count = service.pageCount(for: url), count > 0 else { continue }
-            if replace && !didReplace {
-                visualDeck.load(url: url, pageCount: count)
-                didReplace = true
-            } else {
-                visualDeck.append(url: url, pageCount: count)
+        let eligible = urls.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+        guard !eligible.isEmpty else { return }
+        service.prepareFilesAsPDFs(eligible) { result in
+            switch result {
+            case .failure(let err):
+                QuickToolHUD.show(icon: "exclamationmark.triangle.fill", message: err.localizedDescription)
+            case .success(let prepared):
+                var didReplace = false
+                for item in prepared {
+                    if replace && !didReplace {
+                        visualDeck.load(
+                            url: item.pdfURL,
+                            pageCount: item.pageCount,
+                            displayName: item.originalURL.lastPathComponent,
+                            originURL: item.originalURL
+                        )
+                        didReplace = true
+                    } else {
+                        visualDeck.append(
+                            url: item.pdfURL,
+                            pageCount: item.pageCount,
+                            displayName: item.originalURL.lastPathComponent,
+                            originURL: item.originalURL
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadSingleEditInput(_ url: URL) {
+        guard PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: url.pathExtension) else { return }
+        service.prepareFilesAsPDFs([url]) { result in
+            switch result {
+            case .failure(let err):
+                QuickToolHUD.show(icon: "exclamationmark.triangle.fill", message: err.localizedDescription)
+            case .success(let prepared):
+                guard let first = prepared.first else { return }
+                editPDFURL = first.pdfURL
+                editOriginURL = first.originalURL
+            }
+        }
+    }
+
+    private func loadSingleExportInput(_ url: URL) {
+        guard PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: url.pathExtension) else { return }
+        service.prepareFilesAsPDFs([url]) { result in
+            switch result {
+            case .failure(let err):
+                QuickToolHUD.show(icon: "exclamationmark.triangle.fill", message: err.localizedDescription)
+            case .success(let prepared):
+                guard let first = prepared.first else { return }
+                exportPDFURL = first.pdfURL
+                exportOriginURL = first.originalURL
             }
         }
     }
@@ -397,8 +489,14 @@ struct PDFFileToolsSettings: View {
     // MARK: - Merge PDF
 
     private var mergePDFCard: some View {
-        SettingsCard(title: strings.tabMergePDF) {
-            dropZone(hint: strings.dropHintPDF, allowedExtensions: ["pdf"]) { dropped in
+        let isKo = l10n.language == .ko
+        return SettingsCard(title: strings.tabMergePDF) {
+            dropZone(
+                hint: isKo
+                    ? "합칠 PDF 또는 HWP·HWPX·DOCX·PPTX·XLSX·이미지 등 PDF 변환 가능 파일을 끌어다 놓으세요"
+                    : "Drop PDFs or any PDF-convertible files (HWP, HWPX, DOCX, PPTX, XLSX, images…) to merge",
+                allowedExtensions: pdfOrConvertibleExtensions
+            ) { dropped in
                 appendUnique(dropped, to: &mergeURLs)
             }
 
@@ -415,10 +513,19 @@ struct PDFFileToolsSettings: View {
                             Text(url.lastPathComponent)
                                 .font(.callout)
                                 .lineLimit(1)
-                            if let count = service.pageCount(for: url) {
-                                Text("(\(count)p)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                            if url.pathExtension.lowercased() == "pdf" {
+                                if let count = service.pageCount(for: url) {
+                                    Text("(\(count)p)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                Text("\(url.pathExtension.uppercased()) → PDF")
+                                    .font(.caption2.monospaced())
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
                             }
                             Spacer()
                             Button {
@@ -445,7 +552,10 @@ struct PDFFileToolsSettings: View {
 
             HStack {
                 Button(strings.addFilesButton) {
-                    pickFiles(types: [.pdf], multiple: true) { appendUnique($0, to: &mergeURLs) }
+                    pickFiles(types: [], multiple: true) { picked in
+                        let eligible = picked.filter { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }
+                        appendUnique(eligible, to: &mergeURLs)
+                    }
                 }
                 if !mergeURLs.isEmpty {
                     Button(strings.clearListButton) { mergeURLs.removeAll() }
@@ -463,22 +573,34 @@ struct PDFFileToolsSettings: View {
     // MARK: - Split / Edit PDF
 
     private var splitEditPDFCard: some View {
-        SettingsCard(title: strings.tabSplitEditPDF) {
-            dropZone(hint: editPDFURL?.lastPathComponent ?? strings.dropHintPDF, allowedExtensions: ["pdf"]) { dropped in
-                if let first = dropped.first { editPDFURL = first }
+        let isKo = l10n.language == .ko
+        let displayName = (editOriginURL ?? editPDFURL)?.lastPathComponent
+        return SettingsCard(title: strings.tabSplitEditPDF) {
+            dropZone(
+                hint: displayName ?? (isKo
+                    ? "PDF 또는 HWP·HWPX·DOCX·PPTX·XLSX·이미지 등 PDF 변환 가능 파일을 끌어다 놓으세요"
+                    : "Drop a PDF or any PDF-convertible file (HWP, DOCX, PPTX, images…) here"),
+                allowedExtensions: pdfOrConvertibleExtensions
+            ) { dropped in
+                if let first = dropped.first { loadSingleEditInput(first) }
             }
 
             HStack {
                 if let url = editPDFURL {
                     let count = service.pageCount(for: url) ?? 0
-                    Label("\(url.lastPathComponent) (\(count)p)", systemImage: "doc.richtext")
+                    Label("\((editOriginURL ?? url).lastPathComponent) (\(count)p)", systemImage: "doc.richtext")
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
                 }
                 Spacer()
                 Button(strings.addFilesButton) {
-                    pickFiles(types: [.pdf], multiple: false) { if let f = $0.first { editPDFURL = f } }
+                    pickFiles(types: [], multiple: false) { picked in
+                        if let f = picked.first(where: { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }) {
+                            loadSingleEditInput(f)
+                        }
+                    }
                 }
+                .disabled(service.state.isBusy)
             }
 
             Divider()
@@ -530,7 +652,8 @@ struct PDFFileToolsSettings: View {
                             operation: editOperation,
                             pageRangeSpec: pageRangeText,
                             splitEvery: splitEveryPages,
-                            rotateDegrees: rotateDegrees
+                            rotateDegrees: rotateDegrees,
+                            originURL: editOriginURL
                         )
                     }
                 }
@@ -543,22 +666,34 @@ struct PDFFileToolsSettings: View {
     // MARK: - PDF <-> Images
 
     private var pdfImagesCards: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let isKo = l10n.language == .ko
+        let exportDisplayName = (exportOriginURL ?? exportPDFURL)?.lastPathComponent
+        return VStack(alignment: .leading, spacing: 16) {
             SettingsCard(title: strings.pdfToImagesSection) {
-                dropZone(hint: exportPDFURL?.lastPathComponent ?? strings.dropHintPDF, allowedExtensions: ["pdf"]) { dropped in
-                    if let first = dropped.first { exportPDFURL = first }
+                dropZone(
+                    hint: exportDisplayName ?? (isKo
+                        ? "PDF 또는 HWP·HWPX·DOCX·PPTX·XLSX 등 PDF 변환 가능 파일을 끌어다 놓으세요"
+                        : "Drop a PDF or PDF-convertible file (HWP, DOCX, PPTX…) here"),
+                    allowedExtensions: pdfOrConvertibleExtensions
+                ) { dropped in
+                    if let first = dropped.first { loadSingleExportInput(first) }
                 }
 
                 HStack {
                     if let url = exportPDFURL {
-                        Text("\(url.lastPathComponent) (\(service.pageCount(for: url) ?? 0)p)")
+                        Text("\((exportOriginURL ?? url).lastPathComponent) (\(service.pageCount(for: url) ?? 0)p)")
                             .font(.callout.weight(.medium))
                             .lineLimit(1)
                     }
                     Spacer()
                     Button(strings.addFilesButton) {
-                        pickFiles(types: [.pdf], multiple: false) { if let f = $0.first { exportPDFURL = f } }
+                        pickFiles(types: [], multiple: false) { picked in
+                            if let f = picked.first(where: { PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: $0.pathExtension) }) {
+                                loadSingleExportInput(f)
+                            }
+                        }
                     }
+                    .disabled(service.state.isBusy)
                 }
 
                 Divider()
@@ -596,7 +731,8 @@ struct PDFFileToolsSettings: View {
                                 url: url,
                                 pageRangeSpec: exportPageRange,
                                 format: exportFormat,
-                                dpi: exportDPI
+                                dpi: exportDPI,
+                                originURL: exportOriginURL
                             )
                         }
                     }

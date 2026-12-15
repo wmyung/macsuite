@@ -78,6 +78,56 @@ enum PDFFileToolsSupport {
     static let dataExtensions: Set<String> = ["csv", "tsv", "json", "plist"]
     static let mediaExtensions: Set<String> = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "m4a", "mp3", "wav", "flac", "ogg", "aac"]
 
+    /// Every file extension that is already a PDF or can be converted into a PDF
+    /// (documents: HWP/HWPX/DOCX/DOC/ODT/RTF/PPTX/PPT/ODP/XLSX/XLS/ODS/HTML/MD/TXT;
+    /// images: PNG/JPG/JPEG/HEIC/HEIF/TIFF/BMP/GIF/WEBP).
+    static let pdfConvertibleExtensions: Set<String> = imageExtensions.union(documentExtensions)
+
+    /// Returns `true` if a file with `ext` is a PDF or can be converted into a PDF
+    /// for direct drop into PDF Merge, Visual Page Editor, Split/Edit, Chapter Split, or PDF→Images.
+    static func isPDFOrConvertibleToPDF(extension ext: String) -> Bool {
+        let lower = ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if lower == "pdf" { return true }
+        return supportedTargets(forExtension: lower).contains(.pdf)
+    }
+
+    /// Resolves the output directory for a file conversion or PDF edit operation.
+    /// Priority:
+    /// 1. Explicit `override` directory (if writable)
+    /// 2. User-configured `customOutputDirectory` (when non-empty and writable/creatable)
+    /// 3. Source file's own parent folder (`sourceURL.deletingLastPathComponent()`, default behavior)
+    /// 4. `fallbackDirectory` (e.g. `~/Downloads`) when source folder is unavailable or read-only
+    static func resolveOutputDirectory(
+        forSource sourceURL: URL?,
+        override: URL? = nil,
+        customOutputDirectory: String? = nil,
+        fallbackDirectory: URL,
+        preferSourceOverCustom: Bool = false,
+        isWritable: (String) -> Bool = { FileManager.default.isWritableFile(atPath: $0) }
+    ) -> URL {
+        if let override, isWritable(override.path) {
+            return override
+        }
+        let sourceDir: URL? = sourceURL.map { $0.deletingLastPathComponent().standardizedFileURL }
+        if preferSourceOverCustom {
+            if let sourceDir, isWritable(sourceDir.path) {
+                return sourceDir
+            }
+            return fallbackDirectory
+        }
+        if let custom = customOutputDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            let customURL = URL(fileURLWithPath: custom, isDirectory: true)
+            if isWritable(customURL.path) {
+                return customURL
+            }
+        }
+        if let sourceDir, isWritable(sourceDir.path) {
+            return sourceDir
+        }
+        return fallbackDirectory
+    }
+
     /// Parses 1-based page specifications such as `"1-3, 5, 8-10"` into ordered 0-based page indices.
     /// Empty or whitespace-only input returns all pages `0..<totalPages`.
     /// Returns `nil` when syntax is malformed or any page falls outside `1...totalPages`.

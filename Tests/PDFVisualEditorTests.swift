@@ -102,6 +102,21 @@ enum PDFVisualEditorTests {
         case .failure(let err):
             suite.expect(false, "exportVisualDeck failed unexpectedly: \(err.localizedDescription)")
         }
+
+        // 3. Converted non-PDF origin metadata preservation (e.g. dropped HWP/DOCX staged into temp PDF)
+        let stagedTempPDF = URL(fileURLWithPath: "/tmp/staged-uuid.pdf")
+        let originalHWP = URL(fileURLWithPath: "/Users/example/Work/proposal.hwp")
+        let originalPNG = URL(fileURLWithPath: "/Users/example/Work/diagram.png")
+        var originDeck = PDFPageDeck()
+        originDeck.load(url: stagedTempPDF, pageCount: 2, displayName: "proposal.hwp", originURL: originalHWP)
+        originDeck.append(url: docB, pageCount: 1, displayName: "diagram.png", originURL: originalPNG)
+        suite.expect(originDeck.primaryOriginURL == originalHWP
+                        && originDeck.pages.first?.sourceFileName == "proposal.hwp"
+                        && originDeck.pages.last?.sourceFileName == "diagram.png",
+                     "PDFPageDeck preserves original non-PDF originURL and displayName across load and append")
+        originDeck.clear()
+        suite.expect(originDeck.primaryOriginURL == nil && originDeck.isEmpty,
+                     "PDFPageDeck.clear resets primaryOriginURL cleanly")
     }
 
     private static func makeSamplePDF(at url: URL, pageCount: Int) -> URL? {

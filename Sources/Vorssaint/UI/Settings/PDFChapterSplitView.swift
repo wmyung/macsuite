@@ -18,6 +18,7 @@ struct PDFChapterSplitView: View {
     let onClearExternalURL: () -> Void
 
     @State private var analysis: PDFChapterAnalysis?
+    @State private var originalSourceURL: URL?
     @State private var chapters: [PDFChapterSegment] = []
     @State private var isLoadingDocument: Bool = false
     @State private var loadError: String?
@@ -107,13 +108,13 @@ struct PDFChapterSplitView: View {
                     }
 
                     Text(isKo
-                         ? "PDF 파일을 여기에 끌어다 놓거나 클릭하여 선택하세요"
-                         : "Drop a PDF file here or click to choose")
+                         ? "PDF 또는 HWP·DOCX·PPTX·이미지 파일을 여기에 끌어다 놓거나 클릭하여 선택하세요"
+                         : "Drop a PDF or PDF-convertible file here or click to choose")
                         .font(.headline)
 
                     Text(isKo
-                         ? "대용량 원서, 논문집, 매뉴얼 모두 지원 (.pdf)"
-                         : "Supports large textbooks, academic proceedings, and manuals (.pdf)")
+                         ? "대용량 원서, 논문집, 매뉴얼 및 HWP·HWPX·DOCX·PPTX·XLSX·이미지 모두 지원"
+                         : "Supports PDFs plus HWP, HWPX, DOCX, PPTX, XLSX, HTML, Markdown, and images")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -182,7 +183,7 @@ struct PDFChapterSplitView: View {
                         .font(.title2)
                         .foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(analysis.fileName)
+                        Text((originalSourceURL ?? analysis.sourceURL).lastPathComponent)
                             .font(.headline)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -218,7 +219,7 @@ struct PDFChapterSplitView: View {
                     if isLoadingDocument {
                         ProgressView().controlSize(.small)
                     }
-                    Button(isKo ? "다른 PDF…" : "Open PDF…") {
+                    Button(isKo ? "다른 파일…" : "Open File…") {
                         pickSinglePDF()
                     }
                     .controlSize(.small)
@@ -645,7 +646,8 @@ struct PDFChapterSplitView: View {
                                 service.exportSingleChapter(
                                     sourceURL: analysis.sourceURL,
                                     chapter: seg,
-                                    preferredFileName: fileNamePreview
+                                    preferredFileName: fileNamePreview,
+                                    originURL: originalSourceURL ?? analysis.sourceURL
                                 )
                             } label: {
                                 Image(systemName: "arrow.down.doc")
@@ -706,7 +708,8 @@ struct PDFChapterSplitView: View {
                             sourceURL: analysis.sourceURL,
                             chapters: chapters,
                             exportMode: exportMode,
-                            includeNumberPrefix: includeNumberPrefix
+                            includeNumberPrefix: includeNumberPrefix,
+                            originURL: originalSourceURL ?? analysis.sourceURL
                         )
                     } label: {
                         Label(
@@ -738,10 +741,16 @@ struct PDFChapterSplitView: View {
 
     private func pickSinglePDF() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
+            guard PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: url.pathExtension) else {
+                loadError = isKo
+                    ? "PDF로 열거나 변환할 수 없는 파일 형식입니다: \(url.lastPathComponent)"
+                    : "File format cannot be opened or converted to PDF: \(url.lastPathComponent)"
+                return
+            }
             loadPDF(url)
         }
     }
@@ -750,7 +759,8 @@ struct PDFChapterSplitView: View {
         for provider in providers {
             if provider.canLoadObject(ofClass: URL.self) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
+                    guard let url, url.isFileURL,
+                          PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: url.pathExtension) else { return }
                     DispatchQueue.main.async {
                         loadPDF(url)
                     }
@@ -762,6 +772,12 @@ struct PDFChapterSplitView: View {
     }
 
     private func loadPDF(_ url: URL) {
+        guard PDFFileToolsSupport.isPDFOrConvertibleToPDF(extension: url.pathExtension) else {
+            loadError = isKo
+                ? "PDF로 열거나 변환할 수 없는 파일 형식입니다: \(url.lastPathComponent)"
+                : "File format cannot be opened or converted to PDF: \(url.lastPathComponent)"
+            return
+        }
         loadGeneration &+= 1
         let gen = loadGeneration
         isLoadingDocument = true
@@ -769,13 +785,36 @@ struct PDFChapterSplitView: View {
         noticeText = nil
         service.releaseThumbnailDocumentCache()
 
-        service.analyzePDFForChapters(url: url) { result in
+        if url.pathExtension.lowercased() == "pdf" {
+            analyzePreparedPDF(pdfURL: url, originURL: url, gen: gen)
+        } else {
+            service.prepareFilesAsPDFs([url]) { result in
+                guard gen == loadGeneration else { return }
+                switch result {
+                case .failure(let err):
+                    isLoadingDocument = false
+                    loadError = err.localizedDescription
+                case .success(let prepared):
+                    guard let first = prepared.first else {
+                        isLoadingDocument = false
+                        loadError = isKo ? "PDF로 변환된 페이지를 찾을 수 없습니다." : "No converted PDF pages found."
+                        return
+                    }
+                    analyzePreparedPDF(pdfURL: first.pdfURL, originURL: first.originalURL, gen: gen)
+                }
+            }
+        }
+    }
+
+    private func analyzePreparedPDF(pdfURL: URL, originURL: URL, gen: Int) {
+        service.analyzePDFForChapters(url: pdfURL) { result in
             guard gen == loadGeneration else { return }
             isLoadingDocument = false
             switch result {
             case .failure(let err):
                 loadError = err.localizedDescription
             case .success(let info):
+                originalSourceURL = originURL
                 analysis = info
                 chapters = []
                 includeFrontMatter = true
@@ -790,7 +829,7 @@ struct PDFChapterSplitView: View {
                 } else {
                     chapters = [
                         PDFChapterSegment(
-                            title: info.sourceURL.deletingPathExtension().lastPathComponent,
+                            title: originURL.deletingPathExtension().lastPathComponent,
                             startPage: 0,
                             endPage: info.pageCount - 1,
                             isSelected: true
@@ -822,7 +861,7 @@ struct PDFChapterSplitView: View {
         } else {
             chapters = [
                 PDFChapterSegment(
-                    title: info.sourceURL.deletingPathExtension().lastPathComponent,
+                    title: (originalSourceURL ?? info.sourceURL).deletingPathExtension().lastPathComponent,
                     startPage: 0,
                     endPage: info.pageCount - 1,
                     isSelected: true
@@ -910,6 +949,7 @@ struct PDFChapterSplitView: View {
     private func resetDocument() {
         loadGeneration &+= 1
         isLoadingDocument = false
+        originalSourceURL = nil
         analysis = nil
         chapters = []
         previewImage = nil

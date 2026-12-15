@@ -40,6 +40,10 @@ struct PDFPageDeck: Equatable {
     private(set) var pages: [PDFVisualPageItem] = []
     private(set) var selectedIDs: Set<UUID> = []
     private(set) var primarySourceURL: URL?
+    /// Original user-supplied file URL for the primary document (e.g. `~/Documents/report.hwp`
+    /// even when `primarySourceURL` points to a temporary converted PDF), so exports save alongside
+    /// the original file with the original filename stem.
+    private(set) var primaryOriginURL: URL?
     private(set) var hasEdits = false
 
     private var undoStack: [[PDFVisualPageItem]] = []
@@ -59,11 +63,13 @@ struct PDFPageDeck: Equatable {
     }
 
     /// Replaces the entire deck with all pages from `url`.
-    mutating func load(url: URL, pageCount: Int) {
+    mutating func load(url: URL, pageCount: Int, displayName: String? = nil, originURL: URL? = nil) {
         guard pageCount > 0 else { return }
         primarySourceURL = url
+        primaryOriginURL = originURL ?? url
+        let label = displayName ?? originURL?.lastPathComponent ?? url.lastPathComponent
         pages = (0..<pageCount).map {
-            PDFVisualPageItem(sourceURL: url, sourcePageIndex: $0)
+            PDFVisualPageItem(sourceURL: url, sourcePageIndex: $0, sourceFileName: label)
         }
         selectedIDs.removeAll()
         undoStack.removeAll()
@@ -72,15 +78,16 @@ struct PDFPageDeck: Equatable {
     }
 
     /// Appends pages from another PDF onto the deck (or loads it if empty).
-    mutating func append(url: URL, pageCount: Int, at index: Int? = nil) {
+    mutating func append(url: URL, pageCount: Int, at index: Int? = nil, displayName: String? = nil, originURL: URL? = nil) {
         guard pageCount > 0 else { return }
         if pages.isEmpty {
-            load(url: url, pageCount: pageCount)
+            load(url: url, pageCount: pageCount, displayName: displayName, originURL: originURL)
             return
         }
         pushUndo()
+        let label = displayName ?? originURL?.lastPathComponent ?? url.lastPathComponent
         let newPages = (0..<pageCount).map {
-            PDFVisualPageItem(sourceURL: url, sourcePageIndex: $0)
+            PDFVisualPageItem(sourceURL: url, sourcePageIndex: $0, sourceFileName: label)
         }
         if let index, index >= 0, index <= pages.count {
             pages.insert(contentsOf: newPages, at: index)
@@ -94,6 +101,7 @@ struct PDFPageDeck: Equatable {
         pages.removeAll()
         selectedIDs.removeAll()
         primarySourceURL = nil
+        primaryOriginURL = nil
         undoStack.removeAll()
         redoStack.removeAll()
         hasEdits = false
