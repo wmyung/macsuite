@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-/// The Dynamic Island page's option rows, drawn in their card at the narrowest
+/// The Notch Bar page's option rows, drawn in their card at the narrowest
 /// options column. A row wider than its column centers the page and cuts it on
 /// both sides, and a choice that crowds its title breaks the title letter by
 /// letter. SwiftUI can measure a row of segments narrower than Settings draws
@@ -27,7 +27,7 @@ enum NotchSettingsChoiceTests {
                    (FeatureStrings.notchClipboardSize(language).entrySize, AnyView(ClipboardEntrySize(language: language)))]
             for (title, row) in choices {
                 let overflow = problems(row, width: narrowest, textColumn: column)
-                suite.expect(overflow.isEmpty, "\(language.rawValue): \(title) fits the narrowest Dynamic Island "
+                suite.expect(overflow.isEmpty, "\(language.rawValue): \(title) fits the narrowest Notch Bar "
                              + "options column (\(Int(narrowest)) points): \(overflow.joined(separator: "; "))")
                 suite.expect(drawsChoiceBesideTitle(row, width: 1000, segments: true),
                              "\(language.rawValue): \(title) keeps its segments beside the title where they fit")
@@ -42,7 +42,7 @@ enum NotchSettingsChoiceTests {
             ]
             for (title, row, textColumn) in menus {
                 let overflow = problems(row, width: narrowest, textColumn: textColumn)
-                suite.expect(overflow.isEmpty, "\(language.rawValue): \(title) fits the narrowest Dynamic Island "
+                suite.expect(overflow.isEmpty, "\(language.rawValue): \(title) fits the narrowest Notch Bar "
                              + "options column (\(Int(narrowest)) points): \(overflow.joined(separator: "; "))")
                 suite.expect(drawsChoiceBesideTitle(row, width: 1000, segments: false),
                              "\(language.rawValue): \(title) keeps its menu beside the title where it fits")

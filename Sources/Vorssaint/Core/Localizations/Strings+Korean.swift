@@ -564,7 +564,7 @@ extension Strings {
         shelfDockPlacement: "위치",
         shelfDockMenuBar: "메뉴 막대 아이콘 아래",
         shelfDockTopCenter: "화면 상단 가운데",
-        shelfDockIslandNote: "Dynamic Island가 켜져 있는 동안에는 상단 가운데를 사용합니다.",
+        shelfDockIslandNote: "노치 바가 켜져 있는 동안에는 상단 가운데를 사용합니다.",
         shelfCollapse: "접기",
         shelfBehaviorTitle: "사용 후",
         shelfCloseAfterDrop: "다른 앱에 놓은 후 닫기",

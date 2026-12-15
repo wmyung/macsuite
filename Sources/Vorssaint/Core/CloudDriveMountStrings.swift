@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// Localized strings for RaiDrive-style Multi-Account Google Drive Local Mount.
+/// Localized strings for Multi-Account Cloud Drive Local Mount.
 struct CloudDriveMountStrings {
     let pageTitle: String
     let hubDescription: String

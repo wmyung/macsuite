@@ -1119,7 +1119,7 @@ enum MixerInputVolumeContract {
         DispatchQueue.drain()
         check(
             QuickToolHUD.messages.isEmpty && NotchService.shared.microphone == [true, false],
-            "with Dynamic Island showing it, the switch reports there instead of a floating confirmation")
+            "with Notch Bar showing it, the switch reports there instead of a floating confirmation")
         check(NotchService.shared.reactions == [.hush, .perk],
               "the companion hushes as the microphone mutes and perks up as it opens")
         HAL.reset()

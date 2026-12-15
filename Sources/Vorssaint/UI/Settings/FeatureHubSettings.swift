@@ -269,8 +269,8 @@ struct FeatureHubSettings: View {
                 Text(l10n.language == .ko ? "조건에 맞는 기능이 없습니다" : "No matching features")
                     .font(.headline)
                 Text(l10n.language == .ko
-                     ? "다른 키워드(예: 압축, 우클릭, 바텐더, SMB, PDF 챕터)로 검색하거나 필터를 초기화해 보세요."
-                     : "Try another keyword (e.g. archive, right-click, Bartender, SMB, chapter) or clear the filter.")
+                     ? "다른 키워드(예: 압축, 우클릭, 메뉴바, SMB, PDF 챕터)로 검색하거나 필터를 초기화해 보세요."
+                     : "Try another keyword (e.g. archive, right-click, menu bar, SMB, chapter) or clear the filter.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button(l10n.language == .ko ? "검색 · 필터 초기화" : "Clear Search & Filter") {
@@ -322,8 +322,8 @@ struct FeatureHubSettings: View {
                         .foregroundStyle(.secondary)
                     TextField(
                         isKo
-                            ? "기능·설명·키워드 검색 (예: 우클릭, 압축, 전송, 바텐더, SMB, PDF 챕터…)"
-                            : "Search features, descriptions, or keywords (e.g. archive, Bartender, SMB)…",
+                            ? "기능·설명·키워드 검색 (예: 우클릭, 압축, 전송, 메뉴바, SMB, PDF 챕터…)"
+                            : "Search features, descriptions, or keywords (e.g. archive, menu bar, SMB)…",
                         text: $hubSearchQuery
                     )
                     .textFieldStyle(.plain)

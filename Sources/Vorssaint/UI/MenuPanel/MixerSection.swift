@@ -907,7 +907,7 @@ private struct MixerRow: View {
     private var isBoosting: Bool { (app.volume * 100).rounded() > 100 }
     private var isAtUnity: Bool { (app.volume * 100).rounded() == 100 }
 
-    /// SoundSource-sized icon spanning the row's two lines (issue #166); the
+    /// Two-line spanning app icon (issue #166); the
     /// bitmap must be requested at this size or the upscale looks blurry.
     private static let iconPointSize: CGFloat = 32
 

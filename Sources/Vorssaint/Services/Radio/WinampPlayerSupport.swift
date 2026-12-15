@@ -111,7 +111,7 @@ struct WinampTrackItem: Identifiable, Codable, Equatable {
     }
 }
 
-/// Pure, testable playlist navigation, M3U/M3U8 parsing, formatting, and EQ helpers for MacAmp.
+/// Pure, testable playlist navigation, M3U/M3U8 parsing, formatting, and EQ helpers for Classic Audio Deck.
 enum WinampPlayerSupport {
     static let supportedAudioExtensions: Set<String> = [
         "mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "caf", "alac", "mp4",
@@ -144,7 +144,7 @@ enum WinampPlayerSupport {
 
     static func marqueeText(track: WinampTrackItem?, index: Int?, total: Int) -> String {
         guard let track else {
-            return "MACAMP CLASSIC AUDIO PLAYER  ***  DROP MP3 / FLAC / FOLDER TO PLAY  ***  "
+            return "CLASSIC AUDIO DECK  ***  DROP MP3 / FLAC / FOLDER TO PLAY  ***  "
         }
         let num = (index ?? 0) + 1
         let dur = formatClock(track.duration)
@@ -205,7 +205,7 @@ enum WinampPlayerSupport {
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty || line.hasPrefix("#") || line.contains("\0") { continue }
-            // Ignore remote HTTP/RTSP streams; MacAmp plays local audio files cleanly.
+            // Ignore remote HTTP/RTSP streams; Classic Audio Deck plays local audio files cleanly.
             let lower = line.lowercased()
             if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("rtsp://") {
                 continue

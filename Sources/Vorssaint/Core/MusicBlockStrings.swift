@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// Strings for the enhanced Music app blocker (always-block noTunes mode and media-key mode).
+/// Strings for the enhanced Music app blocker (always-block mode and media-key mode).
 struct MusicBlockStrings {
     let modeLabel: String
     let modeAlwaysBlock: String
@@ -41,7 +41,7 @@ extension FeatureStrings {
 extension MusicBlockStrings {
     static let enUS = MusicBlockStrings(
         modeLabel: "Blocking mode",
-        modeAlwaysBlock: "Always block (noTunes)",
+        modeAlwaysBlock: "Always block",
         modeAlwaysBlockCaption: "Immediately prevents Apple Music and iTunes from opening automatically, including when Bluetooth earphones connect. Requires no extra permission.",
         modeMediaKeysOnly: "Media keys only",
         modeMediaKeysOnlyCaption: "Blocks launches only right after a keyboard media key press. Requires Accessibility.",
@@ -53,7 +53,7 @@ extension MusicBlockStrings {
 
     static let ptBR = MusicBlockStrings(
         modeLabel: "Modo de bloqueio",
-        modeAlwaysBlock: "Bloquear sempre (noTunes)",
+        modeAlwaysBlock: "Bloquear sempre",
         modeAlwaysBlockCaption: "Impede imediatamente que Apple Music e iTunes abram sozinhos, inclusive ao conectar fones Bluetooth. Não exige permissão extra.",
         modeMediaKeysOnly: "Somente teclas de mídia",
         modeMediaKeysOnlyCaption: "Bloqueia apenas após pressionar uma tecla de mídia do teclado. Requer Acessibilidade.",
@@ -65,7 +65,7 @@ extension MusicBlockStrings {
 
     static let tr = MusicBlockStrings(
         modeLabel: "Engelleme modu",
-        modeAlwaysBlock: "Her zaman engelle (noTunes)",
+        modeAlwaysBlock: "Her zaman engelle",
         modeAlwaysBlockCaption: "Bluetooth kulaklık bağlandığında bile Apple Music ve iTunes uygulamasının kendiliğinden açılmasını anında engeller. Ek izin gerekmez.",
         modeMediaKeysOnly: "Yalnızca medya tuşları",
         modeMediaKeysOnlyCaption: "Yalnızca klavye medya tuşuna basıldıktan hemen sonra engeller. Erişilebilirlik gerekir.",
@@ -77,7 +77,7 @@ extension MusicBlockStrings {
 
     static let ru = MusicBlockStrings(
         modeLabel: "Режим блокировки",
-        modeAlwaysBlock: "Блокировать всегда (noTunes)",
+        modeAlwaysBlock: "Блокировать всегда",
         modeAlwaysBlockCaption: "Сразу прерывает автоматический запуск Apple Music и iTunes, включая подключение Bluetooth-наушников. Дополнительные права не требуются.",
         modeMediaKeysOnly: "Только медиа-клавиши",
         modeMediaKeysOnlyCaption: "Блокирует запуск только после нажатия медиа-клавиши на клавиатуре. Требуется Универсальный доступ.",
@@ -89,7 +89,7 @@ extension MusicBlockStrings {
 
     static let es = MusicBlockStrings(
         modeLabel: "Modo de bloqueo",
-        modeAlwaysBlock: "Bloquear siempre (noTunes)",
+        modeAlwaysBlock: "Bloquear siempre",
         modeAlwaysBlockCaption: "Impide al instante que Apple Music e iTunes se abran solos, incluso al conectar auriculares Bluetooth. No requiere permisos adicionales.",
         modeMediaKeysOnly: "Solo teclas multimedia",
         modeMediaKeysOnlyCaption: "Bloquea el inicio solo justo después de pulsar una tecla multimedia. Requiere Accesibilidad.",
@@ -101,7 +101,7 @@ extension MusicBlockStrings {
 
     static let sk = MusicBlockStrings(
         modeLabel: "Režim blokovania",
-        modeAlwaysBlock: "Vždy blokovať (noTunes)",
+        modeAlwaysBlock: "Vždy blokovať",
         modeAlwaysBlockCaption: "Okamžite zabráni automatickému spusteniu Apple Music a iTunes vrátane pripojenia Bluetooth slúchadiel. Nevyžaduje žiadne ďalšie povolenie.",
         modeMediaKeysOnly: "Iba mediálne klávesy",
         modeMediaKeysOnlyCaption: "Blokuje spustenie iba hneď po stlačení mediálneho klávesu. Vyžaduje Prístupnosť.",
@@ -113,7 +113,7 @@ extension MusicBlockStrings {
 
     static let de = MusicBlockStrings(
         modeLabel: "Blockiermodus",
-        modeAlwaysBlock: "Immer blockieren (noTunes)",
+        modeAlwaysBlock: "Immer blockieren",
         modeAlwaysBlockCaption: "Verhindert sofort das automatische Öffnen von Apple Music und iTunes, auch beim Verbinden von Bluetooth-Kopfhörern. Keine zusätzliche Berechtigung nötig.",
         modeMediaKeysOnly: "Nur Medientasten",
         modeMediaKeysOnlyCaption: "Blockiert den Start nur direkt nach dem Drücken einer Medientaste. Erfordert Bedienungshilfen.",
@@ -125,7 +125,7 @@ extension MusicBlockStrings {
 
     static let fr = MusicBlockStrings(
         modeLabel: "Mode de blocage",
-        modeAlwaysBlock: "Toujours bloquer (noTunes)",
+        modeAlwaysBlock: "Toujours bloquer",
         modeAlwaysBlockCaption: "Empêche immédiatement Apple Music et iTunes de s’ouvrir automatiquement, y compris lors de la connexion d’écouteurs Bluetooth. Aucune autorisation supplémentaire requise.",
         modeMediaKeysOnly: "Touches multimédias uniquement",
         modeMediaKeysOnlyCaption: "Bloque l’ouverture uniquement après l’appui sur une touche multimédia. Nécessite Accessibilité.",
@@ -137,7 +137,7 @@ extension MusicBlockStrings {
 
     static let it = MusicBlockStrings(
         modeLabel: "Modalità di blocco",
-        modeAlwaysBlock: "Blocca sempre (noTunes)",
+        modeAlwaysBlock: "Blocca sempre",
         modeAlwaysBlockCaption: "Impedisce subito ad Apple Music e iTunes di aprirsi da soli, anche alla connessione di auricolari Bluetooth. Non richiede permessi aggiuntivi.",
         modeMediaKeysOnly: "Solo tasti multimediali",
         modeMediaKeysOnlyCaption: "Blocca l’avvio solo subito dopo la pressione di un tasto multimediale. Richiede Accessibilità.",
@@ -149,7 +149,7 @@ extension MusicBlockStrings {
 
     static let ja = MusicBlockStrings(
         modeLabel: "ブロックモード",
-        modeAlwaysBlock: "常にブロック (noTunes)",
+        modeAlwaysBlock: "常にブロック",
         modeAlwaysBlockCaption: "Bluetoothイヤホン接続時を含め、Apple MusicとiTunesの自動起動を即座に防ぎます。追加の権限は不要です。",
         modeMediaKeysOnly: "メディアキーのみ",
         modeMediaKeysOnlyCaption: "キーボードのメディアキーを押した直後の起動だけをブロックします。アクセシビリティが必要です。",
@@ -161,7 +161,7 @@ extension MusicBlockStrings {
 
     static let ko = MusicBlockStrings(
         modeLabel: "차단 모드",
-        modeAlwaysBlock: "항상 차단 (noTunes)",
+        modeAlwaysBlock: "항상 차단",
         modeAlwaysBlockCaption: "블루투스 이어폰 연결이나 재생 버튼 등으로 Apple Music과 iTunes가 자동으로 열리지 않도록 즉시 차단합니다. 별도 권한이 필요 없습니다.",
         modeMediaKeysOnly: "미디어 키만 차단",
         modeMediaKeysOnlyCaption: "키보드 미디어 키를 누른 직후의 실행만 차단합니다. 손쉬운 사용 권한이 필요합니다.",
@@ -173,7 +173,7 @@ extension MusicBlockStrings {
 
     static let zhHans = MusicBlockStrings(
         modeLabel: "拦截模式",
-        modeAlwaysBlock: "始终拦截 (noTunes)",
+        modeAlwaysBlock: "始终拦截",
         modeAlwaysBlockCaption: "立即阻止 Apple Music 和 iTunes 自动打开，包括连接蓝牙耳机时。无需额外权限。",
         modeMediaKeysOnly: "仅限媒体键",
         modeMediaKeysOnlyCaption: "仅在按下键盘媒体键后立即拦截启动。需要辅助功能权限。",
@@ -185,7 +185,7 @@ extension MusicBlockStrings {
 
     static let zhTW = MusicBlockStrings(
         modeLabel: "攔截模式",
-        modeAlwaysBlock: "一律攔截 (noTunes)",
+        modeAlwaysBlock: "一律攔截",
         modeAlwaysBlockCaption: "立即防止 Apple Music 與 iTunes 自動開啟，包含連接藍牙耳機時。無需額外權限。",
         modeMediaKeysOnly: "僅限媒體鍵",
         modeMediaKeysOnlyCaption: "僅在按下鍵盤媒體鍵後立即攔截啟動。需要輔助使用權限。",
@@ -197,7 +197,7 @@ extension MusicBlockStrings {
 
     static let zhHK = MusicBlockStrings(
         modeLabel: "攔截模式",
-        modeAlwaysBlock: "一律攔截 (noTunes)",
+        modeAlwaysBlock: "一律攔截",
         modeAlwaysBlockCaption: "即時防止 Apple Music 同 iTunes 自動開啟，包括連接藍牙耳機時。無需額外權限。",
         modeMediaKeysOnly: "僅限媒體鍵",
         modeMediaKeysOnlyCaption: "只會喺按下鍵盤媒體鍵之後即時攔截啟動。需要輔助使用權限。",
@@ -209,7 +209,7 @@ extension MusicBlockStrings {
 
     static let uk = MusicBlockStrings(
         modeLabel: "Режим блокування",
-        modeAlwaysBlock: "Блокувати завжди (noTunes)",
+        modeAlwaysBlock: "Блокувати завжди",
         modeAlwaysBlockCaption: "Одразу зупиняє автоматичний запуск Apple Music та iTunes, зокрема під час підключення Bluetooth-навушників. Додаткові дозволи не потрібні.",
         modeMediaKeysOnly: "Лише медіаклавіші",
         modeMediaKeysOnlyCaption: "Блокує запуск лише після натискання медіаклавіші на клавіатурі. Потрібен Доступність.",

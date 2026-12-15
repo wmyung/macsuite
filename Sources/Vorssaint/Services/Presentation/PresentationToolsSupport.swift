@@ -67,7 +67,7 @@ struct PresentationToolsConfig: Codable, Equatable {
     var spotlightRingEnabled: Bool = true
     var spotlightClickRippleEnabled: Bool = true
 
-    // Window Focus Dim (HazeOver-style)
+    // Window Focus Dim
     var focusDimOpacity: Double = 0.42
     var focusDimScope: PresentationFocusDimScope = .activeWindowOnly
     var focusDimCornerRadius: Double = 12.0

@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// Localized strings for MacAmp Classic Audio Player (Winamp homage).
+/// Localized strings for Classic Audio Deck.
 struct WinampPlayerStrings {
     let pageTitle: String
     let hubDescription: String
@@ -33,8 +33,8 @@ extension FeatureStrings {
 
 extension WinampPlayerStrings {
     static let ko = WinampPlayerStrings(
-        pageTitle: "MacAmp 클래식 MP3 플레이어",
-        hubDescription: "옛날 Winamp 감성을 오마주한 레트로 MP3·FLAC·M4A 오디오 플레이어입니다. 실시간 20밴드 스펙트럼 비주얼라이저, 10밴드 그래픽 이퀄라이저, 플레이리스트(M3U)와 분리형 미니 플로팅 창을 지원합니다.",
+        pageTitle: "클래식 오디오 데크",
+        hubDescription: "클래식 데스크톱 오디오 감성의 레트로 MP3·FLAC·M4A 오디오 플레이어입니다. 실시간 20밴드 스펙트럼 비주얼라이저, 10밴드 그래픽 이퀄라이저, 플레이리스트(M3U)와 분리형 미니 플로팅 창을 지원합니다.",
         playerSection: "클래식 오디오 데크",
         equalizerSection: "10밴드 그래픽 이퀄라이저",
         playlistSection: "재생 목록 (Playlist)",
@@ -51,8 +51,8 @@ extension WinampPlayerStrings {
     )
 
     static let enUS = WinampPlayerStrings(
-        pageTitle: "MacAmp Classic MP3 Player",
-        hubDescription: "Retro Winamp-inspired local MP3, FLAC, M4A, and WAV player with a live 20-band FFT spectrum visualizer, 10-band graphic equalizer, M3U playlists, and a detachable floating classic window.",
+        pageTitle: "Classic Audio Deck",
+        hubDescription: "Retro classic-desktop local MP3, FLAC, M4A, and WAV player with a live 20-band FFT spectrum visualizer, 10-band graphic equalizer, M3U playlists, and a detachable floating classic window.",
         playerSection: "Classic Audio Deck",
         equalizerSection: "10-Band Graphic Equalizer",
         playlistSection: "Playlist Editor",

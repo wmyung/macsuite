@@ -35,10 +35,15 @@ struct YouTubeDownloaderSettings: View {
                 engineCard
                 recentCard
 
-                Text(strings.noticeCaption)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(strings.noticeCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)

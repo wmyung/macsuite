@@ -7,7 +7,7 @@ import Foundation
 import MediaPlayer
 import SwiftUI
 
-/// Retro Winamp-homage local MP3/FLAC/M4A/WAV audio engine ("MacAmp") built on `AVAudioEngine`,
+/// Classic desktop local MP3/FLAC/M4A/WAV audio engine ("Classic Audio Deck") built on `AVAudioEngine`,
 /// `AVAudioPlayerNode`, 10-band `AVAudioUnitEQ`, pre-allocated `vDSP` 20-bar spectrum analyzer,
 /// audio route recovery, Now Playing integration, and a detachable floating classic window.
 final class WinampPlayerService: ObservableObject {
@@ -689,7 +689,7 @@ final class WinampPlayerService: ObservableObject {
     func exportM3U8ToPanel() {
         guard !playlist.isEmpty else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "MacAmp-Playlist.m3u8"
+        panel.nameFieldStringValue = "AudioDeck-Playlist.m3u8"
         panel.canCreateDirectories = true
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
@@ -969,7 +969,7 @@ final class WinampPlayerService: ObservableObject {
               let track = currentTrack else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artist.isEmpty ? "MacAmp" : track.artist,
+            MPMediaItemPropertyArtist: track.artist.isEmpty ? "Classic Audio Deck" : track.artist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
@@ -984,8 +984,8 @@ final class WinampPlayerService: ObservableObject {
             ownerID: ownerID,
             itemIdentifier: "winamp:\(track.id.uuidString)",
             title: track.title,
-            artist: track.artist.isEmpty ? "MacAmp" : track.artist,
-            album: track.album.isEmpty ? "MacAmp" : track.album,
+            artist: track.artist.isEmpty ? "Classic Audio Deck" : track.artist,
+            album: track.album.isEmpty ? "Classic Audio Deck" : track.album,
             isPlaying: isPlaying,
             elapsed: currentTime,
             duration: duration,
@@ -995,7 +995,7 @@ final class WinampPlayerService: ObservableObject {
             canSkipPrevious: !playlist.isEmpty,
             artworkURLString: nil,
             artworkData: nil,
-            displayName: "MacAmp"
+            displayName: "Classic Audio Deck"
         )
         let actions = MacSuiteInternalPlaybackActions(
             onTogglePlayPause: { [weak self] in self?.togglePlayPause() },

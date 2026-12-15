@@ -215,8 +215,8 @@ struct MouseSettings: View {
                         Image(systemName: splitModeActive ? "checkmark.circle.fill" : "computermouse")
                             .foregroundStyle(splitModeActive ? Color.green : Color.accentColor)
                         Text(isKo
-                             ? "트랙패드 유지 · 마우스 휠만 따로 반전 (LinearMouse 스타일)"
-                             : "Keep Trackpad Natural · Reverse Mouse Wheel Only (LinearMouse Style)")
+                             ? "트랙패드 유지 · 마우스 휠만 따로 반전 (방향 분리)"
+                             : "Keep Trackpad Natural · Reverse Mouse Wheel Only")
                             .font(.callout.weight(.semibold))
                         Spacer()
                         if !invertVertical {

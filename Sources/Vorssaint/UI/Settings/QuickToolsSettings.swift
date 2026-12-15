@@ -395,7 +395,7 @@ struct QuickToolsSettings: View {
             HStack(spacing: 8) {
                 Image(systemName: glideNoteModeActive ? "checkmark.circle.fill" : "macbook")
                     .foregroundStyle(glideNoteModeActive ? Color.green : Color.accentColor)
-                Text(isKo ? "노치 클릭 시 바로 메모·할 일 열기 (GlideNote 스타일)" : "Open Notes & To-Dos Directly From Notch (GlideNote Style)")
+                Text(isKo ? "노치 클릭 시 바로 메모·할 일 열기" : "Open Notes & To-Dos Directly From Notch")
                     .font(.callout.weight(.medium))
                 Spacer()
                 if !glideNoteModeActive {

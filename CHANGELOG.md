@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.17.3:
+  - **Repository-Wide Trademark & Legal Compliance Hygiene**:
+    - Standardized Notch Bar naming (`Notch Bar` / `노치 바` / localized equivalents) across UI strings, all 15 localizations, search keywords, and documentation.
+    - Removed third-party commercial utility trademarks and competitor comparison copy across Settings UI, search aliases, `README.md`, `README.ko.md`, `CHANGELOG.md`, `docs/`, and code comments while preserving 100% of app features, preferences, and runtime conflict-safety checks.
+    - Updated `NOTICE` and `TRADEMARKS.md` with complete attributions for bundled libraries/datasets (`cgif`, `world-atlas`/Natural Earth, `Three.js`, Yale BSC/IAU, Stellarium, GeoNames, NASA, ESA) and clear non-bundling license disclosures for optional user-installed engines/models (`rhwp`, `LibreOffice`, `Pandoc`, `pdf2docx` MIT / `PyMuPDF` AGPL-3.0, `rclone`, `yt-dlp`, `FFmpeg`, `cloudflared`, `Supertonic`, `OmniVoice`).
+    - Added clearer copyright and third-party platform terms compliance notices in YouTube Downloader, AI Playlist DJ, `PDFFileToolsSettings`, `README.md`, `README.ko.md`, and `TRADEMARKS.md`.
 - MacSuite v1.14.0:
   - **AI YouTube Playlist DJ — Configurable X-Song Commentary Interval, Voice-Style Name Sync, Direct YouTube URL Background Player & Anti-YouTube-Clutter Speech Sanitizer (`AIPlaylistSupport` / `AIDJVoiceSupport` / `AIDJVoiceStyleCatalog` / `AIDJVoiceService` / `AIPlaylistService` / `AIPlaylistSettings` / `AIPlaylistStrings`)**:
     - **Configurable Commentary Interval (Every 1–10 Songs)**: Added `commentaryIntervalTracks` (`1...10`, default `1`) so users can have the DJ summarize recent tracks and introduce the next track every X songs instead of speaking before every single track.
@@ -19,7 +25,7 @@ All notable changes to this project are documented here. The format follows
     - Lifted the previous 14-item Favorites limit: every `AppFeature` (all 97 modules), focused sub-menu (`SettingsSectionAnchor`), and core Settings page (`General`, `Features`, `Monitor`, `Shortcuts`, `Advanced`, `About`, `Release Notes`) can now be pinned, searched, reordered, and removed via the Menu Panel Favorites editor **and** by right-clicking any item in the Settings sidebar.
 - MacSuite v1.13.0:
   - **High-Fidelity Multi-Engine Document Converter Overhaul (`DocumentConversionEngineSupport` / `PDFFileToolsService` / `PDFFileToolsSupport` / `HWPDocumentSupport` / `PDFFileToolsSettings`)**:
-    - Replaced the lossy `textutil` + CoreText `CTFramesetter` document pipeline with an automatic multi-engine layout-preserving router modeled after top GitHub open-source converters (`KnifeLemon/Filee`, `edwardkim/rhwp`, `jgm/pandoc`, `LibreOffice`, and `ArtifexSoftware/pdf2docx`).
+    - Replaced the lossy `textutil` + CoreText `CTFramesetter` document pipeline with an automatic multi-engine layout-preserving router routing across open-source local engines (`edwardkim/rhwp`, `LibreOffice`, `jgm/pandoc`, and `ArtifexSoftware/pdf2docx`).
     - **HWP / HWPX Layout-Preserving Conversion (`rhwp` v0.9.2 + `LibreOffice H2Orestart` + WebKit fallback)**: Supports 1-click SHA-256-verified installation of `edwardkim/rhwp` v0.9.2 (`macos-aarch64`, MIT) right inside **Settings › PDF · 파일 변환 › 파일 변환**, delivering full HWP 5.0 / HWPX typesetting fidelity (tables, merged cells, equations, images, headers/footers) for `HWP/HWPX → PDF`, `HWP ↔ HWPX`, `HWP/HWPX → Markdown` (preserving `_assets` images), multi-step `HWP/HWPX → DOCX`, and `PDF → editable HWPX/HWP`. Upgraded built-in `HWPDocumentSupport` fallback to preserve HWPX `colSpan`/`rowSpan` and render via WebKit A4 PDF instead of CoreText.
     - **DOC / DOCX / PPTX / XLSX / ODT / RTF / HTML / Markdown Layout Preservation**: Automatically routes Office documents through `LibreOffice` (`soffice --headless` with isolated temp profile) for full Word/Excel/PowerPoint tables, images, and styles; routes Markdown/DOCX/HTML/RTF structural conversions through `Pandoc` (`-t gfm --wrap=none`, never `textutil -convert txt`); and renders HTML/Markdown/Text to true paginated A4 PDFs via offline, JS-disabled, network-blocked macOS **WebKit (`WKWebView.printOperation`)** with full GFM pipe table support.
     - **PDF → Editable Documents (`DOCX` / `HWPX` / `HWP` / `HTML` / `MD` / `ODT` / `RTF` / `TXT`)**: Added PDF as a first-class converter input with automatic routing through `pdf2docx` (optional 1-click isolated venv install), `LibreOffice` (`writer_pdf_import`), `rhwp import-pdf`, `MarkItDown`, `pdftotext`, and a layout-aware built-in PDFKit structure extractor.
@@ -41,9 +47,9 @@ All notable changes to this project are documented here. The format follows
 - MacSuite v1.11.0:
   - **Settings Discoverability, Updated Feature Descriptions & Searchable Features Hub (`SettingsDiscoverySupport` / `SettingsSearchSupport` / `SettingsDirectory` / `SettingsView` / `FeatureHubSettings` / `CutPasteSettings`)**:
     - **Renamed `잘라내기 및 붙여넣기` to `Finder 우클릭 메뉴` (`Finder Right-Click Menu`) & Indexed All Right-Click Actions**: Renamed the sidebar & Features Hub entry from `잘라내기 및 붙여넣기` (`Cut & paste`) to **`Finder 우클릭 메뉴` / `Finder Right-Click Menu`** with a Finder menu icon (`filemenu.and.selection`), updated the combined page header to **`Finder 우클릭 · 단축키` / `Finder Menu & Shortcuts`**, added an overview header & explicit section headers on `CutPasteSettings`, and indexed all 9 Finder context-menu toggles (`압축 관리`, `임시 파일 전송`, `빠른 원클릭 변환`, `파일 변환기`, `PDF 도구`, `미디어 압축`, `이미지 OCR`, `앱 완전 제거`, `선반에 담기`) directly to the `.finderContextMenu` section anchor.
-    - **Refreshed Feature Descriptions Across Settings & Quick Strip**: Updated `FeatureHubStrings` (`descFinderCutPaste`, `descMediaTools`), `PDFFileToolsStrings` (now highlights **PDF 챕터별 분할(목차·북마크)** alongside visual edit, HWP/file conversion & Keka/Bandizip archive management), `MenuBarOrganizerStrings` (now highlights **Bartender / Ice** ⌘-drag hiding), `CloudDriveMountStrings` (all 18 SMB/SFTP/WebDAV/S3/Official Google Drive form labels localized & indexed), and `MacSuiteQuickStrip` (`PDF 편집 · 변환 · 압축`).
-    - **Smarter Bilingual Settings & Command Bar Search**: Added `FeatureDiscoverySupport` bilingual/app-name discovery aliases (`바텐더`, `반디집`, `윈앰프`, `챕터 분할`, `SMB`, `SFTP`, `WebDAV`, `Cloudflare R2`, `우클릭`, `임시 파일 전송`, etc.), Korean space-insensitive matching (`구글드라이브`, `우클릭메뉴`, `챕터분할`, `아이콘숨기기`), and multi-word AND matching (`pdf 챕터`, `우클릭 압축`).
-    - **Disabled Features Stay Discoverable**: Searching for a feature that is currently turned off (e.g. `바텐더` when `메뉴바 아이콘 정리` is uninstalled) now surfaces it clearly under **기능 (Features)** with a subtle **`꺼짐` / `Off`** badge and routes directly to its row in the Features hub for 1-click installation, plus sidebar tooltips and a friendly empty search state.
+    - **Refreshed Feature Descriptions Across Settings & Quick Strip**: Updated `FeatureHubStrings` (`descFinderCutPaste`, `descMediaTools`), `PDFFileToolsStrings` (now highlights **PDF 챕터별 분할(목차·북마크)** alongside visual edit, HWP/file conversion & built-in archive management), `MenuBarOrganizerStrings` (now highlights ⌘-drag menu bar icon hiding), `CloudDriveMountStrings` (all 18 SMB/SFTP/WebDAV/S3/Official Google Drive form labels localized & indexed), and `MacSuiteQuickStrip` (`PDF 편집 · 변환 · 압축`).
+    - **Smarter Bilingual Settings & Command Bar Search**: Added `FeatureDiscoverySupport` bilingual discovery keywords (`메뉴바 정리`, `압축`, `오디오 데크`, `챕터 분할`, `SMB`, `SFTP`, `WebDAV`, `Cloudflare R2`, `우클릭`, `임시 파일 전송`, etc.), Korean space-insensitive matching (`구글드라이브`, `우클릭메뉴`, `챕터분할`, `아이콘숨기기`), and multi-word AND matching (`pdf 챕터`, `우클릭 압축`).
+    - **Disabled Features Stay Discoverable**: Searching for a feature that is currently turned off (e.g. `메뉴바 숨기기` when `메뉴바 아이콘 정리` is uninstalled) now surfaces it clearly under **기능 (Features)** with a subtle **`꺼짐` / `Off`** badge and routes directly to its row in the Features hub for 1-click installation, plus sidebar tooltips and a friendly empty search state.
     - **In-Page Features Hub Search & Filter (`설정 › 기능`)**: Added an instant search bar (matching titles, descriptions, and bilingual keywords) plus **`전체` / `설치됨` / `미설치 · 꺼짐`** filter pills right inside Settings › Features so users can easily discover every capability in MacSuite.
 - MacSuite v1.10.1:
   - **Eliminated Duplicate `MacSuite >` Submenus in Finder Right-Click Menu (`FinderContextMenuProtocol` / `FinderContextMenuService` / `UpdateInstallerSupport` / `build.sh`)**:
@@ -64,9 +70,9 @@ All notable changes to this project are documented here. The format follows
     - **SFTP (Mac Pro / VM / Linux Servers), WebDAV (Synology / Nextcloud / Koofr / pCloud), and S3 (Cloudflare R2 / AWS / MinIO / B2)**: Full non-interactive multi-protocol local mounting with SSH key picker, optional bucket/remote subpath targeting, Cloudflare R2 `region=auto` & `no_check_bucket` presets, `rclone obscure -` stdin-only password obscuring, and zero-argv Keychain secret injection (`RCLONE_CONFIG_<REMOTE>_PASS` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`).
     - **Reusable Personal Google OAuth Default**: Save your personal Google Cloud OAuth Client ID/Secret once in Keychain to automatically apply it to all `rclone` Google Drive accounts and permanently avoid `oauth@rclone.com` `403 rate_limit_exceeded` blocks.
 - MacSuite v1.8.0:
-  - **MacAmp Classic MP3 Player — Retro Winamp 2.x Homage Audio Player (`WinampPlayerSupport` / `WinampPlayerService` / `WinampDeckView` / `WinampPlayerSettings` / `WinampPlayerStrings`)**:
-    - Added a full local MP3, FLAC, M4A, AAC, WAV, and AIFF audio player inspired by classic Winamp 2.x decks, featuring a brushed dark metallic bezel, green LCD elapsed/remaining timer, scrolling marquee track readout, kbps/kHz badges, volume/balance sliders, real-time 20-band Accelerate `vDSP_DFT` FFT spectrum analyzer with peak-hold gravity (zero-allocation pre-allocated buffers, automatically gated when hidden or windowshaded), working 10-band graphic EQ (`AVAudioUnitEQ`, 60 Hz–16 kHz) with preamp and 12 presets, M3U/M3U8 playlist import/export, drag-and-drop files & folders, `MacSuiteAudioCoordinator` integration, macOS Now Playing & media-key support (`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`), and a detachable always-on-top floating classic window with top-edge-anchored Windowshade mode.
-  - **Cloud Drive Mount — RaiDrive-Style Multi-Account Google Drive Local Mount (`CloudDriveMountSupport` / `CloudDriveMountService` / `CloudDriveMountSettings` / `CloudDriveMountStrings`)**:
+  - **Classic Audio Deck — Classic Desktop Audio Player (`WinampPlayerSupport` / `WinampPlayerService` / `WinampDeckView` / `WinampPlayerSettings` / `WinampPlayerStrings`)**:
+    - Added a full local MP3, FLAC, M4A, AAC, WAV, and AIFF classic desktop audio player, featuring a brushed dark metallic bezel, green LCD elapsed/remaining timer, scrolling marquee track readout, kbps/kHz badges, volume/balance sliders, real-time 20-band Accelerate `vDSP_DFT` FFT spectrum analyzer with peak-hold gravity (zero-allocation pre-allocated buffers, automatically gated when hidden or windowshaded), working 10-band graphic EQ (`AVAudioUnitEQ`, 60 Hz–16 kHz) with preamp and 12 presets, M3U/M3U8 playlist import/export, drag-and-drop files & folders, `MacSuiteAudioCoordinator` integration, macOS Now Playing & media-key support (`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`), and a detachable always-on-top floating classic window with top-edge-anchored Windowshade mode.
+  - **Cloud Drive Mount — Multi-Account Cloud & Network Drive Local Mount (`CloudDriveMountSupport` / `CloudDriveMountService` / `CloudDriveMountSettings` / `CloudDriveMountStrings`)**:
     - Added multi-account Google Drive mounting into Finder (`~/CloudDrives/<DriveName>`) powered by macOS native NFS (`rclone nfsmount`) with zero `sudo`, zero macFUSE kernel extension, and full Apple Silicon compatibility.
     - Supports per-account Display Name (NFC Unicode sanitized), Read-Only toggle, VFS Cache Mode (`full` / `writes` / `minimal`), Auto-Mount on launch, `Shared with me`, Shared Drive (Team Drive) ID, optional custom OAuth Client ID/Secret (passed strictly via environment variable, never `argv`), live Google Drive quota bars, Keychain-encrypted isolated `0600` `rclone.conf`, OAuth token/secret redaction in error diagnostics, `.metadata_never_index` Spotlight protection, and `getfsstat` stale NFS mount cleanup on startup.
   - **Temporary File Share Title Fix & Multi-Connection Chunked Resumable Large-File Downloads (`TailscaleFileShareSupport` / `TailscaleFileShareService` / `TailscaleFileShareStrings` / `TailscaleFileShareSettings` / `ResumableDownloadSupport` / `ResumableDownloadService`)**:
@@ -74,11 +80,11 @@ All notable changes to this project are documented here. The format follows
     - Upgraded the local share HTTP server with strong `ETag` (`stat` inode + size + mtime), RFC 9110 `If-Range` validation, `Content-Encoding: identity`, `Cache-Control: no-store, private, no-transform`, and an authenticated `?meta=1` transfer metadata endpoint.
     - Upgraded the zero-install browser download landing page with a File System Access API (`showSaveFilePicker`) 8 MiB × 4-worker parallel chunked auto-retrying resumable downloader (with pause/resume and copyable `curl -L -C -` fallback) and added a built-in native MacSuite multi-connection segmented resumable downloader (`ftruncate` + `pwrite` + `fsync` + atomic `.macsuite-resume.json` checkpoints + strict HTTP `206`/`Content-Range` verification + quarantine xattr + atomic `RENAME_EXCL` commit) right inside the Temporary File Share page.
 - MacSuite v1.7.0:
-  - **Built-in Archive Manager & Finder Right-Click Compression / Extraction — Bandizip & Keka Replacement (`ArchiveManagerSupport` / `ArchiveManagerService` / `ArchiveManagerView` / `FinderContextMenuProtocol` / `FinderContextMenuService` / `CSystemBridge`)**:
+  - **Built-in Archive Manager & Finder Right-Click Compression / Extraction (`ArchiveManagerSupport` / `ArchiveManagerService` / `ArchiveManagerView` / `FinderContextMenuProtocol` / `FinderContextMenuService` / `CSystemBridge`)**:
     - Added full Finder right-click (`MacSuite >`) archive actions for any file, folder, or archive: **스마트 압축 풀기 (Smart Extract)**, **여기에 바로 풀기 (Extract Here)**, **압축 파일 미리보기… (Preview Archive)**, **ZIP으로 빠르게 압축 (Quick Compress to ZIP)**, **압축 설정 · 암호 넣기… (Compress with Options & Password)**, and **각 항목을 개별 ZIP으로 압축 (Separate ZIP per Item)**.
     - Added a full **압축 관리 (Archive Manager)** tab inside `PDF · 파일 변환 · 압축 관리` (and replaced the legacy `.pickerStyle(.segmented)` tab bar with leak-free pill tabs) supporting ZIP, 7Z, TAR.GZ, TAR.XZ, TAR.ZST, TAR.BZ2, and TAR creation, compression levels, password protection with native `NSSecureTextField` modal on Finder extraction, 7Z filename header encryption & split volumes (auto-detected when `7zz` is installed), automatic `.DS_Store` / `__MACOSX` / `._*` AppleDouble exclusion for Windows compatibility, archive entry preview with search and selective extraction, integrity testing, and automatic Windows Korean **CP949** ZIP filename repair via pure-Swift ZIP Central Directory parsing (`UTF-8` → `0x7075` → `CP949`).
     - Hardened every archive operation: passwords are fed strictly over an isolated PTY (`macsuite_pty_run_with_password`) with `TCSAFLUSH`-safe timing, `ECHO` disabled, `memset_s` memory wiping, and zero passwords in `argv`/environment/logs; extraction runs inside a private `0700` staging directory with Zip-Slip, symlink-escape, device/FIFO/setuid stripping, 50k entry / 64 GiB / 200× zip-bomb guards, `com.apple.quarantine` propagation (`XATTR_NOFOLLOW`), and atomic `renamex_np(..., RENAME_EXCL)` commits.
-  - **Tailscale Extended Secondary Monitor — Wireless iPad, iPhone, Mac & Windows Sidecar Over Tailscale (`TailscaleDisplaySupport` / `TailscaleDisplayService` / `TailscaleDisplayCardView` / `DisplayModeSettings` / `TailscaleQuickSettings` / `MacSuiteQuickStrip`)**:
+  - **Tailscale Extended Secondary Monitor — Wireless iPad, iPhone, Mac & Windows Extended Display Over Tailscale (`TailscaleDisplaySupport` / `TailscaleDisplayService` / `TailscaleDisplayCardView` / `DisplayModeSettings` / `TailscaleQuickSettings` / `MacSuiteQuickStrip`)**:
     - Turns any Tailscale-connected device (iPad, iPhone, another MacBook, Windows PC, or Android) into a real macOS extended secondary monitor with **zero client app installation** via a built-in browser/PWA viewer and scannable QR code.
     - Creates a dedicated second `CGVirtualDisplay` with distinct hardware identity (`0x4D53`/`0x5645`, serial `0x4D53_0002`, `"MacSuite Extended Display"`, excluded from headless physical-display detection), arranges it flush to the Right / Left / Above / Below of the primary display, supports device-tailored presets (iPad Pro 13"/11", iPad mini, iPhone Landscape, MacBook 16:10, Windows FHD, QHD, 21:9) plus 1-click client viewport Auto-Fit, and streams via ScreenCaptureKit (`SCStream`) with idle-frame skipping, dedicated hardware ImageIO JPEG encoding, and sliding-window ACK backpressure.
     - Hardened strictly to Tailscale: both HTTP and native `NWProtocolWebSocket` listeners bind exclusively to the local Tailscale IPv4 (`100.64.0.0/10`), enforce CGNAT/ULA/loopback peer allowlists, DNS-rebinding `Host` checks, CSWSH `Origin` checks, 128-bit fragment-only (`#t=`) session tokens with constant-time compare + per-IP failure rate limiting, strict teardown order (`SCStream.stop` → listeners → `CGVirtualDisplay`), and opt-in remote touch/mouse input (default OFF, strictly clamped to the extended monitor's global bounds).
@@ -113,7 +119,7 @@ All notable changes to this project are documented here. The format follows
     - Added **Auto-Open Finder on Connect** (enabled by default for manual connects/new accounts; quiet for background login/wake mounts), optional lifecycle-managed **Desktop Shortcuts** (`~/Desktop/<DriveName>` symlinks tagged with explicit MacSuite ownership xattr and verified strictly inside `~/CloudDrives/` before creation/removal), a 1-click **Reveal for Sidebar (`⌃⌘T`)** button, clickable mount paths + 1-click copy path, a direct **Open in Finder** action on the connected banner, and a 1-click **Cloud Drive Quick Bar** right inside the MacSuite Menu Bar panel to open or connect any drive immediately.
 - MacSuite v1.8.4:
   - **Fixed macOS NFS `EBUSY (exit status 16)` Mount Failure & Busy-Unmount Hangs (`CloudDriveMountService` / `CloudDriveMountSupport`)**:
-    - Reversed macOS NFS unmount order to run `/sbin/umount` → `/sbin/umount -f` **while `rclone` is still alive** (unmounting in ~15 ms even with open files in Finder/MacAmp) and removed `/usr/sbin/diskutil unmount force` (which hung indefinitely on busy macOS NFS mounts), then cleanly terminating `rclone` and any verified orphan `rclone nfsmount` processes.
+    - Reversed macOS NFS unmount order to run `/sbin/umount` → `/sbin/umount -f` **while `rclone` is still alive** (unmounting in ~15 ms even with open files in Finder/Classic Audio Deck) and removed `/usr/sbin/diskutil unmount force` (which hung indefinitely on busy macOS NFS mounts), then cleanly terminating `rclone` and any verified orphan `rclone nfsmount` processes.
     - Eliminated the false `"Mounted"` blue banner race caused by pre-existing stale mounts: `mountSync` now verifies the target path is unmounted before launching `rclone`, requires both the new `NFS Server running at` banner and kernel mount presence plus a settle check, clears stale `statusMessage` banners on error, and automatically falls back to a clean sibling folder (`<name> (2)`) if an older crash left the primary folder kernel-wedged (`EBUSY 16`).
 - MacSuite v1.8.3:
   - **Major Reliability Overhaul for Cloud Drive Mount (`CloudDriveMountSupport` / `CloudDriveMountService` / `CloudDriveMountSettings`)**:
@@ -123,11 +129,11 @@ All notable changes to this project are documented here. The format follows
     - Added macOS sleep/wake (`NSWorkspace.didWakeNotification`), network transition (`NWPathMonitor`), 15-second idle-gated health watchdog (detecting external Finder ejects), bounded exponential-backoff auto-reconnect (`3s -> 8s -> 20s`), safe `.DS_Store`-only mountpoint sweeping (never shadowing user files), and flush-first `SIGTERM -> umount -> diskutil unmount force` parallel shutdown.
     - Added in-place **Google Re-authentication** (`rclone config reconnect`), inline per-account settings editor (rename, read-only, auto-mount, cache mode, shared-with-me, clear cache, refresh quota), and a **1-click SHA-256-verified official `rclone` auto-installer** (zero Homebrew / zero sudo).
 - MacSuite v1.8.2:
-  - **Fixed App Crash (`EXC_BAD_ACCESS` in `objc_release`) When Closing MacAmp Floating Window (`WinampPlayerService`)**:
+  - **Fixed App Crash (`EXC_BAD_ACCESS` in `objc_release`) When Closing Classic Audio Deck Floating Window (`WinampPlayerService`)**:
     - Set `isReleasedWhenClosed = false` and `isRestorable = false` on `WinampFloatingWindow` (`NSWindow` subclass) so AppKit no longer performs an unbalanced extra `objc_release` when closing the ARC-owned floating window.
     - Hardened `closeFloatingWindow()` and `NSWindow.willCloseNotification` cleanup (`handleExternalWindowWillClose` / `detachFloatingWindow`) to `orderOut(nil)` and detach observers immediately while deferring `win.close()` and `win.contentViewController = nil` to the next main-runloop turn so SwiftUI button actions and AppKit's event autorelease pool unwind safely.
 - MacSuite v1.8.1:
-  - **Fixed Silent MP3 Playback in MacAmp (`WinampPlayerService`)**:
+  - **Fixed Silent MP3 Playback in Classic Audio Deck (`WinampPlayerService`)**:
     - Diagnosed and fixed CoreAudio `kAudioUnitErr_FormatNotSupported (-10868)` when playing mono (1-channel) MP3s (e.g. voice/lecture recordings) or non-48 kHz MP3s (44.1 kHz, 22.05 kHz, 24 kHz, 16 kHz) on 48 kHz macOS output devices: `AVAudioUnitEQ` requires matching input and output formats, whereas `eqNode -> mainMixerNode` previously passed `format: nil` (defaulting to stereo 48 kHz).
     - Unified audio graph reconnection (`reconnectAudioGraph`) to reset the engine, connect both `playerNode -> eqNode` and `eqNode -> mainMixerNode` with the track's `processingFormat` (letting `mainMixerNode` handle sample-rate conversion and mono-to-stereo upmixing, and bypassing EQ cleanly for >2-channel surround files), bypass EQ bands above Nyquist on low sample-rate tracks, and call `engine.prepare()` before start.
     - Optimized large folder imports (>20 files, such as cloud-mounted Google Drive libraries) to populate lightweight playlist items immediately without forcing upfront cloud downloads of hundreds of files.
@@ -144,7 +150,7 @@ All notable changes to this project are documented here. The format follows
 - MacSuite v1.6.6:
   - **macOS 26 Solid-Blue Toggle Knob Fix (`MacSuiteSwitchControl` / `MacSuiteSwitchToggleStyle`)**:
     - Fixed an intermittent macOS 26 Tahoe Liquid Glass `NSSwitch` compositing issue where switch toggles inside `NSHostingView` rendered as a solid blue capsule without the white thumb knob right after installation or launch.
-    - Introduced a Core Graphics-drawn `MacSuiteSwitchControl` (`NSControl`) + `MacSuiteSwitchToggleStyle` matching native macOS 26 pill-switch geometry, native `AXSwitch` VoiceOver semantics, keyboard Spacebar/focus-ring support, tinting, control sizes, light/dark & Increase Contrast appearances, and `.labelsHidden()` / grouped-`Form` layouts across all Settings pages, Menu Panel, Dynamic Island, Quick Launcher, and Recorder surfaces.
+    - Introduced a Core Graphics-drawn `MacSuiteSwitchControl` (`NSControl`) + `MacSuiteSwitchToggleStyle` matching native macOS 26 pill-switch geometry, native `AXSwitch` VoiceOver semantics, keyboard Spacebar/focus-ring support, tinting, control sizes, light/dark & Increase Contrast appearances, and `.labelsHidden()` / grouped-`Form` layouts across all Settings pages, Menu Panel, Notch Bar, Quick Launcher, and Recorder surfaces.
   - **Music-Only Playback Without DJ (`AIPlaylistService` / `AIPlaylistSettings` / `AIPlaylistSupport` / `AIPlaylistStrings`)**:
     - Added a first-class **AI DJ hosting (`AI DJ 진행 사용`)** master toggle (default OFF for clean music-only playback; preserves ON for existing users who already configured Supertonic-3 or OmniVoice).
     - When OFF, hides Voice DJ configuration, DJ hosting prompt, listener postcard, and DJ subtitles/badges; skips all DJ speech synthesis and opening/transition scripts; and switches the LLM curation prompt to a compact pure-music schema focused purely on official song selection. Turning DJ OFF mid-speech seamlessly skips straight into the song.
@@ -205,13 +211,13 @@ All notable changes to this project are documented here. The format follows
   - **Safe RustDesk & Remote Privacy Helper (`TailscaleQuickService` / `TailscaleQuickSettings` / `main.swift`)**:
     - Auto-detects locally installed `/Applications/RustDesk.app` and version (`1.4+` built-in macOS Privacy Mode support), adding 1-click **`RustDesk`** Tailscale-IP quick-connect buttons per peer (`rustdesk://connection/new/<tailscale-ip>` with validated `--connect` fallback).
     - Added a safe **Remote Privacy Helper (`원격 프라이버시 도우미`)** card guiding users through RustDesk's built-in Privacy Mode and Apple Silicon High Performance Screen Sharing (`vnc://`), plus a non-destructive 1-click **`Restore Display Gamma` (`CGDisplayRestoreColorSyncSettings()`)** button and safe SSH CLI flag **`MacSuite --restore-display`** (zero local HID hijacking or lockout risk).
-  - **Raycast-Style `⌥Space` Launcher & Window Tiling Enhancements (`CommandBarSettings` / `CommandBarCatalog` / `WindowLayoutSupport`)**:
+  - **Quick Launcher `⌥Space` & Window Tiling Enhancements (`CommandBarSettings` / `CommandBarCatalog` / `WindowLayoutSupport`)**:
     - Added bilingual Korean/English natural search keywords (`창 정리`, `화면 분할`, `왼쪽`, `최대화`, `left half`, `tile`, `maximize`, `center`, etc.) to all 45 window layout actions in `⌥Space` Command Bar.
     - Added a 1-click **`⌥Space App Launch & Window Tiling`** quick-enable strip and window-tiling example chip in Command Bar settings.
-  - **GlideNote-Style Notch Notes & Checklist Upgrades (`ScratchpadSupport` / `ScratchpadService` / `NotchScratchpadView` / `ScratchpadView` / `QuickToolsSettings`)**:
-    - Added live task progress pills (`completed/total`), inline **`+ Add to-do` (`+ 할 일 추가`)** quick-entry bar usable right inside checklist view, undoable **`Move completed tasks to bottom`** and **`Clear completed tasks`** actions, and an optional automatic GlideNote-style sort-on-check preference (`scratchpadAutoSortCompletedTasks`).
-    - Added a 1-click **`Set as Notch Home (GlideNote Style)`** button in Scratchpad settings so clicking the notch opens notes & checklists directly.
-  - **LinearMouse-Style Split Scroll Quick Controls (`ScrollWheelSupport` / `MouseSettings`)**:
+  - **Notch Notes & Checklist Upgrades (`ScratchpadSupport` / `ScratchpadService` / `NotchScratchpadView` / `ScratchpadView` / `QuickToolsSettings`)**:
+    - Added live task progress pills (`completed/total`), inline **`+ Add to-do` (`+ 할 일 추가`)** quick-entry bar usable right inside checklist view, undoable **`Move completed tasks to bottom`** and **`Clear completed tasks`** actions, and an optional automatic sort-on-check preference (`scratchpadAutoSortCompletedTasks`).
+    - Added a 1-click **`Set as Notch Home`** button in Scratchpad settings so clicking the notch opens notes & checklists directly.
+  - **Split Scroll Direction Quick Controls (`ScrollWheelSupport` / `MouseSettings`)**:
     - Added a live macOS Natural Scrolling (`com.apple.swipescrolldirection`) indicator and 1-click **`Keep Trackpad Natural · Reverse Mouse Wheel Only`** setup card in Mouse & Trackpad settings, paired with quick toggles for discrete **`Linear Lines/Notch`** scrolling and **`Disable Mouse Acceleration`**.
   - **AI Playlist DJ Hosting Style Prompt & Example Chips (`AIPlaylistSupport` / `AIDJVoiceSupport` / `AIPlaylistLLMClient` / `AIPlaylistService` / `AIPlaylistSettings`)**:
     - Added a customizable **`DJ hosting style prompt` (`DJ 진행 방식 프롬프트`)** field with **6 curated example chips** (Late-night FM, Witty duo banter, Music critic notes, Short & minimal, Casual friend, Morning drive hype) safely delimited inside `<dj_hosting_style>` for playlist intros, track commentary, continuation sets, and listener postcards (bypassed cleanly during crisis safety handling).
@@ -272,7 +278,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - MacSuite v1.5.4:
   - **Finder Right-Click Submenu (`MacSuite >`)**:
-    - Embedded a sandboxed Finder Sync Extension (`MacSuiteFinderSync.appex`) displaying a Keka-style `MacSuite >` submenu in Finder and Desktop right-click menus filtered automatically to the selected file types.
+    - Embedded a sandboxed Finder Sync Extension (`MacSuiteFinderSync.appex`) displaying a `MacSuite >` submenu in Finder and Desktop right-click menus filtered automatically to the selected file types.
     - Supports immediate background actions (Add to Shelf, Quick 1-click file conversion beside the source file without overwriting, and Image OCR to clipboard) alongside pre-loaded MacSuite windows (Temporary File Share with single- and multi-item auto-ZIP staging, File Converter, PDF Tools, Media Compress/GIF Maker, and App Uninstaller for non-system `.app` bundles).
     - Added Finder right-click menu settings in Settings › Finder with master toggle, live `pluginkit` status, one-click Enable & Re-register + System Settings link, Select All / Essentials Only presets, and per-action visibility toggles.
 
@@ -313,7 +319,7 @@ All notable changes to this project are documented here. The format follows
   - **All-Keyboard Shortcuts & External Magic Keyboard Protection (`KeyboardMapper`)**: switched background event tap to `.cghidEventTap` (falling back to `.cgSessionEventTap`), added Carbon `RegisterEventHotKey` base fallback for all modifier-bearing non-`.sendShortcut` rules (including `optional: any`) with 80 ms dedupe guard, replaced `IOHIDManagerOpen` with `IOServiceAddMatchingNotification` (zero extra Input Monitoring prompt) plus staggered Bluetooth/wake retries, added Apple DualTransport (`0x05AC` USB ↔ `0x004C` Bluetooth) device matching and specificity-ordered `.builtInOnly` / `.externalOnly` scoping so `Fn ↔ Left ⌘` never breaks external Magic Keyboard shortcuts, added External Keyboard modifier layout presets (`Standard` / `⌃→⌘ · ⌥→⌃ · ⌘→⌥` / `⌃↔⌘`), System Settings modifier conflict detection, and a live Key Test diagnostic strip.
   - **Built-in SHA-256-Verified `cloudflared` Auto-Installer & Browser Landing Page (`TailscaleFileShare`)**: automatically downloads and verifies the official pinned arm64 `cloudflared` binary (`2026.11.2`) with tar-slip protection and atomic install (zero Homebrew/Terminal needed), waits for `trycloudflare.com` DNS propagation via DNS-over-HTTPS (`1.1.1.1` → `dns.google`) without poisoning macOS `mDNSResponder`, serves a clean browser download landing page (auto-download `?dl=1` for standard links, explicit `POST` button for one-time links so chat/browser prefetches never consume them), and finishes downloads with a graceful TCP FIN flush.
   - **Compact Notch-Safe AI Token Gauge Bar, Zero-Jump Popover/Settings & Menu Bar Icon Recovery**: narrowed dual-bar menu gauge to `48 pt/provider` (`~102 pt` for 2 providers) with high-contrast dynamic borders, fixed Codex & Claude rate-limit ingestion edge cases, added live preview & notch-occlusion warning with 1-click position reset, added zero-jump pre-anchored popover opening and Settings window stability (no longer shoved by popovers or moved across clicks/Spaces), and fixed `MenuBarOrganizerService` trapping MacSuite's own icons on recreation with actionable recovery controls.
-  - **Discoverable Universal Mouse & Bluetooth Controller Key Settings**: added `.mouseButtonShortcuts` to the default Essential preset with one-time v1.4.0 upgrade migration, moved **Mouse Button & Bluetooth Controller Shortcuts** to the top of **Settings › Mouse**, made the Universal Mouse & Bluetooth Controller mapper always visible with auto-enable on preset/rule addition and running-app conflict warnings (`Logi Options+`, `Mac Mouse Fix`, `LinearMouse`, `SteerMouse`).
+  - **Discoverable Universal Mouse & Bluetooth Controller Key Settings**: added `.mouseButtonShortcuts` to the default Essential preset with one-time v1.4.0 upgrade migration, moved **Mouse Button & Bluetooth Controller Shortcuts** to the top of **Settings › Mouse**, made the Universal Mouse & Bluetooth Controller mapper always visible with auto-enable on preset/rule addition and running-app conflict detection for competing mouse utilities.
   - **TailIME Machine-Bound `0600` Identity Store & 1-Click Keychain Recovery**: stores MacSuite's Curve25519 identity key in an owner-only `0600` machine-bound (`IOPlatformUUID`) local file excluded from backups (`NSURLIsExcludedFromBackupKey`), eliminating recurring `"키체인 접근 허용 필요"` lockouts across app updates while transparently migrating existing Keychain keys to preserve all Tailscale pairings and adding dual recovery buttons (**Unlock Keychain Once** / **Recover with Fresh Local Key**) in both TailIME Settings and the Menu Panel quick strip.
   - **Zero-Buffering AI YouTube Playlist Playback (`AIPlaylistService`)**: replaced HTTP-403-prone direct `yt-dlp -g` streaming with a rolling local `.m4a` cache (`~/Library/Caches`, LRU 15 files / 150 MB, swept on launch & quit), N+1 background prefetch with in-flight coalescing, `setsid` process-group cancellation (cleanly terminating both `yt-dlp` and `ffmpeg` on skip), and actionable `yt-dlp` error classification with a 1-click update button.
   - **Global UI Layout & Korean Typography Audit**: widened cramped pickers/recorders, added `ViewThatFits` responsive wrapping and `.fixedSize(horizontal: false, vertical: true)` across Settings and Menu Panel views to eliminate clipped Korean labels and awkward line breaks.
@@ -333,12 +339,12 @@ All notable changes to this project are documented here. The format follows
   - Added per-page and per-file progress percentages across PDF merge/extract/delete/rotate/image export and batch file conversions.
 
 - MacSuite v1.2.0:
-  - Added **Menu Bar AI Token & Quota Bar** (`AppFeature.aiTokenBar`): standalone CodexBar/ClaudeBar-style live menu bar status item for Claude, Codex, Cursor, OpenCode, and GitHub Copilot (works independently without Dynamic Island), featuring dual session/weekly quota gauge bars, percentage/token/compact modes, reset countdowns, and a detailed dropdown popover.
+  - Added **Menu Bar AI Token & Quota Bar** (`AppFeature.aiTokenBar`): standalone live menu bar status item for Claude, Codex, Cursor, OpenCode, and GitHub Copilot (works independently without Notch Bar), featuring dual session/weekly quota gauge bars, percentage/token/compact modes, reset countdowns, and a detailed dropdown popover.
   - Added **Visual Page-by-Page PDF Editor** inside **PDF & File Converter**: interactive thumbnail grid with drag-and-drop page reordering, clockwise/counter-clockwise rotation, duplicate, delete, multi-select batch operations, multi-PDF page insertion, 40-step Undo/Redo, and non-destructive PDF export.
   - Added **Worldwide Radio Player** (`AppFeature.worldRadio`): interactive 3D Natural Earth orthographic globe with Radio Browser HTTPS station directory, geographic city clustering, Korean/English country alias & genre search, favorites, weighted random city jump, background `AVPlayer` streaming with timed track metadata, sleep timer, and Menu Panel quick strip control.
   - Added **Keyboard Shortcuts, Per-Keyboard HID Remapper & 1-Click Korean/English Setup** (`AppFeature.keyboardMapper`): everyday Karabiner-Elements alternative supporting global App/Folder/Window/Action shortcuts (with `optional: any` modifier matching), Home/End (+ Shift) line navigation with terminal exclusions, per-keyboard and global `IOHIDServiceClient` multi-mapping (`Fn / Globe 0xFF00000003`, L/R modifiers, Caps Lock, `\ → ⌦`, F13–F20) with hotplug/sleep-wake/crash/uninstall recovery, 1-click Korean/English presets, and a strictly read-only `karabiner.json` preview importer.
   - Added **Universal Mouse & Bluetooth Controller Button / Thumb-Wheel Mapper**: Logi Options+ alternative supporting Middle Click (button 2), buttons 3–31, side/thumb wheel, generic Bluetooth/USB HID controllers & remotes (`IOHIDManager`), and user-space Logitech HID++ 2.0 (`0x1B04` `REPROG_CONTROLS_V4`) diversion with clean restore; direct 18-action Window Layout invocation, button-held drag Move/Resize windows (with edge snapping & Escape cancel), continuous thumb-wheel document/web zoom (per-app pinch gesture or `⌘+`/`⌘-`), per-device & per-app profiles, and generic presets.
-  - Added **Complete 18-Action Rectangle-Compatible Window Management**: added `.maximizeHeight`, `.makeSmaller`, and `.makeLarger` to `WindowLayoutService`, configurable resize step points & Almost-Maximize margin, 1-click Rectangle 18-action preset, and a read-only `com.knollsoft.Rectangle.plist` / JSON importer with conflict preview.
+  - Added **Complete 18-Action Window Management**: added `.maximizeHeight`, `.makeSmaller`, and `.makeLarger` to `WindowLayoutService`, configurable resize step points & Almost-Maximize margin, 1-click 18-action preset, and a read-only external `.plist` / `.json` shortcut importer with conflict preview.
   - Moved **Tailscale Temporary File Share** (`AppFeature.tailscaleFileShare`) into its own dedicated Settings page under **Files** (while remaining accessible from Tailscale Quick Panel) and extended expiry presets up to **3 days, 7 days, 30 days, and Unlimited (until manually stopped)**.
 - MacSuite v1.1.2: added an always-visible in-app **Update** button in the Menu Panel footer and enabled settings- and permission-preserving self-updates for persistently signed MacSuite DMGs (`Tools/make-dmg.sh` now signs release DMGs and `UpdateInstallerSupport` enforces pinned leaf-certificate `codesign` verification without failing Apple Gatekeeper on persistent self-signed builds).
 - Added **YouTube Downloader** (`AppFeature.youtubeDownloader`) for saving YouTube video (MP4: Best / 4K / 1080p / 720p / 480p) and audio (M4A / MP3 / WAV) with a one-click SHA-256-verified standalone `yt-dlp_macos` installer, zero-shell argument handling, live progress, cancel, and Finder reveal.
@@ -358,12 +364,12 @@ All notable changes to this project are documented here. The format follows
 - Battery Charge Limit SMC daemon with charge cap (50-95%), hysteresis, MagSafe LED sync, Top-Up to 100%, Force Discharge with sleep safety, battery temperature heat protection, daily scheduled Top-Up, and 4-stage calibration.
 - Menu Bar Organizer with Normal and Enhanced floating popup bar modes, notch-friendly icon spacing presets, and display topology auto-rules.
 - Display Resolution & HiDPI module for external and built-in displays with refresh rate switching and a 15-second auto-revert safety guard.
-- Universal Bluetooth Earphones & Mic Lock module supporting AirPods and all standard third-party Bluetooth earphones/headphones (Sony, Bose, Galaxy Buds, Beats, etc.) with one-click connect/disconnect and automatic microphone lock to prevent SCO audio quality drops.
+- Universal Bluetooth Earphones & Mic Lock module supporting all standard Bluetooth earphones and headphones with one-click connect/disconnect and automatic microphone lock to prevent SCO audio quality drops.
 - Tailscale Quick Panel with peer status, one-click IP copy, SSH and Screen Sharing launchers, quick ping, and Exit Node switching.
-- Always-Block Apple Music / iTunes launch protection (`noTunes` behavior) without requiring Accessibility permission.
+- Always-Block Apple Music / iTunes launch protection without requiring Accessibility permission.
 
 ### Changed
-- Rebranded independently as MacSuite (`com.wmyung.macsuite`) with original geometric icon, clean-room Dynamic Island tour GIF, bundled `LICENSE.txt` and `NOTICE.txt`, and GPLv3 legal notices in About settings.
+- Rebranded independently as MacSuite (`com.wmyung.macsuite`) with original geometric icon, clean-room Notch Bar tour GIF, bundled `LICENSE.txt` and `NOTICE.txt`, and GPLv3 legal notices in About settings.
 
 ## [3.4.5] - 2026-11-25
 
@@ -374,7 +380,7 @@ This update reduces the work Vorssaint does at startup and improves window switc
 - The Command Bar calculator handles arithmetic with units, including rates such as `100 km / 2 h to km/h` and mixed measurements such as `5 ft 11 in in cm`. You can reuse the result in the next calculation. Thanks to @iva-zhu and @andy-kelly.
 - Keep Awake can keep an automatic session active through a brief charger interruption. Choose a delay of up to 60 seconds in the Power rule. The default is zero. Thanks to @ywu73 and @Backware.
 - Save current preferences to the XDG settings file from Settings > Advanced > Backup. The confirmation shows where the file will be saved. Saved settings and exported backups are readable only by their owner. Use a destination that supports private files. Thanks to @whizzzkid.
-- Dynamic Island can show Cursor's active project, new turns and completion notices from local transcripts. Thanks to @Arhurpro77.
+- Notch Bar can show Cursor's active project, new turns and completion notices from local transcripts. Thanks to @Arhurpro77.
 - AI Agents shows Cursor token usage when a local transcript includes a dated response with usage counts. It picks up corrected counters. Spending, trends and activity identify partial costs when usage or pricing is missing. The trend chart distinguishes an unmeasured interval from a measured zero. Thanks to @iva-zhu.
 
 ### Changed
@@ -386,17 +392,17 @@ This update reduces the work Vorssaint does at startup and improves window switc
 
 ### Fixed
 - AI Agents includes GPT-6.2 Astra, Sol and Astra Law usage in API cost estimates and budget alerts when a rate is available. Thanks to @CommanderCRM for reporting the missing estimates.
-- Camera Preview fits the camera image inside the floating mirror and Dynamic Island, including wide and portrait video. Thanks to @iva-zhu and @amithm7.
+- Camera Preview fits the camera image inside the floating mirror and Notch Bar, including wide and portrait video. Thanks to @iva-zhu and @amithm7.
 - The Homebrew installed-package filter fits the menu panel with long labels and package counts. The selected option keeps keyboard focus when the filter changes layout. Thanks to @blakster and @andrewcdelaney.
-- Dynamic Island keeps the Explore search text when a query has no matches, so typing and deleting continue from the cursor. Thanks to @imuhammadnadeem and @kaiwenfa.
+- Notch Bar keeps the Explore search text when a query has no matches, so typing and deleting continue from the cursor. Thanks to @imuhammadnadeem and @kaiwenfa.
 - After sleep, Fan Control retries a saved curve if the hardware needs time to respond and the app can confirm it handed its own session back to the system. It preserves another controller’s active session and respects the hardware’s safety limits. If a handoff is uncertain, the app keeps checking and enables Apply once it confirms system control. Use Apply to rearm the saved curve. The panel shows the reason for a safety stop when the helper can identify it. Thanks to @SanRive.
 - The uninstaller and cleaner count files next to symbolic links. Nested app components are detected, and wallpaper scans still skip packages. Thanks to @retomi and @salvatoremiceli.
 - Cleaner keeps preferences, support files and caches it can match to audio plugins found in the standard plugin folders. It checks again before moving a selected item to the Trash. Caches and logs that only share a vendor with an installed plugin stay unchecked. Cleaner leaves a login item in place when it cannot confirm that the executable is gone or when moving it would require an administrator password. Thanks to @heisdanne and @imuhammadnadeem.
 - Monitor speakers that stay silent at zero volume can play again when you turn the volume up. Restoring sound respects the configured volume limit. The limit still applies if you switch audio outputs or turn off speaker controls mid-adjustment. Vorssaint verifies the monitor’s connection before sending an unmute. The mixer and volume indicator show mute only when the monitor confirms it. Switching outputs during an adjustment no longer sends the volume feedback sound to the new output. Thanks to @trenaryja.
-- Dynamic Island lets macOS handle volume keys on USB outputs that lack a compatible main volume control. If an output cannot provide a reliable volume step or confirm a change, subsequent presses also go to macOS, including fine steps. Thanks to @royhenengel and @Snrlx-Media.
+- Notch Bar lets macOS handle volume keys on USB outputs that lack a compatible main volume control. If an output cannot provide a reliable volume step or confirm a change, subsequent presses also go to macOS, including fine steps. Thanks to @royhenengel and @Snrlx-Media.
 - Brightness and speaker controls can reach compatible monitors connected through the built-in HDMI converter on certain Macs. Brightness can control two identical monitors when their connection details identify one of them. Thanks to @davidmessem.
-- When Show over the menus is off, Dynamic Island leaves room for menu bar icons on macOS 27, including on displays without a camera notch. If an app is slow to respond, the island checks the space on the selected display. Thanks to @razeenwasif.
-- Drop images or videos from Finder onto the open Media tool in Dynamic Island. A new drop leaves an active conversion running. Thanks to @KushagraIndurkhya.
+- When Show over the menus is off, Notch Bar leaves room for menu bar icons on macOS 27, including on displays without a camera notch. If an app is slow to respond, the island checks the space on the selected display. Thanks to @razeenwasif.
+- Drop images or videos from Finder onto the open Media tool in Notch Bar. A new drop leaves an active conversion running. Thanks to @KushagraIndurkhya.
 - The disk image installer skips hidden mounts, temporary build images and folders marked with `.vorssaint-no-install`. For images outside Downloads that have no quarantine flag, the option to move the image to the Trash starts unchecked. Thanks to @Zekuath.
 - Mic Mute limits repeated writes to unresponsive virtual inputs, including the Teams loopback driver. It checks even a small positive gain and warns when silence cannot be confirmed. If older settings do not identify the microphone or control that was muted, check its levels in the mixer. Adjusting an input in the mixer during a pending restoration gives you control of all its channels. Microphones stay muted if a headset reconnects while another device appears. Thanks to @JosueM1109, @howardyu60211 and @hash00.
 - The volume mixer gives regular apps launched by another app their own controls and saved levels, including Steam games. Thanks to @binjamshid.
@@ -423,7 +429,7 @@ Thanks to @13v13reddy, @amithm7, @andrewcdelaney, @andy-kelly, @Arhurpro77, @Bac
 This update fixes a startup crash on macOS Sonoma 14.0 and 14.1. It also adds volume controls for supported monitors, automatic scrolling screenshots, and faster GIF exports.
 
 ### Added
-- Control supported monitor speakers from Displays settings, the mixer or Dynamic Island. Set the step size and limits for volume up and down. Thanks to @jairuspace, @sambet1997, @morhaf-ko, @ruvelro and @Wahab417.
+- Control supported monitor speakers from Displays settings, the mixer or Notch Bar. Set the step size and limits for volume up and down. Thanks to @jairuspace, @sambet1997, @morhaf-ko, @ruvelro and @Wahab417.
 - Start a scrolling screenshot with its own shortcut. You can scroll manually or let Vorssaint scroll the selected window. Thanks to @EugeneCarldotme.
 - The uninstaller can offer to review leftover files when you move the last copy of an app to the Trash in Finder. This is off by default. Both uninstaller result views now offer Select all, and cleanup still asks for confirmation. Thanks to @zamai, @ilim-cell and @heyseere.
 - Hold a modifier key to scroll faster with a mouse wheel. Set the speed from 2× to 15× in Mouse settings. Thanks to @VlodekH.
@@ -450,9 +456,9 @@ This update fixes a startup crash on macOS Sonoma 14.0 and 14.1. It also adds vo
 - Mic Mute lowers input volume to zero on supported microphones and reapplies mute if another app changes it. It remembers each channel’s level across upgrades and reconnects. Thanks to @samueljim.
 - Per-app volume changes sound smoother. Mute takes effect immediately across audio interruptions, and routine mixer checks preserve per-app levels. Thanks to @Chubi01 and @meowvan666.
 - Brightness controls read the correct range from DDC monitors and refresh previously saved ranges. Thanks to @nikigan.
-- Dynamic Island hides over full-screen apps on each display and returns when you exit full screen. Thanks to @sugar-king.
-- Mirrored banners no longer flash on macOS 26, and opening Notification Center no longer brings old messages back into Dynamic Island. Dynamic Island settings now explain which macOS alerts to enable for each app. Thanks to @heyseere, @CanSonmezz, @0mgABear and @Tomaubier.
-- A click on a Dynamic Island notice is canceled if the notice changes before release. Swiping across mixer faders leaves the volume alone. Sliders follow the pointer to both ends. Thanks to @stieludv.
+- Notch Bar hides over full-screen apps on each display and returns when you exit full screen. Thanks to @sugar-king.
+- Mirrored banners no longer flash on macOS 26, and opening Notification Center no longer brings old messages back into Notch Bar. Notch Bar settings now explain which macOS alerts to enable for each app. Thanks to @heyseere, @CanSonmezz, @0mgABear and @Tomaubier.
+- A click on a Notch Bar notice is canceled if the notice changes before release. Swiping across mixer faders leaves the volume alone. Sliders follow the pointer to both ends. Thanks to @stieludv.
 - The music player shows and opens the Safari or WebKit app playing the audio. Thanks to @Zekuath.
 - Recording previews and exports reuse graphics resources to limit memory growth and keep imported videos in their original orientation. Compact media panels scroll as one page. Thanks to @Zekuath, @zepeng-jin and @kit101.
 - Settings search opens the right section for low disk space alerts, scrolling screenshots and Trash cleanup. Thanks to @MaximilianMauroner.
@@ -473,15 +479,15 @@ More reliable window switching, audio, screenshots and display recovery, with sa
 
 ### Added
 - The window switcher has an optional All windows shortcut that cycles through individual windows across apps in every layout, including Large icons. Settings → Window switcher → All windows. Thanks to BrainAPP for the suggestion.
-- AI Agents can select an existing Claude Code account profile and show the monitored account. Local usage and plan limits follow the selected profile. Settings → Dynamic Island → Content → AI Agents → Claude account.
-- Dynamic Island level controls and the menu panel's mixer can be adjusted with a mouse wheel or trackpad. Thanks to @JB-OD.
-- Dynamic Island can start event countdowns 15, 30, 60 or 120 minutes before an event and keeps longer countdowns fully visible. Thanks to @Aryan-Saini.
+- AI Agents can select an existing Claude Code account profile and show the monitored account. Local usage and plan limits follow the selected profile. Settings → Notch Bar → Content → AI Agents → Claude account.
+- Notch Bar level controls and the menu panel's mixer can be adjusted with a mouse wheel or trackpad. Thanks to @JB-OD.
+- Notch Bar can start event countdowns 15, 30, 60 or 120 minutes before an event and keeps longer countdowns fully visible. Thanks to @Aryan-Saini.
 - An optional Pinch Zoom feature turns a modifier and mouse-wheel movement into pinch gestures in supported apps, with a choice of modifier and scroll exceptions. Thanks to @ahmadhatahet.
 - An optional Quit apps panel can request normal quits for one app, all apps or all except the current app, with a saved list of apps to keep running. Thanks to @thedankest.
 - Command Bar converts days, weeks and fixed 365-day years, with English and Portuguese unit names. Thanks to @asim-sde.
 - Settings backups can be exported or imported with `--export-settings FILE` and `--import-settings FILE`; importing requires the app to be closed. Thanks to @DrakeEvans.
 - Clipboard history can show source app icons in list view. The option starts off and preserves file icons and selection controls. Settings → Clipboard history → Show source app icons in list view. Thanks to @ywu73.
-- Dynamic Island can show a volume row below the music player. Settings → Dynamic Island → Content → Music → Show volume in the player.
+- Notch Bar can show a volume row below the music player. Settings → Notch Bar → Content → Music → Show volume in the player.
 - Screenshots can copy the image, including edits, without a file URL for apps that otherwise paste an attachment. Settings → Screenshot → Copy as image only.
 - Quit on close can handle selected menu bar apps that keep a Dock icon after their last window closes. The list starts empty, and existing exceptions still apply. Settings → Quit on close → Menu bar apps to quit.
 - Window layout can reserve space for Stage Manager when maximizing or arranging windows, including the green-button override. Settings → Window layout → Reserve space for Stage Manager.
@@ -499,7 +505,7 @@ More reliable window switching, audio, screenshots and display recovery, with sa
 - Display controls keep manually disabled monitors off after wake while protecting the last usable display. You can still turn a monitor back on explicitly. Thanks to @Fenrir200678.
 - Network readings avoid double-counting traffic on mirrored virtual interfaces and false spikes when switching connections. Thanks to @Zekuath.
 - Super key modifiers reach session-based hotkey tools regardless of startup order, including after login. Shortcut recording still owns the source key and its solo actions. Thanks to @complicat9d for the diagnosis.
-- Dynamic Island's clipboard supports Control-N and Control-P to move through history, matching the separate clipboard panel. Thanks to @avgrpg for the report.
+- Notch Bar's clipboard supports Control-N and Control-P to move through history, matching the separate clipboard panel. Thanks to @avgrpg for the report.
 - The uninstaller checks Homebrew again for each app and pauses removal when its package status cannot be verified, with a refresh action to retry. Thanks to @tzimpel.
 - URL Cleaner cleans Safari links that carry rich previews, preserving supported previews and removing tracking from their navigation addresses. Thanks to @anschmieg for the diagnosis.
 - Shelf copies files dragged from inside app packages or libraries, preserving the originals. Ordinary files and whole packages can still move. Thanks to @Dexist-hub.
@@ -509,11 +515,11 @@ More reliable window switching, audio, screenshots and display recovery, with sa
 - Mic Mute describes its device-control limits and reports known failures even when no microphone could be changed. Siri and some apps may still hear audio. Thanks to @sarat03 for the diagnosis.
 - The onboarding feature picker stays responsive when scrolling. Thanks to @yousefhamza.
 - Wallpaper previews for ultra-wide images stay within their grid cells. Thanks to @ozanuslan.
-- Dynamic Island keeps volume, brightness and keyboard-light notices at a stable width as the percentage gains a digit. Thanks to @nikigan.
+- Notch Bar keeps volume, brightness and keyboard-light notices at a stable width as the percentage gains a digit. Thanks to @nikigan.
 - AI Agents cards keep "left" or "used" beside limit percentages, even in narrow layouts. Thanks to @sakemyali.
 - AI Agents settings previews show example limit percentages when account limits are unavailable. Thanks to @hrithiksaini99.
 - Command Bar finds English built-in commands and system answers when the interface uses another language. Thanks to @ywu73.
-- Clicking outside Dynamic Island dismisses its screenshot preview while preserving active sharing, pinned surfaces and clicks in copies on other displays. Thanks to @samanyudas.
+- Clicking outside Notch Bar dismisses its screenshot preview while preserving active sharing, pinned surfaces and clicks in copies on other displays. Thanks to @samanyudas.
 - Extra Brightness keeps app windows visible in Mission Control's desktop thumbnails. Thanks to @othmanehousni.
 - The Features page keeps its scroll position when restart and unused-feature notices appear or disappear.
 - The window switcher reaches fullscreen windows and windows on other Spaces more reliably, shows their titles and avoids sending duplicate close requests.
@@ -524,8 +530,8 @@ More reliable window switching, audio, screenshots and display recovery, with sa
 - Quit on close no longer mistakes leftover entries from closed windows for open windows. Minimized windows and windows on other Spaces still count as open.
 - The menu bar panel recovers from interrupted closes so later clicks can open it again.
 - Recent captures keeps its Clear history confirmation open and removes a pending confirmation when the palette closes.
-- Dynamic Island moves between displays without stretching, losing mouse input or restarting the music bars.
-- Dynamic Island's timer ruler fills the available width near its minimum and maximum durations, keeping the selected minute visible.
+- Notch Bar moves between displays without stretching, losing mouse input or restarting the music bars.
+- Notch Bar's timer ruler fills the available width near its minimum and maximum durations, keeping the selected minute visible.
 - Volume keys advance supported USB outputs that round volume changes into fixed steps, and feedback follows the device's confirmed level.
 - Volume mixer keeps volume adjustments working on supported multichannel outputs and recovers when audio formats or sample rates change.
 - Low disk-space alerts use refreshed capacity readings to avoid false warnings.
@@ -538,9 +544,9 @@ More reliable window switching, audio, screenshots and display recovery, with sa
 - Command Bar handles extreme date calculations without crashing and preserves very small results in non-temperature unit conversions.
 - Clipboard history ignores marked temporary content and restores the previous copy without another notice, while preserving ordinary copies and sensitive-text filtering.
 - Pinned GPU, temperature and fan menu bar readings follow the selected System monitor update interval.
-- Dynamic Island's full-screen hiding recognizes games whose windows cover the desktop without entering a separate full-screen space.
-- Dynamic Island's Hide content in full screen blocks hover opening again. Hidden until hover in full screen is a separate option under Settings → Dynamic Island → Behavior → Display.
-- Dynamic Island stays responsive during slow Bluetooth discovery and ignores outdated connection alerts after sleep or when alerts are turned off.
+- Notch Bar's full-screen hiding recognizes games whose windows cover the desktop without entering a separate full-screen space.
+- Notch Bar's Hide content in full screen blocks hover opening again. Hidden until hover in full screen is a separate option under Settings → Notch Bar → Behavior → Display.
+- Notch Bar stays responsive during slow Bluetooth discovery and ignores outdated connection alerts after sleep or when alerts are turned off.
 - Volume mixer recognizes headphones from their Core Audio device information, including models whose names do not say headphones.
 - Volume mixer leaves Discord and Teams audio untouched by default to prevent call echo when sharing audio. Their app menus can re-enable volume control, with a reminder to turn it off before sharing; saved levels and outputs are preserved.
 - Volume mixer avoids audio cutouts and delayed playback after brief interruptions in captured sound.
@@ -553,15 +559,15 @@ Thanks to @0miicr0n, @AB-boi, @ahmadhatahet, @ALaunert, @anschmieg, @Aryan-Saini
 ## [3.4.2] - 2026-10-21
 
 ### Summary
-A cleaner Dynamic Island, clearer updates, more flexible screenshots and clipboard history, and smoother everyday controls. This release also improves AI Agents, recordings and window switching, with many fixes.
+A cleaner Notch Bar, clearer updates, more flexible screenshots and clipboard history, and smoother everyday controls. This release also improves AI Agents, recordings and window switching, with many fixes.
 
 ### Added
 - After an update, What's New shows changes for the features you use, followed by the support page. Settings → About → Updates.
-- Dynamic Island can show the keyboard input source when it changes. Settings → Dynamic Island → Activity → Indicators.
-- Dynamic Island can open and close with a keyboard shortcut. Settings → Dynamic Island → Behavior → Opening.
-- Dynamic Island set to Hidden until hover can appear for activities, indicators and notifications, then hide again. Settings → Dynamic Island → Behavior → Opening → Show activity and indicators.
-- Dynamic Island can find covers for YouTube and YouTube Music in Firefox, Zen and other Firefox-based browsers. Cover lookups stop when disabled and ignore outdated replies. Settings → Dynamic Island → Content → Music → Find covers for Firefox and Zen.
-- AI Agents can show limits for each separate Codex account. Settings → Dynamic Island → Content → AI Agents.
+- Notch Bar can show the keyboard input source when it changes. Settings → Notch Bar → Activity → Indicators.
+- Notch Bar can open and close with a keyboard shortcut. Settings → Notch Bar → Behavior → Opening.
+- Notch Bar set to Hidden until hover can appear for activities, indicators and notifications, then hide again. Settings → Notch Bar → Behavior → Opening → Show activity and indicators.
+- Notch Bar can find covers for YouTube and YouTube Music in Firefox, Zen and other Firefox-based browsers. Cover lookups stop when disabled and ignore outdated replies. Settings → Notch Bar → Content → Music → Find covers for Firefox and Zen.
+- AI Agents can show limits for each separate Codex account. Settings → Notch Bar → Content → AI Agents.
 - The screenshot editor adds Spotlight, canvas expansion and editable images pasted with Command-V; previews can copy text when Copy text from screen is installed.
 - Clipboard history can remove old items after a set number of days while keeping pinned items. Settings → Clipboard history → Keep items for.
 - The window switcher can limit how many items fit in a row. Settings → Window switcher → Options → Maximum columns.
@@ -570,11 +576,11 @@ A cleaner Dynamic Island, clearer updates, more flexible screenshots and clipboa
 - App Updates can exclude any app, including one with no update showing. Settings → App updates → Update exceptions.
 
 ### Changed
-- Dynamic Island has a simpler layout, a compact music player and page controls beside the camera. Pin, Settings and Close move to the context menu.
-- Dynamic Island's clipboard page opens on the last copy, keeps search behind a button and can show compact entries. Settings → Dynamic Island → Content → Clipboard.
-- Dynamic Island closes when a file or link is dragged out of its Shelf, making room for the drop destination; a pinned island stays open.
+- Notch Bar has a simpler layout, a compact music player and page controls beside the camera. Pin, Settings and Close move to the context menu.
+- Notch Bar's clipboard page opens on the last copy, keeps search behind a button and can show compact entries. Settings → Notch Bar → Content → Clipboard.
+- Notch Bar closes when a file or link is dragged out of its Shelf, making room for the drop destination; a pinned island stays open.
 - AI Agents reads Claude's limits through Claude Code when installed, including use on other Macs.
-- Command Bar opens and searches faster, with smoother opening inside Dynamic Island.
+- Command Bar opens and searches faster, with smoother opening inside Notch Bar.
 - Clipboard history's sensitive-text filter is off by default, including after upgrading, and no longer rejects ordinary commands, output or links just for words such as "token" or "password". Confidential copies and ignored apps stay out. Settings → Clipboard history.
 - Volume mixer sliders follow perceived loudness while preserving saved levels, and the headphone-disconnect setting can now silence the speakers.
 - Settings → Features uses Install and Uninstall buttons instead of switches.
@@ -593,13 +599,13 @@ A cleaner Dynamic Island, clearer updates, more flexible screenshots and clipboa
 - Mouse navigation handles rapid Back and Forward clicks and leaves unsupported clicks to the app.
 - Mouse features leave Launchpad alone when Launchpad or the Dock is listed under Apps to leave alone.
 - Cleaning Mode keeps middle click and debounce suspended, and input taps stopped for permission cleanup or shutdown stay stopped.
-- Dynamic Island fits the physical notch when the menu bar is taller, with Hide gap below notch off by default, and opens on hover on displays without a notch when hidden in full screen.
-- Dynamic Island keeps playing music ahead of the idle companion and selectable beside AI activity, finds lyrics across more catalog variations and shows the playing app's icon when a cover is missing.
-- Dynamic Island's scratchpad shortcut opens and closes it reliably, shortcuts to other pages expand active capture controls, and timed screenshot previews close as expected.
+- Notch Bar fits the physical notch when the menu bar is taller, with Hide gap below notch off by default, and opens on hover on displays without a notch when hidden in full screen.
+- Notch Bar keeps playing music ahead of the idle companion and selectable beside AI activity, finds lyrics across more catalog variations and shows the playing app's icon when a cover is missing.
+- Notch Bar's scratchpad shortcut opens and closes it reliably, shortcuts to other pages expand active capture controls, and timed screenshot previews close as expected.
 - Volume keys handle coarse steps and show the correct output icon, and Volume mixer controls mute at 0% without crashing on invalid microphone readings.
 - Volume mixer sliders keep their latest value, AirPlay pauses and resumes with playback, and Studio Pro 8 stays outside audio routing.
 - Paste as plain text and snippets cancel after a newer copy, and snippets remove their whole trigger in address bars with autocomplete.
-- Clipboard history, Dynamic Island, Command Bar, snippets and Quick Launcher accept numeric keypad shortcuts.
+- Clipboard history, Notch Bar, Command Bar, snippets and Quick Launcher accept numeric keypad shortcuts.
 - Command Bar preserves hidden apps and text spacing, reads more browser selections, finds Xcode tools and copies script results reached through partial names or shortcuts.
 - Command Bar handles leap days, invalid dates and large calculator results without losing meaningful digits.
 - Screenshots keep selection drags and the dimmed overlay working across capture modes, and the editor keeps every tool reachable in short windows.
@@ -619,38 +625,38 @@ Feedback: Brain.
 ## [3.4.2-beta.2] - 2026-10-20
 
 ### Summary
-Clipboard history that can expire old items and a hidden Dynamic Island that still shows activity, plus fixes for AirPlay, displays, battery updates and more.
+Clipboard history that can expire old items and a hidden Notch Bar that still shows activity, plus fixes for AirPlay, displays, battery updates and more.
 
 ### Highlights
-- **A hidden island that still shows activity.** Dynamic Island set to Hidden until hover can come into view for activities, indicators and notifications, then hide again. Settings → Dynamic Island → Behavior → Opening → Show activity and indicators.
+- **A hidden island that still shows activity.** Notch Bar set to Hidden until hover can come into view for activities, indicators and notifications, then hide again. Settings → Notch Bar → Behavior → Opening → Show activity and indicators.
 - **Clipboard history that expires.** Items can be removed after a set number of days, while pinned items stay. Settings → Clipboard → Keep items for.
 - **⌘Tab under secure input.** When the window switcher replaces macOS ⌘Tab, the shortcut no longer goes dead while another app has secure input on, as password fields do.
 
 ### Added
 - Clipboard history can remove items after a set number of days, while pinned items stay. Settings → Clipboard → Keep items for.
-- Dynamic Island set to Hidden until hover can still come into view for activities, indicators and notifications, then hide again. Settings → Dynamic Island → Behavior → Opening → Show activity and indicators.
+- Notch Bar set to Hidden until hover can still come into view for activities, indicators and notifications, then hide again. Settings → Notch Bar → Behavior → Opening → Show activity and indicators.
 
 ### Changed
-- Dynamic Island closes when a file or link is dragged out of its Shelf, so it no longer covers browser tabs or other places to drop it. A pinned island stays open.
+- Notch Bar closes when a file or link is dragged out of its Shelf, so it no longer covers browser tabs or other places to drop it. A pinned island stays open.
 
 ### Fixed
-- Dynamic Island's Now Playing page shows the Explore button again when Explore is not a floating button, and can grow a little to fit it while a song plays. The System page shows it too where it had no top row, such as on displays without a notch.
+- Notch Bar's Now Playing page shows the Explore button again when Explore is not a floating button, and can grow a little to fit it while a song plays. The System page shows it too where it had no top row, such as on displays without a notch.
 - Dock Preview avoids waiting on a frozen neighboring app when hovering the uncovered Dock.
 - Mirrored displays stay listed with their own display brightness controls and power button, including the built-in screen.
 - Battery readings update promptly when connecting or disconnecting power, including when background monitoring uses a longer interval.
 - Screen capture's dimmed overlay keeps covering the display when switching between screenshot, recording and color picker.
 - Volume mixer controls show their own tooltips, with the reorder hint kept on each app's icon and name.
 - Command Bar keeps meaningful digits in large calculator results and reused expressions while still hiding small rounding noise.
-- App names in the Settings window, clipboard history and Dynamic Island's player no longer end in ".app" when the Finder shows all filename extensions.
+- App names in the Settings window, clipboard history and Notch Bar's player no longer end in ".app" when the Finder shows all filename extensions.
 - The volume mixer's AirPlay stream pauses once routed apps go quiet, so iPhones and HomePods stop showing the Mac as playing, and sound comes back after pausing from the phone.
 - Command Bar copies a script's output and closes when the script row was reached by part of its name or opened from its shortcut.
-- Settings says when the chosen display keeps Dynamic Island off displays without a notch, such as a monitor beside a MacBook, and offers All displays. Settings → Dynamic Island → Layout → Displays without a notch.
+- Settings says when the chosen display keeps Notch Bar off displays without a notch, such as a monitor beside a MacBook, and offers All displays. Settings → Notch Bar → Layout → Displays without a notch.
 - Focus follows mouse keeps Chrome's address bar suggestions and other pop-ups open when the pointer moves between them and their window.
 - App Switcher, Dock Preview and Watch pause window captures while macOS is slow to check the app's permission to see the screen, which could log you out under heavy load. Thumbnails also stop updating while the displays sleep or the screen is locked.
 - App Updates stops showing false updates for apps numbered differently in the public catalog, such as Private Internet Access, Sonos, Sublime Text and Positron, and lists apps it can't compare, such as Unified Remote and Android Studio, under Versions not compared.
-- A custom Dynamic Island width applies to Controls, Now Playing and Timer again, and the Layout preview shows the island at the size it opens. Settings → Dynamic Island → Layout → Size.
-- On a display without a notch, Dynamic Island hidden by Hide content in full screen opens on hover, not only with its shortcut.
-- A timed screenshot preview on Dynamic Island set to Hidden until hover closes on its own again while the mouse moves.
+- A custom Notch Bar width applies to Controls, Now Playing and Timer again, and the Layout preview shows the island at the size it opens. Settings → Notch Bar → Layout → Size.
+- On a display without a notch, Notch Bar hidden by Hide content in full screen opens on hover, not only with its shortcut.
+- A timed screenshot preview on Notch Bar set to Hidden until hover closes on its own again while the mouse moves.
 - When the window switcher replaces macOS ⌘Tab, the shortcut no longer goes dead while another app has secure input on, as password fields do. macOS's switcher answers until it turns off, and Window switcher settings say why.
 - Text Snippets and Command Bar settings no longer claim to know which app holds secure input. They name the app that was active when it turned on, never Vorssaint itself.
 - Quit Protection in Screen Sharing and other remote desktop or virtual machine apps passes a ⌘Q confirmed by holding it or pressing it twice on to the other computer instead of quitting the app itself.
@@ -665,19 +671,19 @@ Feedback: Brain.
 ## [3.4.2-beta.1] - 2026-10-18
 
 ### Summary
-A cleaner Dynamic Island, a What's New window that shows what changed in the features you use, and new screenshot editor tools. Also a faster Command Bar, better AI Agents, recordings and window switcher, and many fixes.
+A cleaner Notch Bar, a What's New window that shows what changed in the features you use, and new screenshot editor tools. Also a faster Command Bar, better AI Agents, recordings and window switcher, and many fixes.
 
 ### Highlights
 - **What's New for the features you use.** After an update, a window shows what changed in the features you use, and the release notes before updating can be turned off. Settings → About → Updates.
-- **A cleaner Dynamic Island.** The open island drops page titles and the ⋯ menu, keeps each page's controls beside the camera and plays music in a compact Now Playing player.
+- **A cleaner Notch Bar.** The open island drops page titles and the ⋯ menu, keeps each page's controls beside the camera and plays music in a compact Now Playing player.
 - **New screenshot editor tools.** The editor adds a Spotlight tool, canvas expansion and image layers pasted with Command-V.
-- **AI Agents for every Codex account.** Limits show for each separate Codex account, and Claude's limits come through Claude Code, so use on other Macs counts. Settings → Dynamic Island → Content → AI Agents.
+- **AI Agents for every Codex account.** Limits show for each separate Codex account, and Claude's limits come through Claude Code, so use on other Macs counts. Settings → Notch Bar → Content → AI Agents.
 
 ### Added
-- Dynamic Island can show the keyboard input source when it changes. Settings → Dynamic Island → Activity → Indicators.
-- Dynamic Island can open and close with a keyboard shortcut. Settings → Dynamic Island → Behavior → Opening.
-- Dynamic Island can find covers for YouTube and YouTube Music playing in Firefox, Zen and other Firefox-based browsers. Settings → Dynamic Island → Content → Music → Find covers for Firefox and Zen.
-- AI Agents can show limits for each separate Codex account. Settings → Dynamic Island → Content → AI Agents.
+- Notch Bar can show the keyboard input source when it changes. Settings → Notch Bar → Activity → Indicators.
+- Notch Bar can open and close with a keyboard shortcut. Settings → Notch Bar → Behavior → Opening.
+- Notch Bar can find covers for YouTube and YouTube Music playing in Firefox, Zen and other Firefox-based browsers. Settings → Notch Bar → Content → Music → Find covers for Firefox and Zen.
+- AI Agents can show limits for each separate Codex account. Settings → Notch Bar → Content → AI Agents.
 - After an update, What's New shows what changed in the features you use. The release notes before updating can be turned off. Settings → About → Updates.
 - The screenshot editor adds a Spotlight tool, canvas expansion and image layers pasted with Command-V.
 - Screenshot previews can copy the text in a capture when Copy text from screen is installed.
@@ -687,8 +693,8 @@ A cleaner Dynamic Island, a What's New window that shows what changed in the fea
 - App Updates can leave out any app, including one with no update showing. Settings → App updates → Update exceptions.
 
 ### Changed
-- The open Dynamic Island drops page titles, the ⋯ menu and the companion, keeps each page's controls beside the camera and has a compact Now Playing player. Pin, Settings and Close are a secondary click away.
-- Dynamic Island's clipboard page opens on the last copy, keeps search behind a button and can show compact entries. Settings → Dynamic Island → Content → Clipboard.
+- The open Notch Bar drops page titles, the ⋯ menu and the companion, keeps each page's controls beside the camera and has a compact Now Playing player. Pin, Settings and Close are a secondary click away.
+- Notch Bar's clipboard page opens on the last copy, keeps search behind a button and can show compact entries. Settings → Notch Bar → Content → Clipboard.
 - AI Agents reads Claude's limits through Claude Code when it is installed, so use on other Macs counts.
 - Command Bar opens and searches faster.
 - Clipboard history's sensitive-text filter is now off by default, also after upgrading. Copies marked as confidential and ignored apps stay out. Settings → Clipboard.
@@ -701,13 +707,13 @@ A cleaner Dynamic Island, a What's New window that shows what changed in the fea
 - Settings → Features installs and uninstalls each feature with a button instead of a switch.
 
 ### Fixed
-- Dynamic Island no longer runs below the physical notch when the menu bar is taller than it, and Hide gap below notch is now off by default. Settings → Dynamic Island → Layout → Notch fit.
-- Dynamic Island hides its focus ring until you use the keyboard, keeps slider levels off the top row and shows the playing app's icon for songs without a cover.
-- Dynamic Island's home and Tools pages fit their tiles at small custom sizes instead of cutting off a column.
-- Playing music takes the idle companion's place in Dynamic Island and stays selectable beside AI activity.
+- Notch Bar no longer runs below the physical notch when the menu bar is taller than it, and Hide gap below notch is now off by default. Settings → Notch Bar → Layout → Notch fit.
+- Notch Bar hides its focus ring until you use the keyboard, keeps slider levels off the top row and shows the playing app's icon for songs without a cover.
+- Notch Bar's home and Tools pages fit their tiles at small custom sizes instead of cutting off a column.
+- Playing music takes the idle companion's place in Notch Bar and stays selectable beside AI activity.
 - The island scratchpad's shortcut opens and closes it every time.
 - Clipboard, Scratchpad, Quick Launcher and Shelf shortcuts expand the island's capture controls instead of opening the island after the capture.
-- With the capture controls in Dynamic Island, a selection drag that starts on the desktop draws a selection.
+- With the capture controls in Notch Bar, a selection drag that starts on the desktop draws a selection.
 - Lyrics are found for more songs whose titles, albums or artist credits differ between catalogs.
 - Volume keys keep moving on outputs that only take coarse steps, and 0% from the menu bar panel, Command Bar or a volume key also mutes the output.
 - Volume feedback shows the selected headphones or AirPods icon, also when muted.
@@ -746,12 +752,12 @@ Thanks to @2-Chengs, @69grcv8vfm-sys, @AB-boi, @Acronyxxx, @Adridot, @ahmedabdul
 ## [3.4.1] - 2026-10-08
 
 ### Summary
-Dynamic Island now works on Macs and displays without a notch, on every display at once and on the Lock Screen. It adds a companion, Watch for any window, more AI agents, and new music, audio and calendar controls, while using much less battery. Window layout gets configurable snap areas, screenshots can go to the Shelf or a temporary link, and many bugs are fixed.
+Notch Bar now works on Macs and displays without a notch, on every display at once and on the Lock Screen. It adds a companion, Watch for any window, more AI agents, and new music, audio and calendar controls, while using much less battery. Window layout gets configurable snap areas, screenshots can go to the Shelf or a temporary link, and many bugs are fixed.
 
-### Dynamic Island
+### Notch Bar
 - Floats as a capsule on Macs and displays without a notch, can show on every display at once and appears on the Lock Screen.
-- A companion rests beside the camera, reacts to what happens and can carry the Command Bar out of the island. Settings → Dynamic Island → Companion.
-- Watch turns part of any window, like a progress bar, into a live activity. Settings → Dynamic Island → Content → Watch.
+- A companion rests beside the camera, reacts to what happens and can carry the Command Bar out of the island. Settings → Notch Bar → Companion.
+- Watch turns part of any window, like a progress bar, into a live activity. Settings → Notch Bar → Content → Watch.
 - AI Agents adds OpenCode and GitHub Copilot, a choice of which limit to show and Codex banked resets.
 - Music adds shuffle, hover controls, browser and video playback, and opens your music app when nothing plays. Controls add a microphone fader and a keyboard light slider.
 - Calendar adds countdowns to the events you choose, the time left in the current event, week numbers and a choice of calendars.
@@ -770,7 +776,7 @@ Dynamic Island now works on Macs and displays without a notch, on every display 
 - New features wait on the Features page instead of installing themselves on update.
 
 ### Fixed
-- Bug fixes in Dynamic Island, including music and lyrics, notices, hover and closing, AI Agents timing, battery and volume keys.
+- Bug fixes in Notch Bar, including music and lyrics, notices, hover and closing, AI Agents timing, battery and volume keys.
 - Bug fixes in the window switcher, Dock Preview, window layout and focus follows mouse, including lag, stutter and placement across displays.
 - Bug fixes in screenshots, recordings and the volume mixer, including quiet audio on outputs with many channels and lost pen strokes.
 - Bug fixes in Clipboard history, paste as plain text, Command Bar, Cleaner, Uninstaller, Settings and the menu bar panel, including a freeze while scrolling the Features page.
@@ -786,20 +792,20 @@ The resizable Clipboard list is back, alongside improvements to music controls, 
 ### Highlights
 - Clipboard history opens as a resizable list again, with room for a preview and selection actions on smaller screens. The card layout remains available in Settings → Clipboard → History layout.
 - Command Bar remembers your app and emoji choices after a restart. Use Forget learned ranking in Settings to clear them.
-- When nothing is playing, click the cover or playback controls in Dynamic Island to open your music app. Choose the app in Settings → Dynamic Island → Content → Music. Opening it does not start playback.
+- When nothing is playing, click the cover or playback controls in Notch Bar to open your music app. Choose the app in Settings → Notch Bar → Content → Music. Opening it does not start playback.
 
 ### Changed
-- AI Agents is a separate choice when installing Dynamic Island. Updates preserve existing settings. Its frequent log checks pause when there are no active sessions or recent logs.
+- AI Agents is a separate choice when installing Notch Bar. Updates preserve existing settings. Its frequent log checks pause when there are no active sessions or recent logs.
 - Clicking a completed download's name or icon opens it in its default app. Finder and Shelf actions remain available.
 - The Settings sidebar can be hidden and shown from the toolbar or with Control-Command-S, including in full screen.
 
 ### Fixed
-- Screenshots taken with Freeze screen on include Dynamic Island when Show in screenshots and videos is enabled. Capture controls and previews stay out.
+- Screenshots taken with Freeze screen on include Notch Bar when Show in screenshots and videos is enabled. Capture controls and previews stay out.
 - Safari downloads show progress and completion notices, including quick downloads.
 - Command Bar takes keyboard focus when its drop animation finishes.
 - The calculator handles expressions such as `100 - 20 - 30` and `8 / 2 / 2` without treating dates or times as calculations.
 - Watch reads the complete percentage, including values above 999%, spaces between thousands and negative signs.
-- Dynamic Island recognizes tracks from mpv launched in Terminal when it reports playback to macOS.
+- Notch Bar recognizes tracks from mpv launched in Terminal when it reports playback to macOS.
 - Cleaner no longer lists an installed app's preferences as leftovers. Cleaner and Uninstaller also avoid confusing unrelated apps with shared components.
 - Uninstalling the last copy of an app clears its Command Bar shortcuts, aliases, pins and hidden entries.
 - Paste as plain text preserves images, videos and files, including when assigned to Command-V.
@@ -815,12 +821,12 @@ Thanks to @bmrtfm, @Harshul23, @JeanBaeez, @MaximilianMauroner, @Narangor, @oska
 ## [3.4.1-beta.3] - 2026-10-08
 
 ### Summary
-Dynamic Island adds audio controls, music shortcuts and battery warnings while using less GPU and power. Window layout gains configurable snap areas, Clipboard history presents copied items as a shelf of cards, and screenshots can go straight to the Shelf.
+Notch Bar adds audio controls, music shortcuts and battery warnings while using less GPU and power. Window layout gains configurable snap areas, Clipboard history presents copied items as a shelf of cards, and screenshots can go straight to the Shelf.
 
-### Dynamic Island
+### Notch Bar
 - Tools uses the quick panel's wand icon, so it is easier to tell apart from the sections button.
-- When hover opens Dynamic Island, you can set how long it waits before closing, from 0.10 to 2 seconds. Settings → Dynamic Island → Behavior → Closing time.
-- Controls can show a keyboard light slider next to Volume and Brightness, and its icon turns the light off and on. Settings → Dynamic Island → Content → Controls.
+- When hover opens Notch Bar, you can set how long it waits before closing, from 0.10 to 2 seconds. Settings → Notch Bar → Behavior → Closing time.
+- Controls can show a keyboard light slider next to Volume and Brightness, and its icon turns the light off and on. Settings → Notch Bar → Content → Controls.
 - The mixer puts a microphone fader beside the output, with mute and an editable percentage on supported devices.
 - The music page can switch shuffle beside the playback controls for players that offer it. The first press asks for Automation permission.
 - Up next says when the player does not share its upcoming songs, instead of showing an empty queue.
@@ -828,18 +834,18 @@ Dynamic Island adds audio controls, music shortcuts and battery warnings while u
 - With Hide timer countdown on, the closed island shows the timer when time is up and keeps it until you dismiss it.
 - The music bars and AI agent animations use much less GPU and battery, most of all on 120 Hz displays.
 - Switching between Timer, Pomodoro and Stopwatch animates as changing pages does, instead of the island jumping to its new size.
-- Now Playing follows music and videos from browsers and other apps on its own, and a paused video stays instead of switching to paused music. Settings → Dynamic Island → Content → Music → Automatically include videos and other apps.
+- Now Playing follows music and videos from browsers and other apps on its own, and a paused video stays instead of switching to paused music. Settings → Notch Bar → Content → Music → Automatically include videos and other apps.
 - Gestures open and close the island with shorter swipes and quick flicks.
-- The calendar month can number its weeks. Settings → Dynamic Island → Content → Calendar → Week numbers.
+- The calendar month can number its weeks. Settings → Notch Bar → Content → Calendar → Week numbers.
 - AI Agents stops counting a Claude Code turn once the Mac has been offline for about 20 seconds, unless a shell command is still running.
 - Opening lyrics or Up next no longer changes the size of the player above them.
-- The companion hides in the island by default when nothing is going on and comes out to visit and react. You can turn this off to keep it beside the camera. Settings → Dynamic Island → Companion → Hide when idle.
+- The companion hides in the island by default when nothing is going on and comes out to visit and react. You can turn this off to keep it beside the camera. Settings → Notch Bar → Companion → Hide when idle.
 - Hovering over the cover in the closed island shows the song and artist. Hovering over the music bars reveals a play and pause button.
 - In the Layout editor, the button of a section turned off in Content now looks dimmed, since the island leaves it out until the section is back on.
 - Options that need an uninstalled feature, like Lyrics, Gestures or Command Bar in the island, now read off and grayed, with a button to Features.
 - At rest keeps a choice that can't show just now, dimmed, with a link to what brings it back.
-- Hide gap below notch closes the thin strip of wallpaper beneath the island and is on by default. Settings → Dynamic Island → Layout → Notch fit.
-- The resting battery icon follows the charge and shows when the Mac is plugged in. It can turn red when low, warn in amber first, and use the same colors in the menu bar. Settings → Dynamic Island → Activity → At rest → Battery.
+- Hide gap below notch closes the thin strip of wallpaper beneath the island and is on by default. Settings → Notch Bar → Layout → Notch fit.
+- The resting battery icon follows the charge and shows when the Mac is plugged in. It can turn red when low, warn in amber first, and use the same colors in the menu bar. Settings → Notch Bar → Activity → At rest → Battery.
 
 ### Added
 - The screenshot editor's Pixelate tool is now Blur, and it can pixelate, blur or erase a whole area or only the text inside it.
@@ -862,9 +868,9 @@ Dynamic Island adds audio controls, music shortcuts and battery warnings while u
 - Displays checks the connected screens again before turning one off, so unplugging another screen during the operation does not leave the last usable display disabled.
 - AI Agents finishes only the Claude Code command named by a tool result, even when its output mentions other commands.
 - Installing Developer no longer removes older official Vorss or Vorssaint Utils apps.
-- The Clean button stays reachable in compact Cleaner panels in Dynamic Island, the menu and the quick launcher.
+- The Clean button stays reachable in compact Cleaner panels in Notch Bar, the menu and the quick launcher.
 - Screen recordings release their audio-device monitoring when they stop, and cancelling startup no longer tries to release the same audio tap twice.
-- The Empty the Trash confirmation opens above Dynamic Island and accepts mouse and keyboard input.
+- The Empty the Trash confirmation opens above Notch Bar and accepts mouse and keyboard input.
 - In the Clipboard history window, a new copy no longer moves the highlight, so Return pastes the entry you picked.
 - The screenshot editor no longer misses lines of text in very large and scrolling captures.
 - Pen drawings in the screenshot editor no longer disappear when the stroke returns to its starting point.
@@ -888,27 +894,27 @@ Thanks to @AB-boi, @Acronyxxx, @adam8833, @Babelfisch, @dc0dr, @djc041006-bot, @
 ## [3.4.1-beta.2] - 2026-10-06
 
 ### Summary
-This beta gives Dynamic Island a companion that rests beside the camera, reacts to what happens and carries the Command Bar out of the island. Watch turns any part of a window into a live activity, and AI Agents now follows OpenCode and GitHub Copilot. On macOS 27, one app can play through an AirPlay speaker.
+This beta gives Notch Bar a companion that rests beside the camera, reacts to what happens and carries the Command Bar out of the island. Watch turns any part of a window into a live activity, and AI Agents now follows OpenCode and GitHub Copilot. On macOS 27, one app can play through an AirPlay speaker.
 
 ### Highlights
-- **A companion in the island.** It rests beside the camera and comes out to react to music, timers, AI agents, downloads and more. Settings → Dynamic Island → Companion.
-- **The Command Bar drops out of the island.** The companion becomes its face and takes it back when it closes. Settings → Dynamic Island → Companion → Command Bar in the island.
-- **Watch any window.** Pick part of a window, like a progress bar or a score, and the closed island shows what it reads. Settings → Dynamic Island → Content → Watch.
-- **More AI agents.** AI Agents follows OpenCode and GitHub Copilot next to Claude Code and Codex. Settings → Dynamic Island → Content → AI Agents.
+- **A companion in the island.** It rests beside the camera and comes out to react to music, timers, AI agents, downloads and more. Settings → Notch Bar → Companion.
+- **The Command Bar drops out of the island.** The companion becomes its face and takes it back when it closes. Settings → Notch Bar → Companion → Command Bar in the island.
+- **Watch any window.** Pick part of a window, like a progress bar or a score, and the closed island shows what it reads. Settings → Notch Bar → Content → Watch.
+- **More AI agents.** AI Agents follows OpenCode and GitHub Copilot next to Claude Code and Codex. Settings → Notch Bar → Content → AI Agents.
 - **One app on AirPlay.** On macOS 27 and later, the Volume mixer can send a single app to an AirPlay speaker. Settings → Volume mixer.
 - **Screenshots as links.** A new shortcut uploads the latest screenshot as a temporary link and copies it. Settings → Screen capture → Temporary links.
 
-### Dynamic Island
-- A companion can live in the island, resting beside the camera and reacting to music, timers, AI agents, downloads and more. Betas install it if you use the Command Bar with the island. Settings → Dynamic Island → Companion.
-- The Command Bar shortcut can drop the bar out of the island with the companion as its face, or open it inside the island. Typing as it drops shows the bar right away, and closing it sends the drop back. Settings → Dynamic Island → Companion → Command Bar in the island.
-- Watch turns part of any window into a live activity and speaks up when it changes or shows a text or number you set. Nothing leaves the Mac. Settings → Dynamic Island → Content → Watch.
-- AI Agents follows OpenCode and GitHub Copilot next to Claude Code and Codex, reading only what changed since the last launch. Settings → Dynamic Island → Content → AI Agents.
-- The closed island can show the Session or Week limit instead of the one closest to running out. Settings → Dynamic Island → Content → AI Agents → Limit to show.
-- The closed island can hide the timer countdown while the timer keeps running. Settings → Dynamic Island → Content → Timer → Hide timer countdown.
+### Notch Bar
+- A companion can live in the island, resting beside the camera and reacting to music, timers, AI agents, downloads and more. Betas install it if you use the Command Bar with the island. Settings → Notch Bar → Companion.
+- The Command Bar shortcut can drop the bar out of the island with the companion as its face, or open it inside the island. Typing as it drops shows the bar right away, and closing it sends the drop back. Settings → Notch Bar → Companion → Command Bar in the island.
+- Watch turns part of any window into a live activity and speaks up when it changes or shows a text or number you set. Nothing leaves the Mac. Settings → Notch Bar → Content → Watch.
+- AI Agents follows OpenCode and GitHub Copilot next to Claude Code and Codex, reading only what changed since the last launch. Settings → Notch Bar → Content → AI Agents.
+- The closed island can show the Session or Week limit instead of the one closest to running out. Settings → Notch Bar → Content → AI Agents → Limit to show.
+- The closed island can hide the timer countdown while the timer keeps running. Settings → Notch Bar → Content → Timer → Hide timer countdown.
 - The timer remembers the last duration you set, and its finished notice keeps the timer's orange.
 - The Notifications page can clear its inbox from the header, after confirmation.
 - Notices beside the camera take only the room they need on each side, and level notices ease to a new width instead of jumping.
-- The capsule sits centered in the menu bar and grows around its content on hover. Capsule fit's Width and Height now rest in the middle at 0, capped at 40 and 4. Settings → Dynamic Island → Layout → Capsule fit.
+- The capsule sits centered in the menu bar and grows around its content on hover. Capsule fit's Width and Height now rest in the middle at 0, capped at 40 and 4. Settings → Notch Bar → Layout → Capsule fit.
 - The Now Playing page is calmer, with plain controls, times beside the position bar and clear next steps when there are no lyrics or queue.
 - Up next shows song covers and no longer blanks out on next or previous.
 - Switching activities in the closed island slides the highlight and changes the strip in place, and play and pause react at once.
@@ -947,11 +953,11 @@ This beta gives Dynamic Island a companion that rests beside the camera, reacts 
 - Displays switched off in Vorssaint keep their power-on control, and a different monitor on the same connection is not switched on in their place.
 - Clipboard history reopens at the top, searches large histories faster and keeps copied lists of links intact. Clipboard settings has one Clear unpinned button.
 - URL cleaning removes tracking parameters without rewriting the rest of the link.
-- Quick pointer passes no longer leave Dynamic Island enlarged or open, header buttons hide again when the pointer leaves, and Expand on hover opens directly.
+- Quick pointer passes no longer leave Notch Bar enlarged or open, header buttons hide again when the pointer leaves, and Expand on hover opens directly.
 - A click at the top edge while the island grows opens it, and Keyboard navigation no longer leaves a focus ring around the camera.
-- Dynamic Island keeps the current song while a web player loads the next one, switches to a browser that starts playing and shows play and pause as the player reports them.
+- Notch Bar keeps the current song while a web player loads the next one, switches to a browser that starts playing and shows play and pause as the player reports them.
 - Lyrics are found for songs without an album, and their timing buttons are easier to click.
-- Dynamic Island mutes the output when its volume keys reach zero, and after sleep the volume and mute keys start from the real level.
+- Notch Bar mutes the output when its volume keys reach zero, and after sleep the volume and mute keys start from the real level.
 - Brightness keys and shortcuts ease the display to each level, and brightness and volume keys with Option, Command or Control reach macOS again.
 - On a Mac with a notch, Show outline no longer hides behind the camera, and page titles too long for the space beside it move to a row below.
 - The Combine menu names each pair in the order the island shows it.
@@ -985,45 +991,45 @@ Thanks to @0mgABear, @69grcv8vfm-sys, @acicovic, @adhvikrayaprolu, @adnn-alc, @a
 ## [3.4.1-beta.1] - 2026-09-29
 
 ### Summary
-This beta takes Dynamic Island beyond the notch. It floats as a capsule on displays without one, can show on every display at once and now also appears on the Lock Screen. The menu bar panel gets a cleaner layout and opens centered again on macOS 14 and 15, and Siri AI on macOS 27 no longer opens Vorssaint's Settings.
+This beta takes Notch Bar beyond the notch. It floats as a capsule on displays without one, can show on every display at once and now also appears on the Lock Screen. The menu bar panel gets a cleaner layout and opens centered again on macOS 14 and 15, and Siri AI on macOS 27 no longer opens Vorssaint's Settings.
 
 ### Highlights
-- **A floating capsule.** On external monitors and Macs without a notch, Dynamic Island floats in the middle of the menu bar and opens from it, like a phone's island. Settings → Dynamic Island → Layout → Displays without a notch.
-- **Every display at once.** The island can show on all your displays, and a click on any of them opens it right there. Settings → Dynamic Island → Behavior → Display → All displays.
-- **On the Lock Screen.** Music gets a player you can seek, and the timer, AI agents, downloads and your next event share a line under the clock. On a display with a notch, a padlock opens as the Mac unlocks. Settings → Dynamic Island → Activity → Lock Screen.
-- **Countdowns to the events you choose.** Right-click an upcoming event on the island's Calendar page and choose Add Countdown. The island can also show the time left in the event in progress and pair a countdown with music, a timer, a download or an AI agent. Settings → Dynamic Island → Content → Calendar.
-- **Keep Awake at a glance.** A running Keep Awake session shows the time it has left in the closed island. Settings → Dynamic Island → Content → Controls.
+- **A floating capsule.** On external monitors and Macs without a notch, Notch Bar floats in the middle of the menu bar and opens from it, like a phone's island. Settings → Notch Bar → Layout → Displays without a notch.
+- **Every display at once.** The island can show on all your displays, and a click on any of them opens it right there. Settings → Notch Bar → Behavior → Display → All displays.
+- **On the Lock Screen.** Music gets a player you can seek, and the timer, AI agents, downloads and your next event share a line under the clock. On a display with a notch, a padlock opens as the Mac unlocks. Settings → Notch Bar → Activity → Lock Screen.
+- **Countdowns to the events you choose.** Right-click an upcoming event on the island's Calendar page and choose Add Countdown. The island can also show the time left in the event in progress and pair a countdown with music, a timer, a download or an AI agent. Settings → Notch Bar → Content → Calendar.
+- **Keep Awake at a glance.** A running Keep Awake session shows the time it has left in the closed island. Settings → Notch Bar → Content → Controls.
 - **Rolling digits.** Timer and countdown digits roll to each new value, unless Reduce Motion is on.
 - **A cleaner menu bar panel.** Utilities, Controls and Quick toggles share one card, one line per tool.
 - **Colors in Command Bar.** Type a color to preview it, then convert it with "to hex", "to rgb", "to hsl" or "to swift".
 
-### Dynamic Island
-- On displays without a notch, such as external monitors, the island floats as a capsule in the middle of the menu bar and opens from it, as a phone's island does. A song shows its title for a few seconds as it starts, then only its cover and sound bars. To keep the simulated notch, choose Notch in Settings → Dynamic Island → Layout → Displays without a notch. Capsule fit, on the same tab, makes the capsule wider, taller or lower.
-- The island can show on every display at once. The one under the pointer responds, the others show what it shows closed, and a click on any of them opens it there. Choose All displays in Settings → Dynamic Island → Behavior → Display.
-- The island can follow the pointer between displays, so files dropped on it on one display can be dragged out on another. Choose Follow pointer in Settings → Dynamic Island → Behavior → Display.
-- The island can appear on the Lock Screen. Music gets a player you can seek, in Liquid Glass on macOS 26 and later. The timer, AI agents, downloads and the next event share a line under the clock. On a display with a notch, a padlock opens as the Mac unlocks. Turn on Show on the Lock Screen, and optionally Lock and unlock sounds, in Settings → Dynamic Island → Activity → Lock Screen.
-- The closed island can show a running Keep Awake session with the time it has left. Turn it on in Settings → Dynamic Island → Content → Controls.
-- Right-click an upcoming event on the island's Calendar page and choose Add Countdown to count down to just that event. The option appears while Event countdown, which counts down to every timed event, is off in Settings → Dynamic Island → Content → Calendar.
+### Notch Bar
+- On displays without a notch, such as external monitors, the island floats as a capsule in the middle of the menu bar and opens from it, as a phone's island does. A song shows its title for a few seconds as it starts, then only its cover and sound bars. To keep the simulated notch, choose Notch in Settings → Notch Bar → Layout → Displays without a notch. Capsule fit, on the same tab, makes the capsule wider, taller or lower.
+- The island can show on every display at once. The one under the pointer responds, the others show what it shows closed, and a click on any of them opens it there. Choose All displays in Settings → Notch Bar → Behavior → Display.
+- The island can follow the pointer between displays, so files dropped on it on one display can be dragged out on another. Choose Follow pointer in Settings → Notch Bar → Behavior → Display.
+- The island can appear on the Lock Screen. Music gets a player you can seek, in Liquid Glass on macOS 26 and later. The timer, AI agents, downloads and the next event share a line under the clock. On a display with a notch, a padlock opens as the Mac unlocks. Turn on Show on the Lock Screen, and optionally Lock and unlock sounds, in Settings → Notch Bar → Activity → Lock Screen.
+- The closed island can show a running Keep Awake session with the time it has left. Turn it on in Settings → Notch Bar → Content → Controls.
+- Right-click an upcoming event on the island's Calendar page and choose Add Countdown to count down to just that event. The option appears while Event countdown, which counts down to every timed event, is off in Settings → Notch Bar → Content → Calendar.
 - The event countdown can be paired with a timer, music, a download or working AI agents from the Combine menu, which appears when the pointer rests on the closed island while more than one activity is running.
-- The island can count down the last hour of the calendar event in progress, alongside or instead of the countdown to the next one. Turn on Time left in current event in Settings → Dynamic Island → Content → Calendar.
-- Choose which calendars appear, grouped by account, in Settings → Dynamic Island → Content → Calendar → Calendars shown. Hiding a calendar clears its events right away.
+- The island can count down the last hour of the calendar event in progress, alongside or instead of the countdown to the next one. Turn on Time left in current event in Settings → Notch Bar → Content → Calendar.
+- Choose which calendars appear, grouped by account, in Settings → Notch Bar → Content → Calendar → Calendars shown. Hiding a calendar clears its events right away.
 - The island's Controls page shows a running timer's clock and your next appointment on their shortcuts.
-- Microphone mute and unmute notices show in the closed island in place of the separate popup. They can be turned off with Microphone in Settings → Dynamic Island → Activity → Indicators.
-- The island can keep opening on the page chosen in When reopening while music, a timer or another activity is showing. Turn off Open the visible activity in Settings → Dynamic Island → Behavior → Opening.
-- The island can be fitted to the notch's width and height on Macs where an edge of the notch shows around it. Use Notch fit in Settings → Dynamic Island → Layout.
-- The open island can use a translucent background while Liquid Glass is off. Turn on Translucent background in Settings → Dynamic Island → Layout → Size.
-- The AI Agents page adds a Resets card for Codex that shows how many banked resets you have and when the next one expires, and uses one after you confirm. Show or hide it in Settings → Dynamic Island → Content → AI Agents → Cards.
+- Microphone mute and unmute notices show in the closed island in place of the separate popup. They can be turned off with Microphone in Settings → Notch Bar → Activity → Indicators.
+- The island can keep opening on the page chosen in When reopening while music, a timer or another activity is showing. Turn off Open the visible activity in Settings → Notch Bar → Behavior → Opening.
+- The island can be fitted to the notch's width and height on Macs where an edge of the notch shows around it. Use Notch fit in Settings → Notch Bar → Layout.
+- The open island can use a translucent background while Liquid Glass is off. Turn on Translucent background in Settings → Notch Bar → Layout → Size.
+- The AI Agents page adds a Resets card for Codex that shows how many banked resets you have and when the next one expires, and uses one after you confirm. Show or hide it in Settings → Notch Bar → Content → AI Agents → Cards.
 - The Recent captures page can clear the whole history from its header, as the menu bar panel already could.
 - Timer and event countdown digits roll to each new value, unless Reduce Motion is on. In the closed island only the minutes roll, which saves energy.
 - Notification banners fit their message instead of always using the same wide strip, and keep one width while several messages arrive in a row.
-- On macOS 27, Hide the system banner, formerly Dismiss the system banner, takes the original off screen as soon as the island shows the message instead of closing it about a second later. Its sound plays to the end and it still goes to Notification Center. The option is in Settings → Dynamic Island → Content → Notifications.
+- On macOS 27, Hide the system banner, formerly Dismiss the system banner, takes the original off screen as soon as the island shows the message instead of closing it about a second later. Its sound plays to the end and it still goes to Notification Center. The option is in Settings → Notch Bar → Content → Notifications.
 - Screen capture controls start compact, open while the pointer rests on them and close when it leaves. Open, they place their title and buttons in the top row, beside the camera when they fit, and away from the island's edges, so less of the screen is covered.
 - Escape steps back one level, closing the mixer options, month grid, lyrics or queue, or leaving a detail opened inside the island, before it closes the island.
 
 ### Added
 - Command Bar previews a color typed on its own and converts it with "to hex", "to rgb", "to hsl" or "to swift". Return copies it.
 - The Vorssaint menu bar icon can be replaced with a symbol from a gallery, or with any SF Symbol typed by name. Settings → Menu bar → Menu bar icon.
-- Scratchpad adds a formatting toolbar in both the floating pad and Dynamic Island, opened from its Formatting button, and native text search with Command-F. Its text size is set in Settings → Scratchpad → Text size.
+- Scratchpad adds a formatting toolbar in both the floating pad and Notch Bar, opened from its Formatting button, and native text search with Command-F. Its text size is set in Settings → Scratchpad → Text size.
 - The Shelf shortcut can add the files selected in Finder. Turn on Add the Finder selection with the shortcut in Settings → Shelf.
 - App Updates can skip one version of an app or stop checking an app altogether, so it stays out of update results and alerts. Right-click the app in Settings → App updates or in the menu bar panel. Choices can be undone under Update rules on the same page.
 - App Switcher can browse apps with a mouse wheel or trackpad while it is open, with precise wheel movement and consistent scroll direction.
@@ -1038,21 +1044,21 @@ This beta takes Dynamic Island beyond the notch. It floats as a capsule on displ
 - Keep Awake starts with one click from duration chips or an end time in the menu bar panel. The switch and shortcut restart the last choice, and the panel explains when battery protection prevents a session.
 
 ### Fixed
-- Dynamic Island no longer closes when you click or point at a popover that extends past its edge, such as the Keep Awake end time picker.
-- The activity chosen in the closed Dynamic Island stays chosen when a song changes or an agent pauses between turns, instead of switching back to the timer.
-- Dynamic Island keeps the current song on screen while a player loads the next one, instead of briefly showing an empty music page and changing size. With the New track indicator on, the compact island keeps the previous song until the indicator shows the next one.
-- Clicking the Now Playing cover in Dynamic Island, or the radial menu's Now Playing card, brings the playing app to the front instead of doing nothing, and shows its window again when it was closed.
-- Volume keys play the macOS feedback click again while Dynamic Island shows the volume, following the system's Play feedback when volume is changed setting and Shift.
-- Setting the volume from Command Bar no longer adds a floating confirmation under the volume notice in Dynamic Island.
-- Dynamic Island stops the Claude Code timer as soon as its session is quit or its terminal closes in the middle of a task, instead of counting for up to ten more minutes.
+- Notch Bar no longer closes when you click or point at a popover that extends past its edge, such as the Keep Awake end time picker.
+- The activity chosen in the closed Notch Bar stays chosen when a song changes or an agent pauses between turns, instead of switching back to the timer.
+- Notch Bar keeps the current song on screen while a player loads the next one, instead of briefly showing an empty music page and changing size. With the New track indicator on, the compact island keeps the previous song until the indicator shows the next one.
+- Clicking the Now Playing cover in Notch Bar, or the radial menu's Now Playing card, brings the playing app to the front instead of doing nothing, and shows its window again when it was closed.
+- Volume keys play the macOS feedback click again while Notch Bar shows the volume, following the system's Play feedback when volume is changed setting and Shift.
+- Setting the volume from Command Bar no longer adds a floating confirmation under the volume notice in Notch Bar.
+- Notch Bar stops the Claude Code timer as soon as its session is quit or its terminal closes in the middle of a task, instead of counting for up to ten more minutes.
 - AI Agents no longer keeps Vorssaint busy for minutes after launch on Macs with a long Codex history.
-- Dynamic Island accessory alerts no longer show a connection notice when a phone, tablet or computer connects to the Mac over Bluetooth.
-- Dynamic Island's Tools page no longer scrolls by itself while the pointer rests on a tool away from the center, so tools stay put and are easy to click.
-- Dynamic Island's Fan Control page is as tall as its card, instead of opening a tall, mostly empty page even with the Compact size.
-- On Macs without a battery, Dynamic Island settings no longer offer Battery at rest or among its indicators, and an island already set to show the battery at rest stays empty instead of showing a battery icon with no charge.
-- Some Mac mini, Mac Studio and iMac models no longer show an empty Battery card in Dynamic Island, or battery readings, alerts and settings they cannot use.
-- Holding or dragging an icon in the Dock no longer opens the Shelf, in Dynamic Island or in the menu bar drop zone.
-- Text fields in Dynamic Island, the menu bar panel and Quick Launcher yield Esc to input method composition, so it cancels the text being composed in Chinese, Japanese and Korean instead of closing the island, the panel or the open utility, or discarding a Volume Mixer percentage being typed.
+- Notch Bar accessory alerts no longer show a connection notice when a phone, tablet or computer connects to the Mac over Bluetooth.
+- Notch Bar's Tools page no longer scrolls by itself while the pointer rests on a tool away from the center, so tools stay put and are easy to click.
+- Notch Bar's Fan Control page is as tall as its card, instead of opening a tall, mostly empty page even with the Compact size.
+- On Macs without a battery, Notch Bar settings no longer offer Battery at rest or among its indicators, and an island already set to show the battery at rest stays empty instead of showing a battery icon with no charge.
+- Some Mac mini, Mac Studio and iMac models no longer show an empty Battery card in Notch Bar, or battery readings, alerts and settings they cannot use.
+- Holding or dragging an icon in the Dock no longer opens the Shelf, in Notch Bar or in the menu bar drop zone.
+- Text fields in Notch Bar, the menu bar panel and Quick Launcher yield Esc to input method composition, so it cancels the text being composed in Chinese, Japanese and Korean instead of closing the island, the panel or the open utility, or discarding a Volume Mixer percentage being typed.
 - The menu bar panel opens centered under its icon again, without a gray band along its top and right edges on macOS 14 and 15, and tall tabs no longer open it beside the icon.
 - Opening or using Siri AI on macOS 27 no longer opens Vorssaint's Settings or menu bar panel.
 - Closing the menu bar panel returns focus to the previous app without switching desktops.
@@ -1081,11 +1087,11 @@ Thanks to @0mgABear, @0miicr0n, @abdulshahid1, @ahfornitani, @arsarsars1, @Aryan
 ## [3.4.0] - 2026-09-27
 
 ### Summary
-Dynamic Island brings music, live activities and everyday tools together at the top of your screen, including a dedicated view of your AI agents. Version 3.4.0 also expands window management, capture and clipboard tools, adds automatic audio device switching, and improves everyday reliability and performance.
+Notch Bar brings music, live activities and everyday tools together at the top of your screen, including a dedicated view of your AI agents. Version 3.4.0 also expands window management, capture and clipboard tools, adds automatic audio device switching, and improves everyday reliability and performance.
 
 If you use Extra Brightness on 3.3.5, turn it off before updating so it cannot cover the administrator password prompt.
 
-### Dynamic Island
+### Notch Bar
 - An optional, experimental island for Macs with or without a camera cutout, with customizable layouts, click or hover opening, gestures and keyboard navigation.
 - Control music with seeking, synchronized lyrics and the player's queue. Follow music apps automatically or choose a playback source; online lyric lookup requires separate consent.
 - Keep timers, focus cycles and a stopwatch within reach, browse your calendar, and preview or revisit notifications.
@@ -1123,23 +1129,23 @@ Thanks to @1119350264, @adnn-alc, @akeslo, @akune, @anandghegde, @ancoesat, @ani
 ## [3.4.0-beta.7] - 2026-09-26
 
 ### Summary
-External monitors gain extra dimming, and Clipboard History gains a resizable window. Dynamic Island lets you choose the activity to display or combine a timer with another activity, and improves clipboard access and full-screen controls. Screen capture is more responsive, and the volume mixer can recover stalled audio.
+External monitors gain extra dimming, and Clipboard History gains a resizable window. Notch Bar lets you choose the activity to display or combine a timer with another activity, and improves clipboard access and full-screen controls. Screen capture is more responsive, and the volume mixer can recover stalled audio.
 
 ### Added
 - External monitors with readable brightness control offer optional Extra dimming in Settings. The lower part of the slider dims the picture below the monitor's hardware minimum, while the rest keeps using hardware brightness.
 - Clipboard History's separate window resizes by dragging an edge or corner, and remembers the chosen size.
-- Dynamic Island's Clipboard page pastes the first nine entries with ⌘1–⌘9, as the separate window does, and shows the shortcuts while the island has the keyboard.
+- Notch Bar's Clipboard page pastes the first nine entries with ⌘1–⌘9, as the separate window does, and shows the shortcuts while the island has the keyboard.
 - App Switcher can skip highlight, scrolling and panel resize animations while browsing, with smooth selection still the default.
-- Dynamic Island's fan card opens Fan Control with its manual speed and curve controls, and still shows each fan's speed when the fan helper is unavailable.
-- When several activities are active, hovering over the closed Dynamic Island reveals named choices. Select one activity on its own, or use Combine to show a timer beside music, a working agent or a download; the choice lasts while that activity remains available.
+- Notch Bar's fan card opens Fan Control with its manual speed and curve controls, and still shows each fan's speed when the fan helper is unavailable.
+- When several activities are active, hovering over the closed Notch Bar reveals named choices. Select one activity on its own, or use Combine to show a timer beside music, a working agent or a download; the choice lasts while that activity remains available.
 
 ### Changed
 - AI agent usage reads large logs with less temporary memory and avoids unnecessary display updates. Alerts queued by a stopped session no longer appear after restarting the feature.
-- The closed Dynamic Island gently grows on hover before a click or a configured hover opening, while respecting Reduce Motion and available menu bar space.
-- On displays without a camera cutout, Dynamic Island stays visible through app and display focus changes when Show over the menus is enabled, including at rest. With that option off, it uses measured free space only after finding menu geometry on the chosen display.
-- With Hide content in full screen enabled, Dynamic Island keeps a black, clickable cutout over the camera in full screen, and clicking, hovering or a shortcut opens its tools. A simulated cutout stays hidden until a shortcut opens it.
-- Unavailable cards in Dynamic Island settings open the feature, island section or Displays setting they need. After updating, island users whose brightness feedback waits for Control displays are invited once to turn it on.
-- Liquid Glass has separate switches for Dynamic Island and for other windows and panels. The island keeps its current look after updating.
+- The closed Notch Bar gently grows on hover before a click or a configured hover opening, while respecting Reduce Motion and available menu bar space.
+- On displays without a camera cutout, Notch Bar stays visible through app and display focus changes when Show over the menus is enabled, including at rest. With that option off, it uses measured free space only after finding menu geometry on the chosen display.
+- With Hide content in full screen enabled, Notch Bar keeps a black, clickable cutout over the camera in full screen, and clicking, hovering or a shortcut opens its tools. A simulated cutout stays hidden until a shortcut opens it.
+- Unavailable cards in Notch Bar settings open the feature, island section or Displays setting they need. After updating, island users whose brightness feedback waits for Control displays are invited once to turn it on.
+- Liquid Glass has separate switches for Notch Bar and for other windows and panels. The island keeps its current look after updating.
 - Command Bar shortcuts allow up to 64 bindings, enough for every letter and other commands.
 - The mouse extra-click filter shows its window directly in Settings and can be tuned in 1 ms steps.
 - Quit on Close's Settings warns that apps such as screen recorders may keep working after their last window closes, and points to Exceptions to prevent an unwanted quit.
@@ -1147,8 +1153,8 @@ External monitors gain extra dimming, and Clipboard History gains a resizable wi
 ### Fixed
 - Scrolling screenshots respond faster to wheel, keyboard and scrollbar movement, preserve completed content after later capture failures and avoid transparent seams. The screenshot preview releases focus before opening the editor.
 - Long window titles in App Switcher and Dock previews stay still when Reduce Motion is enabled.
-- Dynamic Island stays off external monitors in closed-lid mode when Built-in display is selected, and returns to the laptop display when it becomes available again. While hidden it does no background work, and a finished timer rings once the island is back. Macs without a built-in display keep the island on the main display.
-- Dynamic Island sends a player's supported Play or Pause command when available, improving control of radio streams.
+- Notch Bar stays off external monitors in closed-lid mode when Built-in display is selected, and returns to the laptop display when it becomes available again. While hidden it does no background work, and a finished timer rings once the island is back. Macs without a built-in display keep the island on the main display.
+- Notch Bar sends a player's supported Play or Pause command when available, improving control of radio streams.
 - Temperature alerts show their limits and notifications in the selected temperature unit.
 - With inactive apps hidden, the volume mixer shows an app as soon as it starts playing.
 - Volume mixer detects audio processing that stalls after initially working and attempts recovery without requiring a reset or restart. Adjusting an app's volume also checks its audio path.
@@ -1162,21 +1168,21 @@ Thanks to @1119350264, @EugeneCarldotme, @loburets, @ranak8811, @ruvelro, @Samue
 ## [3.4.0-beta.6] - 2026-09-25
 
 ### Summary
-Settings is easier to navigate and highlights linked sections together. New Dynamic Island setups start compact with their sections turned on, and the island adds an optional outline, animated compact music and better play/pause for video players. Features installed from the Features hub now start working right away.
+Settings is easier to navigate and highlights linked sections together. New Notch Bar setups start compact with their sections turned on, and the island adds an optional outline, animated compact music and better play/pause for video players. Features installed from the Features hub now start working right away.
 
 ### Added
-- Dynamic Island can show an optional outline, white at rest and orange around a compact timer, including in the layout preview.
+- Notch Bar can show an optional outline, white at rest and orange around a compact timer, including in the layout preview.
 
 ### Changed
-- A new Dynamic Island setup starts compact, opens by click, keeps the app panel in its own window and installs its extensions, with lyrics, queue, notifications, agents, downloads and activity indicators turned on. Islands already set up keep their current behavior.
+- A new Notch Bar setup starts compact, opens by click, keeps the app panel in its own window and installs its extensions, with lyrics, queue, notifications, agents, downloads and activity indicators turned on. Islands already set up keep their current behavior.
 - Installing a feature from its Features hub row, a preset or the first-run picker turns on its main behavior unless an earlier choice was saved, so tools such as Quit on Close work right away. Install all only makes features available.
 - The compact timer strip fits its wings to the reading and companion, places their content at the island's ends, and resizes when the reading or working agents change.
 - Settings groups the sidebar into sections, opens tool options in focused pages, and makes the Features catalog and navigation easier to use. Linked settings receive one outline around the whole section, and display brightness shortcuts show an icon.
 - Compact music stays visible while the island retracts, fades into another activity, and yields to new playback. Reduce Motion skips the animation.
 
 ### Fixed
-- Dynamic Island play/pause works with the active video player even when its media session has no item identifier.
-- Homebrew search results offer a direct install button in Dynamic Island and the menu panel, and reflect the installed state after a package changes.
+- Notch Bar play/pause works with the active video player even when its media session has no item identifier.
+- Homebrew search results offer a direct install button in Notch Bar and the menu panel, and reflect the installed state after a package changes.
 - Clipboard History keeps recording after the macOS pasteboard service restarts, instead of silently stopping until Vorssaint is relaunched.
 
 ### Contributors
@@ -1185,16 +1191,16 @@ Thanks to @npcmail010 and @zorahrel.
 ## [3.4.0-beta.5] - 2026-09-25
 
 ### Summary
-Dynamic Island gains optional calendar and music indicators, room for a timer beside music or a working agent, and a spring animation. This beta also adds audio device priority, more window layouts, screenshot sharing, pinned Shelf items, and Slovak and Ukrainian. It fixes focus and permission-reset issues while reducing background work and screenshot editor memory use.
+Notch Bar gains optional calendar and music indicators, room for a timer beside music or a working agent, and a spring animation. This beta also adds audio device priority, more window layouts, screenshot sharing, pinned Shelf items, and Slovak and Ukrainian. It fixes focus and permission-reset issues while reducing background work and screenshot editor memory use.
 
 ### Added
 - An optional calendar indicator counts down the hour before the next timed event; a separate, optional New track indicator briefly shows each song. Both are off by default.
-- A running timer can share the closed island with music or a working agent. An option can hide the menu bar icon while Dynamic Island is available; the icon returns when the island is off and still appears for updates or a muted microphone.
+- A running timer can share the closed island with music or a working agent. An option can hide the menu bar icon while Notch Bar is available; the icon returns when the island is off and still appears for updates or a muted microphone.
 - Clipboard History images can open in the Screenshot Editor without replacing the clipboard, and copied color values show a swatch.
 - The screenshot preview can pin a capture, and the preview and editor can share it through the macOS Share menu. The editor adds a separate text size and adjustable blur strength for screenshots and recordings.
 - Window Layout adds quarter rows and columns, vertical thirds, an Ignore apps list, and an optional cycle through side widths. Repeating Top or Bottom Half can move a window to a stacked display. Maximize windows can keep the native full screen button in chosen apps; a shortcut can move the pointer to the next display.
 - Audio device priority can rank outputs and microphones and switch to the highest-ranked connected device. It is off until installed from the Features hub. The menu bar can also count connected external USB devices.
-- Shelf items can be pinned across uses and restarts. Its menu bar drop zone can appear as a top-center badge, and its settings offer the same Dynamic Island or separate window choice as the island settings.
+- Shelf items can be pinned across uses and restarts. Its menu bar drop zone can appear as a top-center badge, and its settings offer the same Notch Bar or separate window choice as the island settings.
 - Fan Control can resume a manual speed or curve after restart or sleep, and closed-lid mode can dim the built-in display. Both options are off by default. A keyboard light slider is available in the menu panel and Settings.
 - The menu panel can apply still wallpapers from a new, optional Wallpaper section. Smooth scrolling adds an optional Coast slider, and a radial menu can open with a four-finger tap when that gesture is free.
 - Command Bar scripts can run directly from their global shortcut when enabled. Settings adds Back and Forward buttons, and Monitor can show available or used disk space instead of a percentage.
@@ -1204,21 +1210,21 @@ Dynamic Island gains optional calendar and music indicators, room for a timer be
 - Settings lists tools directly in the sidebar and gives Dock Preview and Dock clicks their own page. App Switcher and Dock Preview keep separate preview sizes.
 - App Switcher separates apps without open windows. Its minimized-window preference also applies to apps hidden with Cmd+H by default, with a new switch to exclude them. The App shortcuts table can be sorted by any column.
 - The chosen replacement for Music can start playing when Play/Pause opens it, after Automation access is granted. Play after opening replacement is on by default and can be turned off. The menu panel uses the native macOS popover animation.
-- Dynamic Island uses narrower music and download indicators, keeps a download's name and progress bar when space allows, and shows clearer connection notices. It adds a spring animation for opening and closing, and floating buttons that match Liquid Glass. Notices shrink into the island as they close.
+- Notch Bar uses narrower music and download indicators, keeps a download's name and progress bar when space allows, and shows clearer connection notices. It adds a spring animation for opening and closing, and floating buttons that match Liquid Glass. Notices shrink into the island as they close.
 - Homebrew's Installed list groups dependencies under their parent packages, with a switch to restore the flat list. Port Manager marks listeners available on every network interface.
 
 ### Fixed
-- Dynamic Island stays in place across desktops, full screen and a hidden menu bar, steps aside in Mission Control, and remains open when hovered from another display. The menu bar icon returns while the island is hidden in full screen.
-- Dynamic Island keeps its glass dark during transitions, its playback controls steady while checking access, and its search and settings controls usable in narrow windows. Lyrics now match Apple Music singles and EPs.
-- Dynamic Island keeps Open available for notifications from closed apps. Clipboard search selects results with the arrow keys and activates one with Return; Reduce Motion no longer flashes page content during opening.
-- Brightness keys from external keyboards reach Dynamic Island and the overlay. When the island is hidden, turning off its brightness indicator leaves the system indicator in charge.
+- Notch Bar stays in place across desktops, full screen and a hidden menu bar, steps aside in Mission Control, and remains open when hovered from another display. The menu bar icon returns while the island is hidden in full screen.
+- Notch Bar keeps its glass dark during transitions, its playback controls steady while checking access, and its search and settings controls usable in narrow windows. Lyrics now match Apple Music singles and EPs.
+- Notch Bar keeps Open available for notifications from closed apps. Clipboard search selects results with the arrow keys and activates one with Return; Reduce Motion no longer flashes page content during opening.
+- Brightness keys from external keyboards reach Notch Bar and the overlay. When the island is hidden, turning off its brightness indicator leaves the system indicator in charge.
 - Extra Brightness stays active while Vorssaint's own controls are in use and comes down before an update's administrator prompt. External-monitor brightness keys keep a level just set with a slider.
 - Clipboard History loads image previews in the background, keeps pinned entries within its storage limit, and reports when a quick paste cannot reach its target. Command Bar reports failed copies and changes brightness on the display under the pointer.
 - App Switcher preserves focus order and avoids a second focus attempt after a window is already in front. It and Dock Preview no longer hit controls at the top-left of a window they activate; minimal Dock previews no longer leave empty bands.
 - Panels, captures and window drops follow the pointer's display even at its top edge. Floating panels stay out of tiling window managers.
-- A mouse wheel now scrolls sideways lists, such as the Dynamic Island mixer and App Switcher, when nothing around them scrolls vertically.
-- A window capture includes a sheet on macOS 27. Shelf files in Dynamic Island respond to the first click and can be dragged out; the screenshot preview responds to Command-W.
-- Settings search keeps keyboard focus. The capture tool picker and Dynamic Island settings fit narrow windows, and the Features hub and menu panel improve VoiceOver labels and explanations.
+- A mouse wheel now scrolls sideways lists, such as the Notch Bar mixer and App Switcher, when nothing around them scrolls vertically.
+- A window capture includes a sheet on macOS 27. Shelf files in Notch Bar respond to the first click and can be dragged out; the screenshot preview responds to Command-W.
+- Settings search keeps keyboard focus. The capture tool picker and Notch Bar settings fit narrow windows, and the Features hub and menu panel improve VoiceOver labels and explanations.
 - The Cleaner and Uninstaller can cancel a scan. Permission reset, complete uninstall, settings export, automatic cleanup, Super key access and partial microphone mute failures report when they could not finish. Permission reset now stops before revoking access if sleep restoration or system-service detachment fails.
 - Homebrew uninstall refuses stale confirmations. Mic Mute restores each input channel's own level, and switching to an already-active output no longer reports failure.
 - Closed-lid dimming applies immediately when enabled with the lid already closed. CPU readings recover after a long pause, and refreshing AI usage totals while an agent works uses about a quarter of its previous CPU. Bluetooth power is queried only when a restore is owed.
@@ -1232,36 +1238,36 @@ Dynamic Island gains optional calendar and music indicators, room for a timer be
 ## [3.4.0-beta.4] - 2026-09-23
 
 ### Summary
-Dynamic Island adds an AI Agents section for Claude Code and Codex, lets you choose the playback source and can hide in full screen, with clearer lists, controls and settings. App Switcher and Dock Preview no longer resize the windows they bring forward.
+Notch Bar adds an AI Agents section for Claude Code and Codex, lets you choose the playback source and can hide in full screen, with clearer lists, controls and settings. App Switcher and Dock Preview no longer resize the windows they bring forward.
 
 ### Added
-- Dynamic Island adds an AI Agents section that follows Claude Code and Codex from the logs they keep on this Mac: plan limits and when they renew, API value, live work, models, projects and a 13-week activity map. A working agent can show beside the camera, and notices report long tasks finishing and limits running low or renewing. The section is off by default and your usage stays on the Mac; prices come from a public list that ships with the app and can refresh daily.
-- Dynamic Island lets you choose the playback source, such as a browser while a music app is playing, or return to Automatic.
-- Dynamic Island can hide while an app is in full screen on its selected display. The option is off by default.
+- Notch Bar adds an AI Agents section that follows Claude Code and Codex from the logs they keep on this Mac: plan limits and when they renew, API value, live work, models, projects and a 13-week activity map. A working agent can show beside the camera, and notices report long tasks finishing and limits running low or renewing. The section is off by default and your usage stays on the Mac; prices come from a public list that ships with the app and can refresh daily.
+- Notch Bar lets you choose the playback source, such as a browser while a music app is playing, or return to Automatic.
+- Notch Bar can hide while an app is in full screen on its selected display. The option is off by default.
 
 ### Changed
-- Dynamic Island's Content settings list sections with checkboxes and drag to reorder, show the chosen section's options and preview the island live. Settings also explain unavailable indicators, pages and Controls shortcuts, and Scratchpad joins the opening destinations, opening in the island by default.
-- Dynamic Island shows compact activity over crowded menus by default, unless you turned it off. Thanks to @Yahddyyp.
-- Dynamic Island uses tighter compact strips and narrower volume, brightness and keyboard backlight indicators, and places navigation and titles beside the camera when there is room. Update controls adapt to narrow headers in every language. Thanks to Pinea for the feedback.
-- Dynamic Island restores vertical calendar and clipboard lists, and long event titles can wrap. Explore shows three rows of sections in the Compact and Spacious layouts and scrolls one row at a time, with dots beside the grid to jump between rows. Shortcut and Tools rows fill in reading order and center a short last row, and arrow keys follow the same order.
-- The Dynamic Island mixer aligns its faders, enlarges volume controls and click targets, shows the output device name and uses a speaker icon for its floating button.
-- Dynamic Island lists visible files and folders from the selected Downloads folder, newest first, including images saved directly from a browser.
-- The Dynamic Island layout editor previews the real home page at scale, with the cards and shortcuts you have configured.
-- With Liquid Glass enabled, the expanded Dynamic Island uses clear glass with a dark top that fades toward the lower edge, and it looks active as soon as it opens. Resting and compact strips stay black, and Reduce Transparency keeps the solid surface.
+- Notch Bar's Content settings list sections with checkboxes and drag to reorder, show the chosen section's options and preview the island live. Settings also explain unavailable indicators, pages and Controls shortcuts, and Scratchpad joins the opening destinations, opening in the island by default.
+- Notch Bar shows compact activity over crowded menus by default, unless you turned it off. Thanks to @Yahddyyp.
+- Notch Bar uses tighter compact strips and narrower volume, brightness and keyboard backlight indicators, and places navigation and titles beside the camera when there is room. Update controls adapt to narrow headers in every language. Thanks to Pinea for the feedback.
+- Notch Bar restores vertical calendar and clipboard lists, and long event titles can wrap. Explore shows three rows of sections in the Compact and Spacious layouts and scrolls one row at a time, with dots beside the grid to jump between rows. Shortcut and Tools rows fill in reading order and center a short last row, and arrow keys follow the same order.
+- The Notch Bar mixer aligns its faders, enlarges volume controls and click targets, shows the output device name and uses a speaker icon for its floating button.
+- Notch Bar lists visible files and folders from the selected Downloads folder, newest first, including images saved directly from a browser.
+- The Notch Bar layout editor previews the real home page at scale, with the cards and shortcuts you have configured.
+- With Liquid Glass enabled, the expanded Notch Bar uses clear glass with a dark top that fades toward the lower edge, and it looks active as soon as it opens. Resting and compact strips stay black, and Reduce Transparency keeps the solid surface.
 
 ### Fixed
-- Dynamic Island opens on the first hover after closing under the pointer, such as after pressing Escape or clicking its header.
-- Dynamic Island keeps floating buttons clear of the menu bar and inside short windows, lets empty areas between controls take clicks and scrolling, and no longer closes unexpectedly when clicked inside.
-- Dynamic Island keeps clipboard and mixer actions visible in short layouts, fits the camera mirror at 4:3 with its stop button and keeps horizontal scrollbars off controls. System fills balanced rows that leave room for cards to grow on hover, and the clipboard page focuses its search field.
-- Dynamic Island keeps artwork through play/pause updates and while the next cover loads, shows volume and brightness in its open header, and gives battery alerts more padding. Thanks to @Yahddyyp.
-- Dynamic Island keeps the artist visible while a song plays, keeps expanded playback controls visible while player access is being set up, and lets the artwork glow fade into its margins.
-- Dynamic Island's resting strips match the camera cutout's height and corners, so no dark line shows under the notch, and keep the battery icon and percentage, including `100%`, clear of the curved edges.
-- Dynamic Island's calendar and notification times follow the system's region and 12/24-hour clock, while day and month names stay in the app's language.
-- Dynamic Island keeps accessory notices compact, with device icons that do not suggest an incorrect battery level.
-- Dynamic Island leaves persistent native alerts open when replacing notifications, so mirroring an alarm does not dismiss it.
-- Dialogs opened from Dynamic Island, such as importing lyrics, choosing the Downloads folder, saving media or archives, renaming, closing and saving a Scratchpad, and confirmations in its tools, appear above it without changing its size, appearance or keyboard focus.
-- Screenshot preview actions stay in the Dynamic Island header above the image, with compact buttons that leave room for the title.
-- Dynamic Island opens and closes cleanly inside Mission Control, and animates its dismissal on displays without a camera cutout when the menu bar has no room for it to rest.
+- Notch Bar opens on the first hover after closing under the pointer, such as after pressing Escape or clicking its header.
+- Notch Bar keeps floating buttons clear of the menu bar and inside short windows, lets empty areas between controls take clicks and scrolling, and no longer closes unexpectedly when clicked inside.
+- Notch Bar keeps clipboard and mixer actions visible in short layouts, fits the camera mirror at 4:3 with its stop button and keeps horizontal scrollbars off controls. System fills balanced rows that leave room for cards to grow on hover, and the clipboard page focuses its search field.
+- Notch Bar keeps artwork through play/pause updates and while the next cover loads, shows volume and brightness in its open header, and gives battery alerts more padding. Thanks to @Yahddyyp.
+- Notch Bar keeps the artist visible while a song plays, keeps expanded playback controls visible while player access is being set up, and lets the artwork glow fade into its margins.
+- Notch Bar's resting strips match the camera cutout's height and corners, so no dark line shows under the notch, and keep the battery icon and percentage, including `100%`, clear of the curved edges.
+- Notch Bar's calendar and notification times follow the system's region and 12/24-hour clock, while day and month names stay in the app's language.
+- Notch Bar keeps accessory notices compact, with device icons that do not suggest an incorrect battery level.
+- Notch Bar leaves persistent native alerts open when replacing notifications, so mirroring an alarm does not dismiss it.
+- Dialogs opened from Notch Bar, such as importing lyrics, choosing the Downloads folder, saving media or archives, renaming, closing and saving a Scratchpad, and confirmations in its tools, appear above it without changing its size, appearance or keyboard focus.
+- Screenshot preview actions stay in the Notch Bar header above the image, with compact buttons that leave room for the title.
+- Notch Bar opens and closes cleanly inside Mission Control, and animates its dismissal on displays without a camera cutout when the menu bar has no room for it to rest.
 - App Switcher and Dock Preview bring the selected window forward without resizing it toward the top-left corner of the screen.
 - Window captures skip decorative borders that other apps draw around windows, and the recording editor shows the full picture while you choose a zoom focus. Thanks to @Yahddyyp.
 - The recording editor drops a zoom or blur selection that undo removed, so choosing a focus point or drawing a blur area no longer does nothing.
@@ -1270,17 +1276,17 @@ Dynamic Island adds an AI Agents section for Claude Code and Codex, lets you cho
 ## [3.4.0-beta.3] - 2026-09-20
 
 ### Summary
-This beta focuses on Dynamic Island, with a horizontal layout in place of the vertical stack and updated music, notifications, timers and controls. Dock Preview also gains an experimental option to keep an auto-hidden Dock visible while you browse previews.
+This beta focuses on Notch Bar, with a horizontal layout in place of the vertical stack and updated music, notifications, timers and controls. Dock Preview also gains an experimental option to keep an auto-hidden Dock visible while you browse previews.
 
 ### Changed
-- Dynamic Island adopts a horizontal layout, with side-by-side cards, a redesigned mixer, compact calendar and timer controls, and an embedded Scratchpad.
-- Dynamic Island can be shorter, down to 260 points, with content that adapts to the available space. Opening it during music, a timer, a download or a notification goes straight to that activity.
+- Notch Bar adopts a horizontal layout, with side-by-side cards, a redesigned mixer, compact calendar and timer controls, and an embedded Scratchpad.
+- Notch Bar can be shorter, down to 260 points, with content that adapts to the available space. Opening it during music, a timer, a download or a notification goes straight to that activity.
 - App Switcher shows more window previews when space allows, including two side by side.
 
 ### Added
-- Dynamic Island previews notification messages on hover, with actions to open, dismiss or browse the inbox.
-- Dynamic Island gains a stopwatch and optional music bars that follow playback. Music bars require system audio permission.
-- Dynamic Island can show compact activity over menu bar items, off by default under At rest in settings.
+- Notch Bar previews notification messages on hover, with actions to open, dismiss or browse the inbox.
+- Notch Bar gains a stopwatch and optional music bars that follow playback. Music bars require system audio permission.
+- Notch Bar can show compact activity over menu bar items, off by default under At rest in settings.
 - Dock Preview can experimentally keep an auto-hidden Dock visible while you browse window previews. Enable it under More options; it is off by default.
 - Screen recordings export video, GIFs and shared links at custom speeds from 0.25× to 4×, with pitch-preserving audio.
 - The mixer adds microphone volume control on supported devices, plus pinned apps and a saved custom order.
@@ -1289,8 +1295,8 @@ This beta focuses on Dynamic Island, with a horizontal layout in place of the ve
 - Clipboard History can show the latest copied content beside the menu bar icon.
 
 ### Fixed
-- Dynamic Island more reliably identifies playing media, avoids flickering on displays without a camera cutout, and stays out of tiling window managers.
-- Dynamic Island uses clear on/off switches for Mac sound and microphone when selecting a screen recording.
+- Notch Bar more reliably identifies playing media, avoids flickering on displays without a camera cutout, and stays out of tiling window managers.
+- Notch Bar uses clear on/off switches for Mac sound and microphone when selecting a screen recording.
 - Keep Awake restores lid sleep after timers, battery cutoffs and quitting.
 - Command Bar no longer requests Keychain access for query learning. Query-specific learning now lasts only until the app quits; general usage ranking remains saved.
 - A missing menu bar icon can recover automatically after an update. Manual recovery points to Allow in the Menu Bar in macOS settings when the app is blocked.
@@ -1302,33 +1308,33 @@ Thanks to @muskecan, @ywu73, @GolamRafi27oo, @Borisserz, @justin-chiam, @marcelh
 ## [3.4.0-beta.2.1] - 2026-09-16
 
 ### Summary
-Dynamic Island can hide until you hover, reopen where you choose and keep capture controls out of the way while you select. This beta also adds screenshot watermarks, makes screenshots and recordings sharper, and fixes Dock previews, timers, music, alerts and recording audio.
+Notch Bar can hide until you hover, reopen where you choose and keep capture controls out of the way while you select. This beta also adds screenshot watermarks, makes screenshots and recordings sharper, and fixes Dock previews, timers, music, alerts and recording audio.
 
 ### Hotfix
-- Dynamic Island shows an Update button only while open.
+- Notch Bar shows an Update button only while open.
 
 ### Added
-- Dynamic Island can stay completely hidden and appear only when you move the pointer to the top of the screen.
-- Dynamic Island can reopen on the page you left or always on a section you choose.
-- Dragging images or a video onto Dynamic Island lets you choose between the shelf and the media tools.
+- Notch Bar can stay completely hidden and appear only when you move the pointer to the top of the screen.
+- Notch Bar can reopen on the page you left or always on a section you choose.
+- Dragging images or a video onto Notch Bar lets you choose between the shelf and the media tools.
 - The screenshot editor can add your own text or image as a watermark, with position, size, transparency and rotation. Thanks to @Logimon.
 - Image conversion can name results with a menu of placeholders and save batches in their own subfolder. Thanks to @ruvelro.
 
 ### Changed
-- Capture controls in Dynamic Island collapse while you select and after a few idle seconds, and come back with a click or hover.
-- You can choose how long the pointer needs to stay on Dynamic Island before it opens.
-- Dynamic Island matches each display's menu bar height and shows the track name on screens without a camera cutout. Thanks to @ruvelro.
+- Capture controls in Notch Bar collapse while you select and after a few idle seconds, and come back with a click or hover.
+- You can choose how long the pointer needs to stay on Notch Bar before it opens.
+- Notch Bar matches each display's menu bar height and shows the track name on screens without a camera cutout. Thanks to @ruvelro.
 - Timers longer than an hour now show hours and minutes wherever the time appears.
 - Compact timers have more room beside the camera and stay there when menu space changes, including in full screen.
 - Recordings in Balanced quality keep the full screen resolution, so text stays as sharp as in the system recorder.
 
 ### Fixed
 - Dock Preview and App Switcher keep windows from other desktops available, with an optional Dock filter and no empty flashes during desktop changes.
-- Dynamic Island stays in place when the desktop is revealed after opening on hover.
-- Dynamic Island shows the right headphone icons, keeps device alerts readable and no longer shows a wrong volume alert when switching outputs.
-- Dynamic Island no longer shows playing music at rest when you turned that off, while the music controls remain available.
+- Notch Bar stays in place when the desktop is revealed after opening on hover.
+- Notch Bar shows the right headphone icons, keeps device alerts readable and no longer shows a wrong volume alert when switching outputs.
+- Notch Bar no longer shows playing music at rest when you turned that off, while the music controls remain available.
 - Displays without a camera cutout get a simulated cutout inside the menu bar that keeps its shape when opening. Thanks to @Yahddyyp.
-- Screen captures start on the first drag and keep the selector and magnifier smooth while the controls are in Dynamic Island. Thanks to @ruvelro.
+- Screen captures start on the first drag and keep the selector and magnifier smooth while the controls are in Notch Bar. Thanks to @ruvelro.
 - Saved, copied and shared screenshots open at their real size and stay as sharp as system screenshots.
 - Screenshot previews take the keyboard when they appear, so ⌘C and ⌘S work right after a capture, with a switch in More options.
 - Screen recordings no longer fail to save when the microphone or system audio changes format while recording.
@@ -1337,30 +1343,30 @@ Dynamic Island can hide until you hover, reopen where you choose and keep captur
 ## [3.4.0-beta.2] - 2026-09-16
 
 ### Summary
-Dynamic Island can hide until you hover, reopen where you choose and keep capture controls out of the way while you select. This beta also adds screenshot watermarks, makes screenshots and recordings sharper, and fixes Dock previews, timers, music, alerts and recording audio.
+Notch Bar can hide until you hover, reopen where you choose and keep capture controls out of the way while you select. This beta also adds screenshot watermarks, makes screenshots and recordings sharper, and fixes Dock previews, timers, music, alerts and recording audio.
 
 ### Added
-- Dynamic Island can stay completely hidden and appear only when you move the pointer to the top of the screen.
-- Dynamic Island can reopen on the page you left or always on a section you choose.
-- Dragging images or a video onto Dynamic Island lets you choose between the shelf and the media tools.
+- Notch Bar can stay completely hidden and appear only when you move the pointer to the top of the screen.
+- Notch Bar can reopen on the page you left or always on a section you choose.
+- Dragging images or a video onto Notch Bar lets you choose between the shelf and the media tools.
 - The screenshot editor can add your own text or image as a watermark, with position, size, transparency and rotation. Thanks to @Logimon.
 - Image conversion can name results with a menu of placeholders and save batches in their own subfolder. Thanks to @ruvelro.
 
 ### Changed
-- Capture controls in Dynamic Island collapse while you select and after a few idle seconds, and come back with a click or hover.
-- You can choose how long the pointer needs to stay on Dynamic Island before it opens.
-- Dynamic Island matches each display's menu bar height and shows the track name on screens without a camera cutout. Thanks to @ruvelro.
+- Capture controls in Notch Bar collapse while you select and after a few idle seconds, and come back with a click or hover.
+- You can choose how long the pointer needs to stay on Notch Bar before it opens.
+- Notch Bar matches each display's menu bar height and shows the track name on screens without a camera cutout. Thanks to @ruvelro.
 - Timers longer than an hour now show hours and minutes wherever the time appears.
 - Compact timers have more room beside the camera and stay there when menu space changes, including in full screen.
 - Recordings in Balanced quality keep the full screen resolution, so text stays as sharp as in the system recorder.
 
 ### Fixed
 - Dock Preview and App Switcher keep windows from other desktops available, with an optional Dock filter and no empty flashes during desktop changes.
-- Dynamic Island stays in place when the desktop is revealed after opening on hover.
-- Dynamic Island shows the right headphone icons, keeps device alerts readable and no longer shows a wrong volume alert when switching outputs.
-- Dynamic Island no longer shows playing music at rest when you turned that off, while the music controls remain available.
+- Notch Bar stays in place when the desktop is revealed after opening on hover.
+- Notch Bar shows the right headphone icons, keeps device alerts readable and no longer shows a wrong volume alert when switching outputs.
+- Notch Bar no longer shows playing music at rest when you turned that off, while the music controls remain available.
 - Displays without a camera cutout get a simulated cutout inside the menu bar that keeps its shape when opening. Thanks to @Yahddyyp.
-- Screen captures start on the first drag and keep the selector and magnifier smooth while the controls are in Dynamic Island. Thanks to @ruvelro.
+- Screen captures start on the first drag and keep the selector and magnifier smooth while the controls are in Notch Bar. Thanks to @ruvelro.
 - Saved, copied and shared screenshots open at their real size and stay as sharp as system screenshots.
 - Screenshot previews take the keyboard when they appear, so ⌘C and ⌘S work right after a capture, with a switch in More options.
 - Screen recordings no longer fail to save when the microphone or system audio changes format while recording.
@@ -1369,9 +1375,9 @@ Dynamic Island can hide until you hover, reopen where you choose and keep captur
 ## [3.4.0-beta.1] - 2026-09-15
 
 ### Summary
-Dynamic Island is the focus of this update, bringing music, timers, calendar, notifications, downloads, files and everyday controls beside the camera. Improvements also cover App Switcher, clipboard, captures, recordings and cleaning.
+Notch Bar is the focus of this update, bringing music, timers, calendar, notifications, downloads, files and everyday controls beside the camera. Improvements also cover App Switcher, clipboard, captures, recordings and cleaning.
 
-### Dynamic Island
+### Notch Bar
 - An optional island for Macs with or without a camera cutout, with customizable layouts, hover expansion, gestures and trackpad feedback.
 - Music controls include seeking, synchronized lyrics and the player's queue, with music apps taking priority over browser videos.
 - Drag floating shortcuts beside or below the island, and reach its sections through a searchable gallery and keyboard navigation.
@@ -1382,7 +1388,7 @@ Dynamic Island is the focus of this update, bringing music, timers, calendar, no
 - Online lyric lookup needs separate consent and sends only the title, artist, album and duration, never audio.
 
 ### Added
-- Dynamic Island brings music, timers, calendar, notifications, downloads, files and controls beside the camera, off until you turn it on in Settings.
+- Notch Bar brings music, timers, calendar, notifications, downloads, files and controls beside the camera, off until you turn it on in Settings.
 - Shelf accepts attachments dragged from other apps, preserving complete files and original names. Thanks to @Borisserz.
 - Display brightness gains optional custom shortcuts for the primary display or the display under the pointer. Thanks to @EugeneCarldotme.
 - App Switcher can show only windows on the display under the pointer, staying closed on empty displays. Thanks to @EugeneCarldotme.
@@ -2953,7 +2959,7 @@ the Volume Mixer page on Macs with busy audio activity.
   used to put the icon back at the end near the notch, the first spot to be
   hidden, so on crowded menu bars the button looked like it did nothing. And
   when the icon still cannot appear, the app now explains why (a full menu
-  bar, or a menu bar manager like Ice or Bartender keeping it in its hidden
+  bar, or another menu bar organizer keeping it in its hidden
   section) instead of staying silent.
 - A drawing bug made icons render at half their intended size across the
   app, in the Volume Mixer, in the Monitor process rows and in shelf tiles.

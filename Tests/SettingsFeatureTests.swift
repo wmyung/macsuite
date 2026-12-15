@@ -307,15 +307,15 @@ enum SettingsFeatureTests {
             ("pdf 챕터", SettingsPage.pdfFileTools),
             ("북마크", SettingsPage.pdfFileTools),
             ("HWP", SettingsPage.pdfFileTools),
-            ("반디집", SettingsPage.pdfFileTools),
+            ("압축", SettingsPage.pdfFileTools),
             ("SMB", SettingsPage.cloudDriveMount),
             ("SFTP", SettingsPage.cloudDriveMount),
             ("WebDAV", SettingsPage.cloudDriveMount),
             ("Cloudflare R2", SettingsPage.cloudDriveMount),
             ("구글드라이브", SettingsPage.cloudDriveMount),
-            ("바텐더", SettingsPage.menuBarOrganizer),
+            ("메뉴바 정리", SettingsPage.menuBarOrganizer),
             ("아이콘숨기기", SettingsPage.menuBarOrganizer),
-            ("윈앰프", SettingsPage.winampPlayer),
+            ("오디오 데크", SettingsPage.winampPlayer),
         ] {
             let groups = SettingsSearchSupport.groupedMatchingItems(
                 query: query, items: koItems, isAvailable: allOn)
@@ -323,9 +323,9 @@ enum SettingsFeatureTests {
                          "Korean Settings search for \"\(query)\" surfaces \(expectedPage)")
         }
 
-        // Disabled features remain discoverable via bilingual/app-name aliases and route to Features.
+        // Disabled features remain discoverable via bilingual keywords and route to Features.
         let withoutMenuBarOrganizer: (AppFeature) -> Bool = { $0 != .menuBarOrganizer }
-        for query in ["바텐더", "Bartender", "아이콘 숨기기"] {
+        for query in ["메뉴바 숨기기", "hide icons", "아이콘 숨기기"] {
             let groups = SettingsSearchSupport.groupedMatchingItems(
                 query: query, items: koItems, isAvailable: withoutMenuBarOrganizer)
             let hubGroup = groups.first { $0.id == .features }
@@ -339,7 +339,7 @@ enum SettingsFeatureTests {
                          "searching \"\(query)\" while menuBarOrganizer is off surfaces it under Features as off")
         }
 
-        // Feature Hub search helper matches by title, description, and bilingual aliases.
+        // Feature Hub search helper matches by title, description, and bilingual keywords.
         let koHub = FeatureStrings.hub(.ko)
         let pdfDesc = FeatureStrings.pdfFileTools(.ko).hubDescription
         suite.expect(
@@ -351,7 +351,7 @@ enum SettingsFeatureTests {
                 description: koHub.descFinderCutPaste, feature: .finderCutPaste, language: .ko)
             && AppFeature.finderCutPaste.hubTitle(.ko, hub: koHub, language: .ko) == "Finder 우클릭 메뉴"
             && FeatureDiscoverySupport.matchesHub(
-                query: "바텐더", title: FeatureStrings.menuBarOrganizer(.ko).pageTitle,
+                query: "아이콘 숨기기", title: FeatureStrings.menuBarOrganizer(.ko).pageTitle,
                 description: FeatureStrings.menuBarOrganizer(.ko).hubDescription,
                 feature: .menuBarOrganizer, language: .ko)
             && FeatureDiscoverySupport.matchesHub(

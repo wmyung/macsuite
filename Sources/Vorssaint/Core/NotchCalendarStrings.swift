@@ -50,7 +50,7 @@ extension FeatureStrings {
         switch language {
         case .enUS: return NotchCalendarStrings(
             title: "Calendar",
-            description: "Browse the month and your upcoming appointments in the Dynamic Island.",
+            description: "Browse the month and your upcoming appointments in the Notch Bar.",
             permission: "Read your calendars to show upcoming appointments. Events stay on this Mac.",
             allow: "Allow Calendar Access",
             denied: "Allow calendar access in System Settings to see your appointments.",
@@ -83,7 +83,7 @@ extension FeatureStrings {
             calendars: "Calendars shown")
         case .ptBR: return NotchCalendarStrings(
             title: "Calendário",
-            description: "Veja o mês e seus próximos compromissos no Dynamic Island.",
+            description: "Veja o mês e seus próximos compromissos no Notch Bar.",
             permission: "Leia seus calendários para mostrar os próximos compromissos. Os eventos ficam neste Mac.",
             allow: "Permitir acesso ao calendário",
             denied: "Permita o acesso ao calendário nos Ajustes do Sistema para ver seus compromissos.",
@@ -116,7 +116,7 @@ extension FeatureStrings {
             calendars: "Calendários exibidos")
         case .es: return NotchCalendarStrings(
             title: "Calendario",
-            description: "Consulta el mes y tus próximas citas en el Dynamic Island.",
+            description: "Consulta el mes y tus próximas citas en el Notch Bar.",
             permission: "Lee tus calendarios para mostrar las próximas citas. Los eventos se quedan en este Mac.",
             allow: "Permitir acceso al calendario",
             denied: "Permite el acceso al calendario en Ajustes del Sistema para ver tus citas.",
@@ -149,7 +149,7 @@ extension FeatureStrings {
             calendars: "Calendarios mostrados")
         case .sk: return NotchCalendarStrings(
             title: "Kalendár",
-            description: "Prezerajte mesiac a nadchádzajúce stretnutia v Dynamic Island.",
+            description: "Prezerajte mesiac a nadchádzajúce stretnutia v Notch Bar.",
             permission: "Číta vaše kalendáre, aby zobrazil nadchádzajúce stretnutia. Udalosti zostávajú na tomto Macu.",
             allow: "Povoliť prístup ku kalendáru",
             denied: "Ak chcete vidieť svoje stretnutia, povoľte prístup ku kalendáru v Systémových nastaveniach.",
@@ -182,7 +182,7 @@ extension FeatureStrings {
             calendars: "Zobrazené kalendáre")
         case .de: return NotchCalendarStrings(
             title: "Kalender",
-            description: "Den Monat und deine nächsten Termine im Dynamic Island ansehen.",
+            description: "Den Monat und deine nächsten Termine im Notch Bar ansehen.",
             permission: "Liest deine Kalender, um kommende Termine anzuzeigen. Die Ereignisse bleiben auf diesem Mac.",
             allow: "Kalenderzugriff erlauben",
             denied: "Erlaube den Kalenderzugriff in den Systemeinstellungen, um deine Termine zu sehen.",
@@ -215,7 +215,7 @@ extension FeatureStrings {
             calendars: "Angezeigte Kalender")
         case .fr: return NotchCalendarStrings(
             title: "Calendrier",
-            description: "Consultez le mois et vos prochains rendez-vous dans le Dynamic Island.",
+            description: "Consultez le mois et vos prochains rendez-vous dans le Notch Bar.",
             permission: "Lit vos calendriers pour afficher les prochains rendez-vous. Les événements restent sur ce Mac.",
             allow: "Autoriser l’accès au calendrier",
             denied: "Autorisez l’accès au calendrier dans les Réglages Système pour voir vos rendez-vous.",
@@ -248,7 +248,7 @@ extension FeatureStrings {
             calendars: "Calendriers affichés")
         case .it: return NotchCalendarStrings(
             title: "Calendario",
-            description: "Consulta il mese e i prossimi appuntamenti nel Dynamic Island.",
+            description: "Consulta il mese e i prossimi appuntamenti nel Notch Bar.",
             permission: "Legge i calendari per mostrare i prossimi appuntamenti. Gli eventi restano su questo Mac.",
             allow: "Consenti accesso al calendario",
             denied: "Consenti l’accesso al calendario in Impostazioni di Sistema per vedere gli appuntamenti.",
@@ -347,7 +347,7 @@ extension FeatureStrings {
             calendars: "Gösterilen takvimler")
         case .ja: return NotchCalendarStrings(
             title: "カレンダー",
-            description: "Dynamic Islandで月のカレンダーと今後の予定を確認できます。",
+            description: "Notch Barで月のカレンダーと今後の予定を確認できます。",
             permission: "カレンダーを読み取り、今後の予定を表示します。予定の情報はこのMacに保持されます。",
             allow: "カレンダーへのアクセスを許可",
             denied: "予定を表示するには、システム設定でカレンダーへのアクセスを許可してください。",
@@ -380,7 +380,7 @@ extension FeatureStrings {
             calendars: "表示するカレンダー")
         case .ko: return NotchCalendarStrings(
             title: "캘린더",
-            description: "Dynamic Island에서 월별 달력과 다가오는 일정을 확인하세요.",
+            description: "노치 바에서 월별 달력과 다가오는 일정을 확인하세요.",
             permission: "다가오는 일정을 표시하기 위해 캘린더를 읽습니다. 일정은 이 Mac에만 보관됩니다.",
             allow: "캘린더 접근 허용",
             denied: "일정을 보려면 시스템 설정에서 캘린더 접근을 허용하세요.",
@@ -413,7 +413,7 @@ extension FeatureStrings {
             calendars: "표시할 캘린더")
         case .zhHans: return NotchCalendarStrings(
             title: "日历",
-            description: "在Dynamic Island中浏览月历和即将开始的日程。",
+            description: "在Notch Bar中浏览月历和即将开始的日程。",
             permission: "读取日历以显示即将开始的日程。日程信息仅保留在此 Mac 上。",
             allow: "允许访问日历",
             denied: "请在系统设置中允许访问日历，以查看日程。",
@@ -446,7 +446,7 @@ extension FeatureStrings {
             calendars: "显示的日历")
         case .zhTW: return NotchCalendarStrings(
             title: "行事曆",
-            description: "在Dynamic Island中瀏覽月曆與即將到來的行程。",
+            description: "在Notch Bar中瀏覽月曆與即將到來的行程。",
             permission: "讀取行事曆以顯示即將到來的行程。行程資訊僅保留在這部 Mac 上。",
             allow: "允許取用行事曆",
             denied: "請在系統設定中允許取用行事曆，以查看行程。",
@@ -468,18 +468,18 @@ extension FeatureStrings {
             emptyDay: "當天沒有行程",
             hasEvents: "有行程",
             countdown: "下一個行程倒數",
-            countdownHint: "在開始前，於收合的動態島顯示每個有時間的行程。若只要為部分行程倒數，請關閉此選項，並在動態島的行事曆頁面對這些行程按右鍵。標題可能出現在螢幕截圖中。",
+            countdownHint: "在開始前，於收合的瀏海列顯示每個有時間的行程。若只要為部分行程倒數，請關閉此選項，並在瀏海列的行事曆頁面對這些行程按右鍵。標題可能出現在螢幕截圖中。",
             countdownLead: "提前顯示時間",
             addCountdown: "加入倒數",
             removeCountdown: "移除倒數",
             timeLeft: "目前行程剩餘時間",
-            timeLeftHint: "在結束前一小時，於收合的動態島顯示進行中且有時間的行程。標題可能出現在螢幕截圖中。",
+            timeLeftHint: "在結束前一小時，於收合的瀏海列顯示進行中且有時間的行程。標題可能出現在螢幕截圖中。",
             weekNumbers: "週數",
             weekNumber: "第%d週",
             calendars: "顯示的行事曆")
         case .zhHK: return NotchCalendarStrings(
             title: "日曆",
-            description: "在Dynamic Island中瀏覽月曆及即將到來的行程。",
+            description: "在Notch Bar中瀏覽月曆及即將到來的行程。",
             permission: "讀取日曆以顯示即將到來的行程。行程資料只保留在此 Mac 上。",
             allow: "允許取用日曆",
             denied: "請在系統設定中允許取用日曆，以查看行程。",
@@ -501,18 +501,18 @@ extension FeatureStrings {
             emptyDay: "當天沒有行程",
             hasEvents: "有行程",
             countdown: "下一個行程倒數",
-            countdownHint: "在開始前，於收合的動態島顯示每個有時間的行程。若只要為部分行程倒數，請關閉此選項，並在動態島的日曆頁面對這些行程按右鍵。標題可能出現在螢幕截圖中。",
+            countdownHint: "在開始前，於收合的瀏海列顯示每個有時間的行程。若只要為部分行程倒數，請關閉此選項，並在瀏海列的日曆頁面對這些行程按右鍵。標題可能出現在螢幕截圖中。",
             countdownLead: "提前顯示時間",
             addCountdown: "加入倒數",
             removeCountdown: "移除倒數",
             timeLeft: "目前行程剩餘時間",
-            timeLeftHint: "在結束前一小時，於收合的動態島顯示進行中且有時間的行程。標題可能出現在螢幕截圖中。",
+            timeLeftHint: "在結束前一小時，於收合的瀏海列顯示進行中且有時間的行程。標題可能出現在螢幕截圖中。",
             weekNumbers: "週數",
             weekNumber: "第%d週",
             calendars: "顯示的日曆")
         case .uk: return NotchCalendarStrings(
             title: "Календар",
-            description: "Переглядайте місяць та майбутні події у Dynamic Island.",
+            description: "Переглядайте місяць та майбутні події у Notch Bar.",
             permission: "Читає ваші календарі, щоб показувати майбутні події. Події залишаються на цьому Mac.",
             allow: "Дозволити доступ до календаря",
             denied: "Дозвольте доступ до календаря в Системних параметрах, щоб бачити свої події.",
@@ -534,7 +534,7 @@ extension FeatureStrings {
             emptyDay: "Цього дня немає подій",
             hasEvents: "Є події",
             countdown: "Відлік до наступної події",
-            countdownHint: "Показує кожну подію з визначеним часом перед її початком. Щоб відлічувати лише деякі, вимкніть цей параметр і клацніть їх правою кнопкою на сторінці «Календар» у Dynamic Island. Назви можуть потрапити на знімки екрана.",
+            countdownHint: "Показує кожну подію з визначеним часом перед її початком. Щоб відлічувати лише деякі, вимкніть цей параметр і клацніть їх правою кнопкою на сторінці «Календар» у Notch Bar. Назви можуть потрапити на знімки екрана.",
             countdownLead: "Час до події",
             addCountdown: "Додати відлік",
             removeCountdown: "Прибрати відлік",

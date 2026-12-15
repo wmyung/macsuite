@@ -671,7 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // born in (the far right of the status area) while the icon draws at the
         // user's arranged spot, and that mismatch strands the panel against the
         // screen edge and survives relaunches. An item the app took out of the
-        // bar itself, for Dynamic Island or for metrics, is not missing either:
+        // bar itself, for Notch Bar or for metrics, is not missing either:
         // a rebuild would only hide it again, and Settings opens below.
         if statusController?.mainItemHiddenByChoice != true, !iconIsOnScreen() {
             statusController?.recreateStatusItem()

@@ -61,7 +61,7 @@ enum ArchiveManagerTests {
         suite.expect(!isSuccess(ArchiveSecurityPolicy.validateEntries([makeEntry("big.bin", comp: 10_000_000, uncomp: 20_000_000)], availableDiskBytes: 15_000_000)),
                      "insufficient disk space budget rejected")
 
-        // 5. Bandizip-style Smart Extract planning
+        // 5. Smart Extract planning
         suite.expect(
             ArchiveSecurityPolicy.smartExtractPlan(
                 entries: [makeEntry("Project/a.txt"), makeEntry("Project/sub/b.txt"), makeEntry("__MACOSX/._Project")],

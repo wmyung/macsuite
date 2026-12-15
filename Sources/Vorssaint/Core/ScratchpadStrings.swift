@@ -58,7 +58,7 @@ struct ScratchpadFeatureStrings {
     var sortCompletedTasks: String = "Move completed tasks to bottom"
     var clearCompletedTasks: String = "Clear completed tasks"
     var autoSortCompletedToggle: String = "Move checked to-dos to bottom automatically"
-    var autoSortCompletedCaption: String = "When you check off a task in checklist view, move it to the bottom of its list (GlideNote style)."
+    var autoSortCompletedCaption: String = "When you check off a task in checklist view, move it to the bottom of its list."
 }
 
 extension FeatureStrings {
@@ -626,7 +626,7 @@ extension ScratchpadFeatureStrings {
         sortCompletedTasks: "완료한 할 일 아래로 정렬",
         clearCompletedTasks: "완료한 할 일 지우기",
         autoSortCompletedToggle: "체크한 할 일 자동으로 아래로 정렬",
-        autoSortCompletedCaption: "체크리스트에서 할 일을 완료하면 목록 맨 아래로 자동 정리합니다 (GlideNote 스타일)."
+        autoSortCompletedCaption: "체크리스트에서 할 일을 완료하면 목록 맨 아래로 자동 정리합니다."
     )
 
     static let zhHans = ScratchpadFeatureStrings(

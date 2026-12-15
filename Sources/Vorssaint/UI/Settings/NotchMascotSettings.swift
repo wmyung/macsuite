@@ -7,7 +7,7 @@ import SwiftUI
 /// bigger than life, and acts out what it does on request; below are how it
 /// looks, how it behaves and whether the Command Bar comes out with it.
 struct NotchMascotSettings: View {
-    /// Shown as a tab of the Dynamic Island page, which keeps its own margins.
+    /// Shown as a tab of the Notch Bar page, which keeps its own margins.
     var embedded = false
     @ObservedObject private var l10n = L10n.shared
     /// Redraws when the island or the Command Bar is installed or removed.
@@ -727,7 +727,7 @@ private struct NotchMascotMomentChip: View {
 // MARK: - Tiles
 
 /// A choice drawn as what it gives, with its name under it, like the size
-/// and shape choices on the Dynamic Island page.
+/// and shape choices on the Notch Bar page.
 private struct NotchMascotChoiceTile<Preview: View>: View {
     let title: String
     let selected: Bool

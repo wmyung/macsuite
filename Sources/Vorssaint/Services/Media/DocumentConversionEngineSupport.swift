@@ -4,7 +4,7 @@
 import Foundation
 
 /// Document conversion engines modeled after top open-source local converters
-/// (`KnifeLemon/Filee`, `edwardkim/rhwp`, `jgm/pandoc`, `LibreOffice`, `ArtifexSoftware/pdf2docx`).
+/// (`edwardkim/rhwp`, `LibreOffice`, `jgm/pandoc`, `ArtifexSoftware/pdf2docx`).
 enum DocumentConversionEngine: String, CaseIterable, Identifiable, Equatable {
     case rhwp
     case libreOffice
@@ -313,7 +313,7 @@ struct DocumentConversionRoute: Equatable {
 
 /// Pure, unit-testable multi-engine document conversion route planner.
 /// Picks the highest-fidelity layout-preserving route automatically based on available engines,
-/// inspired by `KnifeLemon/Filee`'s RoutePlanner and `edwardkim/rhwp`.
+/// routing across `edwardkim/rhwp`, `LibreOffice`, `Pandoc`, and `pdf2docx`.
 enum DocumentConversionRouter {
     static let officeWordExtensions: Set<String> = ["doc", "docx", "rtf", "odt"]
     static let officePresentationExtensions: Set<String> = ["pptx", "ppt", "odp"]

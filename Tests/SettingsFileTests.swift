@@ -200,7 +200,7 @@ enum SettingsFileTests {
                 suite.expect(defaults.data(forKey: DefaultsKey.textSnippets) == nil,
                              "an explicit full restore still clears omitted exportable settings")
                 suite.expect(defaults.string(forKey: DefaultsKey.notchDisplay) == "pointer",
-                             "an explicit backup from before Dynamic Island preserves the local island")
+                             "an explicit backup from before Notch Bar preserves the local island")
             } else { suite.expect(false, "old string-version backup remains readable") }
             try manager.removeItem(at: target)
             suite.expect(launch().isEmpty && !Backup.write(to: link, from: defaults),

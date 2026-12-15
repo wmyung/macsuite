@@ -80,7 +80,7 @@ private extension YouTubeDownloaderStrings {
         recentSection: "Recent downloads",
         revealButton: "Reveal in Finder",
         emptyRecent: "No downloads yet.",
-        noticeCaption: "Download only content you own or have permission to save."
+        noticeCaption: "Use only for public-domain media or content you own or have permission to save. You are solely responsible for complying with applicable copyright laws and platform terms of service. yt-dlp (The Unlicense) is downloaded directly from upstream as an external CLI."
     )
 
     static let ko = YouTubeDownloaderStrings(
@@ -109,7 +109,7 @@ private extension YouTubeDownloaderStrings {
         recentSection: "최근 다운로드",
         revealButton: "Finder에서 보기",
         emptyRecent: "아직 다운로드한 항목이 없습니다.",
-        noticeCaption: "본인이 권리를 보유하거나 허용된 콘텐츠만 다운로드해 주세요."
+        noticeCaption: "저작권이 없는 공개 자료나 본인이 권리·허락을 보유한 콘텐츠의 개인적 용도로만 사용해 주세요. 저작권법 및 플랫폼 이용약관 준수 책임은 사용자에게 있습니다. yt-dlp(The Unlicense)는 외부 CLI 도구로 직접 설치·실행됩니다."
     )
 
     static let ja = YouTubeDownloaderStrings(

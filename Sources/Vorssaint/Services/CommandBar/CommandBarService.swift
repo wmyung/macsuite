@@ -133,7 +133,7 @@ final class CommandBarService: ObservableObject {
     /// is set.
     @Published private(set) var isCompactHome = false
 
-    /// Where the open bar shows: its own window, a window the Dynamic Island
+    /// Where the open bar shows: its own window, a window the Notch Bar
     /// drops below itself, or inside the open island.
     @Published private(set) var presentation = CommandBarPresentation.window
 

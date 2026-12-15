@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// Settings page for the Menu Bar AI Token & Usage Bar (Claude, Codex, Cursor, OpenCode, Copilot).
-/// Works independently whether Dynamic Island is enabled or disabled.
+/// Works independently whether Notch Bar is enabled or disabled.
 struct AITokenBarSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var usage = AgentUsageService.shared

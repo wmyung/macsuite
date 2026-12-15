@@ -510,11 +510,11 @@ enum ShelfFeatureTests {
                      "an unknown placement falls back to the menu bar icon")
         placementDefaults.set(ShelfDockPlacement.topCenter.rawValue, forKey: DefaultsKey.shelfDockPlacement)
         suite.expect(ShelfDockPlacement.current(in: placementDefaults) == .topCenter,
-                     "the top center placement applies while the Dynamic Island is off")
+                     "the top center placement applies while the Notch Bar is off")
         placementDefaults.set(true, forKey: DefaultsKey.notchEnabled)
         suite.expect(NotchSupport.isEnabled(in: placementDefaults)
                      && ShelfDockPlacement.current(in: placementDefaults) == .menuBar,
-                     "the Dynamic Island keeps the top center, so the shelf stays under the icon")
+                     "the Notch Bar keeps the top center, so the shelf stays under the icon")
 
         let dockVisible = CGRect(x: 0, y: 0, width: 1512, height: 950)
         let badgeSize = CGSize(width: 180, height: 40)

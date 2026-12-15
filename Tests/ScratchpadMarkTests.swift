@@ -407,7 +407,7 @@ enum ScratchpadMarkTests {
                && lineBreak("- item", caretAt: 1) == "-\n item",
                "Shift-Return outside a list is a plain line, and inside one splits the item at the caret")
 
-        // GlideNote-style checklist summary, quick-add, auto-sort, and clear completed.
+        // Checklist summary, quick-add, auto-sort, and clear completed.
         let sampleChecklist = """
         # Today
         - [x] Done first

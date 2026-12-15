@@ -1151,7 +1151,7 @@ struct MacSuiteQuickStrip: View {
                         .font(.system(size: 11))
                         .foregroundStyle(active ? Color.green : Color.accentColor)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(isKo ? "MacAmp 플레이어" : "MacAmp Player")
+                        Text(isKo ? "클래식 오디오 데크" : "Classic Audio Deck")
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
                         Text(winamp.currentTrack?.title ?? (isKo ? "클래식 MP3 · 10밴드 EQ" : "Classic MP3 · 10-band EQ"))

@@ -8,8 +8,7 @@ import IOKit
 import os
 
 /// Universal Bluetooth earphone/headphone quick-connect and microphone-lock service.
-/// Supports AirPods AND all standard third-party Bluetooth audio devices (Sony, Bose,
-/// Galaxy Buds, Beats, Sennheiser, etc.) via IOBluetooth + CoreAudio.
+/// Supports all standard Bluetooth audio earphones and headphones via IOBluetooth + CoreAudio.
 final class BluetoothAudioService: NSObject, ObservableObject {
     static let shared = BluetoothAudioService()
 

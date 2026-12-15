@@ -5,7 +5,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Retro classic Winamp-homage ("MacAmp") brushed-steel audio deck with phosphor-green LCD,
+/// Classic desktop brushed-steel audio deck with phosphor-green LCD,
 /// live 20-bar FFT spectrum analyzer with peak holds, 10-band graphic EQ drawer,
 /// Playlist Editor drawer, and Windowshade mode.
 struct WinampClassicDeckView: View {
@@ -21,7 +21,7 @@ struct WinampClassicDeckView: View {
 
     private var isKo: Bool { l10n.language == .ko }
 
-    // Original retro-metallic MacAmp palette
+    // Original retro-metallic Audio Deck palette
     private let bezelTop = Color(red: 0.22, green: 0.25, blue: 0.32)
     private let bezelBottom = Color(red: 0.13, green: 0.15, blue: 0.20)
     private let lcdBG = Color(red: 0.04, green: 0.06, blue: 0.08)
@@ -75,7 +75,7 @@ struct WinampClassicDeckView: View {
                 .frame(width: 7, height: 7)
                 .shadow(color: service.isPlaying ? phosphorGreen.opacity(0.8) : .clear, radius: 3)
 
-            Text("MACAMP")
+            Text("AUDIO DECK")
                 .font(.system(size: 10.5, weight: .black, design: .monospaced))
                 .tracking(1.6)
                 .foregroundStyle(Color(red: 0.85, green: 0.90, blue: 0.98))

@@ -42,7 +42,7 @@ struct AudioInputCandidate: Identifiable, Equatable, Hashable {
 }
 
 /// Pure Bluetooth Class-of-Device & microphone-lock policy covering BOTH AirPods
-/// and all standard third-party Bluetooth earphones/headphones (Sony, Bose, Galaxy Buds, Beats, etc.).
+/// and all standard Bluetooth earphones and headphones.
 enum BluetoothAudioClassifier {
     /// Bluetooth SIG Major Device Class 0x04 = Audio/Video.
     static let majorClassAudioVideo: UInt32 = 0x04

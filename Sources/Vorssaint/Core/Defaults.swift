@@ -10,7 +10,7 @@ enum DefaultsKey {
     static let language = "appLanguage"                   // AppLanguage.rawValue
     static let appearance = "appAppearance"               // AppAppearance.rawValue
     static let liquidGlassEnabled = "liquidGlassEnabled"  // Liquid Glass in windows and panels on macOS 26+
-    static let notchLiquidGlassEnabled = "notchLiquidGlassEnabled" // Dynamic Island glass, independently controlled
+    static let notchLiquidGlassEnabled = "notchLiquidGlassEnabled" // Notch Bar glass, independently controlled
     static let clamshellPreferred = "clamshellPreferred"  // apply closed-lid mode to every session
     static let dimScreenOnLidClose = "dimScreenOnLidClose" // dim the built-in display to zero while the lid is closed
     static let onboardingStep = "onboardingStep"          // resume point if onboarding is interrupted
@@ -700,7 +700,7 @@ enum DefaultsKey {
     static let scratchpadBackgroundOpacity = "scratchpadBackgroundOpacity" // opaque fill over the pad material (ScratchpadSupport.backgroundOpacityRange)
     static let scratchpadDocument = "scratchpadDocument"     // Data: ScratchpadDocument JSON, including named tabs
     static let scratchpadTextSize = "scratchpadTextSize"     // pad-wide point size (ScratchpadSupport.textSizeRange)
-    static let scratchpadAutoSortCompletedTasks = "scratchpadAutoSortCompletedTasks" // GlideNote-style: sink checked tasks to bottom of their list block
+    static let scratchpadAutoSortCompletedTasks = "scratchpadAutoSortCompletedTasks" // Sink checked tasks to bottom of their list block
     static let micMuteActive = "micMuteActive"               // mic muted by the app (survives relaunch)
     static let micMuteReleasePending = "micMuteReleasePending" // Mute request UUID or true for release. Older stores used false or micMuteActive.
     static let micMuteReleasedUIDs = "micMuteReleasedUIDs"   // legacy list of verified releases awaiting cleanup
@@ -958,7 +958,7 @@ enum DefaultsKey {
     static let notchCalendarTimeLeft = "notchCalendarTimeLeft" // the event under way counts down to its end
     static let notchCalendarWeekNumbers = "notchCalendarWeekNumbers" // the month grid numbers its weeks
     static let notchCalendarExcluded = "notchCalendarExcluded" // [EKCalendar.calendarIdentifier] left out of the island
-    static let notchExcludedApps = "notchExcludedApps" // [bundle id] whose playback, notifications & notices stay out of Dynamic Island
+    static let notchExcludedApps = "notchExcludedApps" // [bundle id] whose playback, notifications & notices stay out of Notch Bar
     // [countdown key: event end] chosen from an event's menu; unregistered, so it stays out of backups
     static let notchCalendarChosenCountdowns = "notchCalendarChosenCountdowns"
     // AI agents: what the island reads from Claude Code, Codex, OpenCode and GitHub Copilot, and shows.
@@ -1184,7 +1184,7 @@ enum DefaultsKey {
     static let skyObservatoryLastNASARotationEpoch = "skyObservatoryLastNASARotationEpoch"
     static let skyObservatoryLastLockScreenSyncEpoch = "skyObservatoryLastLockScreenSyncEpoch"
 
-    // MacAmp Classic MP3 Player (Winamp Homage)
+    // Classic Audio Deck
     static let winampVolume = "winampVolume"
     static let winampBalance = "winampBalance"
     static let winampShuffle = "winampShuffle"
@@ -1280,7 +1280,7 @@ enum UpdateHighlightsInfo {
     }
 }
 
-/// A single invitation for existing Dynamic Island users to turn on display
+/// A single invitation for existing Notch Bar users to turn on display
 /// controls after updating. "pending" survives a launch interrupted before
 /// the invitation can be shown; "handled" prevents future updates replaying it.
 enum BrightnessUpdatePromptInfo {
@@ -2668,7 +2668,7 @@ enum Defaults {
 
     /// Watch arrived installed, as one of the island's extensions. Whoever
     /// left the island out keeps it out: an extension installed on its own
-    /// would bring the Dynamic Island page back to Settings after an update.
+    /// would bring the Notch Bar page back to Settings after an update.
     static func migrateNotchWatchAvailability(in defaults: UserDefaults) {
         guard defaults.object(forKey: AppFeature.notchWatch.availabilityKey) == nil,
               defaults.object(forKey: AppFeature.notch.availabilityKey) as? Bool == false

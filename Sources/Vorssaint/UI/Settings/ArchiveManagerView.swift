@@ -5,7 +5,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Bandizip / Keka-grade Archive Manager workspace embedded inside `PDFFileToolsSettings`.
+/// Built-in Archive Manager workspace embedded inside `PDFFileToolsSettings`.
 struct ArchiveManagerView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var archiveService = ArchiveManagerService.shared

@@ -22,11 +22,11 @@ import Foundation
 /// 4. Family aliases ("System monitor", "mouse settings") name a whole
 ///    Settings page. They report every feature of the family, but only when
 ///    no feature of that page matched on its own.
-/// 5. The section title is matched the same way, so "### Dynamic Island"
+/// 5. The section title is matched the same way, so "### Notch Bar"
 ///    implies `.notch` and "### Added (switcher)" implies `.switcher`.
 /// A bullet that matches nothing is app-wide (Settings, menu bar panel,
-/// languages, updates). Dynamic Island extensions are reported as
-/// themselves; the window rolls them up under the Dynamic Island row.
+/// languages, updates). Notch Bar extensions are reported as
+/// themselves; the window rolls them up under the Notch Bar row.
 enum ReleaseChangeAliases {
     struct Alias: Hashable, ExpressibleByStringLiteral {
         let text: String
@@ -144,8 +144,8 @@ enum ReleaseChangeAliases {
             "recorder", "recording editor", "gif export", "gif exports"]
         case .wallpaper: return [.exact("Wallpaper"), "wallpaper gallery", "wallpapers"]
         case .skyObservatory: return ["sky observatory", "live wallpaper", "live screen saver", "celestial sphere", "realtime sky", "earth wallpaper"]
-        case .voiceDictation: return ["voice dictation", "speech to text", "on-device dictation", "whisper", "dictation polish"]
-        case .presentationTools: return ["presentation tools", "screen annotation", "cursor spotlight", "window focus dim", "hazeover", "presentify"]
+        case .voiceDictation: return ["voice dictation", "speech to text", "on-device dictation", "dictation polish"]
+        case .presentationTools: return ["presentation tools", "screen annotation", "cursor spotlight", "window focus dim"]
         case .appLock: return ["app lock", "touch id", "biometric lock", "privacy shield", "password lock", "app locker"]
         case .killProcess: return ["kill process", "force kill", "process tree"]
         case .portManager: return ["port manager"]
@@ -155,12 +155,12 @@ enum ReleaseChangeAliases {
         case .tailscaleQuick: return ["tailscale", "exit node", "tailnet", "quick ssh"]
         case .youtubeDownloader: return ["youtube", "video download", "audio download", "yt-dlp", "mp3", "mp4", "youtube playlist"]
         case .pdfFileTools: return ["pdf merge", "pdf split", "file converter", "docx", "heic", "csv", "json", "visual pdf", "hwp", "hwpx"]
-        case .aiTokenBar: return ["ai token bar", "codexbar", "token menu bar", "quota bar"]
+        case .aiTokenBar: return ["ai token bar", "token menu bar", "quota bar"]
         case .worldRadio: return ["world radio", "radio browser", "3d globe radio", "internet radio"]
         case .aiPlaylistDJ: return ["ai youtube playlist", "ai playlist", "keyword playlist", "foundation models"]
-        case .winampPlayer: return ["winamp", "macamp", "mp3 player", "classic mp3", "10-band eq", "m3u playlist"]
-        case .cloudDriveMount: return ["cloud drive", "google drive mount", "raidrive", "rclone nfsmount", "local drive"]
-        case .notch: return ["dynamic island", "island", "islands", "notch", "volume keys", "volume key",
+        case .winampPlayer: return ["audio deck", "classic audio deck", "mp3 player", "classic mp3", "10-band eq", "m3u playlist"]
+        case .cloudDriveMount: return ["cloud drive", "google drive mount", "rclone nfsmount", "local drive"]
+        case .notch: return ["notch bar", "island", "islands", "notch", "volume keys", "volume key",
             "mute key", "volume feedback", "volume indicator", "volume notice", "new track indicator",
             "displays without a notch", "displays without a camera cutout"]
         case .notchCalendar: return [.island("calendar"), "event countdown", "event countdowns", "week numbers",
@@ -168,7 +168,7 @@ enum ReleaseChangeAliases {
             .island("upcoming event")]
         case .notchNotifications: return [.island("notifications"), .island("notification"), "notification banners",
             "system banner"]
-        case .notchGestures: return ["dynamic island gestures", .island("gestures"), .island("gesture")]
+        case .notchGestures: return ["notch bar gestures", .island("gestures"), .island("gesture")]
         case .notchTimer: return [.exact("Timer"), .exact("Timers"), .island("timer"), .island("timers"),
             "pomodoro", "stopwatch", "focus cycles"]
         case .notchAccessories: return ["accessory alerts", "accessory notices", .island("accessory")]
@@ -249,7 +249,7 @@ enum ReleaseChangeAliases {
                 found.formUnion(family.members)
             }
         }
-        // Under a Dynamic Island section, other tools are named as a place
+        // Under a Notch Bar section, other tools are named as a place
         // or a part of the island ("can carry the Command Bar out of the
         // island"), not as what changed.
         if sectionMatch.features.contains(.notch) {

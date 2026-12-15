@@ -102,7 +102,7 @@ final class FeatureRuntime: ObservableObject {
     /// Flipping availability runs each feature's binding immediately, in the
     /// order given: off tears every resource down on the spot, while a first
     /// install turns on the feature's main control. Saved choices survive a
-    /// reinstall. One row, the "all" buttons and the Dynamic Island leaving
+    /// reinstall. One row, the "all" buttons and the Notch Bar leaving
     /// with its extensions all pass through here, with one revision bump.
     /// Install all leaves enable keys alone: it would otherwise switch on
     /// intrusive features nobody picked, such as focus follows mouse.

@@ -254,7 +254,7 @@ enum MenuBarSpacingSupport {
             && !mustShowForSignal
     }
 
-    /// Whether Dynamic Island takes the glyph's place (user request). The
+    /// Whether Notch Bar takes the glyph's place (user request). The
     /// island itself opens Settings and the panel, so the glyph may go for as
     /// long as the island runs. If the island hides in fullscreen, the icon
     /// returns for access to the app even when both options were saved before

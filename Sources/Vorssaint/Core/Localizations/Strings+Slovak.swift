@@ -563,7 +563,7 @@ extension Strings {
         shelfDockPlacement: "Poloha",
         shelfDockMenuBar: "Pod ikonou v lište",
         shelfDockTopCenter: "Hore v strede obrazovky",
-        shelfDockIslandNote: "Kým je Dynamic Island zapnutý, hore v strede je jeho miesto.",
+        shelfDockIslandNote: "Kým je Notch Bar zapnutý, hore v strede je jeho miesto.",
         shelfCollapse: "Zbaliť",
         shelfBehaviorTitle: "Po použití",
         shelfCloseAfterDrop: "Zavrieť po pustení do inej aplikácie",

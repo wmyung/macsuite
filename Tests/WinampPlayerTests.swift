@@ -8,7 +8,7 @@ enum WinampPlayerTests {
     static func run(_ suite: TestSuite) {
         // 1. 10-band EQ presets, frequency centers, and gain/volume/balance clamping
         suite.expect(WinampEQPreset.bandFrequencies.count == 10 && WinampEQPreset.bandLabels.count == 10,
-                     "MacAmp EQ defines all 10 classic frequency bands")
+                     "Classic Audio Deck EQ defines all 10 classic frequency bands")
         for preset in WinampEQPreset.allCases {
             suite.expect(preset.bandGains.count == 10
                          && preset.bandGains.allSatisfy { $0 >= -12.0 && $0 <= 12.0 },
@@ -116,7 +116,7 @@ enum WinampPlayerTests {
         suite.expect(SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.winampSavedPlaylist)
                      && SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.winampWindowX)
                      && SettingsBackupSupport.machineStateKeys.contains(DefaultsKey.winampWindowY),
-                     "machine-local MacAmp playlist & window coordinates stay out of portable backups")
+                     "machine-local Classic Audio Deck playlist & window coordinates stay out of portable backups")
 
         // 7. Regression guard: production WinampPlayerSupport.reconnectAudioGraph renders mono 44.1 kHz,
         // stereo 22.05 kHz, mono 16 kHz, and stereo 48 kHz cleanly across a SINGLE reused AVAudioEngine

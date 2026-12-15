@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-/// The AI page's options, under its row in the Dynamic Island settings.
+/// The AI page's options, under its row in the Notch Bar settings.
 struct NotchAgentsSettingsControls: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var usage = AgentUsageService.shared

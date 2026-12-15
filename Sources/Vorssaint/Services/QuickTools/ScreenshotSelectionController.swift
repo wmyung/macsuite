@@ -985,7 +985,7 @@ private final class ScreenshotOverlayPanel: OverlayPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         acceptsMouseMovedEvents = true
-        // Live, the panel is clear, and with the controls in Dynamic Island it
+        // Live, the panel is clear, and with the controls in Notch Bar it
         // draws nothing over the desktop until a drag starts. Left at its
         // default, a window hands a press on a fully transparent pixel to
         // whatever is under it, so the desktop took the drag instead of the
@@ -1112,7 +1112,7 @@ private final class ScreenshotOverlayView: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    /// With the controls in Dynamic Island, the island's panel holds key
+    /// With the controls in Notch Bar, the island's panel holds key
     /// focus for its shortcuts and this surface never becomes key on its own.
     /// AppKit would then spend the first click making the window key and
     /// swallow it, so the first drag drew nothing. Claim it instead.
@@ -1839,7 +1839,7 @@ private final class PassThroughHostingView<Content: View>: NSHostingView<Content
         safeAreaRegions = []
         translatesAutoresizingMaskIntoConstraints = true
     }
-    /// Capture actions remain clickable while the Dynamic Island panel owns
+    /// Capture actions remain clickable while the Notch Bar panel owns
     /// key focus. Keep both parts of that policy on the interactive host.
     convenience init(interactiveRootView rootView: Content) {
         self.init(rootView: rootView)

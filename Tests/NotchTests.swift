@@ -4208,7 +4208,7 @@ enum NotchTests {
 
         suite.expect(
             NotchPlaybackSource.isMusicApplication(bundleIdentifier: ownBundle, parentBundleIdentifier: nil, category: nil),
-            "MacSuite is recognized as a first-class music application for Dynamic Island"
+            "MacSuite is recognized as a first-class music application for Notch Bar"
         )
         suite.expect(
             NotchInternalPlaybackMerge.isSafeArtworkURL(URL(string: "https://i.ytimg.com/vi/abc12345678/hqdefault.jpg")!)
@@ -4281,7 +4281,7 @@ enum NotchTests {
         )
         suite.expect(
             r1.useInternal && r1.sources.count == 2 && r1.sources.filter { $0.pid == ownPID }.count == 1,
-            "actively playing MacSuite DJ/music shows in Dynamic Island and deduplicates ownPID in source list"
+            "actively playing MacSuite DJ/music shows in Notch Bar and deduplicates ownPID in source list"
         )
 
         // 2. Explicit user selection of Spotify overrides Automatic priority.
@@ -4358,7 +4358,7 @@ enum NotchTests {
                 && pb.canSkipPrevious == true
                 && pb.track.title == "밤편지"
                 && pb.track.artist == "아이유",
-            "makeNotchPlayback constructs a directly controllable Dynamic Island playback model"
+            "makeNotchPlayback constructs a directly controllable Notch Bar playback model"
         )
 
         var openedPlayer = false
@@ -4394,7 +4394,7 @@ enum NotchTests {
                      && rExcluded.effectiveExternalPlayback == nil
                      && rExcluded.externalWasExcluded
                      && rExcluded.sources.isEmpty,
-                     "excluded external app playback and source entries are filtered out of Dynamic Island")
+                     "excluded external app playback and source entries are filtered out of Notch Bar")
 
         let rOwnExcluded = NotchInternalPlaybackMerge.resolve(
             internalPlayback: internalPaused,
@@ -4406,7 +4406,7 @@ enum NotchTests {
             excludedBundleIDs: [ownBundle.lowercased()]
         )
         suite.expect(!rOwnExcluded.useInternal && rOwnExcluded.sources.isEmpty,
-                     "excluding MacSuite itself suppresses internal built-in playback from Dynamic Island")
+                     "excluding MacSuite itself suppresses internal built-in playback from Notch Bar")
     }
 
 }

@@ -47,11 +47,11 @@ enum PreferencesFeatureTests {
         suite.expect(registeredDefaults[DefaultsKey.liquidGlassEnabled] as? Bool == false,
                "liquid glass in other windows is opt-in")
         suite.expect(registeredDefaults[DefaultsKey.notchLiquidGlassEnabled] as? Bool == false,
-               "liquid glass in Dynamic Island is opt-in")
+               "liquid glass in Notch Bar is opt-in")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.liquidGlassEnabled),
                "liquid glass in other windows follows settings backups")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.notchLiquidGlassEnabled),
-               "liquid glass in Dynamic Island follows settings backups")
+               "liquid glass in Notch Bar follows settings backups")
         suite.expect(SettingsBackupSupport.keysToClear(whenImporting: [
             DefaultsKey.notchEnabled: true
         ]).contains(DefaultsKey.notchLiquidGlassEnabled)
@@ -72,7 +72,7 @@ enum PreferencesFeatureTests {
         glassDefaults.removeObject(forKey: DefaultsKey.notchLiquidGlassEnabled)
         Defaults.migrateLiquidGlassIsland(in: glassDefaults, domainName: glassDomain)
         suite.expect(glassDefaults.bool(forKey: DefaultsKey.notchLiquidGlassEnabled),
-               "an existing glass preference is copied to Dynamic Island")
+               "an existing glass preference is copied to Notch Bar")
         glassDefaults.set(false, forKey: DefaultsKey.liquidGlassEnabled)
         Defaults.migrateLiquidGlassIsland(in: glassDefaults, domainName: glassDomain)
         suite.expect(glassDefaults.bool(forKey: DefaultsKey.notchLiquidGlassEnabled),

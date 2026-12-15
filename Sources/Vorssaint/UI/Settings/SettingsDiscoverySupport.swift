@@ -14,15 +14,15 @@ enum FeatureHubFilter: String, CaseIterable, Identifiable {
 
 /// Pure, bilingual discovery aliases shared by Settings sidebar search,
 /// the Features hub search bar, and the Command Bar so users can always find
-/// capabilities by everyday Korean/English terms or well-known app names —
-/// even when a feature module is currently turned off.
+/// capabilities by everyday Korean/English terms — even when a feature module
+/// is currently turned off.
 enum FeatureDiscoverySupport {
     static let finderContextMenuDiscoveryKeywords: [String] = [
         "Finder", "우클릭", "우클릭 메뉴", "오른쪽 클릭", "컨텍스트 메뉴", "확장 메뉴",
         "MacSuite 메뉴", "하위 메뉴", "하위 메뉴 없이", "최상위", "바로 표시",
         "절대 경로", "절대경로", "절대 경로 복사", "경로 복사", "파일 경로", "POSIX",
         "압축", "압축 풀기", "스마트 풀기", "암호 압축",
-        "ZIP", "7Z", "TAR", "RAR", "반디집", "Keka", "알집",
+        "ZIP", "7Z", "TAR", "RAR", "압축 관리",
         "임시 파일 전송", "파일 전송", "파일 공유", "링크 공유",
         "빠른 변환", "원클릭 변환", "파일 변환", "HWP", "HWPX",
         "PDF", "PDF 편집", "미디어 압축", "GIF", "이미지 OCR", "텍스트 추출",
@@ -52,7 +52,6 @@ enum FeatureDiscoverySupport {
                 "rhwp", "LibreOffice", "Pandoc", "pdf2docx", "서식 보존", "PDF DOCX", "PPTX", "XLSX", "ODT",
                 "압축", "압축 관리", "압축 풀기", "압축 해제", "스마트 풀기", "암호 압축", "분할 압축",
                 "ZIP", "7Z", "TAR", "RAR", "CP949", "한글 깨짐", "인코딩 복구",
-                "반디집", "Bandizip", "Keka", "알집", "Unarchiver",
                 "chapter", "bookmark", "split", "merge", "archive", "compress", "extract", "convert",
             ]
         case .cloudDriveMount:
@@ -60,7 +59,7 @@ enum FeatureDiscoverySupport {
                 "클라우드 드라이브", "네트워크 드라이브", "원격 드라이브", "마운트",
                 "구글 드라이브", "구글드라이브", "Google Drive", "공식 구글드라이브", "다중 계정",
                 "SMB", "SFTP", "SSH", "WebDAV", "S3", "Cloudflare R2", "R2", "NAS",
-                "Tailscale", "테일스케일", "RaiDrive", "rclone", "Volumes", "Finder 마운트",
+                "Tailscale", "테일스케일", "rclone", "Volumes", "Finder 마운트",
                 "cloud drive", "network drive", "mount", "remote drive",
             ]
         case .tailscaleFileShare:
@@ -73,13 +72,13 @@ enum FeatureDiscoverySupport {
         case .menuBarOrganizer:
             return [
                 "메뉴바", "메뉴 막대", "아이콘 정리", "아이콘 숨기기", "메뉴바 숨기기", "메뉴바 정리",
-                "바텐더", "Bartender", "Hidden Bar", "Ice", "구분자", "항상 숨김",
+                "구분자", "항상 숨김",
                 "노치", "인핸스드 모드", "플로팅 바", "팝업 바", "⌘ 드래그",
                 "menu bar", "hide icons", "organizer", "divider", "notch",
             ]
         case .winampPlayer:
             return [
-                "윈앰프", "위냅", "Winamp", "MacAmp", "MP3", "FLAC", "M4A", "WAV",
+                "오디오 데크", "클래식 오디오 데크", "MP3", "FLAC", "M4A", "WAV", "클래식 플레이어",
                 "음악 플레이어", "오디오 플레이어", "로컬 음악", "이퀄라이저", "EQ",
                 "비주얼라이저", "스펙트럼", "M3U", "플레이리스트", "미니 플레이어",
             ]
@@ -95,7 +94,7 @@ enum FeatureDiscoverySupport {
             ]
         case .worldRadio:
             return [
-                "전세계 라디오", "지구본 라디오", "라디오", "Radio Garden", "생방송", "FM", "스트리밍", "radio", "globe",
+                "전세계 라디오", "지구본 라디오", "라디오", "생방송", "FM", "스트리밍", "radio", "globe",
             ]
         case .skyObservatory:
             return [
@@ -106,13 +105,13 @@ enum FeatureDiscoverySupport {
         case .voiceDictation:
             return [
                 "음성 받아쓰기", "음성 입력", "받아쓰기", "마이크 입력", "AI 정제", "온디바이스 음성",
-                "SuperWhisper", "Wispr", "dictation", "voice typing", "speech to text", "whisper",
+                "dictation", "voice typing", "speech to text",
             ]
         case .presentationTools:
             return [
                 "발표 도구", "화면 판서", "판서", "형광펜", "화살표", "레이저 포인터",
                 "커서 스포트라이트", "스포트라이트", "비활성 창 디밍", "집중 모드",
-                "Presentify", "HazeOver", "annotation", "spotlight", "focus dim",
+                "annotation", "spotlight", "focus dim",
             ]
         case .appLock:
             return [
@@ -140,17 +139,17 @@ enum FeatureDiscoverySupport {
             ]
         case .bluetoothAudio:
             return [
-                "블루투스", "에어팟", "AirPods", "이어폰", "헤드폰", "Sony", "Bose", "Galaxy Buds", "Beats",
-                "마이크 고정", "음질 저하", "SCO", "Bluetooth", "headphones", "mic lock",
+                "블루투스", "이어폰", "헤드폰", "무선 이어폰",
+                "마이크 고정", "음질 저하", "SCO", "Bluetooth", "earphones", "headphones", "mic lock",
             ]
         case .displayMode:
             return [
                 "디스플레이", "해상도", "HiDPI", "모니터", "외장 모니터", "주사율", "Hz", "스케일링",
-                "BetterDisplay", "resolution", "refresh rate", "display",
+                "resolution", "refresh rate", "display",
             ]
         case .batteryLimit:
             return [
-                "배터리", "충전 제한", "80%", "AlDente", "알덴테", "SMC", "MagSafe", "수명 보호",
+                "배터리", "충전 제한", "80%", "SMC", "MagSafe", "수명 보호",
                 "charge limit", "battery health",
             ]
         case .tailscaleQuick:
@@ -159,7 +158,7 @@ enum FeatureDiscoverySupport {
             ]
         case .shelf:
             return [
-                "선반", "파일 선반", "드래그", "임시 보관", "Dropover", "Yoink", "shelf", "drop zone",
+                "선반", "파일 선반", "드래그", "임시 보관", "shelf", "drop zone",
             ]
         case .mediaTools:
             return [
@@ -168,7 +167,7 @@ enum FeatureDiscoverySupport {
             ]
         case .clipboardHistory:
             return [
-                "클립보드", "복사 기록", "붙여넣기", "히스토리", "Paste", "Maccy", "clipboard", "history",
+                "클립보드", "복사 기록", "붙여넣기", "히스토리", "clipboard", "history",
             ]
         case .pastePlain:
             return [
@@ -184,11 +183,11 @@ enum FeatureDiscoverySupport {
             ]
         case .switcher:
             return [
-                "윈도우 전환", "앱 전환", "AltTab", "알트탭", "미리보기", "Cmd+Tab", "window switcher",
+                "윈도우 전환", "앱 전환", "창 전환", "미리보기", "Cmd+Tab", "window switcher",
             ]
         case .dockPreview:
             return [
-                "Dock 미리보기", "독 미리보기", "썸네일", "HyperDock", "DockAltTab", "dock preview",
+                "Dock 미리보기", "독 미리보기", "썸네일", "dock preview",
             ]
         case .dockClick:
             return [
@@ -197,7 +196,7 @@ enum FeatureDiscoverySupport {
         case .windowLayout:
             return [
                 "윈도우 정렬", "창 분할", "화면 분할", "스냅", "가장자리 맞춤",
-                "Rectangle", "Magnet", "마그넷", "window snap", "tiling",
+                "window snap", "tiling",
             ]
         case .windowMaximizer:
             return [
@@ -205,7 +204,7 @@ enum FeatureDiscoverySupport {
             ]
         case .autoQuit:
             return [
-                "자동 종료", "마지막 창", "RedQuits", "auto quit",
+                "자동 종료", "마지막 창", "auto quit",
             ]
         case .quitWindowProtection:
             return [
@@ -213,7 +212,7 @@ enum FeatureDiscoverySupport {
             ]
         case .screenshot:
             return [
-                "스크린샷", "캡처", "스크롤 캡처", "긴 화면 캡처", "CleanShot", "편집", "모자이크", "화살표", "screenshot",
+                "스크린샷", "캡처", "스크롤 캡처", "긴 화면 캡처", "편집", "모자이크", "화살표", "screenshot",
             ]
         case .screenRecorder:
             return [
@@ -221,7 +220,7 @@ enum FeatureDiscoverySupport {
             ]
         case .screenOCR:
             return [
-                "OCR", "글자 인식", "텍스트 복사", "화면 텍스트", "QR 인식", "TextSniper", "text recognition",
+                "OCR", "글자 인식", "텍스트 복사", "화면 텍스트", "QR 인식", "text recognition",
             ]
         case .colorPicker:
             return [
@@ -229,11 +228,11 @@ enum FeatureDiscoverySupport {
             ]
         case .cleaner:
             return [
-                "정리기", "캐시 삭제", "정크 정리", "용량 확보", "CleanMyMac", "cleaner", "cache", "junk",
+                "정리기", "캐시 삭제", "정크 정리", "용량 확보", "cleaner", "cache", "junk",
             ]
         case .uninstaller:
             return [
-                "앱 제거", "앱 완전 제거", "완전 삭제", "잔여 파일", "AppCleaner", "uninstaller",
+                "앱 제거", "앱 완전 제거", "완전 삭제", "잔여 파일", "uninstaller",
             ]
         case .homebrew:
             return [
@@ -241,7 +240,7 @@ enum FeatureDiscoverySupport {
             ]
         case .appUpdates:
             return [
-                "앱 업데이트", "업데이트 확인", "Latest", "Sparkle", "app updates",
+                "앱 업데이트", "업데이트 확인", "app updates",
             ]
         case .killProcess:
             return [
@@ -253,12 +252,12 @@ enum FeatureDiscoverySupport {
             ]
         case .keepAwake:
             return [
-                "절전 방지", "잠자기 방지", "카페인", "Amphetamine", "Caffeinate",
+                "절전 방지", "잠자기 방지", "카페인", "Caffeinate",
                 "덮개 닫기", "클램쉘", "마우스 흔들기", "keep awake", "clamshell",
             ]
         case .mixer:
             return [
-                "볼륨 믹서", "앱별 볼륨", "음량 조절", "SoundSource", "volume mixer", "per-app volume",
+                "볼륨 믹서", "앱별 볼륨", "음량 조절", "volume mixer", "per-app volume",
             ]
         case .soundOutputSwitcher:
             return [
@@ -274,15 +273,15 @@ enum FeatureDiscoverySupport {
             ]
         case .musicBlock:
             return [
-                "음악 앱 차단", "Apple Music 차단", "noTunes", "미디어 키", "music block",
+                "음악 앱 차단", "Apple Music 차단", "미디어 키", "music block",
             ]
         case .notch:
             return [
-                "Dynamic Island", "다이나믹 아일랜드", "노치", "Notch", "Boring Notch",
+                "노치 바", "노치", "Notch", "Notch Bar",
             ]
         case .commandBar:
             return [
-                "커맨드 바", "빠른 검색", "런처", "Raycast", "Alfred", "Spotlight", "command bar",
+                "커맨드 바", "빠른 검색", "런처", "Spotlight", "command bar",
             ]
         case .quickLauncher:
             return [
@@ -298,27 +297,27 @@ enum FeatureDiscoverySupport {
             ]
         case .cleaningMode:
             return [
-                "청소 모드", "키보드 잠금", "화면 잠금", "KeyboardCleanTool", "cleaning mode",
+                "청소 모드", "키보드 잠금", "화면 잠금", "cleaning mode",
             ]
         case .fanControl:
             return [
-                "팬 제어", "팬 속도", "쿨링", "온도", "Macs Fan Control", "fan control",
+                "팬 제어", "팬 속도", "쿨링", "온도", "fan control",
             ]
         case .brightness:
             return [
-                "화면 밝기", "외장 모니터 밝기", "DDC", "MonitorControl", "brightness",
+                "화면 밝기", "외장 모니터 밝기", "DDC", "brightness",
             ]
         case .extraBrightness:
             return [
-                "추가 밝기", "XDR", "Vivid", "extra brightness",
+                "추가 밝기", "XDR", "extra brightness",
             ]
         case .bluetoothSleep:
             return [
-                "잠자기 Bluetooth", "블루투스 끄기", "Bluesnooze", "bluetooth sleep",
+                "잠자기 Bluetooth", "블루투스 끄기", "bluetooth sleep",
             ]
         case .textSnippets:
             return [
-                "텍스트 스니펫", "상용구", "자동 완성", "TextExpander", "Espanso", "snippets",
+                "텍스트 스니펫", "상용구", "자동 완성", "snippets",
             ]
         case .superKey:
             return [
@@ -337,45 +336,45 @@ enum FeatureDiscoverySupport {
         case .quitApps:
             return ["앱 종료", "모든 앱 종료", "quit apps"]
         case .cameraPreview:
-            return ["카메라", "웹캠", "거울", "Hand Mirror", "camera preview"]
+            return ["카메라", "웹캠", "거울", "camera preview"]
         case .wallpaper:
             return ["배경화면", "월페이퍼", "wallpaper"]
         case .notchGestures:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "제스처", "gestures"]
+            return ["노치 바", "노치", "notch", "제스처", "gestures"]
         case .notchTimer:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "타이머", "스톱워치", "timer", "stopwatch"]
+            return ["노치 바", "노치", "notch", "타이머", "스톱워치", "timer", "stopwatch"]
         case .notchAccessories:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "액세서리", "배터리", "accessories"]
+            return ["노치 바", "노치", "notch", "액세서리", "배터리", "accessories"]
         case .notchNotifications:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "알림", "배너", "notifications"]
+            return ["노치 바", "노치", "notch", "알림", "배너", "notifications"]
         case .notchLyrics:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "가사", "음악", "lyrics"]
+            return ["노치 바", "노치", "notch", "가사", "음악", "lyrics"]
         case .notchQueue:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "재생목록", "대기열", "queue"]
+            return ["노치 바", "노치", "notch", "재생목록", "대기열", "queue"]
         case .notchLiveEqualizer:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "이퀄라이저", "equalizer", "EQ"]
+            return ["노치 바", "노치", "notch", "이퀄라이저", "equalizer", "EQ"]
         case .notchDownloads:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "다운로드", "파일", "downloads"]
+            return ["노치 바", "노치", "notch", "다운로드", "파일", "downloads"]
         case .notchCalendar:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "캘린더", "일정", "달력", "calendar"]
+            return ["노치 바", "노치", "notch", "캘린더", "일정", "달력", "calendar"]
         case .notchAgents:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "AI 에이전트", "Claude", "Codex", "Cursor", "agents"]
+            return ["노치 바", "노치", "notch", "AI 에이전트", "Claude", "Codex", "Cursor", "agents"]
         case .notchWatch:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "시계", "Watch", "clock"]
+            return ["노치 바", "노치", "notch", "시계", "Watch", "clock"]
         case .notchMascot:
-            return ["Dynamic Island", "다이나믹 아일랜드", "노치", "notch", "마스코트", "캐릭터", "mascot"]
+            return ["노치 바", "노치", "notch", "마스코트", "캐릭터", "mascot"]
         case .monitorCPU:
-            return ["시스템 모니터", "모니터", "CPU", "프로세서", "온도", "iStat", "Stats", "processor", "monitor"]
+            return ["시스템 모니터", "모니터", "CPU", "프로세서", "온도", "processor", "monitor"]
         case .monitorGPU:
-            return ["시스템 모니터", "모니터", "GPU", "그래픽", "온도", "iStat", "Stats", "graphics", "monitor"]
+            return ["시스템 모니터", "모니터", "GPU", "그래픽", "온도", "graphics", "monitor"]
         case .monitorMemory:
-            return ["시스템 모니터", "모니터", "메모리", "RAM", "압력", "iStat", "Stats", "memory", "monitor"]
+            return ["시스템 모니터", "모니터", "메모리", "RAM", "압력", "memory", "monitor"]
         case .monitorNetwork:
-            return ["시스템 모니터", "모니터", "네트워크", "속도", "업로드", "다운로드", "iStat", "Stats", "network", "monitor"]
+            return ["시스템 모니터", "모니터", "네트워크", "속도", "업로드", "다운로드", "network", "monitor"]
         case .monitorDisk:
-            return ["시스템 모니터", "모니터", "디스크", "저장 공간", "SSD", "iStat", "Stats", "disk", "storage", "monitor"]
+            return ["시스템 모니터", "모니터", "디스크", "저장 공간", "SSD", "disk", "storage", "monitor"]
         case .monitorPower:
-            return ["시스템 모니터", "모니터", "배터리", "전원", "충전", "전력", "iStat", "Stats", "battery", "power", "monitor"]
+            return ["시스템 모니터", "모니터", "배터리", "전원", "충전", "전력", "battery", "power", "monitor"]
         case .connectedDevices:
             return ["시스템 모니터", "모니터", "연결된 기기", "블루투스 배터리", "connected devices", "monitor"]
         }

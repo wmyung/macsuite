@@ -123,7 +123,7 @@ struct ClipboardHistoryCaptureState {
     }
 }
 
-/// Dictation apps such as Superwhisper type by putting their text on the
+/// Dictation apps type by putting their text on the
 /// clipboard, pasting it, and putting back whatever was there a moment later.
 /// An explicit temporary-content mark lets history recognize that return
 /// without treating ordinary repeated copies as a paste-and-restore.

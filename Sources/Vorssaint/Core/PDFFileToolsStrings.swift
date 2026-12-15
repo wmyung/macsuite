@@ -198,7 +198,7 @@ extension PDFFileToolsStrings {
 
     static let ko = PDFFileToolsStrings(
         pageTitle: "PDF · 파일 변환 · 압축 관리",
-        hubDescription: "PDF 페이지 미리보기 편집·챕터별 분할(목차·북마크), HWP·문서·이미지·미디어 상호 변환과 함께 Keka·반디집처럼 암호 압축, 스마트 풀기, 미리보기 선택 해제, 한글 CP949 깨짐 복구를 로컬에서 처리합니다.",
+        hubDescription: "PDF 페이지 미리보기 편집·챕터별 분할(목차·북마크), HWP·문서·이미지·미디어 상호 변환과 함께 암호 압축, 스마트 풀기, 미리보기 선택 해제, 한글 CP949 깨짐 복구를 로컬에서 처리합니다.",
         modeSection: "작업 선택",
         tabVisualEditPDF: "페이지 미리보기 편집",
         tabChapterSplitPDF: "챕터별 분할",

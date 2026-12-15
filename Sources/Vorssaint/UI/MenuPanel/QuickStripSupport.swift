@@ -74,7 +74,7 @@ enum QuickStripItemID: String, CaseIterable, Identifiable, Hashable {
         case .worldRadio: return korean ? "전세계 라디오" : "World Radio"
         case .aiPlaylistDJ: return korean ? "AI 플레이리스트" : "AI Playlist"
         case .qrCodeGenerator: return korean ? "QR 코드 생성" : "QR Code Generator"
-        case .winampPlayer: return korean ? "MacAmp 플레이어" : "MacAmp Player"
+        case .winampPlayer: return korean ? "클래식 오디오 데크" : "Classic Audio Deck"
         case .cloudDriveMount: return korean ? "클라우드 드라이브" : "Cloud Drive"
         case .aiTokenBar: return korean ? "AI 토큰 · 한도 메뉴바" : "AI Token Menu Bar"
         case .skyObservatory: return korean ? "별그대 실시간 하늘" : "3D Sky Observatory"

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 MacSuite Contributors
 
 // Generates a lightweight, clean-room animated GIF demonstrating MacSuite's
-// modular Dynamic Island pill for UpdateHighlightsView (zero upstream artwork).
+// modular Notch Bar pill for UpdateHighlightsView (zero upstream artwork).
 // Usage: swift Tools/GenerateMacSuiteTourGIF.swift Resources/Gifs/highlights-notch.gif
 
 import AppKit
@@ -64,7 +64,7 @@ func renderFrame(_ idx: Int) -> CGImage? {
     NSColor(calibratedWhite: 1.0, alpha: 0.08).setFill()
     NSBezierPath(roundedRect: menuBar, xRadius: 8, yRadius: 8).fill()
 
-    // Animated MacSuite Dynamic Island pill expanding below notch
+    // Animated MacSuite Notch Bar pill expanding below notch
     let pillW = 148.0 + 178.0 * expand
     let pillH = 34.0 + 112.0 * expand
     let pillRect = NSRect(

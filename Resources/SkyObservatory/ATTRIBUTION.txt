@@ -36,19 +36,22 @@ open-license code and public-domain / open scientific datasets:
 
 4. Constellation Figures (data/const.json)
    - 88 IAU constellations and asterisms based on Stellarium sky culture data
-     (GPL / CC BY-SA western sky culture).
+     (GPL / CC BY-SA western sky culture; https://www.gnu.org/licenses/gpl-3.0.html,
+     https://creativecommons.org/licenses/by-sa/4.0/).
 
 5. World City Coordinates (data/cities.json)
-   - GeoNames geographical database (CC BY 4.0, https://www.geonames.org/).
+   - GeoNames geographical database (CC BY 4.0, https://www.geonames.org/,
+     https://creativecommons.org/licenses/by/4.0/).
 
 6. Planetary & Deep-Sky Textures (tex/)
    - tex/earth.jpg: NASA Visible Earth Blue Marble Next Generation (Public Domain).
    - tex/night.jpg: NASA Earth Observatory Black Marble Earth at Night (Public Domain).
    - tex/moon.jpg: NASA Lunar Reconnaissance Orbiter (LRO) CGI Moon Kit (Public Domain).
    - tex/milkyway.jpg: ESA/Gaia/DPAC and NASA SVS Deep Star Maps
-     (CC BY-SA 3.0 IGO / Public Domain).
+     (CC BY-SA 3.0 IGO, https://creativecommons.org/licenses/by-sa/3.0/igo/ / Public Domain).
 
 7. NASA Space Photo Gallery Catalog (data/nasa-gallery.json)
    - Curated official astronomy imagery from NASA, ESA/Webb (NASA, ESA, CSA, STScI),
      ESA/Hubble, NASA JPL-Caltech, and Chandra X-ray Observatory
-     (NASA Public Domain Media Usage Guidelines / ESA CC BY 4.0).
+     (NASA Public Domain Media Usage Guidelines / ESA CC BY 4.0,
+     https://creativecommons.org/licenses/by/4.0/).

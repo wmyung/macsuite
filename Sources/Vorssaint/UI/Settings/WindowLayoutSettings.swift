@@ -380,18 +380,18 @@ struct WindowLayoutSettings: View {
 
     private var rectangleCompatibilitySection: some View {
         let isKo = l10n.language == .ko
-        return Section(isKo ? "Rectangle 호환 · 프리셋 가져오기" : "Rectangle Compatibility & Import") {
+        return Section(isKo ? "창 배치 프리셋 · 외부 설정 가져오기" : "Window Presets & External Config Import") {
             if rectangleRunning {
                 Label(isKo
-                      ? "Rectangle이 실행 중입니다. 같은 전역 단축키가 중복 등록되면 충돌할 수 있으니 MacSuite로 전환할 때 Rectangle을 종료해 주세요."
-                      : "Rectangle is currently running. Quit Rectangle when switching so global shortcuts do not collide.",
+                      ? "다른 창 관리 앱이 실행 중입니다. 같은 전역 단축키가 중복 등록되면 충돌할 수 있으니 MacSuite로 전환할 때 기존 앱을 종료해 주세요."
+                      : "Another window manager app is currently running. Quit it when switching so global shortcuts do not collide.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
 
             HStack(spacing: 8) {
-                Button(isKo ? "Rectangle 표준 18개 프리셋 적용" : "Apply Rectangle 18-Action Preset") {
+                Button(isKo ? "표준 18종 창 배치 프리셋 적용" : "Apply Standard 18-Action Preset") {
                     let entries = RectangleImportSupport.actionKeyMap.map { _, action in
                         RectangleImportEntry(
                             action: action,
@@ -403,13 +403,13 @@ struct WindowLayoutSettings: View {
                     RectangleImportSupport.apply(entries: entries, marginPercent: 5.0, resizeStepPoints: 30.0)
                     WindowLayoutService.shared.syncWithPreferences()
                     rectangleImportStatus = isKo
-                        ? "Rectangle 표준 18개 단축키(미지정 포함)를 적용했습니다."
-                        : "Applied Rectangle’s standard 18-action shortcut preset."
+                        ? "표준 18종 창 배치 단축키 프리셋(미지정 포함)을 적용했습니다."
+                        : "Applied the standard 18-action window shortcut preset."
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
-                Button(isKo ? "내 Rectangle 설정 가져오기 (미리보기)…" : "Import Rectangle Settings (Preview)…") {
+                Button(isKo ? "외부 창 배치 설정 가져오기 (.plist/.json)…" : "Import External Window Config (.plist/.json)…") {
                     loadRectanglePreview()
                 }
                 .controlSize(.small)
@@ -422,8 +422,8 @@ struct WindowLayoutSettings: View {
             }
 
             Text(isKo
-                 ? "Rectangle 설정 파일(plist/JSON)은 읽기 전용으로만 분석하며 원본 설정을 수정하거나 Rectangle을 자동 종료하지 않습니다. 마우스 버튼에도 18개 창 배치를 직접 배정할 수 있습니다."
-                 : "Reads your Rectangle plist/JSON read-only without modifying it. All 18 actions can also be bound directly to mouse buttons even with keyboard shortcuts unassigned.")
+                 ? "외부 창 관리 앱의 단축키 설정 파일(.plist/.json)은 읽기 전용으로만 분석하며 원본 파일을 수정하거나 다른 앱을 종료하지 않습니다. 마우스 버튼에도 18개 창 배치를 직접 배정할 수 있습니다."
+                 : "Reads compatible external window-layout .plist/.json config files read-only without modifying them. All 18 actions can also be bound directly to mouse buttons even with keyboard shortcuts unassigned.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -447,26 +447,26 @@ struct WindowLayoutSettings: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = isKo ? "Rectangle 설정 파일(.plist 또는 .json)을 선택하세요." : "Choose a Rectangle .plist or .json config file."
+        panel.message = isKo ? "창 배치 단축키 설정 파일(.plist 또는 .json)을 선택하세요." : "Choose a compatible .plist or .json shortcut config file."
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url,
            let preview = RectangleImportSupport.loadFromFile(at: url.path, conflictResolver: conflictCheck) {
             rectanglePreview = preview
         } else {
             rectangleImportStatus = isKo
-                ? "Rectangle 설정 파일을 찾지 못했습니다. 표준 프리셋 버튼을 바로 사용할 수 있습니다."
-                : "No Rectangle config file loaded. You can apply the standard preset directly."
+                ? "외부 설정 파일을 찾지 못했습니다. 표준 18종 프리셋 버튼을 바로 사용할 수 있습니다."
+                : "No external config file loaded. You can apply the standard preset directly."
         }
     }
 
     private func rectangleImportPreviewSheet(_ preview: RectangleImportPreview) -> some View {
         let isKo = l10n.language == .ko
         return VStack(alignment: .leading, spacing: 12) {
-            Text(isKo ? "Rectangle 단축키 가져오기 미리보기" : "Rectangle Shortcut Import Preview")
+            Text(isKo ? "외부 단축키 가져오기 미리보기" : "External Shortcut Import Preview")
                 .font(.headline)
             Text(isKo
-                 ? "출처: \(preview.sourceLabel) · 기본 프리셋: \(preview.usesAlternateDefaults ? "권장(Alternate)" : "Spectacle") + 사용자 덮어쓰기 합성"
-                 : "Source: \(preview.sourceLabel) · Base: \(preview.usesAlternateDefaults ? "Recommended" : "Spectacle") + overrides")
+                 ? "출처: \(preview.sourceLabel) · 기본 프리셋: \(preview.usesAlternateDefaults ? "권장(Alternate)" : "클래식") + 사용자 덮어쓰기 합성"
+                 : "Source: \(preview.sourceLabel) · Base: \(preview.usesAlternateDefaults ? "Recommended" : "Classic") + overrides")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

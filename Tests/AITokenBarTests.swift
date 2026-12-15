@@ -8,7 +8,7 @@ enum AITokenBarTests {
     static func run(_ suite: TestSuite) {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-        // 1. Standalone tracking works WITHOUT Dynamic Island enabled
+        // 1. Standalone tracking works WITHOUT Notch Bar enabled
         let suiteName = "com.vorssaint.tests.ai-token-bar.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -23,9 +23,9 @@ enum AITokenBarTests {
         suite.expect(AITokenBarSupport.isEnabled(in: defaults),
                      "AITokenBar reports enabled when feature is available and toggle is on")
         suite.expect(NotchAgentSupport.usageTrackingActive(in: defaults),
-                     "usageTrackingActive turns on when AI Token Bar is enabled even with Dynamic Island disabled")
+                     "usageTrackingActive turns on when AI Token Bar is enabled even with Notch Bar disabled")
         suite.expect(!NotchAgentSupport.isEnabled(in: defaults),
-                     "Dynamic Island notch agent active flag remains false when notch is off")
+                     "Notch Bar notch agent active flag remains false when notch is off")
 
         // 2. Display style & token / countdown formatting
         suite.expect(AITokenBarDisplayStyle.sanitized("bars") == .bars

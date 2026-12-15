@@ -52,7 +52,7 @@ enum ReleaseDigestTests {
         let expected: [(String, ReleaseChangeKind?)] = [
             ("Added", .new), ("Added (switcher)", .new), ("Highlights", .new), ("Highlight", .new),
             ("Feature highlights", .new), ("Changed", .changed), ("Performance", .changed),
-            ("Removed", .changed), ("Dynamic Island", .changed), ("Migration", .changed),
+            ("Removed", .changed), ("Notch Bar", .changed), ("Migration", .changed),
             ("Fixed", .fixed), ("Hotfix", .fixed), ("Safety and reliability", .fixed),
             ("Summary", nil), ("Contributors", nil), ("Docs", nil), ("Details", nil),
             ("Everything from 3.3.3", nil), ("Website", nil),
@@ -64,9 +64,9 @@ enum ReleaseDigestTests {
 
     private static func checkSettingsPaths(_ suite: TestSuite) {
         let split = ReleaseChange.splitSettingsPath(
-            "Dynamic Island can show the keyboard input source. Settings → Dynamic Island → Activity → Indicators.")
-        suite.expect(split.text == "Dynamic Island can show the keyboard input source."
-                        && split.settingsPath == "Settings → Dynamic Island → Activity → Indicators",
+            "Notch Bar can show the keyboard input source. Settings → Notch Bar → Activity → Indicators.")
+        suite.expect(split.text == "Notch Bar can show the keyboard input source."
+                        && split.settingsPath == "Settings → Notch Bar → Activity → Indicators",
                      "a closing Settings path moves to its own line")
         let inline = "Clipboard history's filter now starts off. It can be enabled in Settings → Clipboard."
         suite.expect(ReleaseChange.splitSettingsPath(inline).settingsPath == nil,
@@ -135,9 +135,9 @@ enum ReleaseDigestTests {
     ## [3.4.1] - 2026-10-08
 
     ### Summary
-    Dynamic Island floats as a capsule.
+    Notch Bar floats as a capsule.
 
-    ### Dynamic Island
+    ### Notch Bar
     - Calendar adds countdowns to the events you choose.
     - A companion can carry the Command Bar out of the island.
 
@@ -204,7 +204,7 @@ enum ReleaseDigestTests {
             ("Changed", "Save as GIF and Copy as GIF work for recordings of any length.", [.screenRecorder]),
             ("Fixed", "Mouse navigation handles quick changes between Back and Forward when the app's menu state has not caught up.", [.mouseNavigation]),
             ("Fixed", "Watch reads the complete percentage, including values above 999%, spaces between thousands and negative signs.", [.notchWatch]),
-            ("Dynamic Island", "Calendar adds countdowns to the events you choose, the time left in the current event, week numbers and a choice of calendars.", [.notch, .notchCalendar]),
+            ("Notch Bar", "Calendar adds countdowns to the events you choose, the time left in the current event, week numbers and a choice of calendars.", [.notch, .notchCalendar]),
             ("Fixed", "Uninstalling the last copy of an app clears its Command Bar shortcuts, aliases, pins and hidden entries.", [.commandBar]),
             ("Fixed", "Brightness keys keep their press and release together when displays reconnect or the pointer changes displays.", [.brightness]),
         ]
@@ -218,7 +218,7 @@ enum ReleaseDigestTests {
                      "plain words and ignored phrases are not features")
         suite.expect(ReleaseChangeAliases.features(
                         inBullet: "A companion rests beside the camera and can carry the Command Bar out of the island.",
-                        section: "Dynamic Island") == [.notch, .notchMascot],
+                        section: "Notch Bar") == [.notch, .notchMascot],
                      "tools named as part of the island are not what changed")
         suite.expect(ReleaseChangeAliases.mentionsAppWide("The menu bar panel lists tools one line each.")
                         && !ReleaseChangeAliases.mentionsAppWide("The menu bar battery icon shows the time left."),
@@ -274,7 +274,7 @@ enum ReleaseDigestTests {
             return SettingsSidebarItem(id: id, destination: destination, title: title, icon: "circle")
         }
         let items = [item(.page(.general), "General"), item(.page(.features), "Features"),
-                     item(.page(.notch), "Dynamic Island"), item(.page(.monitor), "System Monitor"),
+                     item(.page(.notch), "Notch Bar"), item(.page(.monitor), "System Monitor"),
                      item(.feature(.switcher), "Window switcher"), item(.feature(.mixer), "Volume mixer")]
         func change(_ text: String, _ kind: ReleaseChangeKind, _ features: [AppFeature]) -> ReleaseChange {
             ReleaseChange(text: text, kind: kind, version: "3.4.2", features: features)
@@ -303,7 +303,7 @@ enum ReleaseDigestTests {
                                                          .feature(.diskImageInstaller), .general],
                      "installed features follow the Settings order, app-wide changes last")
         suite.expect(sections.yourFeatures.first?.changes == [lyrics, island],
-                     "Dynamic Island's row gathers its installed extensions")
+                     "Notch Bar's row gathers its installed extensions")
         suite.expect(sections.yourFeatures.first { $0.id == .settings(.feature(.switcher)) }?.changes == [switcher, ports],
                      "an entry naming a new feature still shows under the installed one beside it")
         suite.expect(sections.notInstalled.map(\.id)

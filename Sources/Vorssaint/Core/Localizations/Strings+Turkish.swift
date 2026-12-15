@@ -563,7 +563,7 @@ extension Strings {
         shelfDockPlacement: "Konum",
         shelfDockMenuBar: "Menü çubuğu simgesinin altında",
         shelfDockTopCenter: "Ekranın üst ortasında",
-        shelfDockIslandNote: "Dynamic Island açıkken üst orta onundur.",
+        shelfDockIslandNote: "Notch Bar açıkken üst orta onundur.",
         shelfCollapse: "Daralt",
         shelfBehaviorTitle: "Kullanımdan sonra",
         shelfCloseAfterDrop: "Başka bir uygulamaya bırakınca kapat",

@@ -34,7 +34,7 @@ enum FeatureHubLayoutTests {
             if features.offersNeverUsed { Text("Never used").frame(height: 120) }
         }
         var dynamicIslandCard: some View {
-            Text("Dynamic Island").frame(height: 900).id(FeatureGroup.dynamicIsland)
+            Text("Notch Bar").frame(height: 900).id(FeatureGroup.dynamicIsland)
         }
         var presetsCard: some View { Text("Presets").frame(height: 180) }
         var isFilteringHub: Bool { false }

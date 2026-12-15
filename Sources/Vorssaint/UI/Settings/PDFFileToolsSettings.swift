@@ -944,8 +944,8 @@ struct PDFFileToolsSettings: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(isKo
-                         ? "파일 형식에 가장 적합한 고품질 로컬 엔진을 자동으로 선택합니다. 외부 서버로 파일을 업로드하지 않습니다."
-                         : "Automatically routes each file to the highest-fidelity local engine. Nothing is ever uploaded.")
+                         ? "파일 형식에 가장 적합한 고품질 로컬 엔진을 자동으로 선택합니다. 외부 오픈소스 엔진은 원본 배포처에서 각 라이선스(MIT·MPL-2.0·GPL)에 따라 직접 설치·실행되며 파일은 외부로 업로드되지 않습니다."
+                         : "Automatically routes each file to the highest-fidelity local engine. Optional open-source engines are installed directly from upstream under their own licenses (MIT, MPL-2.0, GPL); nothing is ever uploaded.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -960,7 +960,7 @@ struct PDFFileToolsSettings: View {
                 Divider()
 
                 engineRow(
-                    title: "rhwp v\(RhwpReleaseSpec.version)",
+                    title: "rhwp v\(RhwpReleaseSpec.version) (MIT)",
                     subtitle: DocumentConversionEngine.rhwp.roleSummary(isKo: isKo),
                     installed: engines.hasRhwp,
                     badgeText: engines.hasRhwp ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
@@ -971,7 +971,7 @@ struct PDFFileToolsSettings: View {
                                 service.removeRhwpEngine()
                             }
                             .controlSize(.mini)
-                            .disabled(service.isInstallingEngine)
+                            .disabled(service.isInstallingEngine || service.state.isBusy)
                         }
                     } else {
                         Button(isKo ? "원클릭 설치 (\(RhwpReleaseSpec.approximateSizeLabel))" : "Install (\(RhwpReleaseSpec.approximateSizeLabel))") {
@@ -979,12 +979,12 @@ struct PDFFileToolsSettings: View {
                         }
                         .controlSize(.mini)
                         .buttonStyle(.borderedProminent)
-                        .disabled(service.isInstallingEngine)
+                        .disabled(service.isInstallingEngine || service.state.isBusy)
                     }
                 }
 
                 engineRow(
-                    title: engines.hasLibreOfficeH2Orestart ? "LibreOffice + H2Orestart" : "LibreOffice \(LibreOfficeReleaseSpec.version)",
+                    title: engines.hasLibreOfficeH2Orestart ? "LibreOffice + H2Orestart (MPL-2.0)" : "LibreOffice \(LibreOfficeReleaseSpec.version) (MPL-2.0)",
                     subtitle: DocumentConversionEngine.libreOffice.roleSummary(isKo: isKo),
                     installed: engines.hasLibreOffice,
                     badgeText: engines.hasLibreOffice ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
@@ -1008,7 +1008,7 @@ struct PDFFileToolsSettings: View {
                 }
 
                 engineRow(
-                    title: "Pandoc",
+                    title: "Pandoc (GPL-2.0+)",
                     subtitle: DocumentConversionEngine.pandoc.roleSummary(isKo: isKo),
                     installed: engines.hasPandoc,
                     badgeText: engines.hasPandoc ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
@@ -1022,7 +1022,7 @@ struct PDFFileToolsSettings: View {
                 }
 
                 engineRow(
-                    title: "pdf2docx",
+                    title: "pdf2docx v\(RhwpReleaseSpec.pdf2DocxVersion) (MIT / PyMuPDF AGPL-3.0)",
                     subtitle: DocumentConversionEngine.pdf2docx.roleSummary(isKo: isKo),
                     installed: engines.hasPdf2Docx,
                     badgeText: engines.hasPdf2Docx ? (isKo ? "준비됨" : "Ready") : (isKo ? "선택" : "Optional")

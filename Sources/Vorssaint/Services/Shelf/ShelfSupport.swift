@@ -579,7 +579,7 @@ enum ShelfEdgeDragSupport {
 enum ShelfDockPlacement: String {
     case menuBar, topCenter
 
-    /// The Dynamic Island owns the top center of the screen while it is on,
+    /// The Notch Bar owns the top center of the screen while it is on,
     /// so the top center placement waits until it is off.
     static func current(in defaults: UserDefaults = .standard) -> Self {
         guard !NotchSupport.isEnabled(in: defaults),

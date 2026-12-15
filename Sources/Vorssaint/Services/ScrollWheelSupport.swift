@@ -434,7 +434,7 @@ extension ScrollWheelSupport {
     }
 
     /// True when macOS Natural Scrolling stays on for the trackpad while MacSuite
-    /// actively reverses external mouse wheel scrolling only (LinearMouse split-direction mode).
+    /// actively reverses external mouse wheel scrolling only (split-direction mode).
     static func isLinearMouseSplitModeActive(
         invertVertical: Bool,
         systemNaturalScrolling: Bool = systemNaturalScrollingEnabled(),

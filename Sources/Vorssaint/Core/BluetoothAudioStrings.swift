@@ -29,7 +29,7 @@ extension FeatureStrings {
         case .ko:
             return BluetoothAudioStrings(
                 pageTitle: "블루투스 이어폰 · 마이크 고정",
-                hubDescription: "AirPods뿐 아니라 Sony·Bose·Galaxy Buds·Beats 등 모든 블루투스 이어폰과 헤드폰을 원클릭으로 연결하고, 연결 시 Mac 내장 마이크로 자동 고정해 음질 저하(SCO 전환)를 방지합니다.",
+                hubDescription: "모든 블루투스 이어폰과 헤드폰을 원클릭으로 연결하고, 연결 시 Mac 내장 마이크로 자동 고정해 음질 저하(SCO 전환)를 방지합니다.",
                 refreshButton: "새로고침",
                 pairedDevicesSection: "페어링된 블루투스 오디오 기기",
                 noPairedDevices: "페어링된 블루투스 이어폰·헤드폰이 없습니다. 시스템 설정 › Bluetooth에서 먼저 페어링하세요.",
@@ -49,7 +49,7 @@ extension FeatureStrings {
         case .ja:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth イヤホン・マイク固定",
-                hubDescription: "AirPods だけでなく Sony・Bose・Galaxy Buds など全ての Bluetooth イヤホン／ヘッドホンをワンクリック接続し、マイクを内蔵マイクに固定して音質劣化を防ぎます。",
+                hubDescription: "全ての標準 Bluetooth イヤホン／ヘッドホンをワンクリック接続し、マイクを内蔵マイクに固定して音質劣化を防ぎます。",
                 refreshButton: "更新",
                 pairedDevicesSection: "ペアリング済み Bluetooth オーディオ",
                 noPairedDevices: "ペアリング済みの Bluetooth オーディオ機器が見つかりません。",
@@ -69,7 +69,7 @@ extension FeatureStrings {
         case .zhHans:
             return BluetoothAudioStrings(
                 pageTitle: "蓝牙耳机与麦克风锁定",
-                hubDescription: "一键连接 AirPods 以及 Sony、Bose、Galaxy Buds 等任意蓝牙耳机，并在连接时自动锁定 Mac 麦克风以防止切换为低音质通话编码。",
+                hubDescription: "一键连接任意标准蓝牙耳机与头戴式耳机，并在连接时自动锁定 Mac 麦克风以防止切换为低音质通话编码。",
                 refreshButton: "刷新",
                 pairedDevicesSection: "已配对的蓝牙音频设备",
                 noPairedDevices: "未找到已配对的蓝牙耳机或音箱。",
@@ -89,7 +89,7 @@ extension FeatureStrings {
         case .zhTW, .zhHK:
             return BluetoothAudioStrings(
                 pageTitle: "藍牙耳機與麥克風鎖定",
-                hubDescription: "一鍵連接 AirPods 及 Sony、Bose、Galaxy Buds 等所有藍牙耳機，並在連線時自動鎖定 Mac 麥克風以防止音質下降。",
+                hubDescription: "一鍵連接所有標準藍牙耳機與頭戴式耳機，並在連線時自動鎖定 Mac 麥克風以防止音質下降。",
                 refreshButton: "重新整理",
                 pairedDevicesSection: "已配對的藍牙音訊裝置",
                 noPairedDevices: "找不到已配對的藍牙耳機或喇叭。",
@@ -109,7 +109,7 @@ extension FeatureStrings {
         case .de:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth-Audio & Mikrofon-Sperre",
-                hubDescription: "Verbindet AirPods sowie beliebige Bluetooth-Kopfhörer (Sony, Bose, Buds usw.) mit einem Klick und sperrt das Mikrofon gegen SCO-Qualitätsverlust.",
+                hubDescription: "Verbindet beliebige Standard-Bluetooth-Ohrhörer und -Kopfhörer mit einem Klick und sperrt das Mikrofon gegen SCO-Qualitätsverlust.",
                 refreshButton: "Aktualisieren",
                 pairedDevicesSection: "Gekoppelte Bluetooth-Audiogeräte",
                 noPairedDevices: "Keine gekoppelten Bluetooth-Audiogeräte gefunden.",
@@ -129,7 +129,7 @@ extension FeatureStrings {
         case .fr:
             return BluetoothAudioStrings(
                 pageTitle: "Audio Bluetooth et verrou micro",
-                hubDescription: "Connectez en un clic AirPods et tout écouteur Bluetooth (Sony, Bose, Buds…) tout en verrouillant le micro Mac pour éviter la baisse de qualité SCO.",
+                hubDescription: "Connectez en un clic tout écouteur ou casque Bluetooth standard tout en verrouillant le micro Mac pour éviter la baisse de qualité SCO.",
                 refreshButton: "Actualiser",
                 pairedDevicesSection: "Appareils audio Bluetooth jumelés",
                 noPairedDevices: "Aucun appareil audio Bluetooth jumelé trouvé.",
@@ -149,7 +149,7 @@ extension FeatureStrings {
         case .es:
             return BluetoothAudioStrings(
                 pageTitle: "Audio Bluetooth y bloqueo de micrófono",
-                hubDescription: "Conecta con un clic AirPods y cualquier auricular Bluetooth (Sony, Bose, Buds…) y bloquea el micrófono del Mac para evitar pérdida de calidad SCO.",
+                hubDescription: "Conecta con un clic cualquier auricular o diadema Bluetooth estándar y bloquea el micrófono del Mac para evitar pérdida de calidad SCO.",
                 refreshButton: "Actualizar",
                 pairedDevicesSection: "Dispositivos de audio Bluetooth enlazados",
                 noPairedDevices: "No se encontraron dispositivos de audio Bluetooth enlazados.",
@@ -169,7 +169,7 @@ extension FeatureStrings {
         case .ptBR:
             return BluetoothAudioStrings(
                 pageTitle: "Áudio Bluetooth e trava de microfone",
-                hubDescription: "Conecte com um clique AirPods e qualquer fone Bluetooth (Sony, Bose, Buds…) e trave o microfone do Mac para evitar queda de qualidade SCO.",
+                hubDescription: "Conecte com um clique qualquer fone ou headset Bluetooth padrão e trave o microfone do Mac para evitar queda de qualidade SCO.",
                 refreshButton: "Atualizar",
                 pairedDevicesSection: "Dispositivos de áudio Bluetooth pareados",
                 noPairedDevices: "Nenhum dispositivo de áudio Bluetooth pareado encontrado.",
@@ -189,7 +189,7 @@ extension FeatureStrings {
         case .it:
             return BluetoothAudioStrings(
                 pageTitle: "Audio Bluetooth e blocco microfono",
-                hubDescription: "Connetti con un clic AirPods e qualsiasi cuffia Bluetooth (Sony, Bose, Buds…) bloccando il microfono del Mac per evitare il calo qualità SCO.",
+                hubDescription: "Connetti con un clic qualsiasi auricolare o cuffia Bluetooth standard bloccando il microfono del Mac per evitare il calo qualità SCO.",
                 refreshButton: "Aggiorna",
                 pairedDevicesSection: "Dispositivi audio Bluetooth abbinati",
                 noPairedDevices: "Nessun dispositivo audio Bluetooth abbinato trovato.",
@@ -209,7 +209,7 @@ extension FeatureStrings {
         case .ru:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth-аудио и фиксация микрофона",
-                hubDescription: "Подключайте AirPods и любые Bluetooth-наушники (Sony, Bose, Buds и др.) в один клик и фиксируйте микрофон Mac для сохранения качества звука.",
+                hubDescription: "Подключайте любые стандартные Bluetooth-наушники и гарнитуры в один клик и фиксируйте микрофон Mac для сохранения качества звука.",
                 refreshButton: "Обновить",
                 pairedDevicesSection: "Сопряжённые Bluetooth-аудиоустройства",
                 noPairedDevices: "Сопряжённые Bluetooth-наушники не найдены.",
@@ -229,7 +229,7 @@ extension FeatureStrings {
         case .uk:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth-аудіо та фіксація мікрофона",
-                hubDescription: "Підключайте AirPods і будь-які Bluetooth-навушники в один клік та фіксуйте мікрофон Mac, щоб уникнути погіршення якості звуку.",
+                hubDescription: "Підключайте будь-які стандартні Bluetooth-навушники в один клік та фіксуйте мікрофон Mac, щоб уникнути погіршення якості звуку.",
                 refreshButton: "Оновити",
                 pairedDevicesSection: "Спарені Bluetooth-аудіопристрої",
                 noPairedDevices: "Спарених Bluetooth-навушників не знайдено.",
@@ -249,7 +249,7 @@ extension FeatureStrings {
         case .tr:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth Ses ve Mikrofon Kilidi",
-                hubDescription: "AirPods ve tüm Bluetooth kulaklıkları (Sony, Bose, Buds vb.) tek tıkla bağlayın ve SCO ses düşüşünü önlemek için Mac mikrofonunu sabitleyin.",
+                hubDescription: "Tüm standart Bluetooth kulaklıkları tek tıkla bağlayın ve SCO ses düşüşünü önlemek için Mac mikrofonunu sabitleyin.",
                 refreshButton: "Yenile",
                 pairedDevicesSection: "Eşleştirilmiş Bluetooth Ses Aygıtları",
                 noPairedDevices: "Eşleştirilmiş Bluetooth kulaklık bulunamadı.",
@@ -269,7 +269,7 @@ extension FeatureStrings {
         case .sk:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth audio a zámok mikrofónu",
-                hubDescription: "Pripojte jedným kliknutím AirPods aj akékoľvek Bluetooth slúchadlá (Sony, Bose, Buds…) a uzamknite mikrofón Macu proti zníženiu kvality zvuku.",
+                hubDescription: "Pripojte jedným kliknutím akékoľvek štandardné Bluetooth slúchadlá a uzamknite mikrofón Macu proti zníženiu kvality zvuku.",
                 refreshButton: "Obnoviť",
                 pairedDevicesSection: "Spárované Bluetooth audio zariadenia",
                 noPairedDevices: "Nenašli sa žiadne spárované Bluetooth audio zariadenia.",
@@ -289,7 +289,7 @@ extension FeatureStrings {
         case .enUS:
             return BluetoothAudioStrings(
                 pageTitle: "Bluetooth Earphones & Mic Lock",
-                hubDescription: "One-click connect/disconnect for AirPods and any standard Bluetooth earphones or headphones (Sony, Bose, Galaxy Buds, Beats, etc.), with automatic Mac microphone lock to prevent SCO audio quality drops.",
+                hubDescription: "One-click connect/disconnect for any standard Bluetooth earphones or headphones, with automatic Mac microphone lock to prevent SCO audio quality drops.",
                 refreshButton: "Refresh",
                 pairedDevicesSection: "Paired Bluetooth Audio Devices",
                 noPairedDevices: "No paired Bluetooth earphones or headphones found. Pair them first in System Settings › Bluetooth.",
@@ -299,7 +299,7 @@ extension FeatureStrings {
                 disconnectedBadge: "Not Connected",
                 micLockSection: "Audio Quality Guard (Mic Lock)",
                 micLockToggle: "Lock microphone when Bluetooth earphones connect",
-                micLockCaption: "Prevents macOS from switching input to the Bluetooth headset mic (low-bitrate SCO/HFP codec) across AirPods and all third-party Bluetooth earphones.",
+                micLockCaption: "Prevents macOS from switching input to the Bluetooth headset mic (low-bitrate SCO/HFP codec) across all Bluetooth earphones and headphones.",
                 preferredMicLabel: "Locked Microphone",
                 builtInMicAuto: "Automatic (Mac Built-in Microphone)",
                 setOutputOnConnect: "Switch sound output on connect",

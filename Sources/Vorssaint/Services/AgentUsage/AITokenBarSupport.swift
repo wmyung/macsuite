@@ -5,7 +5,7 @@ import AppKit
 import Foundation
 
 enum AITokenBarDisplayStyle: String, CaseIterable, Identifiable {
-    /// Dual mini quota bars per provider (session + weekly), inspired by CodexBar.
+    /// Dual mini quota bars per provider (session + weekly) in the menu bar.
     case bars
     /// Compact provider percentage list (e.g. "C 72% · X 88%").
     case percent
@@ -204,7 +204,7 @@ enum AITokenBarSupport {
         }
     }
 
-    /// Renders compact, notch-safe CodexBar-style provider code + percentage + stacked dual-bar quota gauges
+    /// Renders compact, notch-safe provider code + percentage + stacked dual-bar quota gauges
     /// into a dynamic-appearance `NSImage` for `NSStatusItem`.
     /// Each provider segment is ~48pt wide (~102pt total for Claude + Codex) so macOS never clips it behind
     /// the MacBook camera notch, and `NSImage(size:flipped:drawingHandler:)` resolves `NSColor.labelColor`

@@ -1334,7 +1334,7 @@ enum ScreenshotFeatureTests {
         let fullScreenClickHost = PassThroughHostingView(interactiveRootView: Text("Full screen"))
         suite.expect(!fullScreenClickHost.passesThrough
                 && fullScreenClickHost.acceptsFirstMouse(for: nil),
-               "the interactive full-screen host receives its first click while Dynamic Island owns key focus")
+               "the interactive full-screen host receives its first click while Notch Bar owns key focus")
         let buttonSize = fullScreenClickHost.fittingSize
         suite.expect(buttonSize.width > 1 && buttonSize.height > 0,
                "the full-screen button retains a measurable size instead of collapsing to one point")
@@ -1479,7 +1479,7 @@ enum ScreenshotFeatureTests {
                 && panelBody.contains("makeKey") && panelBody.contains("super.sendEvent"),
                "clicking the screenshot preview takes key focus and still delivers every preview button")
 
-        // With the controls in Dynamic Island, the island's panel holds key
+        // With the controls in Notch Bar, the island's panel holds key
         // focus and the selection surface never becomes key on its own, so
         // AppKit would spend the first click making it key and swallow it.
         // The overlay view claims that click; comments are stripped so prose
@@ -1493,7 +1493,7 @@ enum ScreenshotFeatureTests {
             .components(separatedBy: "class ScreenshotOverlayView").dropFirst().first?
             .components(separatedBy: "\n}").first ?? ""
         suite.expect(overlayViewBody.contains("acceptsFirstMouse") && overlayViewBody.contains("acceptsFirstMouse(for event: NSEvent?) -> Bool { true }"),
-               "the capture surface claims the first click so a drag works while Dynamic Island holds key focus")
+               "the capture surface claims the first click so a drag works while Notch Bar holds key focus")
         // The other half of that drag: live, the panel is clear and draws no
         // dim over the desktop until the drag starts, and a window left at the
         // default passes a press on a transparent pixel through to the desktop.

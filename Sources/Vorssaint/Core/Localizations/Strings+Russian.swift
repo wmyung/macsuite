@@ -564,7 +564,7 @@ extension Strings {
         shelfDockPlacement: "Расположение",
         shelfDockMenuBar: "Под значком в строке меню",
         shelfDockTopCenter: "Вверху по центру экрана",
-        shelfDockIslandNote: "Пока Dynamic Island включён, верх по центру занят им.",
+        shelfDockIslandNote: "Пока Notch Bar включён, верх по центру занят им.",
         shelfCollapse: "Свернуть",
         shelfBehaviorTitle: "После использования",
         shelfCloseAfterDrop: "Закрывать после переноса в другое приложение",

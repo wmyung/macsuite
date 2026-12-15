@@ -50,7 +50,7 @@ extension FeatureStrings {
         switch language {
         case .enUS: return NotchActivityStrings(
             timer: "Timer",
-            timerDescription: "Timers, a stopwatch and focused work sessions in the Dynamic Island.",
+            timerDescription: "Timers, a stopwatch and focused work sessions in the Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Stopwatch",
             focus: "Focus",
@@ -80,7 +80,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "A running session appears beside the camera with the time it has left, or ∞ when it has no end.")
         case .ptBR: return NotchActivityStrings(
             timer: "Temporizador",
-            timerDescription: "Temporizadores, cronômetro e sessões de foco no Dynamic Island.",
+            timerDescription: "Temporizadores, cronômetro e sessões de foco no Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Cronômetro",
             focus: "Foco",
@@ -110,7 +110,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "A sessão em andamento aparece ao lado da câmera com o tempo restante, ou ∞ quando não tem fim.")
         case .es: return NotchActivityStrings(
             timer: "Temporizador",
-            timerDescription: "Temporizadores, cronómetro y sesiones de concentración en el Dynamic Island.",
+            timerDescription: "Temporizadores, cronómetro y sesiones de concentración en el Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Cronómetro",
             focus: "Concentración",
@@ -140,7 +140,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "La sesión en curso aparece junto a la cámara con el tiempo restante, o ∞ si no tiene fin.")
         case .sk: return NotchActivityStrings(
             timer: "Časovač",
-            timerDescription: "Časovače, stopky a sústredené pracovné sedenia v Dynamic Island.",
+            timerDescription: "Časovače, stopky a sústredené pracovné sedenia v Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Stopky",
             focus: "Sústredenie",
@@ -166,11 +166,11 @@ extension FeatureStrings {
             accessoryDescription: "Zobrazí pripojené príslušenstvo a raz upozorní, keď jeho batéria klesne na 20 %.",
             connected: "Pripojené",
             lowBattery: "Slabá batéria",
-            keepAwakeActivity: "Zobraziť „Bdelý režim“ v zatvorenom Dynamic Island",
+            keepAwakeActivity: "Zobraziť „Bdelý režim“ v zatvorenom Notch Bar",
             keepAwakeActivityHint: "Prebiehajúca relácia sa zobrazí vedľa kamery so zostávajúcim časom alebo so znakom ∞, ak nemá koniec.")
         case .de: return NotchActivityStrings(
             timer: "Timer",
-            timerDescription: "Timer, Stoppuhr und konzentrierte Arbeitsphasen im Dynamic Island.",
+            timerDescription: "Timer, Stoppuhr und konzentrierte Arbeitsphasen im Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Stoppuhr",
             focus: "Fokus",
@@ -200,7 +200,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "Eine laufende Sitzung erscheint neben der Kamera mit der verbleibenden Zeit oder ∞, wenn sie kein Ende hat.")
         case .fr: return NotchActivityStrings(
             timer: "Minuteur",
-            timerDescription: "Des minuteurs, un chronomètre et des séances de concentration dans le Dynamic Island.",
+            timerDescription: "Des minuteurs, un chronomètre et des séances de concentration dans le Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Chronomètre",
             focus: "Concentration",
@@ -230,7 +230,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "Une session en cours apparaît à côté de la caméra avec le temps restant, ou ∞ si elle n’a pas de fin.")
         case .it: return NotchActivityStrings(
             timer: "Timer",
-            timerDescription: "Timer, cronometro e sessioni di concentrazione nel Dynamic Island.",
+            timerDescription: "Timer, cronometro e sessioni di concentrazione nel Notch Bar.",
             pomodoro: "Pomodoro",
             stopwatch: "Cronometro",
             focus: "Concentrazione",
@@ -320,7 +320,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "Süren oturum, kalan süresiyle ya da bitişi yoksa ∞ ile kameranın yanında görünür.")
         case .ja: return NotchActivityStrings(
             timer: "タイマー",
-            timerDescription: "Dynamic Islandでタイマー、ストップウォッチ、集中セッションを使えます。",
+            timerDescription: "Notch Barでタイマー、ストップウォッチ、集中セッションを使えます。",
             pomodoro: "ポモドーロ",
             stopwatch: "ストップウォッチ",
             focus: "集中",
@@ -350,7 +350,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "実行中のセッションが残り時間とともにカメラの横に表示されます。終了時刻がない場合は∞になります。")
         case .ko: return NotchActivityStrings(
             timer: "타이머",
-            timerDescription: "Dynamic Island에서 타이머, 스톱워치, 집중 세션을 사용하세요.",
+            timerDescription: "노치 바에서 타이머, 스톱워치, 집중 세션을 사용하세요.",
             pomodoro: "뽀모도로",
             stopwatch: "스톱워치",
             focus: "집중",
@@ -380,7 +380,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "진행 중인 세션이 남은 시간과 함께 카메라 옆에 표시되며, 끝이 없으면 ∞로 표시됩니다.")
         case .zhHans: return NotchActivityStrings(
             timer: "计时器",
-            timerDescription: "在Dynamic Island中使用计时器、秒表和专注时段。",
+            timerDescription: "在Notch Bar中使用计时器、秒表和专注时段。",
             pomodoro: "番茄钟",
             stopwatch: "秒表",
             focus: "专注",
@@ -410,7 +410,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "进行中的会话会显示在摄像头旁，并附上剩余时间；没有结束时间时显示 ∞。")
         case .zhTW: return NotchActivityStrings(
             timer: "計時器",
-            timerDescription: "在Dynamic Island中使用計時器、碼錶與專注時段。",
+            timerDescription: "在Notch Bar中使用計時器、碼錶與專注時段。",
             pomodoro: "番茄鐘",
             stopwatch: "碼錶",
             focus: "專注",
@@ -440,7 +440,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "進行中的工作階段會顯示在相機旁並附上剩餘時間；沒有結束時間時顯示 ∞。")
         case .zhHK: return NotchActivityStrings(
             timer: "計時器",
-            timerDescription: "在Dynamic Island中使用計時器、秒錶和專注時段。",
+            timerDescription: "在Notch Bar中使用計時器、秒錶和專注時段。",
             pomodoro: "番茄鐘",
             stopwatch: "秒錶",
             focus: "專注",
@@ -470,7 +470,7 @@ extension FeatureStrings {
             keepAwakeActivityHint: "進行中的時段會顯示在相機旁並附上剩餘時間；沒有結束時間時顯示 ∞。")
         case .uk: return NotchActivityStrings(
             timer: "Таймер",
-            timerDescription: "Таймери, секундомір і сеанси зосередженої роботи у Dynamic Island.",
+            timerDescription: "Таймери, секундомір і сеанси зосередженої роботи у Notch Bar.",
             pomodoro: "Помодоро",
             stopwatch: "Секундомір",
             focus: "Зосередженість",

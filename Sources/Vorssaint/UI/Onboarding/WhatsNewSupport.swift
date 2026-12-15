@@ -19,7 +19,7 @@ struct WhatsNewRow: Identifiable, Equatable {
     let title: String
     let icon: String
     /// The feature the row stands for, when it stands for a single one. The
-    /// Dynamic Island row stands for the island, not for its extensions.
+    /// Notch Bar row stands for the island, not for its extensions.
     let feature: AppFeature?
     let destination: FeatureSettingsDestination?
     let changes: [ReleaseChange]
@@ -52,7 +52,7 @@ enum WhatsNewSupport {
     /// Installed features group under the row Settings shows them in, in the
     /// Settings order, with app-wide changes last. Features left out of the
     /// Mac's install are listed one by one, since each installs on its own;
-    /// a Dynamic Island extension does nothing without the island, so it
+    /// a Notch Bar extension does nothing without the island, so it
     /// counts as installed only beside it. New features come first and
     /// appear nowhere else.
     static func sections(digest: ReleaseDigest,
@@ -148,7 +148,7 @@ enum WhatsNewSupport {
     }
 
     /// The one feature a Settings row stands for, if any: a tool row, or a
-    /// page that belongs to a single feature (the Dynamic Island page counts
+    /// page that belongs to a single feature (the Notch Bar page counts
     /// as the island's, not its extensions'). The System Monitor page holds
     /// several and stands for none.
     static func representedFeature(of id: SettingsSidebarItem.ID) -> AppFeature? {

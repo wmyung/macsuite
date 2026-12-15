@@ -224,7 +224,7 @@ struct NotchTrackChange {
 }
 
 /// Playback snapshot reported directly by MacSuite's own built-in audio engines
-/// (AI Playlist DJ, World Radio, MacAmp/Winamp) so Dynamic Island displays and
+/// (AI Playlist DJ, World Radio, Classic Audio Deck) so Notch Bar displays and
 /// controls all in-app audio without depending on MediaRemote or Automation access.
 struct MacSuiteInternalPlayback: Equatable {
     let ownerID: String
@@ -267,9 +267,9 @@ struct MacSuiteInternalPlaybackActions {
     }
 }
 
-/// Per-app exclusion list for Dynamic Island: apps listed here have their
+/// Per-app exclusion list for Notch Bar: apps listed here have their
 /// media playback state, notifications, clipboard toasts, and preferred-player
-/// launches kept out of Dynamic Island.
+/// launches kept out of Notch Bar.
 enum NotchExcludedApps {
     static func excludedBundleIDs(in defaults: UserDefaults = .standard) -> Set<String> {
         let raw = defaults.stringArray(forKey: DefaultsKey.notchExcludedApps) ?? []
@@ -309,7 +309,7 @@ enum NotchExcludedApps {
 }
 
 /// Pure, testable reconciliation policy merging MacSuite's built-in audio players
-/// with external macOS MediaRemote players in Dynamic Island.
+/// with external macOS MediaRemote players in Notch Bar.
 enum NotchInternalPlaybackMerge {
     static let maximumArtworkBytes = 2 * 1024 * 1024
     private static let allowedArtworkHosts: Set<String> = [

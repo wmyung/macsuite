@@ -209,7 +209,7 @@ final class SettingsRouter: ObservableObject {
     /// One-shot hint for the Cleaner page's tool switcher, so a panel surface
     /// can land directly on a specific tool. Consumed and cleared on arrival.
     @Published var cleanerTool: String?
-    /// One-shot hint for the Dynamic Island page to show the companion's tab,
+    /// One-shot hint for the Notch Bar page to show the companion's tab,
     /// where its settings live. Consumed and cleared on arrival.
     @Published var notchCompanion = false
 
@@ -224,7 +224,7 @@ final class SettingsRouter: ObservableObject {
     /// history entry, for a fallback when the visited tool went away.
     func request(_ destination: FeatureSettingsDestination, targetFeature: AppFeature? = nil,
                  sidebarFeature: AppFeature? = nil, replacingVisit: Bool = false) {
-        // The companion's settings are a tab of the Dynamic Island page.
+        // The companion's settings are a tab of the Notch Bar page.
         if destination.page == .notchMascot {
             request(FeatureSettingsDestination(.notch), targetFeature: targetFeature,
                     sidebarFeature: sidebarFeature, replacingVisit: replacingVisit)

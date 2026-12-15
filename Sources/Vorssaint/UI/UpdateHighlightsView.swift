@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// The release's Dynamic Island demonstration, stored inside the app bundle.
+/// The release's Notch Bar demonstration, stored inside the app bundle.
 struct UpdateHighlightsView: View {
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

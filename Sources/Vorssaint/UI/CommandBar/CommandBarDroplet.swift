@@ -4,7 +4,7 @@
 import AppKit
 import QuartzCore
 
-/// The drop that carries the Command Bar out of the Dynamic Island, in a
+/// The drop that carries the Command Bar out of the Notch Bar, in a
 /// window of its own at the island's level. `CommandBarDropletMotion` works
 /// out every frame once. Core Animation plays them, and the app only hears
 /// when the drop has landed. The companion rides inside, live.

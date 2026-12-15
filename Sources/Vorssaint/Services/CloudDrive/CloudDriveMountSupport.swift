@@ -272,7 +272,7 @@ struct CloudDriveClassifiedError: Equatable {
 
 /// Pure, unit-testable path sanitization, rclone argument building, error classification,
 /// SHA-256 verification parsing, quota JSON parsing, and OAuth secret redaction for MacSuite's
-/// RaiDrive-style multi-account Google Drive mounter.
+/// Multi-account cloud drive mounter.
 enum CloudDriveMountSupport {
     static let defaultMountsFolderName = "CloudDrives"
     static let maxFolderNameLength = 64

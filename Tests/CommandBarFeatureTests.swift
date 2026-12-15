@@ -898,7 +898,7 @@ enum CommandBarFeatureTests {
         suite.expect(volumeActionCode.contains("QuickToolHUD.show(")
                 && volumeActionCode.components(separatedBy: "QuickToolHUD.show(")[0]
                     .contains("NotchSupport.routes(.volume), NotchService.shared.showVolume(level) { return }"),
-               "volume from the bar reports in Dynamic Island when it can, and floats its confirmation only otherwise")
+               "volume from the bar reports in Notch Bar when it can, and floats its confirmation only otherwise")
 
         // MARK: Compact mode, what an empty field shows
         suite.expect(CommandBarHome.showsBrowseList(compact: false, hasCategory: false, isPeeking: false),

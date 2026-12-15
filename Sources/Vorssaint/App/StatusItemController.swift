@@ -36,7 +36,7 @@ final class StatusItemController {
     /// avoids loading NotchService when its feature was never installed.
     private(set) var islandHiddenInFullscreen = false
     /// True while the app itself keeps the main item out of the bar, for
-    /// Dynamic Island or for separate metrics, as opposed to macOS dropping
+    /// Notch Bar or for separate metrics, as opposed to macOS dropping
     /// it. Recovery leaves such an item alone.
     private(set) var mainItemHiddenByChoice = false
     private var heldMicBadgeActive: Bool?
@@ -108,7 +108,7 @@ final class StatusItemController {
     }
 
     /// Creates the status item and configures its button. The menu bar item is the
-    /// app's entry point unless the person lets Dynamic Island stand in for it, so
+    /// app's entry point unless the person lets Notch Bar stand in for it, so
     /// an empty behavior set keeps it from being dragged off the bar (reordering
     /// still works), and forcing isVisible undoes any hidden state macOS may have
     /// persisted. If it ever goes missing, re-opening the app recovers access (see
@@ -128,7 +128,7 @@ final class StatusItemController {
         let mainAutosave = StatusItemPlacementSupport.mainAutosaveName(in: .standard)
         // Clear ONLY stale `Visible = 0` / `VisibleCC = 0` flags before binding
         // `autosaveName` (never touching `Preferred Position`), unless the user
-        // intentionally lets Dynamic Island replace the main icon.
+        // intentionally lets Notch Bar replace the main icon.
         if !MenuBarSpacingSupport.islandHidesStatusIcon(
             in: .standard, hiddenInFullscreen: islandHiddenInFullscreen
         ) {
@@ -461,7 +461,7 @@ final class StatusItemController {
             mustShowForSignal: signal || keepAwakeSignal)
         // In the separate-items mode the metrics are their own clickable
         // items, so hiding means the whole main item steps aside instead of
-        // just its image (which is all that item has). With Dynamic Island
+        // just its image (which is all that item has). With Notch Bar
         // standing in, the item goes whenever it has no text of its own.
         let mainItemHidden = (islandHides && button.attributedTitle.length == 0)
             || MenuBarSpacingSupport.shouldHideMainStatusItem(
@@ -603,7 +603,7 @@ final class StatusItemController {
             }
         } else {
             // The leading space separates the glyph from the text; with the
-            // glyph hidden by the metrics-only option or by Dynamic Island it
+            // glyph hidden by the metrics-only option or by Notch Bar it
             // would be pure dead padding on the item's left edge. Same
             // decision inputs as updateIconAppearance, with a sentinel length:
             // the title is known non-empty on this branch.

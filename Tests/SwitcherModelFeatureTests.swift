@@ -2552,7 +2552,7 @@ enum SwitcherModelFeatureTests {
         let tourGIF = URL(fileURLWithPath: "Resources/Gifs/highlights-notch.gif")
         let tourFrames = CGImageSourceCreateWithURL(tourGIF as CFURL, nil).map(CGImageSourceGetCount)
         suite.expect(tourFrames.map { $0 > 1 } == true,
-               "the Dynamic Island tour includes an animated GIF in the app resources")
+               "the Notch Bar tour includes an animated GIF in the app resources")
         suite.expect(registeredDefaults[DefaultsKey.mixerLowerVolumeOnHeadphonesDisconnect] as? Bool == false,
                "headphone disconnect volume lowering is opt-in")
         suite.expect(registeredDefaults[DefaultsKey.mixerHeadphonesDisconnectVolumePercent] as? Int
@@ -3130,11 +3130,11 @@ enum SwitcherModelFeatureTests {
                                                                mustShowForSignal: false),
                "the whole-item hiding only applies to the separate-items mode")
 
-        // Dynamic Island may take the icon's place, but only while it runs:
+        // Notch Bar may take the icon's place, but only while it runs:
         // with the island off or removed, nothing else on screen would lead
         // back to the app.
         suite.expect(registeredDefaults[DefaultsKey.notchHidesMenuBarIcon] as? Bool == false,
-               "Dynamic Island only takes the icon's place when asked")
+               "Notch Bar only takes the icon's place when asked")
         let islandIconSuite = "com.vorssaint.tests.islandMenuBarIcon"
         if let islandDefaults = UserDefaults(suiteName: islandIconSuite) {
             islandDefaults.removePersistentDomain(forName: islandIconSuite)
@@ -3599,7 +3599,7 @@ enum SwitcherModelFeatureTests {
                "the recovery judges placement by the menu bar band, not by screen intersection")
         suite.expect(iconIsOnScreenCode.contains("statusItem.isVisible == true"),
                "a hidden item never counts as on screen, whatever frame its window kept")
-        // An item the app keeps out of the bar for Dynamic Island is not
+        // An item the app keeps out of the bar for Notch Bar is not
         // missing, and a rebuild on reopen could strand the panel's anchor.
         let reopenCode = stripCommentLines((statusAnchorAppDelegateSource
             .components(separatedBy: "func applicationShouldHandleReopen(").last ?? "")

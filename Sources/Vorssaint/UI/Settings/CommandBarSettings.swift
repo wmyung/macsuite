@@ -83,12 +83,12 @@ struct CommandBarSettings: View {
         let shortcutLabel = activeShortcutLabel
         Form {
             Section {
-                // One-click Raycast-style workflow card (shortcut app launch + window tiling)
+                // One-click quick-launcher workflow card (shortcut app launch + window tiling)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: raycastWorkflowReady ? "checkmark.circle.fill" : "command.square")
                             .foregroundStyle(raycastWorkflowReady ? Color.green : Color.accentColor)
-                        Text(isKo ? "\(shortcutLabel) 빠른 실행 · 창 정리 (Raycast 스타일)" : "\(shortcutLabel) App Launch & Window Tiling (Raycast Style)")
+                        Text(isKo ? "\(shortcutLabel) 빠른 실행 · 창 정리 원클릭 설정" : "\(shortcutLabel) App Launch & Window Tiling Preset")
                             .font(.callout.weight(.semibold))
                         Spacer()
                         if !raycastWorkflowReady {

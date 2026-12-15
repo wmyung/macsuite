@@ -868,7 +868,7 @@ MUTATIONS = [
     ("full-screen action loses its first click", "screenshots",
      "Sources/Vorssaint/Services/QuickTools/ScreenshotSelectionController.swift",
      "        acceptsFirstClick = true", "        acceptsFirstClick = false",
-     "the interactive full-screen host receives its first click while Dynamic Island owns key focus"),
+     "the interactive full-screen host receives its first click while Notch Bar owns key focus"),
     ("clear capture surface passes a desktop press through", "screenshots",
      "Sources/Vorssaint/Services/QuickTools/ScreenshotSelectionController.swift",
      "        ignoresMouseEvents = false\n", "",

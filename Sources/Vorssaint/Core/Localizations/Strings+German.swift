@@ -563,7 +563,7 @@ extension Strings {
         shelfDockPlacement: "Position",
         shelfDockMenuBar: "Unter dem Menüleistensymbol",
         shelfDockTopCenter: "Oben in der Bildschirmmitte",
-        shelfDockIslandNote: "Solange die Dynamic Island aktiv ist, gehört ihr die Mitte oben.",
+        shelfDockIslandNote: "Solange die Notch Bar aktiv ist, gehört ihr die Mitte oben.",
         shelfCollapse: "Einklappen",
         shelfBehaviorTitle: "Nach der Verwendung",
         shelfCloseAfterDrop: "Nach dem Ablegen in einer anderen App schließen",

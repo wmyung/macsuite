@@ -133,9 +133,9 @@ struct ReleaseDigest {
         var seenTexts: Set<String> = []
         for release in releases {
             let names = release.sections.map { $0.title.trimmingCharacters(in: .whitespaces).lowercased() }
-            // Next to its own Added or Dynamic Island entries, a highlights
+            // Next to its own Added or Notch Bar entries, a highlights
             // list restates them in other words.
-            let highlightsRepeat = names.contains { $0.hasPrefix("added") || $0 == "dynamic island" }
+            let highlightsRepeat = names.contains { $0.hasPrefix("added") || $0 == "notch bar" }
             for (section, name) in zip(release.sections, names) {
                 // Everything after "Everything from 3.3.3" repeats that release.
                 if name.hasPrefix("everything from") { break }

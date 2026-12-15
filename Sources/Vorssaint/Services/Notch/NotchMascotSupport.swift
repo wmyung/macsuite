@@ -4,7 +4,7 @@
 import CoreGraphics
 import Foundation
 
-// The companion is a small friend who lives in the Dynamic Island: a colored
+// The companion is a small friend who lives in the Notch Bar: a colored
 // shape with two ink eyes and no mouth, or a little robot. It rests beside
 // the camera when the closed island has nothing else to show, passes by now
 // and then, and is the Command Bar's face when the bar comes out of the

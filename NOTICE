@@ -1,8 +1,9 @@
 MacSuite — Third-Party Licenses, Copyright Notices, and Attribution
 ===================================================================
 
-MacSuite is licensed under the GNU General Public License, version 3 or later
-(GPL-3.0-or-later). See the LICENSE file for the complete license text.
+MacSuite is free software licensed under the GNU General Public License,
+version 3 or later (GPL-3.0-or-later). See the LICENSE file for the complete
+license text.
 
 1. MacSuite Original Code & Modifications
    Copyright (C) 2026 MacSuite Contributors
@@ -12,18 +13,22 @@ MacSuite is licensed under the GNU General Public License, version 3 or later
      (charge cap, hysteresis, heat protection, scheduled Top-Up, calibration)
    - Menu Bar Organizer (Normal & Enhanced AXExtrasMenuBar modes, spacing, display rules)
    - Always-Block Apple Music / iTunes launch protection
-   - Display Mode (HiDPI, resolution, refresh rate switcher with auto-revert safety)
+   - Display Mode (HiDPI, resolution, refresh rate, rotation, virtual display with auto-revert safety)
    - Bluetooth Audio Quick Connect & Microphone Lock (all Bluetooth earphones/headphones)
-   - Tailscale Quick Panel & Exit Node switcher
-   - Original MacSuite geometric app icon, brand mark, and Dynamic Island tour animation
+   - Tailscale Quick Panel, Exit Node switcher, Temporary File Share, and Extended Secondary Display
+   - Visual PDF Page Editor, Chapter Split, Archive Manager, and multi-engine Document Converter
+   - Classic Audio Deck local MP3/FLAC player, World Radio Globe, and AI Playlist DJ
+   - On-device Voice Dictation, Presentation Tools, and Touch ID / Password App Lock
+   - Original MacSuite geometric app icon, brand mark, and Notch Bar tour animation
 
 2. Modular Utility Framework (Upstream Base)
    Derived from vorssaint/vorssaint-utils (commit 0f0fdd91)
    Copyright (C) 2026 Vorssaint
    License: GPL-3.0-or-later
-   Notice of modification: Modified in November 2026 to rebrand independently as
-   MacSuite (bundle ID com.wmyung.macsuite), remove upstream branding/update feeds,
-   add dynamic XPC code-signing validation, and integrate additional macOS modules.
+   Notice of modification: Modified in November 2026 and onward to rebrand
+   independently as MacSuite (bundle ID com.wmyung.macsuite), remove upstream
+   branding/update feeds, add dynamic XPC code-signing validation, and
+   integrate additional macOS modules.
    MacSuite is an independent fork and is not endorsed by or affiliated with Vorssaint.
 
 3. TailIME Engine (Korean/English Fast Switch & Tailscale Remote IME Sync)
@@ -50,23 +55,65 @@ MacSuite is licensed under the GNU General Public License, version 3 or later
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
 
-4. cgif (GIF Encoder Library)
+4. cgif (GIF Encoder Library — Bundled)
    Location: Sources/RecorderGIFCodec/vendor/cgif/
    Copyright (C) 2021-2026 Daniel Löbl <dloebl.2000@gmail.com>
-   License: MIT License (see Sources/RecorderGIFCodec/vendor/cgif/LICENSE)
+   License: MIT License (see Sources/RecorderGIFCodec/vendor/cgif/LICENSE
+   and Resources/cgif-LICENSE.txt in the app bundle)
 
-5. World Radio Map Geometry (radio-geo-v1.json)
+5. World Radio Map Geometry (radio-geo-v1.json — Bundled)
    Derived from Natural Earth (Public Domain) via world-atlas@2.0.2
    Copyright 2013-2019 Michael Bostock — ISC License:
+
    Permission to use, copy, modify, and/or distribute this software for any purpose
    with or without fee is hereby granted, provided that the above copyright notice
    and this permission notice appear in all copies.
-   Station directory queried dynamically from Radio Browser (https://www.radio-browser.info).
 
-6. Clean-Room Inspirations (No Source Code Copied)
-   - Apple Silicon SMC battery charge limit UX inspired by actuallymentor/battery (MIT).
-   - Always-block Apple Music protection UX inspired by tombonez/noTunes (MIT).
-   - Menu bar organizer Normal & Enhanced concepts inspired by common macOS menu bar
-     utilities; all source code and UI strings are independently authored.
-   - Menu bar AI quota gauge concepts inspired by CodexBar and ClaudeBar; implemented
-     independently on MacSuite's native AgentUsageService.
+   THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+   REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+   FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+   INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+   OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+   TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+   THIS SOFTWARE.
+
+   Station directory queried dynamically from the public Radio Browser directory
+   (https://www.radio-browser.info).
+
+6. Sky Observatory Engine & Scientific Datasets (Resources/SkyObservatory/ — Bundled)
+   Summary attributions, upstream license links, and the Three.js MIT license text
+   are bundled in Resources/SkyObservatory/ATTRIBUTION.txt:
+   - Three.js (r160): Copyright (c) 2010-2023 three.js authors — MIT License
+   - Yale Bright Star Catalog & IAU Star Names Working Group
+   - 88 IAU constellations based on Stellarium western sky culture (GPL / CC BY-SA)
+   - World city coordinates from GeoNames (CC BY 4.0, https://www.geonames.org/)
+   - Planetary & deep-sky textures from NASA Visible Earth / Earth Observatory /
+     LRO CGI Moon Kit (Public Domain) and ESA/Gaia/DPAC (CC BY-SA 3.0 IGO)
+   - Curated official space photography catalog from NASA, ESA/Webb, ESA/Hubble,
+     NASA JPL-Caltech, and Chandra X-ray Observatory (NASA Public Domain / ESA CC BY 4.0)
+
+7. Optional User-Installed External Engines & AI Models (NOT Bundled)
+   MacSuite does NOT bundle, statically link, or redistribute the following
+   third-party binaries or model weights. If a user chooses to install them via
+   in-app installers or package managers, they are downloaded directly from
+   their official upstream distribution sources into user-local Application
+   Support directories and invoked strictly as separate command-line processes
+   under their own upstream licenses:
+   - rhwp (HWP/HWPX converter): MIT License (https://github.com/edwardkim/rhwp)
+   - LibreOffice (document conversion): MPL-2.0 License (https://www.libreoffice.org)
+   - Pandoc (markup/document conversion): GPL-2.0-or-later (https://pandoc.org)
+   - pdf2docx (PDF to DOCX layout conversion): MIT License (pinned v0.5.13),
+     with PyMuPDF (AGPL-3.0) (https://github.com/ArtifexSoftware/pdf2docx)
+   - rclone (cloud & network drive mounting): MIT License (https://rclone.org)
+   - yt-dlp (user-initiated media download CLI): The Unlicense (https://github.com/yt-dlp/yt-dlp)
+   - FFmpeg (optional media transcoding CLI): LGPL-2.1+ / GPL-2.0+ (https://ffmpeg.org)
+   - cloudflared (optional Quick Tunnel CLI): Apache-2.0 License (https://github.com/cloudflare/cloudflared)
+   - Supertonic TTS (optional local voice DJ model): BigScience Open RAIL-M License
+     (usage restrictions apply per upstream model license)
+   - OmniVoice / mlx-audio (optional local voice DJ model): Apache-2.0 / MIT License
+
+8. Clean-Room Engineering Note
+   All MacSuite source code, icons, localized UI strings, and animations are
+   independently authored (other than the upstream bases explicitly listed in
+   Sections 2–6 above). MacSuite does not incorporate proprietary source code,
+   private assets, or branding from any third-party commercial utilities.

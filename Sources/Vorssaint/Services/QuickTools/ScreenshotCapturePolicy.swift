@@ -27,7 +27,7 @@ enum ScreenshotCapturePolicy {
             : workflowWindowIDs.union(contentWindowIDs)
     }
 
-    /// `islandWindowIDs` are the Dynamic Island windows that show in captures.
+    /// `islandWindowIDs` are the Notch Bar windows that show in captures.
     /// The island has its own preference for that, so "Hide Vorssaint windows"
     /// leaves them in, but a caller that protects them keeps them out.
     static func excludedWindowIDs(hideVorssaintWindows: Bool,

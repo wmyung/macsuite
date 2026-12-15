@@ -1004,7 +1004,7 @@ if [[ -d Resources/Gifs ]]; then
     cp Resources/Gifs/*.gif "$STAGE/Contents/Resources/Gifs/"
 fi
 if ! cmp -s Resources/Gifs/highlights-notch.gif "$STAGE/Contents/Resources/Gifs/highlights-notch.gif"; then
-    echo "Dynamic Island tour GIF is missing or differs from the bundled copy" >&2
+    echo "Notch Bar tour GIF is missing or differs from the bundled copy" >&2
     exit 1
 fi
 if [[ -d Resources/Images ]] && [[ -n "$(ls -A Resources/Images 2>/dev/null)" ]]; then

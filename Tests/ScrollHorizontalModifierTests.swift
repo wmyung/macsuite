@@ -574,7 +574,7 @@ enum ScrollHorizontalModifierTests {
                 && !state.accepts(pinch) && !state.accepts(disabled) && !state.stop(),
                      "inversion can keep the tap alive without accepting stale Pinch callbacks")
 
-        // LinearMouse split-direction helpers (macOS Natural Scrolling detection)
+        // Split-direction scroll helpers (macOS Natural Scrolling detection)
         suite.expect(ScrollWheelSupport.systemNaturalScrollingEnabled(globalDomain: nil) == true
                      && ScrollWheelSupport.systemNaturalScrollingEnabled(globalDomain: [:]) == true
                      && ScrollWheelSupport.systemNaturalScrollingEnabled(globalDomain: ["com.apple.swipescrolldirection": true]) == true
@@ -585,7 +585,7 @@ enum ScrollHorizontalModifierTests {
                      && !ScrollWheelSupport.isLinearMouseSplitModeActive(invertVertical: true, systemNaturalScrolling: false, accessibilityGranted: true, tapRunning: true)
                      && !ScrollWheelSupport.isLinearMouseSplitModeActive(invertVertical: true, systemNaturalScrolling: true, accessibilityGranted: false, tapRunning: true)
                      && !ScrollWheelSupport.isLinearMouseSplitModeActive(invertVertical: true, systemNaturalScrolling: true, accessibilityGranted: true, tapRunning: false),
-                     "reports LinearMouse split mode active only when trackpad natural scrolling, mouse inversion, Accessibility, and wheel tap are all active")
+                     "reports split-direction scroll mode active only when trackpad natural scrolling, mouse inversion, Accessibility, and wheel tap are all active")
     }
 
     private static func window(_ id: Int, pid: Int32, layer: Int = 0, alpha: Double = 1,

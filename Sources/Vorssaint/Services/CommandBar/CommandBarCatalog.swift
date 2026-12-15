@@ -533,7 +533,7 @@ enum CommandBarCatalog {
                 id: "action.presentationFocusDim",
                 title: pt.focusDimModeTitle,
                 subtitle: area(.presentationTools, under: pt.pageTitle),
-                keywords: [pt.pageTitle, pt.focusDimModeTitle, "hazeover", "focus", "dim", "비활성 창", "집중 모드"].joined(separator: " "),
+                keywords: [pt.pageTitle, pt.focusDimModeTitle, "focus", "dim", "비활성 창", "집중 모드"].joined(separator: " "),
                 icon: .symbol("macwindow.on.rectangle"),
                 isActive: PresentationToolsService.shared.isFocusDimActive,
                 run: { _ in afterBeat(0.12) { PresentationToolsService.shared.toggleFocusDim() } }))
@@ -685,7 +685,7 @@ enum CommandBarCatalog {
                     NSSound.beep()
                     return
                 }
-                // Dynamic Island shows the level itself, and a floating copy
+                // Notch Bar shows the level itself, and a floating copy
                 // would sit right below it.
                 if NotchSupport.routes(.volume), NotchService.shared.showVolume(level) { return }
                 QuickToolHUD.show(icon: "speaker.wave.2",

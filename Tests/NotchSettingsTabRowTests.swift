@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-/// The tab row must never make the Dynamic Island page wider than its column:
+/// The tab row must never make the Notch Bar page wider than its column:
 /// a wider page is centered and cut on both sides, under the sidebar. SwiftUI
 /// measures a row of text segments as able to shrink to the narrowest page,
 /// but Settings lays the segments out at their full width, so the check is on
@@ -21,10 +21,10 @@ enum NotchSettingsTabRowTests {
                 .sizeThatFits(in: CGSize(width: narrowestRow, height: 200)).width
             suite.expect(narrow > 0 && narrow <= narrowestRow
                             && (segmented <= narrowestRow || !drawsSegments(row, width: narrowestRow)),
-                         "\(language.rawValue): the Dynamic Island tabs fit the narrowest Settings page "
+                         "\(language.rawValue): the Notch Bar tabs fit the narrowest Settings page "
                          + "(\(Int(segmented)) points as segments, \(Int(narrowestRow)) available)")
             suite.expect(drawsSegments(row, width: 2000),
-                         "\(language.rawValue): the Dynamic Island tabs stay segmented where they fit")
+                         "\(language.rawValue): the Notch Bar tabs stay segmented where they fit")
         }
     }
 

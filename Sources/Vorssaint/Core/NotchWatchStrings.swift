@@ -61,7 +61,7 @@ extension FeatureStrings {
         switch language {
         case .enUS: return NotchWatchStrings(
             title: "Watch",
-            description: "Turn any part of any window into a live activity in the Dynamic Island, with an alert when it changes, finishes or shows what you are waiting for.",
+            description: "Turn any part of any window into a live activity in the Notch Bar, with an alert when it changes, finishes or shows what you are waiting for.",
             setupHint: "Choose any part of a window, like a progress bar, a build status or a score. The island reads it for you and tells you when it changes.",
             choose: "Choose Area",
             chooseAgain: "Choose Another Area",
@@ -91,7 +91,7 @@ extension FeatureStrings {
             sound: "Play a sound")
         case .ptBR: return NotchWatchStrings(
             title: "Observar",
-            description: "Transforme qualquer parte de qualquer janela em uma atividade ao vivo no Dynamic Island, com aviso quando mudar, terminar ou mostrar o que você espera.",
+            description: "Transforme qualquer parte de qualquer janela em uma atividade ao vivo no Notch Bar, com aviso quando mudar, terminar ou mostrar o que você espera.",
             setupHint: "Escolha qualquer parte de uma janela, como uma barra de progresso, o status de um build ou um placar. A ilha lê para você e avisa quando mudar.",
             choose: "Escolher área",
             chooseAgain: "Escolher outra área",
@@ -121,7 +121,7 @@ extension FeatureStrings {
             sound: "Tocar um som")
         case .es: return NotchWatchStrings(
             title: "Observar",
-            description: "Convierte cualquier parte de cualquier ventana en una actividad en directo en el Dynamic Island, con un aviso cuando cambie, termine o muestre lo que esperas.",
+            description: "Convierte cualquier parte de cualquier ventana en una actividad en directo en el Notch Bar, con un aviso cuando cambie, termine o muestre lo que esperas.",
             setupHint: "Elige cualquier parte de una ventana, como una barra de progreso, el estado de una compilación o un marcador. La isla la lee por ti y te avisa cuando cambia.",
             choose: "Elegir área",
             chooseAgain: "Elegir otra área",
@@ -151,7 +151,7 @@ extension FeatureStrings {
             sound: "Reproducir un sonido")
         case .sk: return NotchWatchStrings(
             title: "Sledovať",
-            description: "Premeňte ľubovoľnú časť ľubovoľného okna na živú aktivitu v Dynamic Island s upozornením, keď sa zmení, skončí alebo ukáže, na čo čakáte.",
+            description: "Premeňte ľubovoľnú časť ľubovoľného okna na živú aktivitu v Notch Bar s upozornením, keď sa zmení, skončí alebo ukáže, na čo čakáte.",
             setupHint: "Vyberte ľubovoľnú časť okna, napríklad priebeh, stav zostavy alebo skóre. Ostrov ju za vás číta a upozorní vás, keď sa zmení.",
             choose: "Vybrať oblasť",
             chooseAgain: "Vybrať inú oblasť",
@@ -181,7 +181,7 @@ extension FeatureStrings {
             sound: "Prehrať zvuk")
         case .de: return NotchWatchStrings(
             title: "Beobachten",
-            description: "Mach jeden Teil eines beliebigen Fensters zu einer Live-Aktivität im Dynamic Island, mit Hinweis, wenn er sich ändert, fertig ist oder zeigt, worauf du wartest.",
+            description: "Mach jeden Teil eines beliebigen Fensters zu einer Live-Aktivität im Notch Bar, mit Hinweis, wenn er sich ändert, fertig ist oder zeigt, worauf du wartest.",
             setupHint: "Wähle einen Teil eines Fensters, etwa einen Fortschrittsbalken, den Status eines Builds oder einen Spielstand. Die Insel liest ihn für dich und meldet sich, wenn er sich ändert.",
             choose: "Bereich wählen",
             chooseAgain: "Anderen Bereich wählen",
@@ -211,7 +211,7 @@ extension FeatureStrings {
             sound: "Ton abspielen")
         case .fr: return NotchWatchStrings(
             title: "Surveiller",
-            description: "Transformez n’importe quelle partie d’une fenêtre en activité en direct dans le Dynamic Island, avec une alerte quand elle change, se termine ou affiche ce que vous attendez.",
+            description: "Transformez n’importe quelle partie d’une fenêtre en activité en direct dans le Notch Bar, avec une alerte quand elle change, se termine ou affiche ce que vous attendez.",
             setupHint: "Choisissez une partie d’une fenêtre, comme une barre de progression, l’état d’une compilation ou un score. L’île la lit pour vous et vous prévient quand elle change.",
             choose: "Choisir une zone",
             chooseAgain: "Choisir une autre zone",
@@ -241,7 +241,7 @@ extension FeatureStrings {
             sound: "Jouer un son")
         case .it: return NotchWatchStrings(
             title: "Osserva",
-            description: "Trasforma qualsiasi parte di qualsiasi finestra in un’attività dal vivo nel Dynamic Island, con un avviso quando cambia, finisce o mostra ciò che aspetti.",
+            description: "Trasforma qualsiasi parte di qualsiasi finestra in un’attività dal vivo nel Notch Bar, con un avviso quando cambia, finisce o mostra ciò che aspetti.",
             setupHint: "Scegli una parte di una finestra, come una barra di avanzamento, lo stato di una build o un punteggio. L’isola la legge per te e ti avvisa quando cambia.",
             choose: "Scegli area",
             chooseAgain: "Scegli un’altra area",
@@ -271,7 +271,7 @@ extension FeatureStrings {
             sound: "Riproduci un suono")
         case .ru: return NotchWatchStrings(
             title: "Наблюдение",
-            description: "Превратите любую часть любого окна в живую активность в Dynamic Island с оповещением, когда она изменится, завершится или покажет то, чего вы ждёте.",
+            description: "Превратите любую часть любого окна в живую активность в Notch Bar с оповещением, когда она изменится, завершится или покажет то, чего вы ждёте.",
             setupHint: "Выберите любую часть окна, например индикатор выполнения, статус сборки или счёт. Остров прочитает её за вас и сообщит, когда она изменится.",
             choose: "Выбрать область",
             chooseAgain: "Выбрать другую область",
@@ -301,7 +301,7 @@ extension FeatureStrings {
             sound: "Воспроизвести звук")
         case .tr: return NotchWatchStrings(
             title: "İzle",
-            description: "Herhangi bir pencerenin herhangi bir bölümünü Dynamic Island’da canlı bir etkinliğe dönüştürün. Değiştiğinde, bittiğinde ya da beklediğinizi gösterdiğinde haber verir.",
+            description: "Herhangi bir pencerenin herhangi bir bölümünü Notch Bar’da canlı bir etkinliğe dönüştürün. Değiştiğinde, bittiğinde ya da beklediğinizi gösterdiğinde haber verir.",
             setupHint: "Bir pencerenin herhangi bir bölümünü seçin, örneğin bir ilerleme çubuğu, bir derlemenin durumu ya da bir skor. Ada onu sizin için okur ve değiştiğinde haber verir.",
             choose: "Alan Seç",
             chooseAgain: "Başka Alan Seç",
@@ -331,7 +331,7 @@ extension FeatureStrings {
             sound: "Ses çal")
         case .ja: return NotchWatchStrings(
             title: "ウォッチ",
-            description: "どのウインドウのどの部分でも Dynamic Island のライブアクティビティにして、変化したとき、終わったとき、待っている内容が表示されたときに知らせます。",
+            description: "どのウインドウのどの部分でも Notch Bar のライブアクティビティにして、変化したとき、終わったとき、待っている内容が表示されたときに知らせます。",
             setupHint: "進行状況バー、ビルドの状態、スコアなど、ウインドウの好きな部分を選んでください。アイランドが代わりに読み取り、変化したら知らせます。",
             choose: "範囲を選択",
             chooseAgain: "別の範囲を選択",
@@ -361,8 +361,8 @@ extension FeatureStrings {
             sound: "サウンドを再生")
         case .ko: return NotchWatchStrings(
             title: "지켜보기",
-            description: "어떤 윈도우의 어떤 부분이든 Dynamic Island의 실시간 현황으로 만들고, 바뀌거나 끝나거나 기다리던 내용이 나타나면 알려 줍니다.",
-            setupHint: "진행 막대, 빌드 상태, 점수처럼 윈도우의 원하는 부분을 선택하세요. 아일랜드가 대신 읽고 바뀌면 알려 줍니다.",
+            description: "어떤 윈도우의 어떤 부분이든 노치 바의 실시간 현황으로 만들고, 바뀌거나 끝나거나 기다리던 내용이 나타나면 알려 줍니다.",
+            setupHint: "진행 막대, 빌드 상태, 점수처럼 윈도우의 원하는 부분을 선택하세요. 노치 바가 대신 읽고 바뀌면 알려 줍니다.",
             choose: "영역 선택",
             chooseAgain: "다른 영역 선택",
             purpose: "지켜볼 영역 선택",
@@ -379,7 +379,7 @@ extension FeatureStrings {
             textPlaceholder: "텍스트, 예: 완료",
             numberPlaceholder: "숫자, 예: 100",
             noText: "텍스트 없음",
-            inIsland: "아일랜드에 표시",
+            inIsland: "노치 바에 표시",
             automatic: "자동",
             hidden: "윈도우가 가려져 있습니다. 다시 나타나면 계속 지켜봅니다.",
             changedNotice: "바뀌었습니다",
@@ -391,7 +391,7 @@ extension FeatureStrings {
             sound: "사운드 재생")
         case .uk: return NotchWatchStrings(
             title: "Спостереження",
-            description: "Перетворіть будь-яку частину будь-якого вікна на живу активність у Dynamic Island зі сповіщенням, коли вона зміниться, завершиться або покаже те, на що ви чекаєте.",
+            description: "Перетворіть будь-яку частину будь-якого вікна на живу активність у Notch Bar зі сповіщенням, коли вона зміниться, завершиться або покаже те, на що ви чекаєте.",
             setupHint: "Виберіть будь-яку частину вікна, наприклад індикатор поступу, стан збірки чи рахунок. Острів прочитає її за вас і повідомить, коли вона зміниться.",
             choose: "Вибрати область",
             chooseAgain: "Вибрати іншу область",
@@ -421,7 +421,7 @@ extension FeatureStrings {
             sound: "Відтворити звук")
         case .zhHans: return NotchWatchStrings(
             title: "观察",
-            description: "把任意窗口的任意部分变成Dynamic Island中的实时活动，在它变化、完成或出现你等待的内容时提醒你。",
+            description: "把任意窗口的任意部分变成Notch Bar中的实时活动，在它变化、完成或出现你等待的内容时提醒你。",
             setupHint: "选择窗口的任意部分，比如进度条、构建状态或比分。岛会替你读取，并在它变化时提醒你。",
             choose: "选择区域",
             chooseAgain: "选择其他区域",
@@ -451,7 +451,7 @@ extension FeatureStrings {
             sound: "播放声音")
         case .zhTW: return NotchWatchStrings(
             title: "觀察",
-            description: "把任何視窗的任何部分變成Dynamic Island中的即時動態，在它變化、完成或出現你等待的內容時提醒你。",
+            description: "把任何視窗的任何部分變成Notch Bar中的即時動態，在它變化、完成或出現你等待的內容時提醒你。",
             setupHint: "選擇視窗的任何部分，例如進度列、建置狀態或比數。島會替你讀取，並在它變化時提醒你。",
             choose: "選擇區域",
             chooseAgain: "選擇其他區域",
@@ -481,7 +481,7 @@ extension FeatureStrings {
             sound: "播放聲音")
         case .zhHK: return NotchWatchStrings(
             title: "觀察",
-            description: "把任何視窗的任何部分變成Dynamic Island中的即時動態，在它變化、完成或出現你等待的內容時提醒你。",
+            description: "把任何視窗的任何部分變成Notch Bar中的即時動態，在它變化、完成或出現你等待的內容時提醒你。",
             setupHint: "選擇視窗的任何部分，例如進度列、建置狀態或比數。島會替你讀取，並在它變化時提醒你。",
             choose: "選擇區域",
             chooseAgain: "選擇其他區域",

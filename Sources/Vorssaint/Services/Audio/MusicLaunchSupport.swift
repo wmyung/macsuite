@@ -19,7 +19,7 @@ enum MusicBlockMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Pure rules for music-app launch blocking across both always-block (noTunes)
+/// Pure rules for music-app launch blocking across both always-block
 /// and media-key-only modes.
 enum MusicLaunchSupport {
     static let systemDefinedEventTypeRawValue: UInt32 = 14

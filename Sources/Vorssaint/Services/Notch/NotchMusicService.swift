@@ -89,7 +89,7 @@ final class NotchMusicService: ObservableObject {
     private let queue = DispatchQueue(label: "com.vorssaint.notch-music", qos: .utility)
     private lazy var commandWriter = NotchMusicCommandWriter { [queue = self.queue] action in queue.async(execute: action) }
 
-    // Direct bridge for MacSuite's own built-in audio players (AI Playlist DJ, World Radio, MacAmp)
+    // Direct bridge for MacSuite's own built-in audio players (AI Playlist DJ, World Radio, Classic Audio Deck)
     private let ownPID: Int32 = ProcessInfo.processInfo.processIdentifier
     private var ownBundleIdentifier: String {
         let id = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,8 +108,8 @@ final class NotchMusicService: ObservableObject {
 
     private init() {}
 
-    /// Reports live playback state from a built-in MacSuite player so Dynamic Island
-    /// reflects AI Playlist DJ, World Radio, and MacAmp immediately.
+    /// Reports live playback state from a built-in MacSuite player so Notch Bar
+    /// reflects AI Playlist DJ, World Radio, and Classic Audio Deck immediately.
     func updateInternalPlayback(_ state: MacSuiteInternalPlayback, actions: MacSuiteInternalPlaybackActions) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in
@@ -130,7 +130,7 @@ final class NotchMusicService: ObservableObject {
     }
 
     /// Opens MacSuite's own built-in player window/panel if `track` belongs to the
-    /// active internal audio engine (AI Playlist DJ, World Radio, or MacAmp).
+    /// active internal audio engine (AI Playlist DJ, World Radio, or Classic Audio Deck).
     /// Returns `true` when handled internally, `false` for external macOS players.
     @discardableResult
     func openInternalPlayerIfActive(for track: RadialNowPlayingSnapshot?) -> Bool {
@@ -145,7 +145,7 @@ final class NotchMusicService: ObservableObject {
     }
 
     /// Opens the source player UI for `track`. When the track is playing from one of
-    /// MacSuite's own built-in audio engines (AI Playlist DJ, World Radio, or MacAmp),
+    /// MacSuite's own built-in audio engines (AI Playlist DJ, World Radio, or Classic Audio Deck),
     /// routes directly to that in-app player window/panel instead of only activating the app.
     @discardableResult
     func openPlayer(for track: RadialNowPlayingSnapshot) -> Bool {

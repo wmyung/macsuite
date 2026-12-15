@@ -47,7 +47,7 @@ enum ArchiveOperationError: Error, LocalizedError {
     }
 }
 
-/// Bandizip / Keka-grade Archive Manager service supporting Finder right-click smart extract,
+/// Built-in Archive Manager service supporting Finder right-click smart extract,
 /// archive preview + selective extract, encrypted ZIP/7Z creation (passwords fed via PTY, never argv),
 /// Korean CP949 ZIP repair, Zip-Slip / symlink-escape defense, quarantine propagation, and atomic moves.
 final class ArchiveManagerService: ObservableObject {

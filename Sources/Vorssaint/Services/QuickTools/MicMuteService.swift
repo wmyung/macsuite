@@ -1410,7 +1410,7 @@ final class MicMuteService: ObservableObject {
             return
         }
         guard outcome.applied else { return }
-        // With Dynamic Island on, the switch reports there like the volume,
+        // With Notch Bar on, the switch reports there like the volume,
         // and the companion hushes or perks up, in its notice or where it is.
         let shownInIsland = NotchService.shared.showMicrophone(muted: muted)
         NotchService.shared.reactMascot(muted ? .hush : .perk)

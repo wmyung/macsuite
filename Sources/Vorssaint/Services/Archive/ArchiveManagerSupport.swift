@@ -401,7 +401,7 @@ enum ArchiveSecurityPolicy {
         return .success(())
     }
 
-    /// Bandizip-style smart extraction decision:
+    /// Smart extraction decision:
     /// - If all meaningful entries share a single top-level directory or single file, extract directly.
     /// - If multiple top-level items exist (tarbomb), wrap inside a subfolder named after the archive.
     static func smartExtractPlan(entries: [ArchiveEntry], archiveBaseName: String) -> ArchiveSmartExtractPlan {

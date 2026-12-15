@@ -411,7 +411,7 @@ final class PresentationToolsService: ObservableObject {
         spotlightRippleTimer = timer
     }
 
-    // MARK: - 3. Inactive Window Focus Dim (HazeOver-style)
+    // MARK: - 3. Inactive Window Focus Dim
 
     func toggleFocusDim() {
         guard AppFeature.presentationTools.isAvailable else { return }

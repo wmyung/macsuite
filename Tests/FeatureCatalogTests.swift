@@ -633,7 +633,7 @@ enum FeatureCatalogTests {
             }
             suite.expect(watchDefaults.object(forKey: AppFeature.notchWatch.availabilityKey) as? Bool == false
                     && !FeatureVisibilitySupport.isPageVisible(.notch, isAvailable: isAvailable),
-                   "a setup that left the island out keeps Watch and the Dynamic Island page out after updating")
+                   "a setup that left the island out keeps Watch and the Notch Bar page out after updating")
             watchDefaults.set(true, forKey: AppFeature.notchWatch.availabilityKey)
             Defaults.migrateNotchWatchAvailability(in: watchDefaults)
             suite.expect(watchDefaults.object(forKey: AppFeature.notchWatch.availabilityKey) as? Bool == true,
@@ -695,10 +695,10 @@ enum FeatureCatalogTests {
             .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer,
             .notchAccessories, .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
             .notchMascot,
-        ], "the Dynamic Island heads its own hub section, followed by its extensions")
+        ], "the Notch Bar heads its own hub section, followed by its extensions")
         suite.expect(AppFeature.dynamicIslandExtensions
                 == Array(AppFeature.features(in: .dynamicIsland).dropFirst()),
-               "the Dynamic Island's extensions are every other feature of its section")
+               "the Notch Bar's extensions are every other feature of its section")
         suite.expect(AppFeature.notch.initialInstallGroup
                         == AppFeature.features(in: .dynamicIsland).filter { $0 != .notchMascot && $0 != .notchAgents }
                      && AppFeature.mixer.initialInstallGroup == [.mixer],
@@ -1822,7 +1822,7 @@ enum FeatureCatalogTests {
         suite.expect(!AppFeature.anyMonitorAlertEnabled(isAvailable: { _ in true }, boolFor: { _ in false }),
                "no alert keys means no monitor alerts")
         suite.expect(AppFeature.mixer.symbolName == NotchModule.mixer.symbol,
-               "Features and General use the Dynamic Island Mixer’s speaker symbol")
+               "Features and General use the Notch Bar Mixer’s speaker symbol")
         suite.expect(AppFeature.anyMonitorAlertEnabled(isAvailable: { _ in true },
                                                  boolFor: { $0 == DefaultsKey.monitorAlertDisk }),
                "one alert on an available metric arms the alert service")
@@ -3668,7 +3668,7 @@ enum MusicLaunchBlockerContract {
         suite.expect(fallback.forceCalls == 1 && fallback.terminateCalls == 1 && service.replacementCalls == 1,
                      "a successful normal termination still opens the configured replacement once")
 
-        // Always-block (noTunes) mode: blocks Bluetooth/earphone/AVRCP launches
+        // Always-block mode: blocks Bluetooth/earphone/AVRCP launches
         // with no Accessibility permission and no keyboard media key required.
         reset()
         Environment.mode = .alwaysBlock
@@ -3698,7 +3698,7 @@ enum MusicLaunchBlockerContract {
         suite.expect(MusicBlockMode.sanitized(nil) == .alwaysBlock
                      && MusicBlockMode.sanitized("invalid") == .alwaysBlock
                      && MusicBlockMode.sanitized("mediaKeysOnly") == .mediaKeysOnly,
-                     "music block mode defaults safely to always-block (noTunes)")
+                     "music block mode defaults safely to always-block")
         suite.expect(MusicLaunchSupport.shouldOpenReplacement(now: 10, lastReplacementAt: 0, cooldown: 2.5)
                      && !MusicLaunchSupport.shouldOpenReplacement(now: 11, lastReplacementAt: 10, cooldown: 2.5)
                      && MusicLaunchSupport.shouldOpenReplacement(now: 13, lastReplacementAt: 10, cooldown: 2.5),

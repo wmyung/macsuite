@@ -563,7 +563,7 @@ extension Strings {
         shelfDockPlacement: "位置",
         shelfDockMenuBar: "菜单栏图标下方",
         shelfDockTopCenter: "屏幕顶部居中",
-        shelfDockIslandNote: "Dynamic Island打开时会占用屏幕顶部中间。",
+        shelfDockIslandNote: "Notch Bar打开时会占用屏幕顶部中间。",
         shelfCollapse: "收起",
         shelfBehaviorTitle: "使用后",
         shelfCloseAfterDrop: "拖放到其他 App 后关闭",

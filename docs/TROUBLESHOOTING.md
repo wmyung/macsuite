@@ -15,7 +15,7 @@ tccutil reset Accessibility com.wmyung.macsuite
 ## Battery Charge Limit helper not active
 1. Open **Settings › Energy › Battery Charge Limit** and register the background helper.
 2. Approve `MacSuite` in **System Settings › General › Login Items & Extensions**.
-3. Ensure no competing SMC limiter (`AlDente`, `BatFi`, `actuallymentor/battery`) is running simultaneously.
+3. Ensure no other third-party SMC battery charge limiter is running simultaneously.
 
 ## Clean Uninstall
 Use **Settings › Advanced › Uninstall** or run `./Tools/uninstall.sh` to restore normal charging/fan control, unregister LaunchDaemons, and remove preferences cleanly.

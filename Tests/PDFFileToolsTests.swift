@@ -133,7 +133,7 @@ enum PDFFileToolsTests {
         suite.expect(unique.path == "/tmp/report (3).pdf",
                      "increments suffix without overwriting existing output files")
 
-        // 7. Multi-engine document conversion router (Filee / rhwp / LibreOffice / Pandoc / pdf2docx / WebKit)
+        // 7. Multi-engine document conversion router (rhwp / LibreOffice / Pandoc / pdf2docx / WebKit)
         let noEngines = DocumentEngineAvailability()
         let fullEngines = DocumentEngineAvailability(
             rhwpPath: "/mock/rhwp",

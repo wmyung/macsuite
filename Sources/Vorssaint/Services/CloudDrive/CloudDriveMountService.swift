@@ -27,7 +27,7 @@ private final class TrustedRcloneDownloadDelegate: NSObject, URLSessionTaskDeleg
     }
 }
 
-/// RaiDrive-style Multi-Account Google Drive local mount service using macOS native NFS
+/// Multi-Account Cloud Drive local mount service using macOS native NFS
 /// (`rclone nfsmount` — zero macFUSE kext, zero sudo, Apple Silicon native) with isolated
 /// Keychain-encrypted `rclone.conf`, non-blocking `getfsstat` mount verification, disk-backed
 /// NFS handle cache, per-account serial FIFO queues, sleep/wake & network recovery, bounded

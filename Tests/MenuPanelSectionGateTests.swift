@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// A tab leaves the panel and the Dynamic Island once none of its gate
+/// A tab leaves the panel and the Notch Bar once none of its gate
 /// features is installed, so a row whose feature the gate leaves out is
 /// unreachable when that feature is the only one installed. The sections and
 /// rows are the production enums, generated from source.

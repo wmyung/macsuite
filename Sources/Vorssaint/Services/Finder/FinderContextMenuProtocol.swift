@@ -428,7 +428,7 @@ enum FinderContextMenuPlanner {
             ))
         }
 
-        // Group 0: Archive Manager (Bandizip / Keka-grade extract & compress)
+        // Group 0: Archive Manager (extract & compress)
         if config.showArchiveTools && config.availablePDFFileTools {
             if allArchives {
                 let smartTitle = isKo

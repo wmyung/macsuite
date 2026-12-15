@@ -246,7 +246,7 @@ public struct TriggerMatcher: Sendable {
             return .passThrough
         }
 
-        // Track Shift typing state (matches gksdud SpaceComboGate guard; exclude Space & dedicated switch keys).
+        // Track Shift typing state (SpaceComboGate guard; exclude Space & dedicated switch keys).
         if !event.modifiers.contains(.shift) {
             typedWithShift = false
         } else if event.kind == .keyDown

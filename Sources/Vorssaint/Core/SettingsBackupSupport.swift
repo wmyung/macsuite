@@ -51,7 +51,7 @@ enum SettingsBackupSupport {
         return keys
     }
 
-    /// Backups written before Dynamic Island existed have no island keys.
+    /// Backups written before Notch Bar existed have no island keys.
     /// Importing one must not erase the receiving Mac's island preferences.
     static func omitsDynamicIslandSettings(_ settings: [String: Any]) -> Bool {
         dynamicIslandKeys(in: exportKeys()).isDisjoint(with: settings.keys)

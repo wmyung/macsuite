@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// CodexBar / ClaudeBar-inspired menu bar dropdown popover showing live quotas,
+/// Menu bar dropdown popover showing live AI quotas,
 /// reset countdowns, today/week/month token counts, estimated API spend, and top models.
 struct AITokenBarPopoverView: View {
     @ObservedObject private var l10n = L10n.shared

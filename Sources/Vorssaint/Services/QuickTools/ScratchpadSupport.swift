@@ -694,7 +694,7 @@ enum ScratchpadSupport {
         return output
     }
 
-    /// GlideNote-style auto-sort: within each contiguous checklist block outside code fences,
+    /// Checklist auto-sort: within each contiguous checklist block outside code fences,
     /// stably moves checked `- [x]` items (and recursively sorts any indented child checklist items)
     /// to the bottom of their block while leaving headings, prose, and code fences untouched.
     static func moveCompletedTasksToBottom(in text: String) -> String {

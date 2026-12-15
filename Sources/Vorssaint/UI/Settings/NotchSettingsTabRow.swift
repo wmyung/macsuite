@@ -7,7 +7,7 @@ enum NotchSettingsTab: CaseIterable {
     case layout, content, activity, behavior, companion
 }
 
-/// The Dynamic Island page's tabs, with the button that opens the island.
+/// The Notch Bar page's tabs, with the button that opens the island.
 /// Four tab names can need more room than the narrowest window leaves the
 /// page in longer languages, and a page wider than its column is centered and
 /// cut on both sides, under the sidebar. The segments give way to a menu

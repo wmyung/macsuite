@@ -5,7 +5,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Dedicated Settings page for MacAmp Classic MP3 Player (Winamp homage).
+/// Dedicated Settings page for Classic Audio Deck.
 struct WinampPlayerSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = WinampPlayerService.shared
@@ -46,8 +46,8 @@ struct WinampPlayerSettings: View {
                         symbol: "pin",
                         title: strings.alwaysOnTopLabel,
                         caption: isKo
-                            ? "분리된 미니 MacAmp 창이 다른 앱 위에도 항상 떠 있도록 고정합니다."
-                            : "Keeps the detached mini MacAmp window floating above other apps."
+                            ? "분리된 미니 오디오 데크 창이 다른 앱 위에도 항상 떠 있도록 고정합니다."
+                            : "Keeps the detached mini Audio Deck window floating above other apps."
                     ) {
                         Toggle("", isOn: $service.alwaysOnTop)
                             .labelsHidden()
