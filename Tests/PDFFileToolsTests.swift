@@ -166,9 +166,43 @@ enum PDFFileToolsTests {
                      "HWP -> PDF selects rhwp native layout engine when installed")
 
         let hwpToPDFFallback = DocumentConversionRouter.planRoute(sourceExtension: "hwpx", target: .pdf, engines: noEngines)
-        suite.expect(hwpToPDFFallback.steps == [.builtInHWPExtract(target: .html), .webKitHTMLToPDF]
-                        && hwpToPDFFallback.recommendedEngine == .rhwp,
-                     "HWPX -> PDF without rhwp uses HTML -> WebKit A4 PDF instead of CoreText and recommends rhwp")
+        suite.expect(!hwpToPDFFallback.isSupported
+                        && hwpToPDFFallback.recommendedEngine == .rhwp
+                        && hwpToPDFFallback.canAutoInstallRecommendedEngine(with: noEngines),
+                     "HWPX -> PDF without rhwp refuses degraded plain-text HTML and schedules auto-install of rhwp")
+
+        let hwpToDocxNoEngines = DocumentConversionRouter.planRoute(sourceExtension: "hwp", target: .docx, engines: noEngines)
+        suite.expect(!hwpToDocxNoEngines.isSupported
+                        && hwpToDocxNoEngines.recommendedEngine == .rhwp
+                        && hwpToDocxNoEngines.canAutoInstallRecommendedEngine(with: noEngines),
+                     "HWP -> DOCX without rhwp refuses degraded textutil output and schedules auto-install of rhwp")
+
+        let hwpToDocxRhwpPandocOnly = DocumentConversionRouter.planRoute(
+            sourceExtension: "hwp",
+            target: .docx,
+            engines: DocumentEngineAvailability(rhwpPath: "/mock/rhwp", pandocPath: "/mock/pandoc", python3Path: "/usr/bin/python3")
+        )
+        suite.expect(!hwpToDocxRhwpPandocOnly.isSupported
+                        && hwpToDocxRhwpPandocOnly.recommendedEngine == .pdf2docx
+                        && hwpToDocxRhwpPandocOnly.canAutoInstallRecommendedEngine(with: DocumentEngineAvailability(python3Path: "/usr/bin/python3")),
+                     "HWP -> DOCX with only rhwp+Pandoc refuses layout-losing Markdown path and schedules pdf2docx auto-install")
+
+        let docxToPDFNoEngines = DocumentConversionRouter.planRoute(sourceExtension: "docx", target: .pdf, engines: noEngines)
+        suite.expect(!docxToPDFNoEngines.isSupported
+                        && docxToPDFNoEngines.recommendedEngine == .libreOffice
+                        && docxToPDFNoEngines.canAutoInstallRecommendedEngine(with: noEngines),
+                     "DOCX -> PDF without LibreOffice refuses degraded textutil/Pandoc HTML and schedules auto-install of LibreOffice")
+
+        let managedLOPath = LibreOfficeReleaseSpec.managedSofficeBinaryURL(hostBundleID: "com.wmyung.macsuite").path
+        let detectedManagedLO = DocumentEngineAvailability.detect(
+            hostBundleID: "com.wmyung.macsuite",
+            isExecutable: { $0 == managedLOPath },
+            fileExists: { _ in false }
+        )
+        suite.expect(detectedManagedLO.libreOfficePath == managedLOPath
+                        && LibreOfficeReleaseSpec.pinnedSHA256.count == 64
+                        && LibreOfficeReleaseSpec.downloadURLString.hasPrefix("https://"),
+                     "detects MacSuite-managed LibreOffice.app and pins valid HTTPS + SHA-256 release metadata")
 
         let hwpToDocxH2O = DocumentConversionRouter.planRoute(sourceExtension: "hwp", target: .docx, engines: loH2OEngines)
         suite.expect(hwpToDocxH2O.steps == [.libreOfficeConvert(targetFilter: "docx", inFilter: nil)],

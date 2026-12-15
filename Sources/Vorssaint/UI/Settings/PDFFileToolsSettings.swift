@@ -825,8 +825,10 @@ struct PDFFileToolsSettings: View {
             }
 
             if let route = plannedRoute {
+                let willAutoInstall = !route.isSupported && route.canAutoInstallRecommendedEngine(with: service.documentEngines)
                 HStack(spacing: 8) {
                     let badgeColor: Color = {
+                        if willAutoInstall { return .accentColor }
                         if !route.isSupported { return .orange }
                         switch route.fidelity {
                         case .high: return .green
@@ -834,7 +836,7 @@ struct PDFFileToolsSettings: View {
                         case .basic: return .orange
                         }
                     }()
-                    Image(systemName: route.isSupported ? "cpu" : "exclamationmark.triangle.fill")
+                    Image(systemName: route.isSupported ? "cpu" : (willAutoInstall ? "arrow.down.circle.fill" : "exclamationmark.triangle.fill"))
                         .font(.caption)
                         .foregroundStyle(badgeColor)
                     if route.isSupported {
@@ -843,6 +845,13 @@ struct PDFFileToolsSettings: View {
                              : "Engine: \(route.engineSummary) · \(route.fidelity.label(isKo: false))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if willAutoInstall, let rec = route.recommendedEngine {
+                        Text(isKo
+                             ? "변환 시 인쇄 모양·표·서식 보존을 위해 \(rec.shortLabel) 엔진을 자동 설치합니다 (최초 1회)."
+                             : "Will auto-install \(rec.shortLabel) once before converting to preserve exact print layout.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if let reason = route.unsupportedMessage(isKo: isKo) {
                         Text(reason)
                             .font(.caption)
@@ -852,17 +861,23 @@ struct PDFFileToolsSettings: View {
                     Spacer()
                     if let rec = route.recommendedEngine {
                         if rec == .rhwp && !service.documentEngines.hasRhwp {
-                            Button(isKo ? "rhwp 설치" : "Install rhwp") {
+                            Button(isKo ? "rhwp 미리 설치" : "Install rhwp") {
                                 service.installRhwpEngine()
                             }
                             .controlSize(.mini)
-                            .disabled(service.isInstallingEngine)
+                            .disabled(service.isInstallingEngine || service.state.isBusy)
+                        } else if rec == .libreOffice && !service.documentEngines.hasLibreOffice {
+                            Button(isKo ? "LibreOffice 미리 설치" : "Install LibreOffice") {
+                                service.installLibreOfficeEngine()
+                            }
+                            .controlSize(.mini)
+                            .disabled(service.isInstallingEngine || service.state.isBusy)
                         } else if rec == .pdf2docx && !service.documentEngines.hasPdf2Docx && service.documentEngines.canInstallPdf2Docx {
-                            Button(isKo ? "pdf2docx 설치" : "Install pdf2docx") {
+                            Button(isKo ? "pdf2docx 미리 설치" : "Install pdf2docx") {
                                 service.installPdf2DocxEngine()
                             }
                             .controlSize(.mini)
-                            .disabled(service.isInstallingEngine)
+                            .disabled(service.isInstallingEngine || service.state.isBusy)
                         }
                     }
                 }
@@ -882,6 +897,11 @@ struct PDFFileToolsSettings: View {
                     }
                 }
             }
+
+            let routeBlocked: Bool = {
+                guard let route = plannedRoute else { return false }
+                return !route.isSupported && !route.canAutoInstallRecommendedEngine(with: service.documentEngines)
+            }()
 
             HStack {
                 Button(strings.addFilesButton) {
@@ -904,7 +924,7 @@ struct PDFFileToolsSettings: View {
                     service.convertFiles(urls: convertURLs, targetFormat: targetFormat, imageQuality: imageQuality)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(service.state.isBusy || convertURLs.isEmpty || availableTargets.isEmpty || (plannedRoute?.isSupported == false))
+                .disabled(service.state.isBusy || service.isInstallingEngine || convertURLs.isEmpty || availableTargets.isEmpty || routeBlocked)
             }
 
             Text(isKo
@@ -964,16 +984,26 @@ struct PDFFileToolsSettings: View {
                 }
 
                 engineRow(
-                    title: engines.hasLibreOfficeH2Orestart ? "LibreOffice + H2Orestart" : "LibreOffice",
+                    title: engines.hasLibreOfficeH2Orestart ? "LibreOffice + H2Orestart" : "LibreOffice \(LibreOfficeReleaseSpec.version)",
                     subtitle: DocumentConversionEngine.libreOffice.roleSummary(isKo: isKo),
                     installed: engines.hasLibreOffice,
                     badgeText: engines.hasLibreOffice ? (isKo ? "준비됨" : "Ready") : (isKo ? "미설치" : "Not installed")
                 ) {
-                    if !engines.hasLibreOffice {
-                        Button(isKo ? "설치 명령 복사" : "Copy brew cmd") {
-                            copyCommandToPasteboard("brew install --cask libreoffice", isKo: isKo)
+                    if engines.hasLibreOffice {
+                        if service.hasManagedLibreOffice {
+                            Button(isKo ? "제거" : "Remove") {
+                                service.removeLibreOfficeEngine()
+                            }
+                            .controlSize(.mini)
+                            .disabled(service.isInstallingEngine || service.state.isBusy)
+                        }
+                    } else {
+                        Button(isKo ? "원클릭 설치 (\(LibreOfficeReleaseSpec.approximateSizeLabel))" : "Install (\(LibreOfficeReleaseSpec.approximateSizeLabel))") {
+                            service.installLibreOfficeEngine()
                         }
                         .controlSize(.mini)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(service.isInstallingEngine || service.state.isBusy)
                     }
                 }
 

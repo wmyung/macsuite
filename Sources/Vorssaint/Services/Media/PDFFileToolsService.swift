@@ -83,6 +83,7 @@ final class PDFFileToolsService: ObservableObject {
     private let processLock = NSLock()
     private var activeProcess: Process?
     private var activeWebKitRenderer: WebKitPaginatedPDFRenderer?
+    private var activeDownloadTask: URLSessionDownloadTask?
     private var jobGeneration: UInt64 = 0
     private let importStagingDirectory: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent("macsuite-pdf-import-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -190,15 +191,156 @@ final class PDFFileToolsService: ObservableObject {
         FileManager.default.isExecutableFile(atPath: RhwpReleaseSpec.managedRhwpBinaryURL().path)
     }
 
+    var hasManagedLibreOffice: Bool {
+        FileManager.default.isExecutableFile(atPath: LibreOfficeReleaseSpec.managedSofficeBinaryURL().path)
+    }
+
     var hasManagedPdf2Docx: Bool {
         FileManager.default.isExecutableFile(atPath: RhwpReleaseSpec.managedPdf2DocxBinaryURL().path)
+    }
+
+    /// Streams a file in 1 MB chunks to compute SHA-256 without loading large archives/DMGs into RAM.
+    private static func fileSHA256Hex(at url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk: Data = try autoreleasepool {
+                try handle.read(upToCount: 1024 * 1024) ?? Data()
+            }
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Downloads a verified release artifact to `destination` with live progress and cancellation support.
+    private func downloadArtifactSync(
+        from urlString: String,
+        to destination: URL,
+        timeoutSeconds: TimeInterval,
+        gen: UInt64?,
+        onProgress: @escaping (Double) -> Void
+    ) throws {
+        let isKo = L10n.shared.language == .ko
+        guard let url = URL(string: urlString) else {
+            throw simpleError(isKo ? "다운로드 주소가 올바르지 않습니다." : "Invalid download URL.")
+        }
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        let dlSem = DispatchSemaphore(value: 0)
+        let dlLock = NSLock()
+        var dlError: Error?
+        let sessionCfg = URLSessionConfiguration.ephemeral
+        sessionCfg.timeoutIntervalForRequest = 30
+        sessionCfg.timeoutIntervalForResource = timeoutSeconds
+        let session = URLSession(configuration: sessionCfg)
+
+        let task = session.downloadTask(with: url) { tmpURL, response, error in
+            defer { dlSem.signal() }
+            if let error {
+                dlLock.withLock { dlError = error }
+                return
+            }
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                dlLock.withLock { dlError = self.simpleError("HTTP \(http.statusCode)") }
+                return
+            }
+            guard let tmpURL else {
+                dlLock.withLock { dlError = self.simpleError("Empty download") }
+                return
+            }
+            do {
+                let fm = FileManager.default
+                if fm.fileExists(atPath: destination.path) {
+                    try? fm.removeItem(at: destination)
+                }
+                try fm.moveItem(at: tmpURL, to: destination)
+            } catch {
+                dlLock.withLock { dlError = error }
+            }
+        }
+
+        let obs = task.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
+            let frac = min(max(progress.fractionCompleted, 0), 1)
+            onProgress(frac)
+        }
+
+        if let gen {
+            let registered: Bool = processLock.withLock {
+                guard jobGeneration == gen else { return false }
+                activeDownloadTask = task
+                return true
+            }
+            guard registered else {
+                obs.invalidate()
+                session.invalidateAndCancel()
+                throw simpleError("Cancelled")
+            }
+        }
+        defer {
+            obs.invalidate()
+            if gen != nil {
+                processLock.withLock {
+                    if activeDownloadTask === task { activeDownloadTask = nil }
+                }
+            }
+        }
+
+        task.resume()
+        if let gen, isStale(gen) {
+            task.cancel()
+            session.invalidateAndCancel()
+            throw simpleError("Cancelled")
+        }
+        let waitResult = dlSem.wait(timeout: .now() + timeoutSeconds + 5)
+        if waitResult == .timedOut {
+            task.cancel()
+            session.invalidateAndCancel()
+            throw simpleError(isKo ? "엔진 다운로드 시간이 초과되었습니다." : "Engine download timed out.")
+        }
+        session.finishTasksAndInvalidate()
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+        if let err = dlLock.withLock({ dlError }) {
+            throw err
+        }
+    }
+
+    /// Runs an installer subprocess with immediate cancellation and bounded timeout when called inside a job (`gen != nil`),
+    /// or bounded timeout when called from manual engine installation (`gen == nil`).
+    private func runInstallerProcess(
+        executable: String,
+        arguments: [String],
+        timeout: TimeInterval,
+        gen: UInt64?,
+        failureMessage: String
+    ) throws {
+        if let gen {
+            try runAllowlistedProcess(executable: executable, arguments: arguments, timeout: timeout, gen: gen)
+        } else {
+            let res = BoundedProcessRunner.run(executable, arguments, timeout: timeout, maxOutputBytes: 64 * 1024)
+            guard !res.timedOut, res.status == 0 else {
+                throw simpleError(failureMessage)
+            }
+        }
+    }
+
+    /// Replaces an installed engine directory/bundle atomically on the same filesystem as `destination`
+    /// so any prior working engine is preserved if staging or replacement fails.
+    private static func replaceInstalledEngineAtomically(from stagedSibling: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: stagedSibling, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: stagedSibling, to: destination)
+        }
     }
 
     /// Downloads the pinned official `edwardkim/rhwp` arm64 release from GitHub,
     /// verifies its exact SHA-256 digest before extracting, and installs it into
     /// MacSuite's managed engines directory.
     func installRhwpEngine() {
-        guard !isInstallingEngine else { return }
+        guard !isInstallingEngine, !state.isBusy else { return }
         let isKo = L10n.shared.language == .ko
         isInstallingEngine = true
         engineInstallStatus = isKo
@@ -207,172 +349,328 @@ final class PDFFileToolsService: ObservableObject {
 
         workQueue.async { [weak self] in
             guard let self else { return }
-            let fm = FileManager.default
-            let stageDir = fm.temporaryDirectory.appendingPathComponent("macsuite-rhwp-install-\(UUID().uuidString)", isDirectory: true)
-            defer { try? fm.removeItem(at: stageDir) }
-
-            func finishInstall(message: String) {
+            do {
+                try self.installRhwpEngineSync(gen: nil) { msg, _ in
+                    DispatchQueue.main.async { self.engineInstallStatus = msg }
+                }
                 DispatchQueue.main.async {
                     self.isInstallingEngine = false
-                    self.engineInstallStatus = message
+                    self.engineInstallStatus = isKo
+                        ? "rhwp v\(RhwpReleaseSpec.version) 설치 완료 (HWP·HWPX 서식 보존 준비됨)"
+                        : "Installed rhwp v\(RhwpReleaseSpec.version) (HWP/HWPX ready)"
                     self.refreshTools()
                 }
-            }
-
-            do {
-                try fm.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                guard let url = URL(string: RhwpReleaseSpec.downloadURLString) else {
-                    finishInstall(message: isKo ? "다운로드 주소가 올바르지 않습니다." : "Invalid download URL.")
-                    return
-                }
-                let tarballURL = stageDir.appendingPathComponent("rhwp.tar.gz")
-                let dlSem = DispatchSemaphore(value: 0)
-                var dlError: Error?
-                let sessionCfg = URLSessionConfiguration.ephemeral
-                sessionCfg.timeoutIntervalForRequest = 30
-                sessionCfg.timeoutIntervalForResource = 180
-                let session = URLSession(configuration: sessionCfg)
-                let task = session.downloadTask(with: url) { tmpURL, response, error in
-                    defer { dlSem.signal() }
-                    if let error {
-                        dlError = error
-                        return
-                    }
-                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        dlError = self.simpleError("HTTP \(http.statusCode)")
-                        return
-                    }
-                    guard let tmpURL else {
-                        dlError = self.simpleError("Empty download")
-                        return
-                    }
-                    do {
-                        try fm.moveItem(at: tmpURL, to: tarballURL)
-                    } catch {
-                        dlError = error
-                    }
-                }
-                task.resume()
-                if dlSem.wait(timeout: .now() + 185) == .timedOut {
-                    task.cancel()
-                    session.invalidateAndCancel()
-                    finishInstall(message: isKo ? "rhwp 다운로드 시간이 초과되었습니다." : "rhwp download timed out.")
-                    return
-                }
-                session.finishTasksAndInvalidate()
-                if let dlError {
-                    finishInstall(message: isKo ? "다운로드 실패: \(dlError.localizedDescription)" : "Download failed: \(dlError.localizedDescription)")
-                    return
-                }
-
-                DispatchQueue.main.async {
-                    self.engineInstallStatus = isKo ? "SHA-256 무결성 검증 중…" : "Verifying SHA-256 checksum…"
-                }
-                let archiveData = try Data(contentsOf: tarballURL, options: .mappedIfSafe)
-                let digestHex = SHA256.hash(data: archiveData).map { String(format: "%02x", $0) }.joined()
-                guard digestHex == RhwpReleaseSpec.pinnedSHA256 else {
-                    finishInstall(message: isKo
-                                  ? "SHA-256 무결성 검증에 실패하여 설치를 중단했습니다."
-                                  : "Aborted: SHA-256 checksum mismatch.")
-                    return
-                }
-
-                DispatchQueue.main.async {
-                    self.engineInstallStatus = isKo ? "압축 해제 및 설치 중…" : "Extracting and verifying rhwp…"
-                }
-                // Inspect tar listing before extraction to reject any absolute or parent-traversal paths.
-                let listResult = BoundedProcessRunner.run(
-                    "/usr/bin/tar",
-                    ["-tzf", tarballURL.path],
-                    timeout: 20,
-                    maxOutputBytes: 256 * 1024
-                )
-                guard !listResult.timedOut, listResult.status == 0,
-                      listResult.output.count < 256 * 1024 else {
-                    finishInstall(message: isKo ? "rhwp 아카이브 목록 확인에 실패했습니다." : "Failed to inspect rhwp archive.")
-                    return
-                }
-                let tarEntries = String(decoding: listResult.output, as: UTF8.self)
-                    .split(whereSeparator: \.isNewline)
-                    .map(String.init)
-                let unsafeEntry = tarEntries.contains { raw in
-                    let entry = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if entry.hasPrefix("/") || entry.contains("\0") { return true }
-                    return entry.split(separator: "/").contains("..")
-                }
-                guard !tarEntries.isEmpty, !unsafeEntry else {
-                    finishInstall(message: isKo ? "안전하지 않은 아카이브 경로가 감지되어 중단했습니다." : "Aborted: unsafe path inside archive.")
-                    return
-                }
-
-                let extractDir = stageDir.appendingPathComponent("extract", isDirectory: true)
-                try fm.createDirectory(at: extractDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                let tarResult = BoundedProcessRunner.run(
-                    "/usr/bin/tar",
-                    ["-xzf", tarballURL.path, "--no-same-owner", "--no-same-permissions", "-C", extractDir.path],
-                    timeout: 45,
-                    maxOutputBytes: 32 * 1024
-                )
-                guard !tarResult.timedOut, tarResult.status == 0 else {
-                    finishInstall(message: isKo ? "rhwp 압축 해제에 실패했습니다." : "Failed to extract rhwp archive.")
-                    return
-                }
-
-                let candidateBin = extractDir.appendingPathComponent("rhwp/rhwp")
-                let binURL: URL = fm.fileExists(atPath: candidateBin.path)
-                    ? candidateBin
-                    : extractDir.appendingPathComponent("rhwp")
-                var st = stat()
-                guard lstat(binURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
-                    finishInstall(message: isKo ? "rhwp 실행 파일을 찾지 못했습니다." : "rhwp executable missing from archive.")
-                    return
-                }
-                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binURL.path)
-
-                let verCheck = BoundedProcessRunner.run(binURL.path, ["--version"], timeout: 10, maxOutputBytes: 4096)
-                guard !verCheck.timedOut, verCheck.status == 0 else {
-                    finishInstall(message: isKo ? "rhwp 바이너리 실행 확인에 실패했습니다." : "rhwp binary self-check failed.")
-                    return
-                }
-
-                let destDir = RhwpReleaseSpec.managedRhwpDirectory()
-                let parentDir = destDir.deletingLastPathComponent()
-                try fm.createDirectory(at: parentDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-                let readyDir = stageDir.appendingPathComponent("ready", isDirectory: true)
-                try fm.createDirectory(at: readyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-                let destBin = readyDir.appendingPathComponent("rhwp")
-                try fm.copyItem(at: binURL, to: destBin)
-                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destBin.path)
-                let licenseSrc = binURL.deletingLastPathComponent().appendingPathComponent("LICENSE")
-                if fm.fileExists(atPath: licenseSrc.path) {
-                    try? fm.copyItem(at: licenseSrc, to: readyDir.appendingPathComponent("LICENSE"))
-                }
-                if fm.fileExists(atPath: destDir.path) {
-                    try fm.removeItem(at: destDir)
-                }
-                try fm.moveItem(at: readyDir, to: destDir)
-
-                finishInstall(message: isKo
-                              ? "rhwp v\(RhwpReleaseSpec.version) 설치 완료 (HWP·HWPX 서식 보존 준비됨)"
-                              : "Installed rhwp v\(RhwpReleaseSpec.version) (HWP/HWPX ready)")
             } catch {
-                finishInstall(message: isKo ? "설치 실패: \(error.localizedDescription)" : "Install failed: \(error.localizedDescription)")
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = false
+                    self.engineInstallStatus = isKo
+                        ? "설치 실패: \(error.localizedDescription)"
+                        : "Install failed: \(error.localizedDescription)"
+                    self.refreshTools()
+                }
             }
         }
     }
 
+    private func installRhwpEngineSync(
+        gen: UInt64?,
+        onStatus: @escaping (String, Double?) -> Void
+    ) throws {
+        let isKo = L10n.shared.language == .ko
+        let fm = FileManager.default
+        let stageDir = fm.temporaryDirectory.appendingPathComponent("macsuite-rhwp-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: stageDir) }
+        try fm.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        let tarballURL = stageDir.appendingPathComponent("rhwp.tar.gz")
+        onStatus(
+            isKo
+                ? "한글 인쇄 조판 엔진(rhwp v\(RhwpReleaseSpec.version)) 다운로드 중 (약 \(RhwpReleaseSpec.approximateSizeLabel))…"
+                : "Downloading HWP layout engine (rhwp v\(RhwpReleaseSpec.version), ~\(RhwpReleaseSpec.approximateSizeLabel))…",
+            0.02
+        )
+        try downloadArtifactSync(
+            from: RhwpReleaseSpec.downloadURLString,
+            to: tarballURL,
+            timeoutSeconds: 180,
+            gen: gen
+        ) { frac in
+            let pct = Int((frac * 100).rounded())
+            onStatus(
+                isKo
+                    ? "한글 인쇄 조판 엔진(rhwp) 다운로드 중 (\(pct)%)…"
+                    : "Downloading HWP layout engine (rhwp, \(pct)%)…",
+                frac * 0.8
+            )
+        }
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        onStatus(isKo ? "rhwp SHA-256 무결성 검증 중…" : "Verifying rhwp SHA-256 checksum…", 0.85)
+        let digestHex = try Self.fileSHA256Hex(at: tarballURL)
+        guard digestHex == RhwpReleaseSpec.pinnedSHA256 else {
+            throw simpleError(isKo
+                              ? "SHA-256 무결성 검증에 실패하여 rhwp 설치를 중단했습니다."
+                              : "Aborted rhwp install: SHA-256 checksum mismatch.")
+        }
+
+        onStatus(isKo ? "rhwp 압축 해제 및 설치 중…" : "Extracting and verifying rhwp…", 0.90)
+        // Inspect tar listing before extraction to reject any absolute or parent-traversal paths.
+        let listResult = BoundedProcessRunner.run(
+            "/usr/bin/tar",
+            ["-tzf", tarballURL.path],
+            timeout: 20,
+            maxOutputBytes: 256 * 1024
+        )
+        guard !listResult.timedOut, listResult.status == 0,
+              listResult.output.count < 256 * 1024 else {
+            throw simpleError(isKo ? "rhwp 아카이브 목록 확인에 실패했습니다." : "Failed to inspect rhwp archive.")
+        }
+        let tarEntries = String(decoding: listResult.output, as: UTF8.self)
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        let unsafeEntry = tarEntries.contains { raw in
+            let entry = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if entry.hasPrefix("/") || entry.contains("\0") { return true }
+            return entry.split(separator: "/").contains("..")
+        }
+        guard !tarEntries.isEmpty, !unsafeEntry else {
+            throw simpleError(isKo ? "안전하지 않은 아카이브 경로가 감지되어 중단했습니다." : "Aborted: unsafe path inside archive.")
+        }
+
+        let extractDir = stageDir.appendingPathComponent("extract", isDirectory: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+        try runInstallerProcess(
+            executable: "/usr/bin/tar",
+            arguments: ["-xzf", tarballURL.path, "--no-same-owner", "--no-same-permissions", "-C", extractDir.path],
+            timeout: 45,
+            gen: gen,
+            failureMessage: isKo ? "rhwp 압축 해제에 실패했습니다." : "Failed to extract rhwp archive."
+        )
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        let candidateBin = extractDir.appendingPathComponent("rhwp/rhwp")
+        let binURL: URL = fm.fileExists(atPath: candidateBin.path)
+            ? candidateBin
+            : extractDir.appendingPathComponent("rhwp")
+        var st = stat()
+        guard lstat(binURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            throw simpleError(isKo ? "rhwp 실행 파일을 찾지 못했습니다." : "rhwp executable missing from archive.")
+        }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binURL.path)
+
+        let verCheck = BoundedProcessRunner.run(binURL.path, ["--version"], timeout: 10, maxOutputBytes: 4096)
+        guard !verCheck.timedOut, verCheck.status == 0 else {
+            throw simpleError(isKo ? "rhwp 바이너리 실행 확인에 실패했습니다." : "rhwp binary self-check failed.")
+        }
+
+        let destDir = RhwpReleaseSpec.managedRhwpDirectory()
+        let parentDir = destDir.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let stagedSibling = parentDir.appendingPathComponent(".rhwp-staging-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? fm.removeItem(at: stagedSibling) }
+        try fm.createDirectory(at: stagedSibling, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let destBin = stagedSibling.appendingPathComponent("rhwp")
+        try fm.copyItem(at: binURL, to: destBin)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destBin.path)
+        let licenseSrc = binURL.deletingLastPathComponent().appendingPathComponent("LICENSE")
+        if fm.fileExists(atPath: licenseSrc.path) {
+            try? fm.copyItem(at: licenseSrc, to: stagedSibling.appendingPathComponent("LICENSE"))
+        }
+        let commitErr: Error? = processLock.withLock {
+            if let gen, jobGeneration != gen { return simpleError("Cancelled") }
+            do {
+                try Self.replaceInstalledEngineAtomically(from: stagedSibling, to: destDir)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        if let commitErr { throw commitErr }
+        onStatus(isKo ? "rhwp 설치 완료" : "rhwp installed", 1.0)
+    }
+
     func removeRhwpEngine() {
-        guard !isInstallingEngine else { return }
+        guard !isInstallingEngine, !state.isBusy else { return }
         let isKo = L10n.shared.language == .ko
         try? FileManager.default.removeItem(at: RhwpReleaseSpec.managedRhwpDirectory())
         engineInstallStatus = isKo ? "내장 rhwp 엔진을 제거했습니다." : "Removed managed rhwp engine."
         refreshTools()
     }
 
+    /// Downloads the pinned official Apple Silicon `LibreOffice.dmg` from The Document Foundation,
+    /// verifies its exact SHA-256 digest and Apple Developer ID code signature, and installs it
+    /// into MacSuite's managed engines directory (no admin password or Homebrew required).
+    func installLibreOfficeEngine() {
+        guard !isInstallingEngine, !state.isBusy else { return }
+        let isKo = L10n.shared.language == .ko
+        isInstallingEngine = true
+        engineInstallStatus = isKo
+            ? "LibreOffice \(LibreOfficeReleaseSpec.version) 다운로드 중 (약 \(LibreOfficeReleaseSpec.approximateSizeLabel))…"
+            : "Downloading LibreOffice \(LibreOfficeReleaseSpec.version) (~\(LibreOfficeReleaseSpec.approximateSizeLabel))…"
+
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            do {
+                try self.installLibreOfficeEngineSync(gen: nil) { msg, _ in
+                    DispatchQueue.main.async { self.engineInstallStatus = msg }
+                }
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = false
+                    self.engineInstallStatus = isKo
+                        ? "LibreOffice \(LibreOfficeReleaseSpec.version) 설치 완료 (DOCX·PPTX·XLSX 인쇄 서식 보존 준비됨)"
+                        : "Installed LibreOffice \(LibreOfficeReleaseSpec.version) (Office print-exact layout ready)"
+                    self.refreshTools()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = false
+                    self.engineInstallStatus = isKo
+                        ? "설치 실패: \(error.localizedDescription)"
+                        : "Install failed: \(error.localizedDescription)"
+                    self.refreshTools()
+                }
+            }
+        }
+    }
+
+    private func installLibreOfficeEngineSync(
+        gen: UInt64?,
+        onStatus: @escaping (String, Double?) -> Void
+    ) throws {
+        let isKo = L10n.shared.language == .ko
+        let fm = FileManager.default
+        let stageDir = fm.temporaryDirectory.appendingPathComponent("macsuite-lo-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: stageDir) }
+        try fm.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        let dmgURL = stageDir.appendingPathComponent("LibreOffice.dmg")
+        onStatus(
+            isKo
+                ? "오피스 인쇄 조판 엔진(LibreOffice \(LibreOfficeReleaseSpec.version)) 다운로드 중 (약 \(LibreOfficeReleaseSpec.approximateSizeLabel))…"
+                : "Downloading Office layout engine (LibreOffice \(LibreOfficeReleaseSpec.version), ~\(LibreOfficeReleaseSpec.approximateSizeLabel))…",
+            0.02
+        )
+        try downloadArtifactSync(
+            from: LibreOfficeReleaseSpec.downloadURLString,
+            to: dmgURL,
+            timeoutSeconds: 420,
+            gen: gen
+        ) { frac in
+            let pct = Int((frac * 100).rounded())
+            onStatus(
+                isKo
+                    ? "오피스 인쇄 조판 엔진(LibreOffice) 다운로드 중 (\(pct)%)…"
+                    : "Downloading Office layout engine (LibreOffice, \(pct)%)…",
+                frac * 0.75
+            )
+        }
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        onStatus(isKo ? "LibreOffice SHA-256 무결성 검증 중…" : "Verifying LibreOffice SHA-256 checksum…", 0.78)
+        let digestHex = try Self.fileSHA256Hex(at: dmgURL)
+        guard digestHex == LibreOfficeReleaseSpec.pinnedSHA256 else {
+            throw simpleError(isKo
+                              ? "SHA-256 무결성 검증에 실패하여 LibreOffice 설치를 중단했습니다."
+                              : "Aborted LibreOffice install: SHA-256 checksum mismatch.")
+        }
+
+        let mountDir = stageDir.appendingPathComponent("mnt", isDirectory: true)
+        try fm.createDirectory(at: mountDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // Register detach BEFORE calling hdiutil attach so even a timed-out or partial mount is always cleaned up.
+        defer {
+            let detachRes = BoundedProcessRunner.run(
+                "/usr/bin/hdiutil",
+                ["detach", mountDir.path, "-force"],
+                timeout: 30,
+                maxOutputBytes: 8192
+            )
+            if detachRes.timedOut || detachRes.status != 0 {
+                // Retry with diskutil unmount force if hdiutil still sees a busy mount.
+                _ = BoundedProcessRunner.run(
+                    "/usr/sbin/diskutil",
+                    ["unmount", "force", mountDir.path],
+                    timeout: 15,
+                    maxOutputBytes: 4096
+                )
+            }
+        }
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+        onStatus(isKo ? "LibreOffice 디스크 이미지 마운트 및 서명 검증 중…" : "Mounting and verifying LibreOffice signature…", 0.84)
+        try runInstallerProcess(
+            executable: "/usr/bin/hdiutil",
+            arguments: ["attach", dmgURL.path, "-nobrowse", "-readonly", "-noverify", "-mountpoint", mountDir.path],
+            timeout: 60,
+            gen: gen,
+            failureMessage: isKo ? "LibreOffice 디스크 이미지 마운트에 실패했습니다." : "Failed to mount LibreOffice DMG."
+        )
+
+        let mountedApp = mountDir.appendingPathComponent("LibreOffice.app", isDirectory: true)
+        var appStat = stat()
+        guard lstat(mountedApp.path, &appStat) == 0, (appStat.st_mode & S_IFMT) == S_IFDIR else {
+            throw simpleError(isKo ? "DMG 안에서 LibreOffice.app을 찾지 못했습니다." : "LibreOffice.app missing from DMG.")
+        }
+
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+        try runInstallerProcess(
+            executable: "/usr/bin/codesign",
+            arguments: ["--verify", "--strict", mountedApp.path],
+            timeout: 45,
+            gen: gen,
+            failureMessage: isKo ? "LibreOffice 코드 서명 검증에 실패했습니다." : "LibreOffice code signature verification failed."
+        )
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        onStatus(isKo ? "LibreOffice 설치 중…" : "Installing LibreOffice…", 0.90)
+        let destApp = LibreOfficeReleaseSpec.managedAppURL()
+        let parentDir = destApp.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let stagedApp = parentDir.appendingPathComponent(".LibreOffice-staging-\(UUID().uuidString.prefix(8)).app", isDirectory: true)
+        defer { try? fm.removeItem(at: stagedApp) }
+        try runInstallerProcess(
+            executable: "/usr/bin/ditto",
+            arguments: [mountedApp.path, stagedApp.path],
+            timeout: 180,
+            gen: gen,
+            failureMessage: isKo ? "LibreOffice 복사에 실패했습니다." : "Failed to copy LibreOffice.app."
+        )
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        let sofficeBin = stagedApp.appendingPathComponent("Contents/MacOS/soffice")
+        var binStat = stat()
+        guard lstat(sofficeBin.path, &binStat) == 0, (binStat.st_mode & S_IFMT) == S_IFREG else {
+            throw simpleError(isKo ? "LibreOffice soffice 실행 파일을 찾지 못했습니다." : "LibreOffice soffice executable missing.")
+        }
+        let verRes = BoundedProcessRunner.run(sofficeBin.path, ["--version"], timeout: 25, maxOutputBytes: 4096)
+        guard !verRes.timedOut, verRes.status == 0 else {
+            throw simpleError(isKo ? "LibreOffice 실행 확인에 실패했습니다." : "LibreOffice self-check failed.")
+        }
+
+        let commitErr: Error? = processLock.withLock {
+            if let gen, jobGeneration != gen { return simpleError("Cancelled") }
+            do {
+                try Self.replaceInstalledEngineAtomically(from: stagedApp, to: destApp)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        if let commitErr { throw commitErr }
+        onStatus(isKo ? "LibreOffice 설치 완료" : "LibreOffice installed", 1.0)
+    }
+
+    func removeLibreOfficeEngine() {
+        guard !isInstallingEngine, !state.isBusy else { return }
+        let isKo = L10n.shared.language == .ko
+        try? FileManager.default.removeItem(at: LibreOfficeReleaseSpec.managedAppURL())
+        engineInstallStatus = isKo ? "내장 LibreOffice 엔진을 제거했습니다." : "Removed managed LibreOffice engine."
+        refreshTools()
+    }
+
     /// Installs `ArtifexSoftware/pdf2docx` into an isolated MacSuite-owned virtual environment
     /// using `uv` (preferred) or `python3 -m venv`, never touching system Python packages.
     func installPdf2DocxEngine() {
-        guard !isInstallingEngine else { return }
+        guard !isInstallingEngine, !state.isBusy else { return }
         let engines = DocumentEngineAvailability.detect()
         let isKo = L10n.shared.language == .ko
         guard engines.canInstallPdf2Docx else {
@@ -388,87 +686,195 @@ final class PDFFileToolsService: ObservableObject {
 
         workQueue.async { [weak self] in
             guard let self else { return }
-            let fm = FileManager.default
-            let destDir = RhwpReleaseSpec.managedPdf2DocxDirectory()
-            let venvDir = destDir.appendingPathComponent(".venv", isDirectory: true)
-            var succeeded = false
-            defer {
-                if !succeeded {
-                    try? fm.removeItem(at: destDir)
+            do {
+                try self.installPdf2DocxEngineSync(engines: engines, gen: nil) { msg, _ in
+                    DispatchQueue.main.async { self.engineInstallStatus = msg }
                 }
-            }
-
-            func finishInstall(message: String) {
                 DispatchQueue.main.async {
                     self.isInstallingEngine = false
-                    self.engineInstallStatus = message
+                    self.engineInstallStatus = isKo
+                        ? "pdf2docx 설치 완료 (PDF → DOCX 레이아웃 복원 준비됨)"
+                        : "Installed pdf2docx (PDF to DOCX layout recovery ready)"
                     self.refreshTools()
                 }
-            }
-
-            do {
-                try fm.createDirectory(at: destDir.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-                if fm.fileExists(atPath: destDir.path) {
-                    try fm.removeItem(at: destDir)
-                }
-                try fm.createDirectory(at: destDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                if let uv = engines.uvPath {
-                    let createRes = BoundedProcessRunner.run(
-                        uv,
-                        ["venv", "--python", "3.12", venvDir.path],
-                        timeout: 120,
-                        maxOutputBytes: 32 * 1024
-                    )
-                    if createRes.timedOut || createRes.status != 0 {
-                        let fallbackRes = BoundedProcessRunner.run(uv, ["venv", venvDir.path], timeout: 60, maxOutputBytes: 32 * 1024)
-                        guard !fallbackRes.timedOut, fallbackRes.status == 0 else {
-                            finishInstall(message: isKo ? "가상환경 생성에 실패했습니다." : "Failed to create Python venv.")
-                            return
-                        }
-                    }
-                    let venvPy = venvDir.appendingPathComponent("bin/python").path
-                    let pipRes = BoundedProcessRunner.run(
-                        uv,
-                        ["pip", "install", "--python", venvPy, "pdf2docx"],
-                        timeout: 240,
-                        maxOutputBytes: 64 * 1024
-                    )
-                    guard !pipRes.timedOut, pipRes.status == 0 else {
-                        finishInstall(message: isKo ? "pdf2docx 패키지 설치에 실패했습니다." : "Failed to install pdf2docx package.")
-                        return
-                    }
-                } else if let py = engines.python3Path {
-                    let createRes = BoundedProcessRunner.run(py, ["-m", "venv", venvDir.path], timeout: 60, maxOutputBytes: 32 * 1024)
-                    guard !createRes.timedOut, createRes.status == 0 else {
-                        finishInstall(message: isKo ? "Python 가상환경 생성에 실패했습니다." : "Failed to create Python venv.")
-                        return
-                    }
-                    let venvPip = venvDir.appendingPathComponent("bin/pip").path
-                    let pipRes = BoundedProcessRunner.run(venvPip, ["install", "--no-input", "pdf2docx"], timeout: 240, maxOutputBytes: 64 * 1024)
-                    guard !pipRes.timedOut, pipRes.status == 0 else {
-                        finishInstall(message: isKo ? "pdf2docx 패키지 설치에 실패했습니다." : "Failed to install pdf2docx package.")
-                        return
-                    }
-                }
-
-                let binPath = venvDir.appendingPathComponent("bin/pdf2docx").path
-                guard fm.isExecutableFile(atPath: binPath) else {
-                    finishInstall(message: isKo ? "pdf2docx 실행 파일을 찾지 못했습니다." : "pdf2docx executable not found after install.")
-                    return
-                }
-
-                succeeded = true
-                finishInstall(message: isKo
-                              ? "pdf2docx 설치 완료 (PDF → DOCX 레이아웃 복원 준비됨)"
-                              : "Installed pdf2docx (PDF to DOCX layout recovery ready)")
             } catch {
-                finishInstall(message: isKo ? "설치 실패: \(error.localizedDescription)" : "Install failed: \(error.localizedDescription)")
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = false
+                    self.engineInstallStatus = isKo
+                        ? "설치 실패: \(error.localizedDescription)"
+                        : "Install failed: \(error.localizedDescription)"
+                    self.refreshTools()
+                }
             }
         }
     }
 
+    private func installPdf2DocxEngineSync(
+        engines: DocumentEngineAvailability,
+        gen: UInt64?,
+        onStatus: @escaping (String, Double?) -> Void
+    ) throws {
+        let isKo = L10n.shared.language == .ko
+        guard engines.canInstallPdf2Docx else {
+            throw simpleError(isKo
+                              ? "pdf2docx 설치에는 uv 또는 Python 3이 필요합니다."
+                              : "Installing pdf2docx requires uv or Python 3.")
+        }
+        let fm = FileManager.default
+        let destDir = RhwpReleaseSpec.managedPdf2DocxDirectory()
+        let parentDir = destDir.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        // Python venv wrapper scripts embed the venv directory path, so install directly at `destDir`
+        // while keeping any prior working installation in a sibling backup for guaranteed rollback on failure/cancel.
+        let backupDir = parentDir.appendingPathComponent(".pdf2docx-backup-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        var movedPriorToBackup = false
+        if fm.fileExists(atPath: destDir.path) {
+            try fm.moveItem(at: destDir, to: backupDir)
+            movedPriorToBackup = true
+        }
+        let venvDir = destDir.appendingPathComponent(".venv", isDirectory: true)
+        var succeeded = false
+        defer {
+            if succeeded {
+                if movedPriorToBackup { try? fm.removeItem(at: backupDir) }
+            } else {
+                try? fm.removeItem(at: destDir)
+                if movedPriorToBackup {
+                    try? fm.moveItem(at: backupDir, to: destDir)
+                }
+            }
+        }
+        let pinnedSpec = "pdf2docx==\(RhwpReleaseSpec.pdf2DocxVersion)"
+
+        onStatus(
+            isKo
+                ? "pdf2docx 레이아웃 복원 엔진 자동 설치 중 (최초 1회)…"
+                : "Installing pdf2docx layout recovery engine…",
+            0.1
+        )
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let gen, isStale(gen) { throw simpleError("Cancelled") }
+
+        if let uv = engines.uvPath {
+            do {
+                try runInstallerProcess(
+                    executable: uv,
+                    arguments: ["venv", "--python", "3.12", venvDir.path],
+                    timeout: 120,
+                    gen: gen,
+                    failureMessage: isKo ? "가상환경 생성에 실패했습니다." : "Failed to create Python venv."
+                )
+            } catch {
+                if let gen, isStale(gen) { throw simpleError("Cancelled") }
+                try runInstallerProcess(
+                    executable: uv,
+                    arguments: ["venv", venvDir.path],
+                    timeout: 60,
+                    gen: gen,
+                    failureMessage: isKo ? "가상환경 생성에 실패했습니다." : "Failed to create Python venv."
+                )
+            }
+            if let gen, isStale(gen) { throw simpleError("Cancelled") }
+            onStatus(isKo ? "pdf2docx v\(RhwpReleaseSpec.pdf2DocxVersion) 패키지 설치 중…" : "Installing pdf2docx v\(RhwpReleaseSpec.pdf2DocxVersion)…", 0.5)
+            let venvPy = venvDir.appendingPathComponent("bin/python").path
+            try runInstallerProcess(
+                executable: uv,
+                arguments: ["pip", "install", "--python", venvPy, pinnedSpec],
+                timeout: 240,
+                gen: gen,
+                failureMessage: isKo ? "pdf2docx 패키지 설치에 실패했습니다." : "Failed to install pdf2docx package."
+            )
+        } else if let py = engines.python3Path {
+            try runInstallerProcess(
+                executable: py,
+                arguments: ["-m", "venv", venvDir.path],
+                timeout: 60,
+                gen: gen,
+                failureMessage: isKo ? "Python 가상환경 생성에 실패했습니다." : "Failed to create Python venv."
+            )
+            if let gen, isStale(gen) { throw simpleError("Cancelled") }
+            onStatus(isKo ? "pdf2docx v\(RhwpReleaseSpec.pdf2DocxVersion) 패키지 설치 중…" : "Installing pdf2docx v\(RhwpReleaseSpec.pdf2DocxVersion)…", 0.5)
+            let venvPip = venvDir.appendingPathComponent("bin/pip").path
+            try runInstallerProcess(
+                executable: venvPip,
+                arguments: ["install", "--no-input", pinnedSpec],
+                timeout: 240,
+                gen: gen,
+                failureMessage: isKo ? "pdf2docx 패키지 설치에 실패했습니다." : "Failed to install pdf2docx package."
+            )
+        }
+
+        let binPath = venvDir.appendingPathComponent("bin/pdf2docx").path
+        guard fm.isExecutableFile(atPath: binPath) else {
+            throw simpleError(isKo ? "pdf2docx 실행 파일을 찾지 못했습니다." : "pdf2docx executable not found after install.")
+        }
+        let committed: Bool = processLock.withLock {
+            if let gen, jobGeneration != gen { return false }
+            succeeded = true
+            return true
+        }
+        guard committed else { throw simpleError("Cancelled") }
+        onStatus(isKo ? "pdf2docx 설치 완료" : "pdf2docx installed", 1.0)
+    }
+
+    /// Automatically installs any missing print-exact conversion engine (`rhwp`, `LibreOffice`, or `pdf2docx`)
+    /// on first use so users never get silently degraded plain-text PDFs.
+    private func ensureRequiredEnginesForDocumentSync(
+        src: URL,
+        target: FileConversionFormat,
+        engines: inout DocumentEngineAvailability,
+        gen: UInt64
+    ) throws {
+        // Re-probe on the serial workQueue so any manual engine install queued just ahead of us is seen immediately.
+        engines = DocumentEngineAvailability.detect()
+        for _ in 0..<2 {
+            if isStale(gen) { throw simpleError("Cancelled") }
+            let route = DocumentConversionRouter.planRoute(
+                sourceExtension: src.pathExtension,
+                target: target,
+                engines: engines
+            )
+            if route.isSupported { return }
+            guard let rec = route.recommendedEngine else { return }
+
+            let publishInstallState: (Bool, String?) -> Void = { installing, status in
+                DispatchQueue.main.async {
+                    self.isInstallingEngine = installing
+                    if let status { self.engineInstallStatus = status }
+                    if !installing { self.refreshTools() }
+                }
+            }
+            let reportProgress: (String, Double?) -> Void = { msg, frac in
+                self.updateStatus(msg, progress: frac, gen: gen)
+                DispatchQueue.main.async { self.engineInstallStatus = msg }
+            }
+
+            switch rec {
+            case .rhwp where !engines.hasRhwp:
+                publishInstallState(true, nil)
+                defer { publishInstallState(false, nil) }
+                try installRhwpEngineSync(gen: gen, onStatus: reportProgress)
+                engines = DocumentEngineAvailability.detect()
+            case .libreOffice where !engines.hasLibreOffice:
+                publishInstallState(true, nil)
+                defer { publishInstallState(false, nil) }
+                try installLibreOfficeEngineSync(gen: gen, onStatus: reportProgress)
+                engines = DocumentEngineAvailability.detect()
+            case .pdf2docx where !engines.hasPdf2Docx && engines.canInstallPdf2Docx:
+                publishInstallState(true, nil)
+                defer { publishInstallState(false, nil) }
+                try installPdf2DocxEngineSync(engines: engines, gen: gen, onStatus: reportProgress)
+                engines = DocumentEngineAvailability.detect()
+            default:
+                return
+            }
+            let latest = engines
+            DispatchQueue.main.async { self.documentEngines = latest }
+        }
+    }
+
     func removePdf2DocxEngine() {
-        guard !isInstallingEngine else { return }
+        guard !isInstallingEngine, !state.isBusy else { return }
         let isKo = L10n.shared.language == .ko
         try? FileManager.default.removeItem(at: RhwpReleaseSpec.managedPdf2DocxDirectory())
         engineInstallStatus = isKo ? "내장 pdf2docx 엔진을 제거했습니다." : "Removed managed pdf2docx engine."
@@ -496,10 +902,13 @@ final class PDFFileToolsService: ObservableObject {
         let gen = jobGeneration
         let proc = activeProcess
         let wk = activeWebKitRenderer
+        let dl = activeDownloadTask
         activeProcess = nil
         activeWebKitRenderer = nil
+        activeDownloadTask = nil
         processLock.unlock()
         proc?.terminate()
+        dl?.cancel()
         if let wk {
             DispatchQueue.main.async { wk.cancel() }
         }
@@ -1124,10 +1533,12 @@ final class PDFFileToolsService: ObservableObject {
             return
         }
 
-        // Check busy state BEFORE both fast-path and slow-path so an incoming drop never races with
-        // an in-flight conversion or overwrites active `.working` status with `.failed`.
-        if state.isBusy {
-            let err = simpleError(isKo ? "다른 PDF·파일 변환 작업이 진행 중입니다." : "Another PDF or file conversion job is already running.")
+        // Check busy & manual-install state BEFORE both fast-path and slow-path so an incoming drop never
+        // races with an in-flight conversion or interrupts a manual engine installation.
+        if state.isBusy || isInstallingEngine {
+            let err = simpleError(isKo
+                                  ? (isInstallingEngine ? "변환 엔진 설치가 진행 중입니다. 완료 후 다시 시도해 주세요." : "다른 PDF·파일 변환 작업이 진행 중입니다.")
+                                  : (isInstallingEngine ? "A conversion engine installation is in progress. Please try again shortly." : "Another PDF or file conversion job is already running."))
             DispatchQueue.main.async { completion(.failure(err)) }
             return
         }
@@ -1160,15 +1571,16 @@ final class PDFFileToolsService: ObservableObject {
             return
         }
 
-        let enginesSnapshot = DocumentEngineAvailability.detect()
+        let initialEngines = DocumentEngineAvailability.detect()
         if Thread.isMainThread {
-            documentEngines = enginesSnapshot
+            documentEngines = initialEngines
         } else {
-            DispatchQueue.main.async { self.documentEngines = enginesSnapshot }
+            DispatchQueue.main.async { self.documentEngines = initialEngines }
         }
 
         beginJob(isKo ? "PDF로 변환해 불러오는 중…" : "Converting files to PDF…") { [weak self] gen in
             guard let self else { return }
+            var enginesSnapshot = initialEngines
             let cancelError = self.simpleError(isKo ? "작업이 취소되었습니다." : "Operation cancelled.")
             let fm = FileManager.default
             do {
@@ -1197,7 +1609,7 @@ final class PDFFileToolsService: ObservableObject {
                     let staged = try self.ensurePDFInputSync(
                         src: src,
                         stagingDir: self.importStagingDirectory,
-                        engines: enginesSnapshot,
+                        engines: &enginesSnapshot,
                         gen: gen
                     )
                     if staged.wasConverted {
@@ -1237,7 +1649,7 @@ final class PDFFileToolsService: ObservableObject {
     private func ensurePDFInputSync(
         src: URL,
         stagingDir: URL,
-        engines: DocumentEngineAvailability,
+        engines: inout DocumentEngineAvailability,
         gen: UInt64
     ) throws -> PreparedPDFSource {
         let isKo = L10n.shared.language == .ko
@@ -1272,7 +1684,7 @@ final class PDFFileToolsService: ObservableObject {
             try convertImage(src: src, dest: dest, target: .pdf, quality: 0.92)
             finalPDFURL = dest
         case .document:
-            let res = try convertDocument(src: src, dest: dest, target: .pdf, engines: engines, gen: gen)
+            let res = try convertDocument(src: src, dest: dest, target: .pdf, engines: &engines, gen: gen)
             finalPDFURL = URL(fileURLWithPath: res.outputPath)
             if finalPDFURL.standardizedFileURL != dest.standardizedFileURL {
                 try? FileManager.default.removeItem(at: dest)
@@ -1296,14 +1708,18 @@ final class PDFFileToolsService: ObservableObject {
             state = .failed(isKo ? "합칠 파일을 2개 이상 선택해 주세요." : "Select at least 2 files to merge.")
             return
         }
-        let enginesSnapshot = DocumentEngineAvailability.detect()
+        if state.isBusy || isInstallingEngine {
+            return
+        }
+        let initialEngines = DocumentEngineAvailability.detect()
         if Thread.isMainThread {
-            documentEngines = enginesSnapshot
+            documentEngines = initialEngines
         } else {
-            DispatchQueue.main.async { self.documentEngines = enginesSnapshot }
+            DispatchQueue.main.async { self.documentEngines = initialEngines }
         }
         beginJob(isKo ? "PDF 합치는 중…" : "Merging into PDF…") { [weak self] gen in
             guard let self else { return }
+            var enginesSnapshot = initialEngines
             let fm = FileManager.default
             let mergeTempDir = fm.temporaryDirectory
                 .appendingPathComponent("macsuite-pdf-merge-\(UUID().uuidString)", isDirectory: true)
@@ -1319,7 +1735,7 @@ final class PDFFileToolsService: ObservableObject {
                     prepared = try self.ensurePDFInputSync(
                         src: url,
                         stagingDir: mergeTempDir,
-                        engines: enginesSnapshot,
+                        engines: &enginesSnapshot,
                         gen: gen
                     )
                 } catch {
@@ -1616,10 +2032,10 @@ final class PDFFileToolsService: ObservableObject {
                       preferSourceFolder: Bool = false,
                       onComplete: ((PDFFileToolsConvertOutcome) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
-        if state.isBusy {
+        if state.isBusy || isInstallingEngine {
             let msg = L10n.shared.language == .ko
-                ? "다른 PDF·파일 변환 작업이 진행 중입니다."
-                : "Another PDF or file conversion job is already running."
+                ? (isInstallingEngine ? "변환 엔진 설치가 진행 중입니다. 완료 후 다시 시도해 주세요." : "다른 PDF·파일 변환 작업이 진행 중입니다.")
+                : (isInstallingEngine ? "A conversion engine installation is in progress. Please try again shortly." : "Another PDF or file conversion job is already running.")
             onComplete?(.failure(msg))
             return
         }
@@ -1632,14 +2048,15 @@ final class PDFFileToolsService: ObservableObject {
             onComplete?(.failure(msg))
             return
         }
-        let enginesSnapshot = DocumentEngineAvailability.detect()
+        let initialEngines = DocumentEngineAvailability.detect()
         if Thread.isMainThread {
-            documentEngines = enginesSnapshot
+            documentEngines = initialEngines
         } else {
-            DispatchQueue.main.async { self.documentEngines = enginesSnapshot }
+            DispatchQueue.main.async { self.documentEngines = initialEngines }
         }
         beginJob(L10n.shared.language == .ko ? "파일 변환 중…" : "Converting files…") { [weak self] gen in
             guard let self else { return }
+            var enginesSnapshot = initialEngines
             var outputs: [String] = []
             var usedEngines: [String] = []
 
@@ -1672,7 +2089,7 @@ final class PDFFileToolsService: ObservableObject {
                             src: src,
                             dest: dest,
                             target: targetFormat,
-                            engines: enginesSnapshot,
+                            engines: &enginesSnapshot,
                             gen: gen
                         )
                         finalOutputPath = result.outputPath
@@ -1750,14 +2167,19 @@ final class PDFFileToolsService: ObservableObject {
         src: URL,
         dest: URL,
         target: FileConversionFormat,
-        engines: DocumentEngineAvailability,
+        engines: inout DocumentEngineAvailability,
         gen: UInt64
     ) throws -> (outputPath: String, engineSummary: String) {
         let isKo = L10n.shared.language == .ko
+        // Auto-install any missing print-exact engine (rhwp / LibreOffice / pdf2docx) on first use
+        // so documents always preserve print layout, tables, and selectable text.
+        try ensureRequiredEnginesForDocumentSync(src: src, target: target, engines: &engines, gen: gen)
+        let activeEngines = engines
+
         let route = DocumentConversionRouter.planRoute(
             sourceExtension: src.pathExtension,
             target: target,
-            engines: engines
+            engines: activeEngines
         )
         guard route.isSupported else {
             throw simpleError(route.unsupportedMessage(isKo: isKo) ?? "Unsupported document conversion.")
@@ -1795,7 +2217,7 @@ final class PDFFileToolsService: ObservableObject {
                     stepDir: stepDir,
                     title: title,
                     stagedAssetsDir: &stagedAssetsDir,
-                    engines: engines,
+                    engines: activeEngines,
                     gen: gen
                 )
                 stepInput = stepOutput
@@ -1815,23 +2237,34 @@ final class PDFFileToolsService: ObservableObject {
             return stepInput
         }
 
+        updateStatus(
+            isKo
+                ? "\(src.lastPathComponent) → \(target.displayLabel) 변환 중 (\(route.engineSummary))…"
+                : "Converting \(src.lastPathComponent) to \(target.displayLabel) (\(route.engineSummary))…",
+            progress: nil,
+            gen: gen
+        )
+
         do {
             currentInput = try runSteps(route.steps, "primary")
         } catch {
             if isStale(gen) { throw error }
-            // Graceful fallback for HWP/HWPX → PDF when primary external engine fails on an unusual document:
-            // try LibreOffice (if available and not already attempted), then built-in HWP → WebKit paginated PDF.
+            // Print-exact fallbacks ONLY for HWP/HWPX → PDF:
+            // 1. rhwp direct PDF backend (still full print layout, tables & selectable text)
+            // 2. LibreOffice + H2Orestart (if installed)
+            // Never silently degrade to stripped plain-text HTML.
             let lowerExt = src.pathExtension.lowercased()
-            if (lowerExt == "hwp" || lowerExt == "hwpx") && target == .pdf && route.primaryEngine != .webKit {
+            if (lowerExt == "hwp" || lowerExt == "hwpx") && target == .pdf {
                 var fallbackResult: (URL, String)?
-                if route.primaryEngine != .libreOffice && engines.hasLibreOffice && engines.hasLibreOfficeH2Orestart {
-                    if let loOut = try? runSteps([.libreOfficeConvert(targetFilter: "pdf", inFilter: nil)], "fallback-lo") {
-                        fallbackResult = (loOut, "LibreOffice (H2Orestart)")
+                if route.primaryEngine == .rhwp && activeEngines.hasRhwp && !isStale(gen) {
+                    if let directOut = try? runSteps([.rhwpExportPDFDirect], "fallback-rhwp-direct") {
+                        fallbackResult = (directOut, "rhwp (direct)")
                     }
                 }
-                if fallbackResult == nil, !isStale(gen) {
-                    if let wkOut = try? runSteps([.builtInHWPExtract(target: .html), .webKitHTMLToPDF], "fallback-wk") {
-                        fallbackResult = (wkOut, "MacSuite → WebKit")
+                if fallbackResult == nil && route.primaryEngine != .libreOffice
+                    && activeEngines.hasLibreOffice && activeEngines.hasLibreOfficeH2Orestart && !isStale(gen) {
+                    if let loOut = try? runSteps([.libreOfficeConvert(targetFilter: "pdf", inFilter: nil)], "fallback-lo") {
+                        fallbackResult = (loOut, "LibreOffice (H2Orestart)")
                     }
                 }
                 if let (fbURL, fbEngine) = fallbackResult {
@@ -1898,7 +2331,7 @@ final class PDFFileToolsService: ObservableObject {
     ) -> String {
         switch step {
         case .directCopy: return finalTarget.fileExtension
-        case .rhwpExportPDF, .webKitHTMLToPDF: return "pdf"
+        case .rhwpExportPDF, .rhwpExportPDFDirect, .webKitHTMLToPDF: return "pdf"
         case .rhwpExportHWPX: return "hwpx"
         case .rhwpConvertToHWP: return "hwp"
         case .rhwpExportMarkdown, .markitdownConvert, .builtInHTMLToMarkdown: return "md"
@@ -1946,6 +2379,22 @@ final class PDFFileToolsService: ObservableObject {
                     "--profile", "print",
                     "--fallback-sans", "Apple SD Gothic Neo",
                     "--fallback-serif", "AppleMyungjo",
+                ],
+                gen: gen
+            )
+
+        case .rhwpExportPDFDirect:
+            guard let rhwp = engines.rhwpPath else {
+                throw simpleError("rhwp engine is not installed.")
+            }
+            try runAllowlistedProcess(
+                executable: rhwp,
+                arguments: [
+                    "export-pdf",
+                    input.path,
+                    "-o", output.path,
+                    "--backend", "direct",
+                    "--profile", "print",
                 ],
                 gen: gen
             )
@@ -2449,6 +2898,7 @@ final class PDFFileToolsService: ObservableObject {
         executable: String,
         arguments: [String],
         workingDirectory: URL? = nil,
+        timeout: TimeInterval? = nil,
         gen: UInt64
     ) throws {
         let proc = Process()
@@ -2469,15 +2919,46 @@ final class PDFFileToolsService: ObservableObject {
         activeProcess = proc
         processLock.unlock()
 
+        let timeoutLock = NSLock()
+        var didTimeout = false
+        var timeoutTimer: DispatchSourceTimer?
+        if let timeout, timeout > 0 {
+            let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+            timer.schedule(deadline: .now() + timeout)
+            timer.setEventHandler {
+                timeoutLock.withLock { didTimeout = true }
+                if proc.isRunning {
+                    proc.terminate()
+                }
+            }
+            timer.resume()
+            timeoutTimer = timer
+        }
+
         defer {
+            timeoutTimer?.cancel()
             processLock.lock()
             if activeProcess === proc { activeProcess = nil }
             processLock.unlock()
         }
 
         try proc.run()
+        if isStale(gen) {
+            if proc.isRunning { proc.terminate() }
+            proc.waitUntilExit()
+            throw simpleError("Cancelled")
+        }
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
+
+        if timeoutLock.withLock({ didTimeout }) {
+            throw simpleError(L10n.shared.language == .ko
+                              ? "작업 시간이 초과되었습니다."
+                              : "Process timed out.")
+        }
+        if isStale(gen) {
+            throw simpleError("Cancelled")
+        }
 
         guard proc.terminationStatus == 0 else {
             let detail = String(decoding: errData, as: UTF8.self)
@@ -2487,15 +2968,29 @@ final class PDFFileToolsService: ObservableObject {
     }
 
     private func beginJob(_ message: String, work: @escaping (UInt64) -> Void) {
+        // Never allow a new PDF job to start while a manual engine installation is active.
+        if isInstallingEngine {
+            let isKo = L10n.shared.language == .ko
+            QuickToolHUD.show(
+                icon: "exclamationmark.triangle.fill",
+                message: isKo
+                    ? "변환 엔진 설치가 진행 중입니다. 완료 후 다시 시도해 주세요."
+                    : "A conversion engine installation is in progress. Please try again shortly."
+            )
+            return
+        }
         processLock.lock()
         jobGeneration &+= 1
         let gen = jobGeneration
         let previous = activeProcess
         let previousWK = activeWebKitRenderer
+        let previousDL = activeDownloadTask
         activeProcess = nil
         activeWebKitRenderer = nil
+        activeDownloadTask = nil
         processLock.unlock()
         previous?.terminate()
+        previousDL?.cancel()
         if let previousWK {
             DispatchQueue.main.async { previousWK.cancel() }
         }
@@ -2511,6 +3006,15 @@ final class PDFFileToolsService: ObservableObject {
         let stale = (jobGeneration != gen)
         processLock.unlock()
         return stale
+    }
+
+    private func updateStatus(_ message: String, progress: Double?, gen: UInt64) {
+        guard !isStale(gen) else { return }
+        DispatchQueue.main.async {
+            guard !self.isStale(gen) else { return }
+            let clamped = progress.map { min(max($0, 0), 1) }
+            self.state = .working(message, progress: clamped)
+        }
     }
 
     private func updateProgress(_ value: Double, gen: UInt64) {

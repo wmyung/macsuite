@@ -99,6 +99,7 @@ enum RhwpReleaseSpec {
     static let pinnedSHA256 =
         "16057b0cfb504b7e920280830f0362e46e1973202089dba25c83174f9978d738"
     static let approximateSizeLabel = "28 MB"
+    static let pdf2DocxVersion = "0.5.13"
 
     static func managedEnginesRoot(hostBundleID: String = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite") -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -123,6 +124,26 @@ enum RhwpReleaseSpec {
     static func managedPdf2DocxBinaryURL(hostBundleID: String = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite") -> URL {
         managedPdf2DocxDirectory(hostBundleID: hostBundleID)
             .appendingPathComponent(".venv/bin/pdf2docx", isDirectory: false)
+    }
+}
+
+/// Pinned official The Document Foundation macOS Apple Silicon release metadata for LibreOffice (MPL-2.0).
+enum LibreOfficeReleaseSpec {
+    static let version = "26.2.7"
+    static let downloadURLString =
+        "https://download.documentfoundation.org/libreoffice/stable/26.2.7/mac/aarch64/LibreOffice_26.2.7_MacOS_aarch64.dmg"
+    static let pinnedSHA256 =
+        "58601808ae2b919c82dc7c4d6a26389de0e167f344ca48e5b6c9189218eb95ae"
+    static let approximateSizeLabel = "284 MB"
+
+    static func managedAppURL(hostBundleID: String = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite") -> URL {
+        RhwpReleaseSpec.managedEnginesRoot(hostBundleID: hostBundleID)
+            .appendingPathComponent("LibreOffice.app", isDirectory: true)
+    }
+
+    static func managedSofficeBinaryURL(hostBundleID: String = Bundle.main.bundleIdentifier ?? "com.wmyung.macsuite") -> URL {
+        managedAppURL(hostBundleID: hostBundleID)
+            .appendingPathComponent("Contents/MacOS/soffice", isDirectory: false)
     }
 }
 
@@ -153,6 +174,7 @@ struct DocumentEngineAvailability: Equatable {
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> DocumentEngineAvailability {
         let managedRhwp = RhwpReleaseSpec.managedRhwpBinaryURL(hostBundleID: hostBundleID).path
+        let managedLibreOffice = LibreOfficeReleaseSpec.managedSofficeBinaryURL(hostBundleID: hostBundleID).path
         let managedPdf2Docx = RhwpReleaseSpec.managedPdf2DocxBinaryURL(hostBundleID: hostBundleID).path
 
         let rhwpCandidates = [
@@ -164,6 +186,7 @@ struct DocumentEngineAvailability: Equatable {
         ]
         let libreOfficeCandidates = [
             "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            managedLibreOffice,
             "/opt/homebrew/bin/soffice",
             "/usr/local/bin/soffice",
         ]
@@ -237,6 +260,7 @@ struct DocumentEngineAvailability: Equatable {
 enum DocumentConversionStep: Equatable {
     case directCopy
     case rhwpExportPDF
+    case rhwpExportPDFDirect
     case rhwpExportHWPX
     case rhwpConvertToHWP
     case rhwpExportMarkdown
@@ -267,6 +291,20 @@ struct DocumentConversionRoute: Equatable {
     let unsupportedReasonEn: String?
 
     var isSupported: Bool { !steps.isEmpty && unsupportedReasonKo == nil }
+
+    /// Returns `true` when the missing recommended engine can be automatically downloaded and installed
+    /// by MacSuite on demand so print-exact conversion works with zero manual setup.
+    func canAutoInstallRecommendedEngine(with engines: DocumentEngineAvailability) -> Bool {
+        guard let rec = recommendedEngine else { return false }
+        switch rec {
+        case .rhwp, .libreOffice:
+            return true
+        case .pdf2docx:
+            return engines.canInstallPdf2Docx
+        default:
+            return false
+        }
+    }
 
     func unsupportedMessage(isKo: Bool) -> String? {
         isKo ? unsupportedReasonKo : unsupportedReasonEn
@@ -360,14 +398,12 @@ enum DocumentConversionRouter {
                     unsupportedReasonEn: nil
                 )
             }
-            return DocumentConversionRoute(
-                steps: [.builtInHWPExtract(target: .html), .webKitHTMLToPDF],
-                primaryEngine: .webKit,
-                engineSummary: "MacSuite → WebKit",
-                fidelity: .basic,
-                recommendedEngine: .rhwp,
-                unsupportedReasonKo: nil,
-                unsupportedReasonEn: nil
+            // Never silently degrade HWP/HWPX → PDF into stripped plain-text HTML.
+            // MacSuite automatically installs `rhwp` on demand to preserve exact print layout, tables, and text.
+            return unsupported(
+                ko: "HWP/HWPX 문서를 인쇄 모양·표·서식 그대로 PDF로 변환하려면 rhwp 엔진이 필요합니다. 변환 시 자동으로 설치됩니다.",
+                en: "Print-exact HWP/HWPX to PDF conversion requires the rhwp engine (auto-installed on demand).",
+                recommended: .rhwp
             )
 
         case .hwpx:
@@ -443,36 +479,18 @@ enum DocumentConversionRouter {
                     unsupportedReasonEn: nil
                 )
             }
-            if engines.hasRhwp && engines.hasPandoc {
-                return DocumentConversionRoute(
-                    steps: [.rhwpExportMarkdown, .pandocConvert(fromFormat: "gfm", toFormat: "docx", standalone: true, embedResources: false)],
-                    primaryEngine: .rhwp,
-                    engineSummary: "rhwp → Pandoc",
-                    fidelity: .standard,
-                    recommendedEngine: .libreOffice,
-                    unsupportedReasonKo: nil,
-                    unsupportedReasonEn: nil
+            if !engines.hasRhwp {
+                return unsupported(
+                    ko: "HWP/HWPX → DOCX 서식 보존 변환에는 rhwp 엔진이 필요합니다. 변환 시 자동으로 설치됩니다.",
+                    en: "Layout-preserving HWP/HWPX to DOCX conversion requires rhwp (auto-installed on demand).",
+                    recommended: .rhwp
                 )
             }
-            if engines.hasLibreOffice {
-                return DocumentConversionRoute(
-                    steps: [.builtInHWPExtract(target: .html), .libreOfficeConvert(targetFilter: "docx", inFilter: nil)],
-                    primaryEngine: .libreOffice,
-                    engineSummary: "MacSuite → LibreOffice",
-                    fidelity: .basic,
-                    recommendedEngine: .rhwp,
-                    unsupportedReasonKo: nil,
-                    unsupportedReasonEn: nil
-                )
-            }
-            return DocumentConversionRoute(
-                steps: [.builtInHWPExtract(target: .html), .textutilConvert(format: "docx")],
-                primaryEngine: .textutil,
-                engineSummary: "MacSuite → textutil",
-                fidelity: .basic,
-                recommendedEngine: .rhwp,
-                unsupportedReasonKo: nil,
-                unsupportedReasonEn: nil
+            let nextEngine: DocumentConversionEngine = engines.canInstallPdf2Docx ? .pdf2docx : .libreOffice
+            return unsupported(
+                ko: "HWP/HWPX → DOCX 레이아웃 복원에는 \(nextEngine.shortLabel) 엔진이 필요합니다. 변환 시 자동으로 설치됩니다.",
+                en: "HWP/HWPX to DOCX layout recovery requires \(nextEngine.shortLabel) (auto-installed on demand).",
+                recommended: nextEngine
             )
 
         case .odt:
@@ -861,34 +879,11 @@ enum DocumentConversionRouter {
                     unsupportedReasonEn: nil
                 )
             }
-            if let from = pandocFrom, engines.hasPandoc {
-                return DocumentConversionRoute(
-                    steps: [
-                        .pandocConvert(fromFormat: from, toFormat: "html5", standalone: true, embedResources: true),
-                        .webKitHTMLToPDF,
-                    ],
-                    primaryEngine: .pandoc,
-                    engineSummary: "Pandoc → WebKit",
-                    fidelity: .standard,
-                    recommendedEngine: .libreOffice,
-                    unsupportedReasonKo: nil,
-                    unsupportedReasonEn: nil
-                )
-            }
-            if ext != "odt" {
-                return DocumentConversionRoute(
-                    steps: [.textutilConvert(format: "html"), .webKitHTMLToPDF],
-                    primaryEngine: .webKit,
-                    engineSummary: "textutil → WebKit",
-                    fidelity: .basic,
-                    recommendedEngine: .libreOffice,
-                    unsupportedReasonKo: nil,
-                    unsupportedReasonEn: nil
-                )
-            }
+            // Never silently degrade DOCX/DOC/RTF/ODT → PDF through textutil or Pandoc HTML (which breaks
+            // page layout, margins, headers/footers, and complex tables). Auto-install LibreOffice instead.
             return unsupported(
-                ko: "ODT → PDF 변환에는 LibreOffice 또는 Pandoc이 필요합니다.",
-                en: "ODT to PDF conversion requires LibreOffice or Pandoc.",
+                ko: "\(ext.uppercased()) 문서를 인쇄 모양·표·서식 그대로 PDF로 변환하려면 LibreOffice 엔진이 필요합니다. 변환 시 자동으로 설치됩니다.",
+                en: "Print-exact \(ext.uppercased()) to PDF conversion requires LibreOffice (auto-installed on demand).",
                 recommended: .libreOffice
             )
 
