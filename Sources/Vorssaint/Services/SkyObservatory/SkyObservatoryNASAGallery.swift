@@ -370,6 +370,7 @@ final class SkyNASAPhotoCanvasView: NSView {
     private let hudContainer = NSVisualEffectView()
     private let clockLabel = NSTextField(labelWithString: "")
     private let dateLabel = NSTextField(labelWithString: "")
+    private let badgeLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
 
@@ -437,15 +438,21 @@ final class SkyNASAPhotoCanvasView: NSView {
         dateLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         dateLabel.textColor = NSColor(calibratedRed: 0.82, green: 0.88, blue: 1.0, alpha: 0.86)
 
-        titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        titleLabel.textColor = NSColor.white.withAlphaComponent(0.95)
+        badgeLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
+        badgeLabel.textColor = NSColor(calibratedRed: 0.72, green: 0.90, blue: 1.0, alpha: 0.94)
+        badgeLabel.lineBreakMode = .byTruncatingTail
+
+        titleLabel.font = NSFont.systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textColor = NSColor.white.withAlphaComponent(0.96)
         titleLabel.lineBreakMode = .byTruncatingTail
 
-        detailLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        detailLabel.textColor = NSColor(calibratedRed: 0.78, green: 0.85, blue: 0.98, alpha: 0.82)
-        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+        detailLabel.textColor = NSColor(calibratedRed: 0.80, green: 0.88, blue: 1.0, alpha: 0.86)
+        detailLabel.maximumNumberOfLines = 2
+        detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.preferredMaxLayoutWidth = 500
 
-        let stack = NSStackView(views: [clockLabel, dateLabel, titleLabel, detailLabel])
+        let stack = NSStackView(views: [clockLabel, dateLabel, badgeLabel, titleLabel, detailLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
@@ -461,7 +468,7 @@ final class SkyNASAPhotoCanvasView: NSView {
 
             hudContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 36),
             hudContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -32),
-            hudContainer.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+            hudContainer.widthAnchor.constraint(lessThanOrEqualToConstant: 540),
         ])
     }
 
@@ -571,21 +578,36 @@ final class SkyNASAPhotoCanvasView: NSView {
         if showHUD { updateClockText() }
 
         let hasCaption = showCaption && currentPhoto != nil
+        badgeLabel.isHidden = !hasCaption
         titleLabel.isHidden = !hasCaption
         detailLabel.isHidden = !hasCaption
 
         if let photo = currentPhoto, hasCaption {
-            titleLabel.stringValue = photo.displayTitle(language: language)
-            var parts: [String] = []
-            if !photo.credit.isEmpty { parts.append(photo.credit) }
+            var badgeParts: [String] = []
+            if !photo.catalogId.isEmpty { badgeParts.append("✦ \(photo.catalogId)") }
+            if !photo.credit.isEmpty { badgeParts.append(photo.credit) }
             if let dist = SkyObservatoryNASACatalog.formattedDistance(photo.distanceLy, language: language) {
-                parts.append(dist)
+                badgeParts.append(dist)
             }
+            badgeLabel.stringValue = badgeParts.joined(separator: " · ")
+            badgeLabel.isHidden = badgeParts.isEmpty
+
+            let primaryTitle = photo.displayTitle(language: language)
+            let enTitle = photo.titleEn.trimmingCharacters(in: .whitespacesAndNewlines)
+            if language == .ko && !enTitle.isEmpty && enTitle != primaryTitle {
+                titleLabel.stringValue = "\(primaryTitle) · \(enTitle)"
+            } else {
+                titleLabel.stringValue = primaryTitle
+            }
+
             let sub = photo.displaySubtitle(language: language)
-            if !sub.isEmpty && sub != photo.displayTitle(language: language) {
-                parts.append(sub)
+            if !sub.isEmpty && sub != primaryTitle {
+                detailLabel.stringValue = sub
+                detailLabel.isHidden = false
+            } else {
+                detailLabel.stringValue = ""
+                detailLabel.isHidden = true
             }
-            detailLabel.stringValue = parts.joined(separator: " · ")
         }
 
         let showAnyOverlay = showHUD || hasCaption

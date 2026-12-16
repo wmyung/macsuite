@@ -10,6 +10,10 @@ import WebKit
 private final class SkyDesktopWallpaperWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 private final class SkyScreenSaverWindow: NSWindow {
@@ -17,6 +21,10 @@ private final class SkyScreenSaverWindow: NSWindow {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 
     override func keyDown(with event: NSEvent) {
         onDismissInput?()
@@ -41,6 +49,7 @@ final class SkyObservatoryService: ObservableObject {
     @Published private(set) var isWallpaperPaused = false
     @Published private(set) var isScreenSaverActive = false
     @Published private(set) var isCapturingSnapshot = false
+    @Published private(set) var connectedDisplayCount: Int = NSScreen.screens.count
     @Published private(set) var statusMessage: String?
     @Published private(set) var lastError: String?
 
@@ -77,6 +86,8 @@ final class SkyObservatoryService: ObservableObject {
     }
 
     private struct SurfaceWindow {
+        let displayID: CGDirectDisplayID
+        var frame: CGRect
         let window: NSWindow
         let renderer: SurfaceRenderer
     }
@@ -85,6 +96,8 @@ final class SkyObservatoryService: ObservableObject {
     private var wallpaperUsesNASAMode = false
     private var screenSaverSurfaces: [SurfaceWindow] = []
     private var screenSaverUsesNASAMode = false
+    private var displayReconcileWorks: [DispatchWorkItem] = []
+    private var cgReconfigCallbackInstalled = false
 
     private var snapshotWindow: NSWindow?
     private var snapshotHost: SkyObservatoryWebHost?
@@ -94,7 +107,10 @@ final class SkyObservatoryService: ObservableObject {
     private var pendingSilentLockScreenSync = false
 
     private var idlePollTimer: Timer?
+    private var fullscreenPollTimer: Timer?
     private var nasaRotationTimer: Timer?
+    private var lastAppliedStaticWallpaperURL: URL?
+    private var knownTopologyDisplayIDs = Set<UInt32>()
     private var nasaRotationTimerInterval: TimeInterval?
     private var lastNASARotationDate: Date?
     private var lockScreenSyncTimer: Timer?
@@ -146,6 +162,9 @@ final class SkyObservatoryService: ObservableObject {
         }
 
         ensureObserversInstalled()
+        let initialPairs = activeScreenPairs()
+        connectedDisplayCount = initialPairs.count
+        knownTopologyDisplayIDs = Set(initialPairs.map(\.spec.displayID))
         IdleMemoryReclaimCoordinator.shared.register(key: "sky_observatory") { [weak self] trigger in
             self?.handleMemoryReclaim(trigger) ?? false
         }
@@ -167,11 +186,14 @@ final class SkyObservatoryService: ObservableObject {
     }
 
     func stopAll() {
+        cancelScheduledDisplayReconciles()
         stopScreenSaver()
         teardownWallpaperWindows()
         cancelSnapshotCapture()
         idlePollTimer?.invalidate()
         idlePollTimer = nil
+        fullscreenPollTimer?.invalidate()
+        fullscreenPollTimer = nil
         nasaRotationTimer?.invalidate()
         nasaRotationTimer = nil
         nasaRotationTimerInterval = nil
@@ -443,21 +465,137 @@ final class SkyObservatoryService: ObservableObject {
 
     // MARK: - Live Desktop Wallpaper
 
-    private func targetWallpaperScreens() -> [NSScreen] {
+    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    private func activeScreenPairs() -> [(screen: NSScreen, spec: SkyObservatoryScreenSpec)] {
         let all = NSScreen.screens
         guard !all.isEmpty else { return [] }
-        if config.wallpaperAllDisplays {
-            return all
+        let primaryMaxY = all.first?.frame.maxY ?? 0
+        let reservedRealIDs = Set(all.compactMap { screen -> UInt32? in
+            let id = Self.displayID(for: screen)
+            return id != 0 ? id : nil
+        })
+        var seen = Set<UInt32>()
+        var syntheticNext: UInt32 = 0xFFFF_0001
+        var pairs: [(screen: NSScreen, spec: SkyObservatoryScreenSpec)] = []
+        for screen in all {
+            let f = screen.frame
+            guard f.origin.x.isFinite, f.origin.y.isFinite,
+                  f.size.width.isFinite, f.size.height.isFinite,
+                  f.size.width >= 1.0, f.size.height >= 1.0 else {
+                continue
+            }
+            let rawID = Self.displayID(for: screen)
+            var id = rawID
+            if id == 0 {
+                while syntheticNext == 0 || reservedRealIDs.contains(syntheticNext) || seen.contains(syntheticNext) {
+                    syntheticNext &+= 1
+                }
+                id = syntheticNext
+                syntheticNext &+= 1
+            }
+            guard seen.insert(id).inserted else { continue }
+            let cgBounds = (rawID != 0) ? CGDisplayBounds(rawID) : .zero
+            let quartzBounds: CGRect
+            if cgBounds.size.width >= 1.0 && cgBounds.size.height >= 1.0 {
+                quartzBounds = cgBounds
+            } else {
+                quartzBounds = CGRect(
+                    x: f.origin.x,
+                    y: primaryMaxY - f.maxY,
+                    width: f.size.width,
+                    height: f.size.height
+                )
+            }
+            let spec = SkyObservatoryScreenSpec(
+                displayID: id,
+                appKitFrame: f,
+                quartzBounds: quartzBounds
+            )
+            pairs.append((screen, spec))
         }
-        return [NSScreen.main ?? all[0]]
+        return pairs
+    }
+
+    private func targetWallpaperScreens() -> [NSScreen] {
+        activeScreenPairs().map(\.screen)
+    }
+
+    private func createWallpaperSurface(
+        for screen: NSScreen,
+        spec: SkyObservatoryScreenSpec,
+        level: NSWindow.Level,
+        bgColor: NSColor,
+        useNASA: Bool,
+        language: AppLanguage
+    ) -> SurfaceWindow? {
+        let localRect = NSRect(origin: .zero, size: screen.frame.size)
+        let window = SkyDesktopWallpaperWindow(
+            contentRect: localRect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+            screen: screen
+        )
+        window.level = level
+        window.isOpaque = true
+        window.backgroundColor = bgColor
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.isMovable = false
+        window.isMovableByWindowBackground = false
+        window.hidesOnDeactivate = false
+        window.displaysWhenScreenProfileChanges = true
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        window.setFrame(screen.frame, display: true)
+
+        if useNASA {
+            let photoView = SkyNASAPhotoCanvasView(frame: localRect)
+            photoView.autoresizingMask = [.width, .height]
+            photoView.configure(
+                showHUD: config.wallpaperShowHUD,
+                showCaption: config.nasaPhotoShowCaption,
+                kenBurns: config.nasaPhotoKenBurns,
+                language: language
+            )
+            if let img = currentNASAImage, let photo = currentNASAPhoto {
+                photoView.display(image: img, photo: photo, animated: false)
+            }
+            window.contentView = photoView
+            window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
+                window.setFrame(screen.frame, display: true)
+            }
+            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .nasa(photoView))
+        } else {
+            guard let host = SkyObservatoryWebHost(
+                frame: localRect,
+                surface: .wallpaper,
+                config: config,
+                language: language,
+                allowsInteraction: false
+            ) else {
+                window.close()
+                return nil
+            }
+            window.contentView = host.webView
+            window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
+                window.setFrame(screen.frame, display: true)
+            }
+            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .web(host))
+        }
     }
 
     private func startOrRefreshWallpaperWindows() {
         teardownWallpaperWindows()
-        guard isAvailable, config.wallpaperEnabled else { return }
-
-        let screens = targetWallpaperScreens()
-        guard !screens.isEmpty else { return }
+        let pairs = activeScreenPairs()
+        connectedDisplayCount = pairs.count
+        guard isAvailable, config.wallpaperEnabled, !pairs.isEmpty else { return }
 
         let level = NSWindow.Level(rawValue: SkyObservatoryIdlePolicy.desktopWallpaperWindowLevel())
         let language = L10n.shared.language
@@ -465,51 +603,107 @@ final class SkyObservatoryService: ObservableObject {
         let useNASA = config.wallpaperMode.isNASAPhotoMode
         wallpaperUsesNASAMode = useNASA
 
-        for screen in screens {
-            let window = SkyDesktopWallpaperWindow(
-                contentRect: screen.frame,
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.setFrame(screen.frame, display: false)
-            window.level = level
-            window.isOpaque = true
-            window.backgroundColor = bgColor
-            window.hasShadow = false
-            window.ignoresMouseEvents = true
-            window.isReleasedWhenClosed = false
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        for pair in pairs {
+            if let surface = createWallpaperSurface(
+                for: pair.screen,
+                spec: pair.spec,
+                level: level,
+                bgColor: bgColor,
+                useNASA: useNASA,
+                language: language
+            ) {
+                wallpaperSurfaces.append(surface)
+            }
+        }
 
-            if useNASA {
-                let photoView = SkyNASAPhotoCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
-                photoView.autoresizingMask = [.width, .height]
-                photoView.configure(
-                    showHUD: config.wallpaperShowHUD,
-                    showCaption: config.nasaPhotoShowCaption,
-                    kenBurns: config.nasaPhotoKenBurns,
+        isWallpaperRunning = !wallpaperSurfaces.isEmpty
+        if useNASA {
+            ensureInitialNASAPhotoLoaded()
+        }
+        refreshWallpaperPauseState()
+        updateNASARotationTimer()
+    }
+
+    private func reconcileWallpaperWindows() {
+        let pairs = activeScreenPairs()
+        connectedDisplayCount = pairs.count
+        guard isAvailable, config.wallpaperEnabled else {
+            if !wallpaperSurfaces.isEmpty { teardownWallpaperWindows() }
+            return
+        }
+        guard !pairs.isEmpty else {
+            teardownWallpaperWindows()
+            return
+        }
+
+        let useNASA = config.wallpaperMode.isNASAPhotoMode
+        if wallpaperSurfaces.isEmpty || wallpaperUsesNASAMode != useNASA {
+            startOrRefreshWallpaperWindows()
+            return
+        }
+
+        let currentEntries = wallpaperSurfaces.map { (displayID: $0.displayID, frame: $0.window.frame) }
+        let diff = SkyObservatoryDisplayReconciler.diff(current: currentEntries, targets: pairs.map(\.spec))
+        guard diff.hasChanges else {
+            // Re-affirm ordering & visibility on every active display (e.g. after Space/wake rebuild).
+            for surface in wallpaperSurfaces {
+                surface.window.orderFrontRegardless()
+            }
+            refreshWallpaperPauseState()
+            return
+        }
+
+        let removeSet = Set(diff.removeDisplayIDs)
+        if !removeSet.isEmpty {
+            var kept: [SurfaceWindow] = []
+            for surface in wallpaperSurfaces {
+                if removeSet.contains(surface.displayID) {
+                    surface.renderer.teardown()
+                    surface.window.orderOut(nil)
+                    surface.window.contentView = nil
+                    surface.window.close()
+                } else {
+                    kept.append(surface)
+                }
+            }
+            wallpaperSurfaces = kept
+        }
+
+        let updateByID = Dictionary(
+            diff.updateFrames.map { ($0.displayID, $0.frame) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if !updateByID.isEmpty {
+            for idx in wallpaperSurfaces.indices {
+                let id = wallpaperSurfaces[idx].displayID
+                if let newFrame = updateByID[id] {
+                    wallpaperSurfaces[idx].frame = newFrame
+                    wallpaperSurfaces[idx].window.setFrame(newFrame, display: true)
+                    wallpaperSurfaces[idx].window.orderFrontRegardless()
+                }
+            }
+        }
+
+        if !diff.addScreens.isEmpty {
+            let level = NSWindow.Level(rawValue: SkyObservatoryIdlePolicy.desktopWallpaperWindowLevel())
+            let language = L10n.shared.language
+            let bgColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0)
+            let pairByID = Dictionary(
+                pairs.map { ($0.spec.displayID, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for addedSpec in diff.addScreens {
+                guard let pair = pairByID[addedSpec.displayID] else { continue }
+                if let surface = createWallpaperSurface(
+                    for: pair.screen,
+                    spec: pair.spec,
+                    level: level,
+                    bgColor: bgColor,
+                    useNASA: useNASA,
                     language: language
-                )
-                if let img = currentNASAImage, let photo = currentNASAPhoto {
-                    photoView.display(image: img, photo: photo, animated: false)
+                ) {
+                    wallpaperSurfaces.append(surface)
                 }
-                window.contentView = photoView
-                window.orderBack(nil)
-                wallpaperSurfaces.append(SurfaceWindow(window: window, renderer: .nasa(photoView)))
-            } else {
-                guard let host = SkyObservatoryWebHost(
-                    frame: NSRect(origin: .zero, size: screen.frame.size),
-                    surface: .wallpaper,
-                    config: config,
-                    language: language,
-                    allowsInteraction: false
-                ) else {
-                    window.close()
-                    continue
-                }
-                window.contentView = host.webView
-                window.orderBack(nil)
-                wallpaperSurfaces.append(SurfaceWindow(window: window, renderer: .web(host)))
             }
         }
 
@@ -532,6 +726,7 @@ final class SkyObservatoryService: ObservableObject {
         wallpaperUsesNASAMode = false
         isWallpaperRunning = false
         isWallpaperPaused = false
+        updateFullscreenPollTimer()
         updateNASARotationTimer()
     }
 
@@ -555,31 +750,59 @@ final class SkyObservatoryService: ObservableObject {
     private func refreshWallpaperPauseState() {
         guard !wallpaperSurfaces.isEmpty else {
             isWallpaperPaused = false
+            updateFullscreenPollTimer()
             updateNASARotationTimer()
             return
         }
-        let hasFullscreen = config.wallpaperPauseOnFullscreen ? detectFullscreenAppOnMainSpace() : false
-        let shouldPause = SkyObservatoryIdlePolicy.shouldPauseDesktopWallpaper(
-            isScreenLocked: isScreenLocked,
-            isDisplayAsleep: isDisplayAsleep,
-            isScreenSaverActive: isScreenSaverActive,
-            pauseOnFullscreen: config.wallpaperPauseOnFullscreen,
-            hasFullscreenAppOnScreen: hasFullscreen
-        )
-        isWallpaperPaused = shouldPause
+        let coveredIDs: Set<UInt32> = config.wallpaperPauseOnFullscreen ? detectFullscreenCoveredDisplayIDs() : []
+        var allPaused = true
         for surface in wallpaperSurfaces {
-            surface.renderer.setPaused(shouldPause)
+            let screenPaused = SkyObservatoryIdlePolicy.shouldPauseDesktopWallpaper(
+                isScreenLocked: isScreenLocked,
+                isDisplayAsleep: isDisplayAsleep,
+                isScreenSaverActive: isScreenSaverActive,
+                pauseOnFullscreen: config.wallpaperPauseOnFullscreen,
+                hasFullscreenAppOnScreen: coveredIDs.contains(surface.displayID)
+            )
+            surface.renderer.setPaused(screenPaused)
+            if !screenPaused {
+                allPaused = false
+            }
         }
+        isWallpaperPaused = allPaused
+        updateFullscreenPollTimer()
         updateNASARotationTimer()
     }
 
-    private func detectFullscreenAppOnMainSpace() -> Bool {
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return false }
+    private func updateFullscreenPollTimer() {
+        let shouldPoll = isAvailable
+            && !wallpaperSurfaces.isEmpty
+            && config.wallpaperPauseOnFullscreen
+            && !isScreenLocked
+            && !isDisplayAsleep
+            && !isScreenSaverActive
+        guard shouldPoll else {
+            fullscreenPollTimer?.invalidate()
+            fullscreenPollTimer = nil
+            return
+        }
+        guard fullscreenPollTimer == nil else { return }
+        let timer = Timer(timeInterval: 2.5, repeats: true) { [weak self] _ in
+            self?.refreshWallpaperPauseState()
+        }
+        timer.tolerance = 0.75
+        RunLoop.main.add(timer, forMode: .common)
+        fullscreenPollTimer = timer
+    }
+
+    private func detectFullscreenCoveredDisplayIDs() -> Set<UInt32> {
+        let specs = activeScreenPairs().map(\.spec)
+        guard !specs.isEmpty else { return [] }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return false
+            return []
         }
+        var windowBounds: [CGRect] = []
         for info in list {
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
             if let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid == ownPID { continue }
@@ -587,28 +810,101 @@ final class SkyObservatoryService: ObservableObject {
                owner == "Dock" || owner == "Window Server" || owner == "Finder" {
                 continue
             }
+            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
             guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                   let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else {
                 continue
             }
-            for screen in screens {
-                if bounds.width >= screen.frame.width - 2 && bounds.height >= screen.frame.height - 2 {
-                    return true
-                }
-            }
+            windowBounds.append(bounds)
         }
-        return false
+        return SkyObservatoryDisplayReconciler.fullscreenCoveredDisplayIDs(
+            screens: specs,
+            windowBoundsList: windowBounds
+        )
     }
 
     // MARK: - Live Screen Saver
+
+    private func createScreenSaverSurface(
+        for screen: NSScreen,
+        spec: SkyObservatoryScreenSpec,
+        level: NSWindow.Level,
+        bgColor: NSColor,
+        useNASA: Bool,
+        language: AppLanguage
+    ) -> (surface: SurfaceWindow, window: SkyScreenSaverWindow)? {
+        let localRect = NSRect(origin: .zero, size: screen.frame.size)
+        let window = SkyScreenSaverWindow(
+            contentRect: localRect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false,
+            screen: screen
+        )
+        window.level = level
+        window.isOpaque = true
+        window.backgroundColor = bgColor
+        window.hasShadow = false
+        window.isReleasedWhenClosed = false
+        window.isMovable = false
+        window.isMovableByWindowBackground = false
+        window.hidesOnDeactivate = false
+        window.displaysWhenScreenProfileChanges = true
+        window.animationBehavior = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        window.setFrame(screen.frame, display: true)
+        window.onDismissInput = { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.stopScreenSaver()
+            }
+        }
+
+        if useNASA {
+            let photoView = SkyNASAPhotoCanvasView(frame: localRect)
+            photoView.autoresizingMask = [.width, .height]
+            photoView.configure(
+                showHUD: config.screenSaverShowHUD,
+                showCaption: config.nasaPhotoShowCaption,
+                kenBurns: config.nasaPhotoKenBurns,
+                language: language
+            )
+            if let img = currentNASAImage, let photo = currentNASAPhoto {
+                photoView.display(image: img, photo: photo, animated: false)
+            }
+            window.contentView = photoView
+            window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
+                window.setFrame(screen.frame, display: true)
+            }
+            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .nasa(photoView)), window)
+        } else {
+            guard let host = SkyObservatoryWebHost(
+                frame: localRect,
+                surface: .screenSaver,
+                config: config,
+                language: language,
+                allowsInteraction: false
+            ) else {
+                window.close()
+                return nil
+            }
+            window.contentView = host.webView
+            window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
+                window.setFrame(screen.frame, display: true)
+            }
+            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .web(host)), window)
+        }
+    }
 
     func startScreenSaver(preview: Bool = false) {
         guard isAvailable else { return }
         if isScreenSaverActive { return }
         guard !CleaningModeManager.shared.isActive else { return }
 
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return }
+        let pairs = activeScreenPairs()
+        connectedDisplayCount = pairs.count
+        guard !pairs.isEmpty else { return }
 
         ensureObserversInstalled()
         let useNASA = config.screenSaverMode.isNASAPhotoMode
@@ -621,59 +917,20 @@ final class SkyObservatoryService: ObservableObject {
 
         let language = L10n.shared.language
         let bgColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0)
+        let level = NSWindow.Level(rawValue: SkyObservatoryIdlePolicy.screenSaverWindowLevel())
         var primaryWindow: SkyScreenSaverWindow?
 
-        for screen in screens {
-            let window = SkyScreenSaverWindow(
-                contentRect: screen.frame,
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.setFrame(screen.frame, display: false)
-            window.level = .screenSaver
-            window.isOpaque = true
-            window.backgroundColor = bgColor
-            window.hasShadow = false
-            window.isReleasedWhenClosed = false
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
-            window.onDismissInput = { [weak self] in
-                DispatchQueue.main.async { [weak self] in
-                    self?.stopScreenSaver()
-                }
-            }
-
-            if useNASA {
-                let photoView = SkyNASAPhotoCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
-                photoView.autoresizingMask = [.width, .height]
-                photoView.configure(
-                    showHUD: config.screenSaverShowHUD,
-                    showCaption: config.nasaPhotoShowCaption,
-                    kenBurns: config.nasaPhotoKenBurns,
-                    language: language
-                )
-                if let img = currentNASAImage, let photo = currentNASAPhoto {
-                    photoView.display(image: img, photo: photo, animated: false)
-                }
-                window.contentView = photoView
-                window.orderFrontRegardless()
-                if primaryWindow == nil { primaryWindow = window }
-                screenSaverSurfaces.append(SurfaceWindow(window: window, renderer: .nasa(photoView)))
-            } else {
-                guard let host = SkyObservatoryWebHost(
-                    frame: NSRect(origin: .zero, size: screen.frame.size),
-                    surface: .screenSaver,
-                    config: config,
-                    language: language,
-                    allowsInteraction: false
-                ) else {
-                    window.close()
-                    continue
-                }
-                window.contentView = host.webView
-                window.orderFrontRegardless()
-                if primaryWindow == nil { primaryWindow = window }
-                screenSaverSurfaces.append(SurfaceWindow(window: window, renderer: .web(host)))
+        for pair in pairs {
+            if let created = createScreenSaverSurface(
+                for: pair.screen,
+                spec: pair.spec,
+                level: level,
+                bgColor: bgColor,
+                useNASA: useNASA,
+                language: language
+            ) {
+                if primaryWindow == nil { primaryWindow = created.window }
+                screenSaverSurfaces.append(created.surface)
             }
         }
 
@@ -687,6 +944,13 @@ final class SkyObservatoryService: ObservableObject {
         if let primaryWindow {
             NSApp.activate(ignoringOtherApps: true)
             primaryWindow.makeKeyAndOrderFront(nil)
+        }
+        // Re-order every display's screen saver window above all Spaces/menu bars after app activation.
+        for surface in screenSaverSurfaces {
+            surface.window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(surface.window.frame, surface.frame) {
+                surface.window.setFrame(surface.frame, display: true)
+            }
         }
 
         if !cursorHidden {
@@ -704,6 +968,80 @@ final class SkyObservatoryService: ObservableObject {
 
         updateNASARotationTimer()
         installScreenSaverDismissMonitors(allowGracePeriod: preview)
+    }
+
+    private func reconcileScreenSaverWindows() {
+        guard isScreenSaverActive, isAvailable else { return }
+        let pairs = activeScreenPairs()
+        connectedDisplayCount = pairs.count
+        guard !pairs.isEmpty else {
+            stopScreenSaver()
+            return
+        }
+
+        let currentEntries = screenSaverSurfaces.map { (displayID: $0.displayID, frame: $0.window.frame) }
+        let diff = SkyObservatoryDisplayReconciler.diff(current: currentEntries, targets: pairs.map(\.spec))
+
+        let removeSet = Set(diff.removeDisplayIDs)
+        if !removeSet.isEmpty {
+            var kept: [SurfaceWindow] = []
+            for surface in screenSaverSurfaces {
+                if removeSet.contains(surface.displayID) {
+                    surface.renderer.teardown()
+                    surface.window.orderOut(nil)
+                    surface.window.contentView = nil
+                    surface.window.close()
+                } else {
+                    kept.append(surface)
+                }
+            }
+            screenSaverSurfaces = kept
+        }
+
+        let updateByID = Dictionary(
+            diff.updateFrames.map { ($0.displayID, $0.frame) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if !updateByID.isEmpty {
+            for idx in screenSaverSurfaces.indices {
+                let id = screenSaverSurfaces[idx].displayID
+                if let newFrame = updateByID[id] {
+                    screenSaverSurfaces[idx].frame = newFrame
+                    screenSaverSurfaces[idx].window.setFrame(newFrame, display: true)
+                }
+            }
+        }
+
+        if !diff.addScreens.isEmpty {
+            let level = NSWindow.Level(rawValue: SkyObservatoryIdlePolicy.screenSaverWindowLevel())
+            let language = L10n.shared.language
+            let bgColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0)
+            let pairByID = Dictionary(
+                pairs.map { ($0.spec.displayID, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for addedSpec in diff.addScreens {
+                guard let pair = pairByID[addedSpec.displayID] else { continue }
+                if let created = createScreenSaverSurface(
+                    for: pair.screen,
+                    spec: pair.spec,
+                    level: level,
+                    bgColor: bgColor,
+                    useNASA: screenSaverUsesNASAMode,
+                    language: language
+                ) {
+                    screenSaverSurfaces.append(created.surface)
+                }
+            }
+        }
+
+        if screenSaverSurfaces.isEmpty {
+            stopScreenSaver()
+            return
+        }
+        for surface in screenSaverSurfaces {
+            surface.window.orderFrontRegardless()
+        }
     }
 
     func stopScreenSaver() {
@@ -948,14 +1286,9 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
 
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let rawSize = screen?.frame.size ?? NSSize(width: 1920, height: 1080)
-        let scale = min(2560.0 / max(rawSize.width, 1.0), 1600.0 / max(rawSize.height, 1.0), 1.5)
-        let captureSize = NSSize(
-            width: max(1280, (rawSize.width * scale).rounded()),
-            height: max(720, (rawSize.height * scale).rounded())
-        )
-
+        let pairs = activeScreenPairs()
+        let captureSize = SkyObservatoryDisplayReconciler.snapshotCaptureSize(for: pairs.map(\.spec))
+        let screen = pairs.first?.screen ?? NSScreen.main ?? NSScreen.screens.first
         let origin = screen?.frame.origin ?? .zero
         let offscreenWindow = NSWindow(
             contentRect: NSRect(origin: origin, size: captureSize),
@@ -1114,6 +1447,7 @@ final class SkyObservatoryService: ObservableObject {
             self.activeSnapshotIsSilent = false
             self.isCapturingSnapshot = false
             if applied {
+                self.lastAppliedStaticWallpaperURL = fileURL
                 if safeToSweepOld {
                     self.sweepOldSnapshots(keeping: fileURL)
                 } else if !appliedAllDisplaysMode {
@@ -1131,7 +1465,12 @@ final class SkyObservatoryService: ObservableObject {
                     self.updateLockScreenSyncTimer(forceReschedule: true)
                 }
             } else {
-                try? FileManager.default.removeItem(at: fileURL)
+                let inUseByAnyScreen = NSScreen.screens.contains {
+                    NSWorkspace.shared.desktopImageURL(for: $0)?.standardizedFileURL == fileURL.standardizedFileURL
+                }
+                if !inUseByAnyScreen {
+                    try? FileManager.default.removeItem(at: fileURL)
+                }
                 if !wasSilent {
                     self.statusMessage = nil
                     self.lastError = strings.staticWallpaperFailed
@@ -1224,33 +1563,31 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
 
+        let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+            .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+            .allowClipping: true,
+        ]
         var appliedCount = 0
         for screen in screens {
-            let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
             if (try? NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options)) != nil {
                 appliedCount += 1
             }
         }
         let allCurrentScreensOK = (appliedCount == screens.count)
-        let anyCurrentOK = appliedCount > 0
 
-        if config.wallpaperAllDisplays {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let storeOK = WallpaperStore.setImageOnAllSpaces(url) { [weak self] in
-                    self?.currentSnapshotGeneration() == token
-                }
-                DispatchQueue.main.async {
-                    let applied = anyCurrentOK || storeOK
-                    let safeToSweepOld = SkyObservatoryIdlePolicy.shouldSweepPreviousSnapshots(
-                        applyAllDisplays: true,
-                        allCurrentScreensSucceeded: allCurrentScreensOK,
-                        allSpacesStoreSucceeded: storeOK
-                    )
-                    completion(applied, safeToSweepOld)
-                }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let storeOK = WallpaperStore.setImageOnAllSpaces(url) { [weak self] in
+                self?.currentSnapshotGeneration() == token
             }
-        } else {
-            completion(anyCurrentOK, false)
+            DispatchQueue.main.async {
+                let applied = allCurrentScreensOK || storeOK
+                let safeToSweepOld = SkyObservatoryIdlePolicy.shouldSweepPreviousSnapshots(
+                    applyAllDisplays: true,
+                    allCurrentScreensSucceeded: allCurrentScreensOK,
+                    allSpacesStoreSucceeded: storeOK
+                )
+                completion(applied, safeToSweepOld)
+            }
         }
     }
 
@@ -1265,9 +1602,118 @@ final class SkyObservatoryService: ObservableObject {
 
     // MARK: - Observers & Memory Discipline
 
+    private static let cgDisplayReconfigTrampoline: CGDisplayReconfigurationCallBack = { _, flags, _ in
+        let relevant: CGDisplayChangeSummaryFlags = [
+            .addFlag, .removeFlag, .movedFlag, .setModeFlag,
+            .enabledFlag, .disabledFlag, .desktopShapeChangedFlag,
+            .mirrorFlag, .unMirrorFlag,
+        ]
+        guard !flags.intersection(relevant).isEmpty else { return }
+        DispatchQueue.main.async {
+            SkyObservatoryService.shared.handleDisplayTopologyChange()
+        }
+    }
+
+    private func cancelScheduledDisplayReconciles() {
+        for item in displayReconcileWorks {
+            item.cancel()
+        }
+        displayReconcileWorks.removeAll()
+    }
+
+    private func handleDisplayTopologyChange() {
+        connectedDisplayCount = activeScreenPairs().count
+        guard isAvailable else { return }
+        scheduleDisplayReconcile(includeImmediate: true)
+    }
+
+    private func reapplyStaticWallpaperToAllConnectedDisplaysIfNeeded() {
+        guard isAvailable, !isDisplayAsleep, !isScreenLocked else { return }
+        let pairs = activeScreenPairs()
+        let currentIDs = Set(pairs.map(\.spec.displayID))
+        let newlyAddedIDs = currentIDs.subtracting(knownTopologyDisplayIDs)
+        knownTopologyDisplayIDs = currentIDs
+        guard !pairs.isEmpty else { return }
+        if !config.lockScreenEnabled && newlyAddedIDs.isEmpty {
+            return
+        }
+        let screens = pairs.map(\.screen)
+
+        // Resolve a currently active Sky Observatory static wallpaper file if still in use on any display
+        // (so we never overwrite a wallpaper the user manually changed in System Settings, while still
+        // surviving app relaunches when an existing monitor is displaying our snapshot).
+        let activeSnapshotURL: URL? = {
+            if let url = lastAppliedStaticWallpaperURL,
+               FileManager.default.fileExists(atPath: url.path) {
+                let stillActive = screens.contains {
+                    NSWorkspace.shared.desktopImageURL(for: $0)?.standardizedFileURL == url.standardizedFileURL
+                }
+                if stillActive || config.lockScreenEnabled {
+                    return url
+                }
+            }
+            if let folder = snapshotDirectory()?.standardizedFileURL {
+                for screen in screens {
+                    if let current = NSWorkspace.shared.desktopImageURL(for: screen)?.standardizedFileURL,
+                       current.deletingLastPathComponent() == folder,
+                       current.lastPathComponent.hasPrefix("sky-wallpaper-"),
+                       FileManager.default.fileExists(atPath: current.path) {
+                        return current
+                    }
+                }
+            }
+            return nil
+        }()
+
+        if let url = activeSnapshotURL {
+            let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+                .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+                .allowClipping: true,
+            ]
+            let targetPairs = config.lockScreenEnabled
+                ? pairs
+                : pairs.filter { newlyAddedIDs.contains($0.spec.displayID) }
+            for pair in targetPairs {
+                if NSWorkspace.shared.desktopImageURL(for: pair.screen)?.standardizedFileURL != url.standardizedFileURL {
+                    _ = try? NSWorkspace.shared.setDesktopImageURL(url, for: pair.screen, options: options)
+                }
+            }
+        } else if config.lockScreenEnabled {
+            scheduleLockScreenSync(delay: 0.8)
+        }
+    }
+
+    private func scheduleDisplayReconcile(includeImmediate: Bool) {
+        cancelScheduledDisplayReconciles()
+        let delays: [TimeInterval] = includeImmediate ? [0.15, 0.65, 1.6] : [0.45, 1.4]
+        for (idx, delay) in delays.enumerated() {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.isAvailable else { return }
+                self.connectedDisplayCount = self.activeScreenPairs().count
+                if self.config.wallpaperEnabled {
+                    self.reconcileWallpaperWindows()
+                }
+                if self.isScreenSaverActive {
+                    self.reconcileScreenSaverWindows()
+                }
+                if includeImmediate && idx == delays.count - 1 {
+                    self.reapplyStaticWallpaperToAllConnectedDisplaysIfNeeded()
+                }
+            }
+            displayReconcileWorks.append(work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
     private func ensureObserversInstalled() {
         guard !observersInstalled else { return }
         observersInstalled = true
+
+        if !cgReconfigCallbackInstalled {
+            if CGDisplayRegisterReconfigurationCallback(Self.cgDisplayReconfigTrampoline, nil) == .success {
+                cgReconfigCallbackInstalled = true
+            }
+        }
 
         let nc = NotificationCenter.default
         let wsnc = NSWorkspace.shared.notificationCenter
@@ -1275,12 +1721,7 @@ final class SkyObservatoryService: ObservableObject {
 
         nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            if self.config.wallpaperEnabled && self.isAvailable {
-                self.startOrRefreshWallpaperWindows()
-            }
-            if self.isScreenSaverActive {
-                self.stopScreenSaver()
-            }
+            self.handleDisplayTopologyChange()
         }
 
         wsnc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1293,6 +1734,7 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.isDisplayAsleep = false
             self.refreshWallpaperPauseState()
+            self.scheduleDisplayReconcile(includeImmediate: false)
             self.updateLockScreenSyncTimer()
             self.flushPendingLockScreenSyncIfNeeded()
         }
@@ -1306,11 +1748,18 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.isDisplayAsleep = false
             self.refreshWallpaperPauseState()
+            self.scheduleDisplayReconcile(includeImmediate: false)
             self.updateLockScreenSyncTimer()
             self.flushPendingLockScreenSyncIfNeeded()
         }
         wsnc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.refreshWallpaperPauseState()
+            guard let self else { return }
+            if self.config.wallpaperEnabled && self.isAvailable {
+                for surface in self.wallpaperSurfaces {
+                    surface.window.orderFrontRegardless()
+                }
+            }
+            self.refreshWallpaperPauseState()
         }
         wsnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshWallpaperPauseState()

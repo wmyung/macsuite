@@ -404,11 +404,142 @@ enum SkyObservatoryTests {
             allCurrentScreensSucceeded: false,
             allSpacesStoreSucceeded: true
         ), "previous snapshots are preserved if any display failed")
-        suite.expect(!SkyObservatoryIdlePolicy.shouldSweepPreviousSnapshots(
+        suite.expect(SkyObservatoryIdlePolicy.shouldSweepPreviousSnapshots(
             applyAllDisplays: false,
             allCurrentScreensSucceeded: true,
             allSpacesStoreSucceeded: true
-        ), "previous snapshots are preserved in single-display mode")
+        ) == false, "previous snapshots are preserved in single-display mode")
+
+        // MARK: Multi-Display Coverage & Per-Screen Fullscreen Policy (incl. Extended Auxiliary Displays)
+
+        let legacySingleDisplayJSON = Data("{\"wallpaperEnabled\":true,\"wallpaperAllDisplays\":false}".utf8)
+        let decodedAllDisplays = SkyObservatoryConfig.decode(legacySingleDisplayJSON)
+        suite.expect(decodedAllDisplays.wallpaperAllDisplays,
+                     "SkyObservatoryConfig always enforces all-display coverage even on legacy single-display configs")
+
+        let deskLevel = SkyObservatoryIdlePolicy.desktopWallpaperWindowLevel()
+        suite.expect(deskLevel > Int(CGWindowLevelForKey(.desktopWindow))
+                     && deskLevel < Int(CGWindowLevelForKey(.desktopIconWindow)),
+                     "desktop wallpaper level sits above system WallpaperAgent layer and below desktop icons")
+        suite.expect(SkyObservatoryIdlePolicy.screenSaverWindowLevel() > Int(CGWindowLevelForKey(.screenSaverWindow)),
+                     "screen saver level sits above standard screen saver layer across all monitors")
+
+        let mainSpec = SkyObservatoryScreenSpec(
+            displayID: 1,
+            appKitFrame: CGRect(x: 0, y: 0, width: 3008, height: 846),
+            quartzBounds: CGRect(x: 0, y: 0, width: 3008, height: 846)
+        )
+        let extSpec = SkyObservatoryScreenSpec(
+            displayID: 2,
+            appKitFrame: CGRect(x: 3008, y: 0, width: 1366, height: 1024),
+            quartzBounds: CGRect(x: 3008, y: -178, width: 1366, height: 1024)
+        )
+        let bogusSpec = SkyObservatoryScreenSpec(
+            displayID: 3,
+            appKitFrame: CGRect(x: 0, y: 0, width: 0, height: 0),
+            quartzBounds: CGRect(x: 0, y: 0, width: 0, height: 0)
+        )
+        let validList = SkyObservatoryDisplayReconciler.validScreens(from: [mainSpec, extSpec, extSpec, bogusSpec])
+        suite.expect(validList.count == 2 && validList.map(\.displayID) == [1, 2],
+                     "validScreens deduplicates display IDs and drops zero-size degenerate displays")
+
+        // Multiple displays with missing NSScreenNumber (0) must receive distinct synthetic IDs and never trap in diff()
+        let zeroA = SkyObservatoryScreenSpec(
+            displayID: 0,
+            appKitFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            quartzBounds: CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        )
+        let zeroB = SkyObservatoryScreenSpec(
+            displayID: 0,
+            appKitFrame: CGRect(x: 1920, y: 0, width: 1280, height: 800),
+            quartzBounds: CGRect(x: 1920, y: 0, width: 1280, height: 800)
+        )
+        let syntheticValid = SkyObservatoryDisplayReconciler.validScreens(from: [zeroA, zeroB])
+        let syntheticDiff = SkyObservatoryDisplayReconciler.diff(current: [], targets: [zeroA, zeroB])
+        suite.expect(syntheticValid.count == 2
+                     && syntheticValid[0].displayID != 0
+                     && syntheticValid[1].displayID != 0
+                     && syntheticValid[0].displayID != syntheticValid[1].displayID
+                     && syntheticDiff.addScreens.count == 2,
+                     "displays with missing screen number (0) receive unique synthetic IDs without trapping")
+
+        // A display with ID 0 preceding a real display whose ID equals 0xFFFF_0001 must never steal the real ID
+        let realReserved = SkyObservatoryScreenSpec(
+            displayID: 0xFFFF_0001,
+            appKitFrame: CGRect(x: 1920, y: 0, width: 1280, height: 800),
+            quartzBounds: CGRect(x: 1920, y: 0, width: 1280, height: 800)
+        )
+        let reservedValid = SkyObservatoryDisplayReconciler.validScreens(from: [zeroA, realReserved])
+        suite.expect(reservedValid.count == 2
+                     && reservedValid[0].displayID != 0xFFFF_0001
+                     && reservedValid[1].displayID == 0xFFFF_0001,
+                     "synthetic display IDs skip real display IDs appearing later in the screen list")
+
+        let addDiff = SkyObservatoryDisplayReconciler.diff(
+            current: [(displayID: 1, frame: mainSpec.appKitFrame)],
+            targets: [mainSpec, extSpec]
+        )
+        suite.expect(addDiff.hasChanges && addDiff.addScreens == [extSpec]
+                     && addDiff.removeDisplayIDs.isEmpty && addDiff.updateFrames.isEmpty,
+                     "display reconciler adds newly attached extended auxiliary display without touching primary")
+
+        let resizedExt = SkyObservatoryScreenSpec(
+            displayID: 2,
+            appKitFrame: CGRect(x: 3008, y: 0, width: 1920, height: 1080),
+            quartzBounds: CGRect(x: 3008, y: -234, width: 1920, height: 1080)
+        )
+        let resizeDiff = SkyObservatoryDisplayReconciler.diff(
+            current: [(displayID: 1, frame: mainSpec.appKitFrame), (displayID: 2, frame: extSpec.appKitFrame)],
+            targets: [mainSpec, resizedExt]
+        )
+        suite.expect(resizeDiff.addScreens.isEmpty && resizeDiff.removeDisplayIDs.isEmpty
+                     && resizeDiff.updateFrames == [SkyObservatoryFrameUpdate(displayID: 2, frame: resizedExt.appKitFrame)],
+                     "display reconciler updates resized secondary display frame in place")
+
+        let disconnectDiff = SkyObservatoryDisplayReconciler.diff(
+            current: [(displayID: 1, frame: mainSpec.appKitFrame), (displayID: 2, frame: extSpec.appKitFrame)],
+            targets: [mainSpec]
+        )
+        suite.expect(disconnectDiff.removeDisplayIDs == [2] && disconnectDiff.addScreens.isEmpty,
+                     "display reconciler tears down only disconnected displays")
+
+        let noopDiff = SkyObservatoryDisplayReconciler.diff(
+            current: [(displayID: 1, frame: mainSpec.appKitFrame), (displayID: 2, frame: extSpec.appKitFrame)],
+            targets: [mainSpec, extSpec]
+        )
+        suite.expect(!noopDiff.hasChanges,
+                     "display reconciler is a no-op when all connected displays already match")
+
+        // A large non-fullscreen window on Display 1 (1400x840) must NOT falsely pause smaller Display 2 (1366x1024)
+        let primaryOnlyWindow = CGRect(x: 100, y: 50, width: 1400, height: 800)
+        let coveredNone = SkyObservatoryDisplayReconciler.fullscreenCoveredDisplayIDs(
+            screens: [mainSpec, extSpec],
+            windowBoundsList: [primaryOnlyWindow]
+        )
+        suite.expect(coveredNone.isEmpty,
+                     "non-fullscreen window on primary display does not falsely pause secondary display")
+
+        let fullscreenOnPrimary = CGRect(x: 0, y: 0, width: 3008, height: 846)
+        let coveredPrimaryOnly = SkyObservatoryDisplayReconciler.fullscreenCoveredDisplayIDs(
+            screens: [mainSpec, extSpec],
+            windowBoundsList: [fullscreenOnPrimary]
+        )
+        suite.expect(coveredPrimaryOnly == [1],
+                     "fullscreen app on primary pauses only primary while extended display keeps running")
+
+        let smallPrimary = SkyObservatoryScreenSpec(
+            displayID: 10,
+            appKitFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            quartzBounds: CGRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        let largeExternal = SkyObservatoryScreenSpec(
+            displayID: 11,
+            appKitFrame: CGRect(x: 1440, y: 0, width: 2560, height: 1440),
+            quartzBounds: CGRect(x: 1440, y: 0, width: 2560, height: 1440)
+        )
+        let snapSize = SkyObservatoryDisplayReconciler.snapshotCaptureSize(for: [smallPrimary, largeExternal])
+        suite.expect(snapSize.width >= 2560 && snapSize.height >= 1440,
+                     "static snapshot resolution scales to the largest connected display")
 
         // MARK: Bundled Scientific Assets & Clean License Boundary
 
@@ -455,8 +586,13 @@ enum SkyObservatoryTests {
                      && jsSrc.contains("!contextLost")
                      && jsSrc.contains("skyCamera")
                      && jsSrc.contains("userPaused")
-                     && !jsSrc.contains("Number(CFG.lat) ||"),
-                     "observatory.js imports three.js as ES module, syncs skyCamera, tracks WebGL context loss & userPaused, and preserves zero coordinates")
+                     && jsSrc.contains("isOccludedByEarth")
+                     && jsSrc.contains("dsoLabelParts")
+                     && jsSrc.contains("buildLabelElement")
+                     && jsSrc.contains("visibleHighlights")
+                     && !jsSrc.contains("Number(CFG.lat) ||")
+                     && !jsSrc.contains("if (!ready || document.hidden) return;"),
+                     "observatory.js renders rich stars, constellations, DSOs, and asterisms across all modes without document.hidden stalls")
         let webSrc = (try? String(contentsOfFile: "Sources/Vorssaint/Services/SkyObservatory/SkyObservatoryWebView.swift", encoding: .utf8)) ?? ""
         suite.expect(webSrc.contains("webViewWebContentProcessDidTerminate")
                      && webSrc.contains("removeScriptMessageHandler(forName: \"skyCamera\")"),
@@ -464,8 +600,13 @@ enum SkyObservatoryTests {
         let svcSrc = (try? String(contentsOfFile: "Sources/Vorssaint/Services/SkyObservatory/SkyObservatoryService.swift", encoding: .utf8)) ?? ""
         suite.expect(svcSrc.contains("self?.currentSnapshotGeneration() == token")
                      && svcSrc.contains("window.MACSUITE_SKY.isReady()")
-                     && svcSrc.contains("shouldSweepPreviousSnapshots("),
-                     "SkyObservatoryService guards WallpaperStore cancellation, re-verifies WebGL readiness before snapshot, and gates old-snapshot sweep")
+                     && svcSrc.contains("shouldSweepPreviousSnapshots(")
+                     && svcSrc.contains("constrainFrameRect")
+                     && svcSrc.contains("CGDisplayRegisterReconfigurationCallback")
+                     && svcSrc.contains("reconcileWallpaperWindows")
+                     && svcSrc.contains("reconcileScreenSaverWindows")
+                     && svcSrc.contains("orderFrontRegardless()"),
+                     "SkyObservatoryService reconciles all displays (incl. extended) with unconstrained windows, CGDisplay reconfig hooks, and guarded snapshots")
         let attrSrc = (try? String(contentsOfFile: "Resources/SkyObservatory/ATTRIBUTION.txt", encoding: .utf8)) ?? ""
         suite.expect(attrSrc.contains("Permission is hereby granted, free of charge")
                      && attrSrc.contains("Copyright (c) 2010-2023 three.js authors")

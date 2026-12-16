@@ -329,6 +329,7 @@ struct SkyObservatoryConfig: Codable, Equatable {
 
     func sanitized() -> SkyObservatoryConfig {
         var copy = self
+        copy.wallpaperAllDisplays = true
         copy.location.latitude = SkyObservatoryLocation.clampedLatitude(copy.location.latitude)
         copy.location.longitude = SkyObservatoryLocation.clampedLongitude(copy.location.longitude)
         copy.azimuth = copy.azimuth.isFinite
@@ -757,7 +758,11 @@ enum SkyObservatoryIdlePolicy {
     static let previewGraceSeconds: TimeInterval = 0.45
 
     static func desktopWallpaperWindowLevel() -> Int {
-        Int(CGWindowLevelForKey(.desktopWindow))
+        Int(CGWindowLevelForKey(.desktopWindow)) + 1
+    }
+
+    static func screenSaverWindowLevel() -> Int {
+        Int(CGWindowLevelForKey(.screenSaverWindow)) + 1
     }
 
     static func shouldActivateScreenSaver(
@@ -835,5 +840,155 @@ enum SkyObservatoryIdlePolicy {
             }
         }
         return excess
+    }
+}
+
+/// Pure, testable multi-display surface reconciler & per-screen fullscreen detector.
+/// Ensures live wallpaper and screen saver always cover every active monitor
+/// (primary, external, Sidecar, and extended virtual auxiliary displays) without
+/// recreating healthy surfaces or letting a window on one monitor pause another.
+struct SkyObservatoryScreenSpec: Equatable {
+    let displayID: UInt32
+    let appKitFrame: CGRect
+    let quartzBounds: CGRect
+}
+
+struct SkyObservatoryFrameUpdate: Equatable {
+    let displayID: UInt32
+    let frame: CGRect
+}
+
+struct SkyObservatorySurfaceDiff: Equatable {
+    let removeDisplayIDs: [UInt32]
+    let updateFrames: [SkyObservatoryFrameUpdate]
+    let addScreens: [SkyObservatoryScreenSpec]
+
+    var hasChanges: Bool {
+        !removeDisplayIDs.isEmpty || !updateFrames.isEmpty || !addScreens.isEmpty
+    }
+}
+
+enum SkyObservatoryDisplayReconciler {
+    private static func isValidRect(_ rect: CGRect) -> Bool {
+        rect.origin.x.isFinite && rect.origin.y.isFinite
+            && rect.size.width.isFinite && rect.size.height.isFinite
+            && rect.size.width >= 1.0 && rect.size.height >= 1.0
+    }
+
+    static func validScreens(from screens: [SkyObservatoryScreenSpec]) -> [SkyObservatoryScreenSpec] {
+        let reservedRealIDs = Set(screens.compactMap { $0.displayID != 0 ? $0.displayID : nil })
+        var seen = Set<UInt32>()
+        var result: [SkyObservatoryScreenSpec] = []
+        var syntheticNext: UInt32 = 0xFFFF_0001
+        for screen in screens {
+            guard isValidRect(screen.appKitFrame), isValidRect(screen.quartzBounds) else { continue }
+            var resolvedID = screen.displayID
+            if resolvedID == 0 {
+                while syntheticNext == 0 || reservedRealIDs.contains(syntheticNext) || seen.contains(syntheticNext) {
+                    syntheticNext &+= 1
+                }
+                resolvedID = syntheticNext
+                syntheticNext &+= 1
+            }
+            guard seen.insert(resolvedID).inserted else { continue }
+            if resolvedID == screen.displayID {
+                result.append(screen)
+            } else {
+                result.append(SkyObservatoryScreenSpec(
+                    displayID: resolvedID,
+                    appKitFrame: screen.appKitFrame,
+                    quartzBounds: screen.quartzBounds
+                ))
+            }
+        }
+        return result
+    }
+
+    static func diff(
+        current: [(displayID: UInt32, frame: CGRect)],
+        targets: [SkyObservatoryScreenSpec]
+    ) -> SkyObservatorySurfaceDiff {
+        let validTargets = validScreens(from: targets)
+        let targetByID = Dictionary(
+            validTargets.map { ($0.displayID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let currentByID = Dictionary(
+            current.map { ($0.displayID, $0.frame) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var removeIDs: [UInt32] = []
+        for entry in current where targetByID[entry.displayID] == nil {
+            removeIDs.append(entry.displayID)
+        }
+
+        var updates: [SkyObservatoryFrameUpdate] = []
+        var additions: [SkyObservatoryScreenSpec] = []
+        for target in validTargets {
+            if let existingFrame = currentByID[target.displayID] {
+                if !framesRoughlyEqual(existingFrame, target.appKitFrame) {
+                    updates.append(SkyObservatoryFrameUpdate(displayID: target.displayID, frame: target.appKitFrame))
+                }
+            } else {
+                additions.append(target)
+            }
+        }
+
+        return SkyObservatorySurfaceDiff(
+            removeDisplayIDs: removeIDs,
+            updateFrames: updates,
+            addScreens: additions
+        )
+    }
+
+    static func framesRoughlyEqual(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 0.5) -> Bool {
+        abs(a.origin.x - b.origin.x) < tolerance
+            && abs(a.origin.y - b.origin.y) < tolerance
+            && abs(a.size.width - b.size.width) < tolerance
+            && abs(a.size.height - b.size.height) < tolerance
+    }
+
+    /// Returns the subset of display IDs actually covered by a fullscreen window on that same display,
+    /// using Quartz global coordinates (`CGDisplayBounds` vs `kCGWindowBounds`).
+    static func fullscreenCoveredDisplayIDs(
+        screens: [SkyObservatoryScreenSpec],
+        windowBoundsList: [CGRect],
+        tolerance: CGFloat = 2.0
+    ) -> Set<UInt32> {
+        let valid = validScreens(from: screens)
+        guard !valid.isEmpty, !windowBoundsList.isEmpty else { return [] }
+        var covered = Set<UInt32>()
+        for screen in valid {
+            let db = screen.quartzBounds
+            let minW = max(1.0, db.width - tolerance)
+            let minH = max(1.0, db.height - tolerance)
+            for wb in windowBoundsList {
+                guard isValidRect(wb) else { continue }
+                let overlap = wb.intersection(db)
+                if !overlap.isNull && overlap.width >= minW && overlap.height >= minH {
+                    covered.insert(screen.displayID)
+                    break
+                }
+            }
+        }
+        return covered
+    }
+
+    /// Picks a crisp static snapshot resolution based on the largest connected display
+    /// so lock-screen and static wallpapers stay sharp across all monitors.
+    static func snapshotCaptureSize(
+        for screens: [SkyObservatoryScreenSpec],
+        maxWidth: CGFloat = 2880.0,
+        maxHeight: CGFloat = 1800.0
+    ) -> CGSize {
+        let valid = validScreens(from: screens)
+        let best = valid.max(by: { ($0.appKitFrame.width * $0.appKitFrame.height) < ($1.appKitFrame.width * $1.appKitFrame.height) })
+        let rawSize = best?.appKitFrame.size ?? CGSize(width: 1920, height: 1080)
+        let scale = min(maxWidth / max(rawSize.width, 1.0), maxHeight / max(rawSize.height, 1.0), 1.5)
+        return CGSize(
+            width: max(1280, (rawSize.width * scale).rounded()),
+            height: max(720, (rawSize.height * scale).rounded())
+        )
     }
 }

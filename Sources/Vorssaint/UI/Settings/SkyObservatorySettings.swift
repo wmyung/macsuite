@@ -244,6 +244,15 @@ struct SkyObservatorySettings: View {
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
+                        if !photo.catalogId.isEmpty {
+                            Text("✦ \(photo.catalogId)")
+                                .font(.caption2.monospaced().weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.cyan.opacity(0.42), in: Capsule())
+                        }
+
                         Text(photo.credit)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)
@@ -377,7 +386,18 @@ struct SkyObservatorySettings: View {
                 }
             }
 
-            Toggle(strings.wallpaperAllDisplaysToggle, isOn: binding(\.wallpaperAllDisplays))
+            HStack(spacing: 8) {
+                Label(strings.wallpaperAllDisplaysToggle, systemImage: "display.2")
+                    .font(.callout)
+                Spacer()
+                let count = max(1, service.connectedDisplayCount)
+                Text(isKo ? "현재 \(count)대 적용" : "\(count) display\(count == 1 ? "" : "s")")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+            }
 
             if !service.config.wallpaperMode.isNASAPhotoMode {
                 HStack {

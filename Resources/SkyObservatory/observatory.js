@@ -129,6 +129,7 @@ import * as THREE from './three.js';
   const hudDate = document.getElementById('hudDate');
   const hudMode = document.getElementById('hudMode');
   const hudPlace = document.getElementById('hudPlace');
+  const hudSky = document.getElementById('hudSky');
   const fallbackEl = document.getElementById('fallback');
 
   const initSnapshotParam = (() => {
@@ -217,10 +218,42 @@ import * as THREE from './three.js';
   let STARS = null;
   let CONS = [];
   let ASTERS = [];
+  let DSOS = [];
   const NAMED = { list: [], byI: new Map() };
   let ST = null;
   let eclBuiltFor = 0;
   let dirty = true;
+  let visibleHighlights = { planets: [], cons: [], stars: [], dsos: [] };
+
+  // Supplemental catalog metadata (distance in light-years & category) for iconic Messier/NGC landmarks.
+  // Standard public astronomical catalog facts; merged cleanly with bundled data/const.json DSO entries.
+  const DSO_META = {
+    M31: { kind: 'galaxy', ly: 2540000 },
+    M42: { kind: 'nebula', ly: 1344 },
+    M45: { kind: 'cluster', ly: 444 },
+    M44: { kind: 'cluster', ly: 577 },
+    M13: { kind: 'cluster', ly: 22200 },
+    M8: { kind: 'nebula', ly: 4100 },
+    M57: { kind: 'nebula', ly: 2570 },
+    M27: { kind: 'nebula', ly: 1360 },
+    M51: { kind: 'galaxy', ly: 31000000 },
+    M81: { kind: 'galaxy', ly: 11800000 },
+    M22: { kind: 'cluster', ly: 10600 },
+    'NGC 869/884': { kind: 'cluster', ly: 7500 },
+    'NGC 5139': { kind: 'cluster', ly: 17000 },
+    LMC: { kind: 'galaxy', ly: 163000 },
+    SMC: { kind: 'galaxy', ly: 200000 },
+  };
+  const EXTRA_DSOS = [
+    ['M1', '게 성운', 'Crab Nebula', 83.6331, 22.0145, 8.4, 'nebula', 6500],
+    ['M16', '독수리 성운', 'Eagle Nebula', 274.700, -13.807, 6.0, 'nebula', 5700],
+    ['M20', '삼렬 성운', 'Trifid Nebula', 270.675, -23.030, 6.3, 'nebula', 4100],
+    ['M33', '삼각형자리 은하', 'Triangulum Galaxy', 23.4621, 30.6599, 5.7, 'galaxy', 2730000],
+    ['M104', '솜브레로 은하', 'Sombrero Galaxy', 189.9976, -11.6231, 8.0, 'galaxy', 31100000],
+    ['NGC 3372', '용골자리 성운', 'Carina Nebula', 161.265, -59.867, 1.0, 'nebula', 8500],
+    ['M7', '프톨레마이오스 성단', 'Ptolemy Cluster', 268.467, -34.793, 3.3, 'cluster', 980],
+    ['M6', '나비 성단', 'Butterfly Cluster', 265.083, -32.217, 4.2, 'cluster', 1600],
+  ];
 
   // Simulated clock (defaults to live wall clock; supports timeScale >= 1)
   let simAnchorWall = Date.now();
@@ -257,6 +290,16 @@ import * as THREE from './three.js';
       }
       const r = Math.hypot(x, y, z) || 1;
       c.cen = [x / r, y / r, z / r];
+    }
+    for (const a of ASTERS) {
+      let x = 0, y = 0, z = 0;
+      for (const i of a.set) {
+        x += STARS.v[i * 3];
+        y += STARS.v[i * 3 + 1];
+        z += STARS.v[i * 3 + 2];
+      }
+      const r = Math.hypot(x, y, z) || 1;
+      a.cen = [x / r, y / r, z / r];
     }
   }
 
@@ -309,7 +352,27 @@ import * as THREE from './three.js';
       const i = STARS.byHr.get(+hr);
       if (i == null) continue;
       const [en, ko] = st.names[hr];
-      NAMED.list.push({ i, en, ko, mag: STARS.mag[i] });
+      const row = rows[i];
+      const plx = Number(row[7]) || 0;
+      const ly = plx >= 0.2 ? (3261.56 / plx) : null;
+      const sp = typeof row[8] === 'string' ? row[8].trim() : '';
+      const desig = typeof row[9] === 'string' ? row[9].trim() : '';
+      const con = typeof row[10] === 'string' ? row[10].trim() : '';
+      const rCol = Math.round(clamp(STARS.col[i * 3], 0.35, 1) * 255);
+      const gCol = Math.round(clamp(STARS.col[i * 3 + 1], 0.35, 1) * 255);
+      const bCol = Math.round(clamp(STARS.col[i * 3 + 2], 0.35, 1) * 255);
+      NAMED.list.push({
+        i,
+        hr: +hr,
+        en,
+        ko,
+        mag: STARS.mag[i],
+        ly,
+        sp,
+        desig,
+        con,
+        hex: `rgb(${rCol},${gCol},${bCol})`,
+      });
     }
     NAMED.list.sort((a, b) => a.mag - b.mag);
     NAMED.byI = new Map(NAMED.list.map((x) => [x.i, x]));
@@ -319,12 +382,47 @@ import * as THREE from './three.js';
       const set = [...new Set(idx.flat())];
       return { ab: c.ab, en: c.en, ko: c.ko, idx, set, cen: [0, 0, 0] };
     });
-    ASTERS = (co.asters || []).map((a) => ({
-      ko: a.ko,
-      en: a.en,
-      idx: a.l.map(([x, y]) => [STARS.byHr.get(x), STARS.byHr.get(y)])
-        .filter(([x, y]) => x != null && y != null),
-    }));
+    ASTERS = (co.asters || []).map((a) => {
+      const idx = a.l.map(([x, y]) => [STARS.byHr.get(x), STARS.byHr.get(y)])
+        .filter(([x, y]) => x != null && y != null);
+      const set = [...new Set(idx.flat())];
+      return { ko: a.ko, en: a.en, idx, set, cen: [0, 0, 0] };
+    });
+    const dsoSeen = new Set();
+    DSOS = [];
+    for (const d of (co.dso || [])) {
+      const id = String(d[0] || '');
+      if (!id || dsoSeen.has(id)) continue;
+      dsoSeen.add(id);
+      const meta = DSO_META[id] || { kind: 'dso', ly: null };
+      DSOS.push({
+        id,
+        ko: String(d[1] || id),
+        en: String(d[2] || id),
+        ra: Number(d[3]) || 0,
+        dec: Number(d[4]) || 0,
+        mag: Number(d[5]) || 6.0,
+        kind: meta.kind,
+        ly: meta.ly,
+        v: A.vecRD(Number(d[3]) || 0, Number(d[4]) || 0),
+      });
+    }
+    for (const d of EXTRA_DSOS) {
+      if (dsoSeen.has(d[0])) continue;
+      dsoSeen.add(d[0]);
+      DSOS.push({
+        id: d[0],
+        ko: d[1],
+        en: d[2],
+        ra: d[3],
+        dec: d[4],
+        mag: d[5],
+        kind: d[6],
+        ly: d[7],
+        v: A.vecRD(d[3], d[4]),
+      });
+    }
+    DSOS.sort((a, b) => a.mag - b.mag);
     updateCentroids();
   }
 
@@ -1305,11 +1403,15 @@ vec3 refr(vec3 d){
     P.pl.geometry.attributes.position.needsUpdate = true;
     P.pl.geometry.attributes.aMag.needsUpdate = true;
 
-    // Visual distinction between Celestial Sphere ('space') and Live Earth ('earth')
+    // Visual distinction between Celestial Sphere ('space') and Live Earth ('earth'),
+    // while preserving subtle constellations and planets in Earth mode for rich sky context.
     P.mw.visible = CFG.showMilkyWay;
     P.mw.material.uniforms.uI.value = isEarthMode ? 0.58 : 0.55;
-    P.pl.visible = CFG.showPlanets && !isEarthMode;
-    P.con.visible = CFG.showConstellations && !isEarthMode;
+    P.pl.visible = CFG.showPlanets;
+    P.plMat.uniforms.uPx.value = PR();
+    P.plMat.uniforms.uTime.value = now / 1000;
+    P.con.visible = CFG.showConstellations;
+    P.conMat.uniforms.uAlpha.value = isEarthMode ? 0.34 : 0.62;
     P.eq.visible = !isEarthMode;
     P.equ.visible = !isEarthMode;
     P.ecl.visible = !isEarthMode;
@@ -1334,22 +1436,154 @@ vec3 refr(vec3 d){
     P.cam.lookAt(0, 0, 0);
   }
 
-  // ---------------- Labels ----------------
-  const LB = { pool: [], used: 0, rects: [] };
+  // ---------------- Labels (Rich Observatory Atlas Typography) ----------------
+  const LB = { pool: [], used: 0, rects: [], hudRect: null, sizeCache: new Map() };
   const _v = new THREE.Vector3();
   const _w = new THREE.Vector3();
-  const textW = (t) => {
+  const _oc = new THREE.Vector3();
+  const _od = new THREE.Vector3();
+
+  const textW = (t, scale = 1.0) => {
+    if (!t) return 0;
     let w = 0;
-    for (const ch of t) w += ch.charCodeAt(0) > 0x2e80 ? 12 : 6.8;
-    return w;
+    for (const ch of t) w += ch.charCodeAt(0) > 0x2e80 ? 11.4 : 6.4;
+    return w * scale;
   };
-  function lbAdd(text, x, y, cls, force) {
-    if (x < -40 || y < -16 || x > VW + 40 || y > VH + 16) return;
-    const w = textW(text);
-    const r = [x + 6, y - 8, x + 6 + w, y + 8];
-    if (!force) {
+
+  function formatMag(mag) {
+    if (!Number.isFinite(mag)) return '';
+    return CFG.lang === 'en' ? `${mag.toFixed(1)}m` : `${mag.toFixed(1)}등`;
+  }
+
+  function formatLY(ly) {
+    if (!Number.isFinite(ly) || ly <= 0) return '';
+    if (CFG.lang === 'en') {
+      if (ly >= 1000000) return `${(ly / 1000000).toFixed(1)}M ly`;
+      if (ly >= 10000) return `${Math.round(ly / 1000)}k ly`;
+      if (ly >= 100) return `${Math.round(ly)} ly`;
+      return `${ly.toFixed(1)} ly`;
+    }
+    if (ly >= 10000) {
+      const man = ly / 10000;
+      return man >= 100 ? `${Math.round(man)}만광년` : `${man.toFixed(1)}만광년`;
+    }
+    if (ly >= 100) return `${Math.round(ly).toLocaleString('ko-KR')}광년`;
+    return `${ly.toFixed(1)}광년`;
+  }
+
+  function dsoSymbol(kind) {
+    if (kind === 'galaxy') return '◎';
+    if (kind === 'nebula') return '✦';
+    return '◇';
+  }
+
+  function planetHex(id) {
+    const c = PCOL[id];
+    if (!c) return '#ffe7a8';
+    return `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
+  }
+
+  function buildLabelElement(el, opts) {
+    const key = `${opts.cls}|${opts.dot || ''}|${opts.sym || ''}|${opts.tag || ''}|${opts.name || ''}|${opts.sub || ''}`;
+    if (el._k === key) return;
+    el._k = key;
+    el.className = 'lb ' + opts.cls;
+    while (el.firstChild) el.removeChild(el.firstChild);
+    if (opts.dot) {
+      const d = document.createElement('span');
+      d.className = 'dot';
+      d.style.color = opts.dot;
+      d.style.backgroundColor = opts.dot;
+      el.appendChild(d);
+    }
+    if (opts.sym) {
+      const s = document.createElement('span');
+      s.className = 'sym';
+      s.textContent = opts.sym;
+      el.appendChild(s);
+    }
+    if (opts.tag) {
+      const tg = document.createElement('span');
+      tg.className = 'tag';
+      tg.textContent = opts.tag;
+      el.appendChild(tg);
+    }
+    if (opts.name) {
+      const nm = document.createElement('span');
+      nm.className = 'name';
+      nm.textContent = opts.name;
+      el.appendChild(nm);
+    }
+    if (opts.sub) {
+      const sb = document.createElement('span');
+      sb.className = 'sub';
+      sb.textContent = opts.sub;
+      el.appendChild(sb);
+    }
+  }
+
+  function estimateLabelWidth(opts, compact) {
+    const scale = compact ? 0.88 : 1.0;
+    let w = 0;
+    if (opts.dot) w += 9;
+    if (opts.sym) w += 13;
+    if (opts.tag) w += textW(opts.tag, 0.85 * scale) + 14;
+    if (opts.name) w += textW(opts.name, scale);
+    if (opts.sub) w += textW(opts.sub, 0.86 * scale) + 6;
+    return w;
+  }
+
+  function rectsOverlap(a, b) {
+    return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+  }
+
+  function lbAddRich(x, y, opts, force = false, centered = false) {
+    const compact = VW < 720 || VH < 420;
+    const cls = compact ? `${opts.cls} compact` : opts.cls;
+    const finalOpts = { ...opts, cls };
+    const key = `${finalOpts.cls}|${finalOpts.dot || ''}|${finalOpts.sym || ''}|${finalOpts.tag || ''}|${finalOpts.name || ''}|${finalOpts.sub || ''}`;
+    const cached = LB.sizeCache.get(key);
+    const w = cached ? cached[0] : estimateLabelWidth(finalOpts, compact);
+    const h = cached ? cached[1] : (compact ? 14 : 17);
+    const padX = compact ? 5 : 8;
+    const padY = compact ? 3 : 5;
+    const lx = centered ? (x - w / 2) : (x + 7);
+    let ly = y - h / 2;
+
+    if (lx + w < 6 || ly + h < 6 || lx > VW - 6 || ly > VH - 6) return false;
+    if (!force && (lx < 4 || lx + w > VW - 4 || ly < 4 || ly + h > VH - 4)) return false;
+
+    const makeRect = (yPos) => [lx - padX, yPos - padY, lx + w + padX, yPos + h + padY];
+    let r = makeRect(ly);
+    if (force) {
+      // High-priority labels (Sun, Moon, Observer, Cardinals) never overlap the HUD card
+      // and search non-colliding vertical offsets (including clearing above the HUD if needed).
+      const offsets = [0, -(h + 8), (h + 8), -(h + 8) * 2, (h + 8) * 2];
+      const candYs = offsets.map((dy) => clamp(ly + dy, 4, Math.max(4, VH - h - 4)));
+      if (LB.hudRect && rectsOverlap(r, LB.hudRect)) {
+        const aboveHudY = LB.hudRect[1] - h - padY - 6;
+        if (aboveHudY >= 4) candYs.push(aboveHudY);
+      }
+      let placedClean = false;
+      for (const candY of candYs) {
+        const candR = makeRect(candY);
+        let hits = false;
+        for (const q of LB.rects) {
+          if (rectsOverlap(candR, q)) { hits = true; break; }
+        }
+        if (!hits) {
+          ly = candY;
+          r = candR;
+          placedClean = true;
+          break;
+        }
+      }
+      if (!placedClean && LB.hudRect && rectsOverlap(r, LB.hudRect)) {
+        return false;
+      }
+    } else {
       for (const q of LB.rects) {
-        if (r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]) return;
+        if (rectsOverlap(r, q)) return false;
       }
     }
     LB.rects.push(r);
@@ -1360,13 +1594,25 @@ vec3 refr(vec3 d){
       LB.pool.push(el);
     }
     LB.used++;
-    if (el._t !== text) { el.textContent = text; el._t = text; }
-    if (el._c !== cls) { el.className = 'lb ' + cls; el._c = cls; }
-    el.style.transform = `translate(${(x + 6).toFixed(1)}px,${(y - 8).toFixed(1)}px)`;
+    buildLabelElement(el, finalOpts);
+    el.style.transform = `translate(${lx.toFixed(1)}px,${ly.toFixed(1)}px)`;
     el.style.display = '';
+    if (!cached) {
+      const mw = el.offsetWidth;
+      const mh = el.offsetHeight;
+      if (mw > 0 && mh > 0) {
+        if (LB.sizeCache.size > 600) LB.sizeCache.clear();
+        LB.sizeCache.set(key, [mw, mh]);
+      }
+    }
+    return true;
+  }
+
+  function lbAdd(text, x, y, cls, force) {
+    return lbAddRich(x, y, { cls, name: text }, force, false);
   }
   function lbCenter(text, x, y, cls) {
-    lbAdd(text, x - textW(text) / 2 - 6, y, cls, true);
+    return lbAddRich(x, y, { cls, name: text }, true, true);
   }
   function scr(cam, p) {
     _v.copy(p).project(cam);
@@ -1384,10 +1630,108 @@ vec3 refr(vec3 d){
     return alt > landAlt(az) + 0.2;
   }
 
+  /// Returns true when the line of sight from `camPos` to `worldPoint` passes through
+  /// the Earth + atmosphere sphere at the origin (preventing background star/constellation
+  /// labels from cluttering across Earth's surface in Earth & Celestial Sphere modes).
+  function isOccludedByEarth(camPos, worldPoint, radius = 1.14) {
+    _od.copy(worldPoint).sub(camPos);
+    const segLenSq = _od.lengthSq();
+    if (segLenSq < 1e-6) return false;
+    _oc.copy(camPos);
+    const t = clamp(-_oc.dot(_od) / segLenSq, 0, 1);
+    if (t <= 0 || t >= 1) return false;
+    _oc.addScaledVector(_od, t);
+    return _oc.lengthSq() < radius * radius;
+  }
+
+  function starLabelParts(s, rich, compact) {
+    const primary = CFG.lang === 'en' ? s.en : (s.ko || s.en);
+    const isMajor = s.mag <= 1.65;
+    let sub = '';
+    if (!compact) {
+      if (rich && s.mag <= 2.45) {
+        const bits = [];
+        if (s.desig && s.con) bits.push(`${s.desig} ${s.con}`);
+        bits.push(formatMag(s.mag));
+        if (s.ly) bits.push(formatLY(s.ly));
+        sub = bits.join(' · ');
+      } else if (rich && s.mag <= 3.6) {
+        const bits = [];
+        if (s.desig && s.con) bits.push(`${s.desig} ${s.con}`);
+        bits.push(formatMag(s.mag));
+        sub = bits.join(' · ');
+      } else if (s.mag <= 3.6) {
+        sub = formatMag(s.mag);
+      }
+    } else if (isMajor) {
+      const bits = [formatMag(s.mag)];
+      if (s.ly) bits.push(formatLY(s.ly));
+      sub = bits.join(' · ');
+    } else if (s.mag <= 3.0) {
+      sub = formatMag(s.mag);
+    }
+    return {
+      cls: isMajor ? 'star major' : 'star',
+      dot: s.hex,
+      name: primary,
+      sub,
+    };
+  }
+
+  function conLabelParts(c, rich, compact) {
+    const primary = conName(c);
+    let sub = '';
+    if (!compact && rich) {
+      sub = CFG.lang === 'en' ? c.ab : c.en;
+    }
+    return { cls: 'con', name: primary, sub };
+  }
+
+  function dsoLabelParts(d, rich, compact) {
+    const primary = CFG.lang === 'en' ? d.en : d.ko;
+    const sub = (!compact && rich && d.ly) ? formatLY(d.ly) : '';
+    return {
+      cls: 'dso',
+      sym: dsoSymbol(d.kind),
+      tag: d.id,
+      name: primary,
+      sub,
+    };
+  }
+
+  function moonLabelParts(moon, compact) {
+    const phase = A.moonPhaseName ? A.moonPhaseName(moon, CFG.lang !== 'en') : '';
+    const pct = `${Math.round(moon.illum * 100)}%`;
+    const sub = compact ? pct : (phase ? `${phase} · ${pct}` : pct);
+    return {
+      cls: 'moon',
+      dot: '#fff5d1',
+      name: bodyName('moon'),
+      sub,
+    };
+  }
+
   function drawLabels() {
     LB.used = 0;
     LB.rects = [];
+    LB.hudRect = null;
+    visibleHighlights = { planets: [], cons: [], stars: [], dsos: [] };
+
+    // Reserve the visible HUD card box so celestial labels never hide underneath it.
+    if (CFG.showHUD && hudEl && hudEl.classList.contains('show')) {
+      const hr = hudEl.getBoundingClientRect();
+      if (hr.width > 0 && hr.height > 0) {
+        const box = [hr.left - 10, hr.top - 10, hr.right + 10, hr.bottom + 10];
+        LB.hudRect = box;
+        LB.rects.push(box);
+      }
+    }
+
     if (CFG.showLabels && ST) {
+      const compact = VW < 720 || VH < 420;
+      const rich = VW >= 820 && VH >= 480;
+      const maxLabels = compact ? 26 : Math.min(110, Math.max(52, Math.floor((VW * VH) / 22000)));
+
       if (activeMode === 'ground') {
         const C = CFG.lang === 'en' ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] : ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
         for (let k = 0; k < 8; k++) {
@@ -1400,67 +1744,192 @@ vec3 refr(vec3 d){
           for (const id of ['sun', 'moon', ...A.PLANETS]) {
             const b = ST.bodies[id];
             if (!b) continue;
-            if (id !== 'sun' && id !== 'moon' && b.mag > mlim + 0.5) continue;
+            if (id !== 'sun' && id !== 'moon' && b.mag > Math.max(mlim + 1.2, 5.8)) continue;
             const w = refrW(b.world);
             if (!visibleGround(w)) continue;
             const p = groundScr(w);
-            if (p) lbAdd(bodyName(id), p[0] + (id === 'moon' || id === 'sun' ? 10 : 2), p[1], id === 'moon' ? 'moon' : id === 'sun' ? 'sun' : 'pl', false);
+            if (!p) continue;
+            if (id === 'moon') {
+              lbAddRich(p[0] + 10, p[1], moonLabelParts(b, compact), true, false);
+            } else if (id === 'sun') {
+              lbAddRich(p[0] + 10, p[1], { cls: 'sun', dot: '#ffd478', name: bodyName('sun') }, true, false);
+            } else {
+              const placed = lbAddRich(p[0] + 3, p[1], {
+                cls: 'pl',
+                dot: planetHex(id),
+                name: bodyName(id),
+                sub: formatMag(b.mag),
+              }, false, false);
+              if (placed) visibleHighlights.planets.push(bodyName(id));
+            }
           }
         }
-        const starLim = clamp(1.3 + 1.6 * Math.log10(90 / viewState.fov), 1.1, 4.2);
+        // Iconic Deep-Sky Objects (Nebulae, Galaxies, Star Clusters)
+        for (const d of DSOS) {
+          if (LB.used >= maxLabels) break;
+          if (d.mag > Math.max(mlim + 2.8, 8.8) && viewState.fov > 55) continue;
+          const w = starW(d.v);
+          if (!visibleGround(w)) continue;
+          const p = groundScr(w);
+          if (p && lbAddRich(p[0] + 2, p[1], dsoLabelParts(d, rich, compact), false, false)) {
+            visibleHighlights.dsos.push(d.id);
+          }
+        }
+        // Major 1st-magnitude bright stars first (rich metadata)
+        const starLim = clamp(2.85 + 1.8 * Math.log10(90 / viewState.fov), 2.3, 4.6);
+        const effStarLim = Math.max(starLim, Math.min(mlim, 3.6));
         for (const s of NAMED.list) {
-          if (s.mag > starLim || s.mag > mlim) break;
+          if (LB.used >= maxLabels) break;
+          if (s.mag > 1.75) break;
           const w = starW(sv(s.i));
           if (!visibleGround(w)) continue;
           const p = groundScr(w);
-          if (p) lbAdd(CFG.lang === 'en' ? s.en : (s.ko || s.en), p[0], p[1], 'star', false);
+          if (p && lbAddRich(p[0], p[1], starLabelParts(s, rich, compact), false, false)) {
+            visibleHighlights.stars.push(CFG.lang === 'en' ? s.en : (s.ko || s.en));
+          }
         }
+        // Seasonal Asterisms (Big Dipper, Summer/Winter/Spring Triangle, Great Square)
         if (CFG.showConstellations && viewState.fov < 130) {
+          for (const a of ASTERS) {
+            if (LB.used >= maxLabels) break;
+            const w = starW(a.cen);
+            if (!visibleGround(w)) continue;
+            const p = groundScr(w);
+            if (p) {
+              lbAddRich(p[0], p[1] - 10, {
+                cls: 'aster',
+                sym: '△',
+                name: CFG.lang === 'en' ? a.en : a.ko,
+              }, false, true);
+            }
+          }
+          // All 88 Constellations
           for (const c of CONS) {
+            if (LB.used >= maxLabels) break;
             const w = starW(c.cen);
             if (!visibleGround(w)) continue;
             const p = groundScr(w);
-            if (p) lbAdd(conName(c), p[0] - textW(conName(c)) / 2 - 6, p[1], 'con', false);
+            if (p && lbAddRich(p[0], p[1], conLabelParts(c, rich, compact), false, true)) {
+              visibleHighlights.cons.push(conName(c));
+            }
           }
         }
-      } else if (activeMode === 'space') {
+        // Secondary Named Stars (up to effStarLim)
+        for (const s of NAMED.list) {
+          if (LB.used >= maxLabels) break;
+          if (s.mag <= 1.75) continue;
+          if (s.mag > effStarLim) break;
+          const w = starW(sv(s.i));
+          if (!visibleGround(w)) continue;
+          const p = groundScr(w);
+          if (p) {
+            lbAddRich(p[0], p[1], starLabelParts(s, rich, compact), false, false);
+          }
+        }
+      } else if (activeMode === 'space' || activeMode === 'earth') {
+        const isEarth = activeMode === 'earth';
         const SMP = A.mulMM(SM, ST.P);
+        const camPos = P.cam.position;
+        const camLen = camPos.length();
+        const earthGuardRadius = isEarth ? 1.18 : 1.08;
+        const projectCelestial = (unitEqVec) => {
+          const worldPt = toV3(unitEqVec).multiplyScalar(SPH);
+          if (camLen > SPH * 1.02 && worldPt.dot(camPos) < -SPH * 0.15) return null;
+          if (isOccludedByEarth(camPos, worldPt, earthGuardRadius)) return null;
+          return scr(P.cam, worldPt);
+        };
+
         if (CFG.showObserverMarker) {
           const o = new THREE.Vector3();
           P.obs.getWorldPosition(o);
-          const po = scr(P.cam, o.clone().multiplyScalar(1.04));
-          if (po && o.clone().sub(P.cam.position).dot(o) < 0) lbAdd('● ' + CFG.locationName, po[0] + 4, po[1], 'sun', true);
+          const po = scr(P.cam, o.clone().multiplyScalar(1.05));
+          if (po && o.clone().sub(camPos).dot(o) < 0) {
+            lbAddRich(po[0] + 6, po[1], { cls: 'sun', dot: '#ffd478', name: CFG.locationName }, true, false);
+          }
         }
-        const ps = scr(P.cam, P.sun.position);
-        if (ps) lbAdd(bodyName('sun'), ps[0] + 10, ps[1], 'sun', true);
-        const pm = scr(P.cam, new THREE.Vector3().setFromMatrixPosition(P.moon.matrix));
-        if (pm) lbAdd(bodyName('moon'), pm[0] + 8, pm[1], 'moon', true);
+
+        if (!isOccludedByEarth(camPos, P.sun.position, earthGuardRadius)) {
+          const ps = scr(P.cam, P.sun.position);
+          if (ps) lbAddRich(ps[0] + 10, ps[1], { cls: 'sun', dot: '#ffd478', name: bodyName('sun') }, true, false);
+        }
+
+        const moonWorld = new THREE.Vector3().setFromMatrixPosition(P.moon.matrix);
+        if (!isOccludedByEarth(camPos, moonWorld, 1.04)) {
+          const pm = scr(P.cam, moonWorld);
+          if (pm) lbAddRich(pm[0] + 8, pm[1], moonLabelParts(ST.bodies.moon, compact), true, false);
+        }
+
         if (CFG.showPlanets) {
           for (const p of A.PLANETS) {
-            const q = scr(P.cam, toV3(A.mulMV(SM, ST.bodies[p].eq)).multiplyScalar(SPH));
-            if (q) lbAdd(bodyName(p), q[0], q[1], 'pl', false);
+            const b = ST.bodies[p];
+            if (!b) continue;
+            const q = projectCelestial(A.mulMV(SM, b.eq));
+            if (q && lbAddRich(q[0] + 2, q[1], {
+              cls: 'pl',
+              dot: planetHex(p),
+              name: bodyName(p),
+              sub: formatMag(b.mag),
+            }, false, false)) {
+              visibleHighlights.planets.push(bodyName(p));
+            }
           }
         }
+
+        // Deep-Sky Objects around Earth / Celestial Sphere
+        for (const d of DSOS) {
+          if (LB.used >= maxLabels) break;
+          if (d.mag > (isEarth ? 6.5 : 8.5)) continue;
+          const q = projectCelestial(A.mulMV(SMP, d.v));
+          if (q && lbAddRich(q[0] + 2, q[1], dsoLabelParts(d, rich, compact), false, false)) {
+            visibleHighlights.dsos.push(d.id);
+          }
+        }
+
+        // Bright 1st-magnitude named stars
+        const spaceStarLim = isEarth
+          ? (compact ? 2.1 : 3.25)
+          : clamp(2.5 + 1.6 * Math.log10(20 / Math.max(3, P.orb.d)), 2.3, 4.0);
         for (const s of NAMED.list) {
-          if (s.mag > 1.2) break;
-          const q = scr(P.cam, toV3(A.mulMV(SMP, sv(s.i))).multiplyScalar(SPH));
-          if (q) lbAdd(CFG.lang === 'en' ? s.en : (s.ko || s.en), q[0], q[1], 'star', false);
-        }
-        if (CFG.showConstellations) {
-          for (const c of CONS) {
-            const q = scr(P.cam, toV3(A.mulMV(SMP, c.cen)).multiplyScalar(SPH));
-            if (q) lbAdd(conName(c), q[0] - textW(conName(c)) / 2, q[1], 'con', false);
+          if (LB.used >= maxLabels) break;
+          if (s.mag > 1.75) break;
+          const q = projectCelestial(A.mulMV(SMP, sv(s.i)));
+          if (q && lbAddRich(q[0], q[1], starLabelParts(s, rich, compact), false, false)) {
+            visibleHighlights.stars.push(CFG.lang === 'en' ? s.en : (s.ko || s.en));
           }
         }
-      } else if (activeMode === 'earth') {
-        if (CFG.showObserverMarker) {
-          const o = new THREE.Vector3();
-          P.obs.getWorldPosition(o);
-          const po = scr(P.cam, o.clone().multiplyScalar(1.04));
-          if (po && o.clone().sub(P.cam.position).dot(o) < 0) lbAdd('● ' + CFG.locationName, po[0] + 6, po[1], 'sun', true);
+
+        // Seasonal Asterisms & All 88 Constellations
+        if (CFG.showConstellations) {
+          for (const a of ASTERS) {
+            if (LB.used >= maxLabels) break;
+            const q = projectCelestial(A.mulMV(SMP, a.cen));
+            if (q) {
+              lbAddRich(q[0], q[1] - 9, {
+                cls: 'aster',
+                sym: '△',
+                name: CFG.lang === 'en' ? a.en : a.ko,
+              }, false, true);
+            }
+          }
+          for (const c of CONS) {
+            if (LB.used >= maxLabels) break;
+            const q = projectCelestial(A.mulMV(SMP, c.cen));
+            if (q && lbAddRich(q[0], q[1], conLabelParts(c, rich, compact), false, true)) {
+              visibleHighlights.cons.push(conName(c));
+            }
+          }
         }
-        const pm = scr(P.cam, new THREE.Vector3().setFromMatrixPosition(P.moon.matrix));
-        if (pm) lbAdd(bodyName('moon'), pm[0] + 8, pm[1], 'moon', false);
+
+        // Secondary named stars filling remaining open sky cleanly
+        for (const s of NAMED.list) {
+          if (LB.used >= maxLabels) break;
+          if (s.mag <= 1.75) continue;
+          if (s.mag > spaceStarLim) break;
+          const q = projectCelestial(A.mulMV(SMP, sv(s.i)));
+          if (q) {
+            lbAddRich(q[0], q[1], starLabelParts(s, rich, compact), false, false);
+          }
+        }
       }
     }
     for (let i = LB.used; i < LB.pool.length; i++) {
@@ -1468,7 +1937,7 @@ vec3 refr(vec3 d){
     }
   }
 
-  // ---------------- HUD (Screen Saver optional clock/location) ----------------
+  // ---------------- HUD (Screen Saver optional clock/location/sky digest) ----------------
   let lastHudSec = -1;
   function updateHUD() {
     hudEl.classList.toggle('show', !!CFG.showHUD);
@@ -1492,9 +1961,32 @@ vec3 refr(vec3 d){
       earth: L('실시간 지구', 'Live Earth'),
     };
     hudMode.textContent = modeTitles[activeMode] || modeTitles.ground;
-    const moonPct = ST ? Math.round(ST.bodies.moon.illum * 100) : null;
-    const moonInfo = moonPct != null ? ` · ${L('달', 'Moon')} ${moonPct}%` : '';
+    const moon = ST ? ST.bodies.moon : null;
+    const moonPhase = moon && A.moonPhaseName ? A.moonPhaseName(moon, CFG.lang !== 'en') : '';
+    const moonPct = moon ? Math.round(moon.illum * 100) : null;
+    const moonInfo = moonPct != null
+      ? ` · ${moonPhase || L('달', 'Moon')} ${moonPct}%`
+      : '';
     hudPlace.textContent = `${CFG.locationName}${moonInfo}`;
+
+    if (hudSky) {
+      const chunks = [];
+      if (visibleHighlights.planets.length) {
+        chunks.push(`${L('행성', 'Planets')} ${visibleHighlights.planets.slice(0, 4).join('·')}`);
+      }
+      if (visibleHighlights.cons.length) {
+        chunks.push(`${L('별자리', 'Constellations')} ${visibleHighlights.cons.slice(0, 4).join('·')}`);
+      }
+      if (visibleHighlights.stars.length) {
+        chunks.push(`${L('주요 별', 'Bright Stars')} ${visibleHighlights.stars.slice(0, 4).join('·')}`);
+      }
+      if (visibleHighlights.dsos.length) {
+        chunks.push(`${L('심우주', 'Deep Sky')} ${visibleHighlights.dsos.slice(0, 3).join('·')}`);
+      }
+      const line = chunks.join('  |  ');
+      hudSky.textContent = line;
+      hudSky.classList.toggle('show', line.length > 0);
+    }
   }
 
   // ---------------- Interactive Drag/Zoom & Camera Sync (Settings Preview) ----------------
@@ -1779,7 +2271,7 @@ vec3 refr(vec3 d){
       const delayMs = Math.max(250, intervalMs - elapsedMs);
       periodicTimerId = setTimeout(() => {
         periodicTimerId = null;
-        if (paused || !ready || document.hidden || !isPeriodicMode()) return;
+        if (paused || !ready || !isPeriodicMode()) return;
         lastPeriodicRenderAt = Date.now();
         lastComputeAt = 0;
         renderFrame(performance.now(), 0);
@@ -1835,7 +2327,7 @@ vec3 refr(vec3 d){
       return;
     }
     rafId = requestAnimationFrame(tick);
-    if (!ready || document.hidden) return;
+    if (!ready) return;
     const minInterval = 1000 / Math.max(5, CFG.fps);
     const elapsed = now - lastFrameAt;
     if (!dirty && elapsed < minInterval) return;
