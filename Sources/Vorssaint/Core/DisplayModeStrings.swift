@@ -23,6 +23,8 @@ struct DisplayModeStrings {
     let virtualActivationModeLabel: String
     let virtualHiDPILabel: String
     let virtualRefreshRateLabel: String
+    let virtualSleepProtectLabel: String
+    let virtualHiDPIMirrorLabel: String
     let tailscaleDisplaySectionTitle: String
     let tailscaleDisplayPresetLabel: String
     let tailscaleDisplayPlacementLabel: String
@@ -49,6 +51,8 @@ struct DisplayModeStrings {
         virtualActivationModeLabel: String = "Virtual Display Mode",
         virtualHiDPILabel: String = "HiDPI (Retina 2× Scaling)",
         virtualRefreshRateLabel: String = "Virtual Refresh Rate",
+        virtualSleepProtectLabel: String = "Disconnect on Sleep & Reconnect on Wake",
+        virtualHiDPIMirrorLabel: String = "Crisp HiDPI Mirroring",
         tailscaleDisplaySectionTitle: String = "Tailscale Secondary Monitor",
         tailscaleDisplayPresetLabel: String = "Device / Resolution Preset",
         tailscaleDisplayPlacementLabel: String = "Monitor Position",
@@ -74,6 +78,8 @@ struct DisplayModeStrings {
         self.virtualActivationModeLabel = virtualActivationModeLabel
         self.virtualHiDPILabel = virtualHiDPILabel
         self.virtualRefreshRateLabel = virtualRefreshRateLabel
+        self.virtualSleepProtectLabel = virtualSleepProtectLabel
+        self.virtualHiDPIMirrorLabel = virtualHiDPIMirrorLabel
         self.tailscaleDisplaySectionTitle = tailscaleDisplaySectionTitle
         self.tailscaleDisplayPresetLabel = tailscaleDisplayPresetLabel
         self.tailscaleDisplayPlacementLabel = tailscaleDisplayPlacementLabel
@@ -106,6 +112,8 @@ extension FeatureStrings {
                 virtualActivationModeLabel: "가상 디스플레이 동작 방식",
                 virtualHiDPILabel: "HiDPI (Retina 2× 선명하게)",
                 virtualRefreshRateLabel: "가상 디스플레이 주사율",
+                virtualSleepProtectLabel: "잠자기 시 자동 분리 · 깨어나면 재연결",
+                virtualHiDPIMirrorLabel: "선명한 HiDPI 미러링",
                 tailscaleDisplaySectionTitle: "Tailscale 보조 모니터 (iPad · iPhone · Mac · Windows)",
                 tailscaleDisplayPresetLabel: "기기 · 해상도 프리셋",
                 tailscaleDisplayPlacementLabel: "보조 모니터 배치 위치",

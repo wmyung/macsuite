@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.18.0:
+  - **External Monitor Crisp HiDPI Mirroring & Virtual Display Sleep/Wake Protection (`VirtualDisplaySupport` / `VirtualDisplayService` / `DisplayModeService` / `DisplayModeSettings`)**:
+    - **1-Click External Monitor HiDPI Mirroring**: Mirror any physical non-HiDPI external monitor (1080p, QHD 1440p, 3440×1440 ultrawide, etc.) onto an aspect-ratio-matched 2× HiDPI virtual display (`CGConfigureDisplayMirrorOfDisplay`) with fractional scale chips (`100%`, `85%`, `75%`, `67%`, `50%`), automatic 15-second floating rollback HUD confirmation, and guaranteed unmirror-before-teardown safety.
+    - **Sleep / Wake Safe Disconnect & Reconnect**: Observes `NSWorkspace.willSleepNotification` and `NSWorkspace.didWakeNotification` to cleanly unmirror and detach the virtual display before Mac sleep, then restore automatically after wake — preventing macOS sleep/wake black screens, broken mirror sets, and WindowServer freezes.
+    - **Instant Pause / Reconnect Toggle**: Disconnect or reconnect the virtual display (and any active HiDPI mirror) in one click without losing saved resolution, activation mode, or mirror preferences.
 - MacSuite v1.17.3:
   - **Repository-Wide Trademark & Legal Compliance Hygiene**:
     - Standardized Notch Bar naming (`Notch Bar` / `노치 바` / localized equivalents) across UI strings, all 15 localizations, search keywords, and documentation.

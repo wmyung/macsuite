@@ -300,6 +300,119 @@ enum DisplayModeTests {
         recovery.reset()
         suite.expect(recovery.recentTerminations.isEmpty, "reset clears recorded termination history")
 
+        // MARK: - External Monitor HiDPI Mirroring Scale Steps & Safety Guards
+
+        let steps1080 = VirtualDisplayHiDPIMirrorSupport.scaleSteps(nativePixelWidth: 1920, nativePixelHeight: 1080)
+        suite.expect(steps1080.first?.width == 1920 && steps1080.first?.height == 1080 && steps1080.first?.hiDPI == true,
+                     "1080p external monitor gets crisp 1920x1080 HiDPI (3840x2160 backing) as 100% step")
+        suite.expect(steps1080.allSatisfy { $0.width % 2 == 0 && $0.height % 2 == 0 && $0.backingWidth <= 7680 && $0.backingHeight <= 4320 },
+                     "all 1080p HiDPI mirror steps have even dimensions within 8K backing limit")
+        suite.expect(steps1080.count >= 4, "1080p monitor exposes multiple fractional HiDPI steps (100/85/75/67%)")
+
+        let steps1440 = VirtualDisplayHiDPIMirrorSupport.scaleSteps(nativePixelWidth: 2560, nativePixelHeight: 1440)
+        suite.expect(steps1440.contains(where: { $0.percent == 100 && $0.width == 2560 && $0.height == 1440 && $0.backingWidth == 5120 }),
+                     "1440p QHD external monitor exposes 2560x1440 HiDPI (5120x2880 backing)")
+        suite.expect(steps1440.contains(where: { $0.percent == 75 && $0.width == 1920 && $0.height == 1080 }),
+                     "1440p QHD external monitor exposes exact 1920x1080 HiDPI at 75%")
+
+        let stepsUltrawide = VirtualDisplayHiDPIMirrorSupport.scaleSteps(nativePixelWidth: 3440, nativePixelHeight: 1440)
+        suite.expect(stepsUltrawide.first?.width == 3440 && stepsUltrawide.first?.height == 1440 && stepsUltrawide.first?.backingWidth == 6880,
+                     "3440x1440 ultrawide monitor exposes 3440x1440 HiDPI (6880x2880 backing)")
+
+        // Tier cap: if a Mac only allows 5120x2880 backing, 3440x1440 100% (6880px) is skipped cleanly and 75% (2580x1080 -> 5160px) too, falling back to <=5120px step.
+        let stepsUltrawideCapped = VirtualDisplayHiDPIMirrorSupport.scaleSteps(
+            nativePixelWidth: 3440, nativePixelHeight: 1440,
+            maxBackingWidth: 5120, maxBackingHeight: 2880
+        )
+        suite.expect(!stepsUltrawideCapped.isEmpty && stepsUltrawideCapped.allSatisfy { $0.backingWidth <= 5120 && $0.backingHeight <= 2880 },
+                     "HiDPI mirror steps strictly respect active GPU max backing pixel tier")
+        suite.expect(VirtualDisplayHiDPIMirrorSupport.defaultScaleStep(
+            nativePixelWidth: 3440, nativePixelHeight: 1440,
+            maxBackingWidth: 5120, maxBackingHeight: 2880
+        )?.backingWidth ?? 99999 <= 5120, "defaultScaleStep picks highest fitting HiDPI step when 100% exceeds tier")
+
+        // Mirror eligibility safety checks
+        let physSnap = DisplayIdentitySnapshot(
+            displayID: 10, vendorID: 0x10AC, modelID: 0x4156, serialNumber: 12345,
+            isActive: true, isAsleep: false, isBuiltIn: false, mirrorsDisplayID: 0
+        )
+        let virtualSnap = DisplayIdentitySnapshot(
+            displayID: 99, vendorID: VirtualDisplayIdentity.vendorID,
+            modelID: VirtualDisplayIdentity.productID, serialNumber: VirtualDisplayIdentity.serialNumber,
+            isActive: true, isAsleep: false, isBuiltIn: false, mirrorsDisplayID: 0
+        )
+        let placeholderSnap = DisplayIdentitySnapshot(
+            displayID: 77, vendorID: VirtualDisplayIdentity.headlessPlaceholderVendor,
+            modelID: VirtualDisplayIdentity.headlessPlaceholderModel, serialNumber: 0,
+            isActive: true, isAsleep: false, isBuiltIn: false, mirrorsDisplayID: 0
+        )
+        let mirroredPhysSnap = DisplayIdentitySnapshot(
+            displayID: 10, vendorID: 0x10AC, modelID: 0x4156, serialNumber: 12345,
+            isActive: true, isAsleep: false, isBuiltIn: false, mirrorsDisplayID: 99
+        )
+        let inactivePhysSnap = DisplayIdentitySnapshot(
+            displayID: 11, vendorID: 0x10AC, modelID: 0x4156, serialNumber: 12346,
+            isActive: false, isAsleep: false, isBuiltIn: false, mirrorsDisplayID: 0
+        )
+        suite.expect(VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay(physSnap, activeVirtualDisplayID: 99),
+                     "real active external physical monitor is eligible for HiDPI mirroring")
+        suite.expect(!VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay(inactivePhysSnap, activeVirtualDisplayID: 99),
+                     "inactive/disabled display is rejected from HiDPI mirroring")
+        suite.expect(!VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay(virtualSnap, activeVirtualDisplayID: 99),
+                     "virtual display can never mirror onto itself")
+        suite.expect(!VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay(placeholderSnap, activeVirtualDisplayID: 99),
+                     "macOS unkn/virt headless placeholder is rejected from mirroring")
+        suite.expect(VirtualDisplayHiDPIMirrorSupport.isMirroredToVirtual(mirroredPhysSnap, activeVirtualDisplayID: 99)
+                     && !VirtualDisplayHiDPIMirrorSupport.isMirroredToVirtual(virtualSnap, activeVirtualDisplayID: 99),
+                     "detects physical monitor actively mirrored onto our virtual display")
+
+        // MARK: - Sleep / Wake Disconnect & Reconnect State Machine
+
+        var lifecycle = VirtualDisplayLifecycleState()
+        suite.expect(lifecycle.allowsActivation(activationMode: .alwaysOn, hasPhysicalDisplay: true),
+                     "fresh lifecycle allows alwaysOn activation")
+        suite.expect(lifecycle.beginSleep(disconnectOnSleepEnabled: true, isActive: true, isMirrored: true)
+                     && lifecycle.isSuspendedForSleep
+                     && !lifecycle.allowsActivation(activationMode: .alwaysOn, hasPhysicalDisplay: true),
+                     "beginSleep suspends active/mirrored virtual display when sleep protection is enabled")
+        suite.expect(lifecycle.finishWake(activationMode: .alwaysOn)
+                     && !lifecycle.isSuspendedForSleep
+                     && lifecycle.allowsActivation(activationMode: .alwaysOn, hasPhysicalDisplay: true),
+                     "finishWake clears isSuspendedForSleep and re-enables virtual display & mirror restoration")
+
+        // User temporary pause survives sleep/wake without unsolicited reconnect
+        lifecycle.isTemporarilyDisconnected = true
+        suite.expect(!lifecycle.allowsActivation(activationMode: .alwaysOn, hasPhysicalDisplay: false),
+                     "paused virtual display stays disconnected")
+        suite.expect(!lifecycle.beginSleep(disconnectOnSleepEnabled: true, isActive: false, isMirrored: false),
+                     "already-paused virtual display does not enter sleep suspension")
+        suite.expect(!lifecycle.finishWake(activationMode: .alwaysOn)
+                     && lifecycle.isTemporarilyDisconnected
+                     && !lifecycle.allowsActivation(activationMode: .alwaysOn, hasPhysicalDisplay: false),
+                     "paused virtual display remains paused after wake")
+
+        suite.expect(VirtualDisplaySleepPolicy.shouldDisconnectOnSleep(
+            disconnectOnSleepEnabled: true, isActive: true, isMirrored: false
+        ), "disconnects active virtual display on sleep when sleep protection is enabled")
+        suite.expect(VirtualDisplaySleepPolicy.shouldDisconnectOnSleep(
+            disconnectOnSleepEnabled: true, isActive: false, isMirrored: true
+        ), "disconnects mirrored virtual display on sleep when sleep protection is enabled")
+        suite.expect(!VirtualDisplaySleepPolicy.shouldDisconnectOnSleep(
+            disconnectOnSleepEnabled: false, isActive: true, isMirrored: true
+        ), "keeps virtual display attached on sleep when sleep protection is disabled")
+        suite.expect(!VirtualDisplaySleepPolicy.shouldDisconnectOnSleep(
+            disconnectOnSleepEnabled: true, isActive: false, isMirrored: false
+        ), "does nothing on sleep when virtual display is already inactive")
+        suite.expect(VirtualDisplaySleepPolicy.shouldReconnectOnWake(
+            suspendedForSleep: true, activationMode: .alwaysOn, temporarilyDisconnected: false
+        ), "reconnects suspended virtual display on wake when activation mode is active")
+        suite.expect(!VirtualDisplaySleepPolicy.shouldReconnectOnWake(
+            suspendedForSleep: true, activationMode: .alwaysOn, temporarilyDisconnected: true
+        ), "respects user temporary disconnect pause across wake")
+        suite.expect(!VirtualDisplaySleepPolicy.shouldReconnectOnWake(
+            suspendedForSleep: true, activationMode: .off, temporarilyDisconnected: false
+        ), "never reconnects on wake if activation mode is off")
+
         // MARK: - CSystemBridge Virtual Display Null-Safety & Runtime Probe
 
         suite.expect(macsuite_virtual_display_get_id(nil) == 0, "null virtual display handle returns ID 0")

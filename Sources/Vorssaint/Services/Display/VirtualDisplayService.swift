@@ -27,6 +27,48 @@ final class VirtualDisplayService: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var statusNote: String?
     @Published private(set) var isTransitioning: Bool = false
+    @Published private(set) var disconnectOnSleepEnabled: Bool = true
+    @Published private(set) var isTemporarilyDisconnected: Bool = false
+    @Published private(set) var isSuspendedForSleep: Bool = false
+    @Published private(set) var mirroredPhysicalDisplayID: CGDirectDisplayID?
+    @Published private(set) var mirroredPhysicalMonitorKey: String = ""
+    @Published private(set) var mirroredPhysicalDisplayName: String = ""
+    @Published private(set) var mirroredNativeWidth: Int = 0
+    @Published private(set) var mirroredNativeHeight: Int = 0
+
+    var isHiDPIMirroringActive: Bool {
+        isActive && mirroredPhysicalDisplayID != nil
+    }
+
+    var mirrorScaleSteps: [VirtualDisplayHiDPIScaleStep] {
+        guard mirroredNativeWidth > 0, mirroredNativeHeight > 0 else { return [] }
+        let maxW = Int(activeMaxPixelTier?.maxPixelsWide ?? 7680)
+        let maxH = Int(activeMaxPixelTier?.maxPixelsHigh ?? 4320)
+        return VirtualDisplayHiDPIMirrorSupport.scaleSteps(
+            nativePixelWidth: mirroredNativeWidth,
+            nativePixelHeight: mirroredNativeHeight,
+            maxBackingWidth: maxW,
+            maxBackingHeight: maxH
+        )
+    }
+
+    private struct MirrorRollbackBaseline {
+        let previousActivationMode: VirtualDisplayActivationMode
+        let previousConfirmedSpec: TargetSpec
+        let previousMirrorKey: String
+        let previousMirrorName: String
+        let previousMirrorNativeWidth: Int
+        let previousMirrorNativeHeight: Int
+    }
+
+    private struct PendingMirrorAttachment {
+        let physicalDisplayID: CGDirectDisplayID
+        let monitorKey: String
+        let displayName: String
+        let nativeWidth: Int
+        let nativeHeight: Int
+        let requireConfirmationHUD: Bool
+    }
 
     private struct TargetSpec: Equatable {
         let width: Int
@@ -50,18 +92,25 @@ final class VirtualDisplayService: ObservableObject {
         let previousCustomResolutions: [VirtualDisplayCustomResolution]?
         /// Prevents infinite recursion if restoring the previous virtual display also fails.
         let isRecoveryFallback: Bool
+        /// Optional physical monitor to mirror onto this virtual display once modes materialize.
+        let mirrorAttachment: PendingMirrorAttachment?
+        /// Extra required resolutions (e.g., aspect-matched HiDPI scale steps) to include in the mode table.
+        let extraRequiredResolutions: [VirtualDisplayCustomResolution]
     }
 
     private var handle: MacSuiteVirtualDisplayRef?
     private var activeToken: UInt64 = 0
     private var isStarted: Bool = false
     private var isReconfigCallbackRegistered: Bool = false
+    private var willSleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var reconcileWorkItem: DispatchWorkItem?
     private var settleWorkItem: DispatchWorkItem?
     private var recoveryWorkItem: DispatchWorkItem?
     private var selfMutationSuppressUntil: Date = .distantPast
     private var recoveryPolicy = VirtualDisplayRecoveryPolicy()
+    private var lifecycleState = VirtualDisplayLifecycleState()
+    private var unconfirmedMirrorBaseline: MirrorRollbackBaseline?
 
     /// Last user-confirmed resolution persisted in UserDefaults. Never overwritten by staged or
     /// unconfirmed trial selections, guaranteeing safe recovery and rollback baselines.
@@ -98,32 +147,88 @@ final class VirtualDisplayService: ObservableObject {
             let err = CGDisplayRegisterReconfigurationCallback(Self.reconfigurationTrampoline, nil)
             isReconfigCallbackRegistered = (err == .success)
         }
+        if willSleepObserver == nil {
+            willSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleWillSleep()
+            }
+        }
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                self?.scheduleReconcile(delay: Self.wakeReconcileDelaySeconds)
+                self?.handleDidWake()
             }
         }
         reconcileNow()
     }
 
     func stop() {
-        guard isStarted || handle != nil else { return }
+        guard isStarted || handle != nil || mirroredPhysicalDisplayID != nil else { return }
         isStarted = false
+        lifecycleState = VirtualDisplayLifecycleState()
+        isSuspendedForSleep = false
+        isTemporarilyDisconnected = false
+        unconfirmedMirrorBaseline = nil
         cancelPendingTimers()
         if isReconfigCallbackRegistered {
             CGDisplayRemoveReconfigurationCallback(Self.reconfigurationTrampoline, nil)
             isReconfigCallbackRegistered = false
         }
+        if let obs = willSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            willSleepObserver = nil
+        }
         if let obs = wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             wakeObserver = nil
         }
-        teardownHandle()
+        teardownHandle(forceOnUnmirrorFailure: true)
         setTransitioning(false)
+    }
+
+    private func handleWillSleep() {
+        guard isStarted, isSupported else { return }
+        if unconfirmedMirrorBaseline != nil {
+            // Discard any unconfirmed 15s trial mirror before sleep so wake never persists it silently.
+            _ = restoreMirrorRollbackBaseline(physicalDisplayID: mirroredPhysicalDisplayID)
+        }
+        guard lifecycleState.beginSleep(
+            disconnectOnSleepEnabled: disconnectOnSleepEnabled,
+            isActive: isActive || handle != nil,
+            isMirrored: mirroredPhysicalDisplayID != nil
+        ) else {
+            return
+        }
+        cancelPendingTimers()
+        isSuspendedForSleep = lifecycleState.isSuspendedForSleep
+        teardownHandle(forceOnUnmirrorFailure: true)
+        setTransitioning(false)
+    }
+
+    private func handleDidWake() {
+        guard isStarted, isSupported else { return }
+        reconcileWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.resumeFromWakeAndReconcile()
+        }
+        reconcileWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.wakeReconcileDelaySeconds, execute: item)
+    }
+
+    private func resumeFromWakeAndReconcile() {
+        reconcileWorkItem = nil
+        guard isStarted, isSupported else { return }
+        let shouldReconcile = lifecycleState.finishWake(activationMode: activationMode)
+        isSuspendedForSleep = lifecycleState.isSuspendedForSleep
+        if shouldReconcile {
+            reconcileNow()
+        }
     }
 
     // MARK: - User Actions
@@ -149,6 +254,16 @@ final class VirtualDisplayService: ObservableObject {
             activationMode = mode
         }
         UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.virtualDisplayActivationMode)
+        if mode == .off {
+            lifecycleState = VirtualDisplayLifecycleState()
+            isTemporarilyDisconnected = false
+            isSuspendedForSleep = false
+            unconfirmedMirrorBaseline = nil
+            clearSavedMirrorPreferences()
+        } else {
+            lifecycleState.isTemporarilyDisconnected = false
+            isTemporarilyDisconnected = false
+        }
 
         if !isStarted && AppFeature.displayMode.isAvailable {
             start()
@@ -305,9 +420,375 @@ final class VirtualDisplayService: ObservableObject {
             desired: TargetSpec(width: custom.width, height: custom.height, hiDPI: false, hz: 60),
             rollbackTarget: priorSpec,
             previousCustomResolutions: previousListForRecovery ?? customResolutions,
-            isRecoveryFallback: false
+            isRecoveryFallback: false,
+            mirrorAttachment: nil,
+            extraRequiredResolutions: []
         )
         activateVirtualDisplay(context: context)
+    }
+
+    // MARK: - Sleep/Wake Protection, Quick Disconnect & HiDPI Mirroring
+
+    func setDisconnectOnSleep(_ enabled: Bool) {
+        if disconnectOnSleepEnabled != enabled {
+            disconnectOnSleepEnabled = enabled
+        }
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.virtualDisplayDisconnectOnSleep)
+    }
+
+    /// Instantly disconnects or reconnects the virtual display (and any active HiDPI mirror)
+    /// without erasing saved resolution, mode, or mirror preferences.
+    func toggleTemporaryDisconnect() {
+        let isKo = L10n.shared.language == .ko
+        guard isSupported, !isTransitioning, activationMode != .off else { return }
+        lastError = nil
+        statusNote = nil
+        if isTemporarilyDisconnected {
+            lifecycleState.isTemporarilyDisconnected = false
+            lifecycleState.isSuspendedForSleep = false
+            isTemporarilyDisconnected = false
+            isSuspendedForSleep = false
+            reconcileNow()
+            statusNote = isKo ? "가상 디스플레이를 다시 연결했습니다." : "Reconnected virtual display."
+        } else {
+            if unconfirmedMirrorBaseline != nil {
+                guard restoreMirrorRollbackBaseline(physicalDisplayID: mirroredPhysicalDisplayID) else {
+                    lastError = isKo
+                        ? "미확정 미러링을 되돌리지 못해 가상 디스플레이 분리를 취소했습니다."
+                        : "Could not revert the unconfirmed mirror trial; cancelled virtual display disconnect."
+                    return
+                }
+            }
+            if !breakMirroringSilently() {
+                lastError = isKo
+                    ? "물리 모니터의 미러링 해제에 실패해 가상 디스플레이 분리를 취소했습니다."
+                    : "Could not unmirror the physical display; cancelled virtual display disconnect to keep the screen safe."
+                return
+            }
+            lifecycleState.isTemporarilyDisconnected = true
+            lifecycleState.isSuspendedForSleep = false
+            isTemporarilyDisconnected = true
+            isSuspendedForSleep = false
+            cancelPendingTimers()
+            teardownHandle(forceOnUnmirrorFailure: false)
+            setTransitioning(false)
+            DisplayModeService.shared.refresh()
+            statusNote = isKo
+                ? "가상 디스플레이를 일시 분리했습니다. 설정은 유지됩니다."
+                : "Virtual display paused. Your configuration is preserved."
+        }
+    }
+
+    /// Creates/reconfigures the virtual display with aspect-ratio-matched HiDPI modes for a physical
+    /// monitor and mirrors the physical monitor onto the virtual display under 15-second rollback HUD.
+    func enableHiDPIMirroring(
+        for physicalDisplayID: CGDirectDisplayID,
+        displayName: String,
+        nativePixelWidth: Int,
+        nativePixelHeight: Int
+    ) {
+        let isKo = L10n.shared.language == .ko
+        guard isSupported else {
+            lastError = isKo
+                ? "이 macOS 버전에서는 가상 디스플레이 API를 사용할 수 없습니다."
+                : "Virtual display API is unavailable on this macOS version."
+            return
+        }
+        guard !isTransitioning else { return }
+        lastError = nil
+        statusNote = nil
+
+        // Never overwrite or drop an un-revertible pending display rollback slot.
+        guard DisplayModeService.shared.revertPendingRevertIfOtherDisplay(nil) else {
+            lastError = isKo
+                ? "이전 화면 변경을 되돌리지 못해 HiDPI 미러링을 시작할 수 없습니다."
+                : "Could not revert a prior pending display change; cancelled HiDPI mirroring."
+            return
+        }
+
+        let snapshots = Self.captureDisplaySnapshots()
+        guard let physSnap = snapshots.first(where: { $0.displayID == physicalDisplayID }),
+              VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay(physSnap, activeVirtualDisplayID: activeDisplayID) else {
+            lastError = isKo
+                ? "선택한 모니터는 HiDPI 미러링 대상으로 사용할 수 없습니다."
+                : "Selected display cannot be mirrored onto the virtual display."
+            return
+        }
+
+        let steps = VirtualDisplayHiDPIMirrorSupport.scaleSteps(
+            nativePixelWidth: nativePixelWidth,
+            nativePixelHeight: nativePixelHeight
+        )
+        guard let defaultStep = VirtualDisplayHiDPIMirrorSupport.defaultScaleStep(
+            nativePixelWidth: nativePixelWidth,
+            nativePixelHeight: nativePixelHeight
+        ) else {
+            lastError = isKo
+                ? "이 모니터의 네이티브 해상도(\(nativePixelWidth)×\(nativePixelHeight))에 맞는 HiDPI 모드를 계산할 수 없습니다."
+                : "Could not compute HiDPI scale modes for \(nativePixelWidth)×\(nativePixelHeight)."
+            return
+        }
+
+        // Preserve complete pre-mirror baseline in memory ONLY; persist nothing until user clicks Keep.
+        unconfirmedMirrorBaseline = MirrorRollbackBaseline(
+            previousActivationMode: activationMode,
+            previousConfirmedSpec: confirmedTargetSpec,
+            previousMirrorKey: mirroredPhysicalMonitorKey,
+            previousMirrorName: mirroredPhysicalDisplayName,
+            previousMirrorNativeWidth: mirroredNativeWidth,
+            previousMirrorNativeHeight: mirroredNativeHeight
+        )
+
+        let monitorKey = DisplayModeService.stableMonitorKey(for: physicalDisplayID)
+        let extraResolutions = steps.map { VirtualDisplayCustomResolution(width: $0.width, height: $0.height) }
+        let attachment = PendingMirrorAttachment(
+            physicalDisplayID: physicalDisplayID,
+            monitorKey: monitorKey,
+            displayName: displayName,
+            nativeWidth: nativePixelWidth,
+            nativeHeight: nativePixelHeight,
+            requireConfirmationHUD: true
+        )
+
+        lifecycleState.isTemporarilyDisconnected = false
+        lifecycleState.isSuspendedForSleep = false
+        isTemporarilyDisconnected = false
+        isSuspendedForSleep = false
+        if activationMode != .alwaysOn {
+            activationMode = .alwaysOn
+        }
+        if !isStarted && AppFeature.displayMode.isAvailable {
+            isStarted = true
+            installSystemObserversIfNeeded()
+        }
+
+        let context = CreationContext(
+            desired: TargetSpec(width: defaultStep.width, height: defaultStep.height, hiDPI: true, hz: 60),
+            rollbackTarget: nil,
+            previousCustomResolutions: nil,
+            isRecoveryFallback: false,
+            mirrorAttachment: attachment,
+            extraRequiredResolutions: extraResolutions
+        )
+        activateVirtualDisplay(context: context)
+    }
+
+    /// Switches the crisp HiDPI scaling step (e.g. 100%, 85%, 75%, 67%, 50%) while mirroring.
+    func applyHiDPIMirrorScaleStep(_ step: VirtualDisplayHiDPIScaleStep) {
+        guard isActive, !isTransitioning else { return }
+        applyOrStageResolution(
+            width: step.width,
+            height: step.height,
+            hiDPI: step.hiDPI,
+            hz: targetHz,
+            activateIfOff: false
+        )
+    }
+
+    /// Breaks active HiDPI mirroring cleanly and restores the physical display to standalone mode.
+    func disableHiDPIMirroring() {
+        let isKo = L10n.shared.language == .ko
+        lastError = nil
+        // Break mirroring FIRST before clearing rollback baseline or pending HUD slot.
+        guard breakMirroringSilently() else {
+            lastError = isKo
+                ? "외장 모니터의 HiDPI 미러링을 해제하지 못했습니다. 다시 시도하거나 시스템 설정 › 디스플레이에서 해제해 주세요."
+                : "Could not unmirror the external display. Try again or disable mirroring in System Settings › Displays."
+            DisplayModeService.shared.refresh()
+            return
+        }
+        unconfirmedMirrorBaseline = nil
+        if let activeID = activeDisplayID {
+            DisplayModeService.shared.clearPendingRevertIfTargeting(activeID)
+        }
+        clearSavedMirrorPreferences()
+        DisplayModeService.shared.refresh()
+        statusNote = isKo
+            ? "외장 모니터 HiDPI 미러링을 해제했습니다."
+            : "Disabled external monitor HiDPI mirroring."
+    }
+
+    /// Called by `DisplayModeService.keepPendingMode()` when the user confirms a newly mirrored HiDPI setup.
+    func confirmHiDPIMirroring() {
+        unconfirmedMirrorBaseline = nil
+        UserDefaults.standard.set(activationMode.rawValue, forKey: DefaultsKey.virtualDisplayActivationMode)
+        persistSavedMirrorPreferences()
+        if let id = activeDisplayID,
+           let cur = DisplayModeService.shared.displays.first(where: { $0.displayID == id })?.currentMode {
+            saveConfirmedTargetPreferences(
+                width: cur.logicalWidth,
+                height: cur.logicalHeight,
+                hiDPI: cur.isHiDPI,
+                hz: cur.roundedHz
+            )
+        }
+        statusNote = nil
+        lastError = nil
+    }
+
+    /// Called by `DisplayModeService` when the 15-second HiDPI mirror confirmation expires or is cancelled.
+    @discardableResult
+    func revertUnconfirmedHiDPIMirroring(physicalDisplayID: CGDirectDisplayID) -> Bool {
+        return restoreMirrorRollbackBaseline(physicalDisplayID: physicalDisplayID)
+    }
+
+    @discardableResult
+    private func restoreMirrorRollbackBaseline(physicalDisplayID: CGDirectDisplayID?) -> Bool {
+        var unmirrored = true
+        if let physID = physicalDisplayID, CGDisplayMirrorsDisplay(physID) != kCGNullDirectDisplay {
+            unmirrored = commitMirrorConfiguration(physicalDisplayID: physID, masterDisplayID: kCGNullDirectDisplay)
+            if !unmirrored {
+                unmirrored = commitMirrorConfiguration(physicalDisplayID: physID, masterDisplayID: kCGNullDirectDisplay)
+            }
+        }
+        if !unmirrored {
+            return false
+        }
+        mirroredPhysicalDisplayID = nil
+
+        guard let baseline = unconfirmedMirrorBaseline else {
+            clearSavedMirrorPreferences()
+            revertStagedTargetToConfirmedPreferences()
+            DisplayModeService.shared.refresh()
+            return true
+        }
+
+        let snapshots = Self.captureDisplaySnapshots()
+        let hasPhysical = VirtualDisplayDetector.hasPhysicalDisplay(in: snapshots, activeVirtualDisplayID: activeDisplayID)
+        let shouldKeepVirtual = lifecycleState.allowsActivation(
+            activationMode: baseline.previousActivationMode,
+            hasPhysicalDisplay: hasPhysical
+        )
+
+        if !shouldKeepVirtual {
+            guard teardownHandle(forceOnUnmirrorFailure: false) else {
+                return false
+            }
+        } else if let liveID = activeDisplayID, isCurrentHandleOnline() {
+            // Virtual display was already active before the trial mirror: restore its real mode on screen.
+            let modes = usableModes(for: liveID)
+            let directApplied: Bool
+            if let match = VirtualDisplayModeMatcher.match(
+                width: baseline.previousConfirmedSpec.width,
+                height: baseline.previousConfirmedSpec.height,
+                preferHiDPI: baseline.previousConfirmedSpec.hiDPI,
+                preferHz: baseline.previousConfirmedSpec.hz,
+                in: modes
+            ), !match.hadFallback {
+                directApplied = DisplayModeService.shared.applyVirtualModeSilently(match.mode, to: liveID)
+            } else {
+                directApplied = false
+            }
+            if !directApplied {
+                let restoreCtx = CreationContext(
+                    desired: baseline.previousConfirmedSpec,
+                    rollbackTarget: nil,
+                    previousCustomResolutions: nil,
+                    isRecoveryFallback: true,
+                    mirrorAttachment: nil,
+                    extraRequiredResolutions: []
+                )
+                activateVirtualDisplay(context: restoreCtx)
+            }
+        }
+
+        // Commit restored baseline state only after unmirror + screen restoration succeeded.
+        unconfirmedMirrorBaseline = nil
+        activationMode = baseline.previousActivationMode
+        UserDefaults.standard.set(baseline.previousActivationMode.rawValue, forKey: DefaultsKey.virtualDisplayActivationMode)
+        mirroredPhysicalMonitorKey = baseline.previousMirrorKey
+        mirroredPhysicalDisplayName = baseline.previousMirrorName
+        mirroredNativeWidth = baseline.previousMirrorNativeWidth
+        mirroredNativeHeight = baseline.previousMirrorNativeHeight
+        persistSavedMirrorPreferences()
+        confirmedTargetSpec = baseline.previousConfirmedSpec
+        targetWidth = baseline.previousConfirmedSpec.width
+        targetHeight = baseline.previousConfirmedSpec.height
+        targetHiDPI = baseline.previousConfirmedSpec.hiDPI
+        targetHz = baseline.previousConfirmedSpec.hz
+        if shouldKeepVirtual && (activeDisplayID == nil || !isCurrentHandleOnline()) {
+            reconcileNow()
+        }
+        DisplayModeService.shared.refresh()
+        return true
+    }
+
+    private func installSystemObserversIfNeeded() {
+        if !isReconfigCallbackRegistered {
+            let err = CGDisplayRegisterReconfigurationCallback(Self.reconfigurationTrampoline, nil)
+            isReconfigCallbackRegistered = (err == .success)
+        }
+        if willSleepObserver == nil {
+            willSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleWillSleep()
+            }
+        }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleDidWake()
+            }
+        }
+    }
+
+    @discardableResult
+    private func commitMirrorConfiguration(
+        physicalDisplayID: CGDirectDisplayID,
+        masterDisplayID: CGDirectDisplayID
+    ) -> Bool {
+        selfMutationSuppressUntil = Date().addingTimeInterval(1.5)
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return false }
+        let err = CGConfigureDisplayMirrorOfDisplay(config, physicalDisplayID, masterDisplayID)
+        guard err == .success else {
+            CGCancelDisplayConfiguration(config)
+            return false
+        }
+        return CGCompleteDisplayConfiguration(config, .forSession) == .success
+    }
+
+    /// Breaks any active mirror relationship pointing to our virtual display before tearing down
+    /// the virtual display handle so physical monitors are never orphaned or left blank.
+    /// Keeps `mirroredPhysicalDisplayID` intact if macOS fails to unmirror a target.
+    @discardableResult
+    private func breakMirroringSilently() -> Bool {
+        var failedTarget: CGDirectDisplayID?
+        let snapshots = Self.captureDisplaySnapshots()
+        var targets: Set<CGDirectDisplayID> = []
+        if let known = mirroredPhysicalDisplayID {
+            targets.insert(known)
+        }
+        if let activeID = activeDisplayID {
+            for snap in snapshots where VirtualDisplayHiDPIMirrorSupport.isMirroredToVirtual(snap, activeVirtualDisplayID: activeID) {
+                targets.insert(snap.displayID)
+            }
+        }
+        for physID in targets {
+            if CGDisplayMirrorsDisplay(physID) != kCGNullDirectDisplay {
+                var ok = commitMirrorConfiguration(physicalDisplayID: physID, masterDisplayID: kCGNullDirectDisplay)
+                if !ok {
+                    ok = commitMirrorConfiguration(physicalDisplayID: physID, masterDisplayID: kCGNullDirectDisplay)
+                }
+                if !ok && CGDisplayMirrorsDisplay(physID) != kCGNullDirectDisplay {
+                    failedTarget = physID
+                }
+            }
+        }
+        if let failedTarget {
+            mirroredPhysicalDisplayID = failedTarget
+            return false
+        }
+        if mirroredPhysicalDisplayID != nil {
+            mirroredPhysicalDisplayID = nil
+        }
+        return true
     }
 
     func removeCustomResolution(_ custom: VirtualDisplayCustomResolution) {
@@ -391,21 +872,26 @@ final class VirtualDisplayService: ObservableObject {
         if physicalDisplayCount != physCount {
             physicalDisplayCount = physCount
         }
-        let hasPhysical = physCount > 0
-
-        let shouldBeActive: Bool
-        switch activationMode {
-        case .off:
-            shouldBeActive = false
-        case .alwaysOn:
-            shouldBeActive = true
-        case .autoWhenHeadless:
-            shouldBeActive = !hasPhysical
+        // Sync live mirrored state if the physical display was unplugged or unmirrored in System Settings.
+        if let knownPhys = mirroredPhysicalDisplayID, !isTransitioning, Date() >= selfMutationSuppressUntil {
+            let stillMirrored = snapshots.contains {
+                $0.displayID == knownPhys
+                    && VirtualDisplayHiDPIMirrorSupport.isMirroredToVirtual($0, activeVirtualDisplayID: activeDisplayID)
+            }
+            if !stillMirrored {
+                mirroredPhysicalDisplayID = nil
+            }
         }
+        guard !lifecycleState.isSuspendedForSleep else { return }
+        let hasPhysical = physCount > 0
+        let shouldBeActive = lifecycleState.allowsActivation(
+            activationMode: activationMode,
+            hasPhysicalDisplay: hasPhysical
+        )
 
         if !shouldBeActive {
             if handle != nil || isActive || isTransitioning {
-                teardownHandle()
+                teardownHandle(forceOnUnmirrorFailure: false)
                 setTransitioning(false)
                 DisplayModeService.shared.refresh()
             }
@@ -429,26 +915,116 @@ final class VirtualDisplayService: ObservableObject {
                 }
             } else if isTransitioning && settleWorkItem == nil {
                 setTransitioning(false)
+            } else if !isTransitioning,
+                      mirroredPhysicalDisplayID == nil,
+                      unconfirmedMirrorBaseline == nil,
+                      !mirroredPhysicalMonitorKey.isEmpty,
+                      mirroredNativeWidth > 0,
+                      mirroredNativeHeight > 0,
+                      let liveID = activeDisplayID,
+                      let matchedPhys = snapshots.first(where: {
+                          VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay($0, activeVirtualDisplayID: liveID)
+                              && DisplayModeService.stableMonitorKey(for: $0.displayID) == mirroredPhysicalMonitorKey
+                      }) {
+                // Saved physical monitor came back online while our virtual display was already running:
+                // verify a matching HiDPI mode is active and re-attach mirroring cleanly.
+                let maxW = Int(activeMaxPixelTier?.maxPixelsWide ?? 7680)
+                let maxH = Int(activeMaxPixelTier?.maxPixelsHigh ?? 4320)
+                let liveModes = usableModes(for: liveID)
+                let desiredStep = VirtualDisplayHiDPIMirrorSupport.defaultScaleStep(
+                    nativePixelWidth: mirroredNativeWidth,
+                    nativePixelHeight: mirroredNativeHeight,
+                    maxBackingWidth: maxW,
+                    maxBackingHeight: maxH
+                )
+                if let desiredStep {
+                    if let match = VirtualDisplayModeMatcher.match(
+                        width: desiredStep.width,
+                        height: desiredStep.height,
+                        preferHiDPI: true,
+                        preferHz: targetHz,
+                        in: liveModes
+                    ), match.mode.isHiDPI {
+                        // HiDPI mode is already exposed on the live display: apply and attach without recreating.
+                        if DisplayModeService.shared.applyVirtualModeSilently(match.mode, to: liveID),
+                           commitMirrorConfiguration(physicalDisplayID: matchedPhys.displayID, masterDisplayID: liveID) {
+                            mirroredPhysicalDisplayID = matchedPhys.displayID
+                            DisplayModeService.shared.refresh()
+                        }
+                    } else {
+                        // Active virtual display lacks the saved monitor's HiDPI modes: recreate with full scale table.
+                        let steps = VirtualDisplayHiDPIMirrorSupport.scaleSteps(
+                            nativePixelWidth: mirroredNativeWidth,
+                            nativePixelHeight: mirroredNativeHeight,
+                            maxBackingWidth: maxW,
+                            maxBackingHeight: maxH
+                        )
+                        let reattachCtx = CreationContext(
+                            desired: TargetSpec(width: desiredStep.width, height: desiredStep.height, hiDPI: true, hz: targetHz),
+                            rollbackTarget: nil,
+                            previousCustomResolutions: nil,
+                            isRecoveryFallback: false,
+                            mirrorAttachment: PendingMirrorAttachment(
+                                physicalDisplayID: matchedPhys.displayID,
+                                monitorKey: mirroredPhysicalMonitorKey,
+                                displayName: mirroredPhysicalDisplayName.isEmpty ? "External Display" : mirroredPhysicalDisplayName,
+                                nativeWidth: mirroredNativeWidth,
+                                nativeHeight: mirroredNativeHeight,
+                                requireConfirmationHUD: false
+                            ),
+                            extraRequiredResolutions: steps.map { VirtualDisplayCustomResolution(width: $0.width, height: $0.height) }
+                        )
+                        activateVirtualDisplay(context: reattachCtx)
+                    }
+                }
             }
             return
         }
 
-        // Need to create the virtual display. If user staged an unconfirmed target while inactive,
-        // apply it under 15-second rollback protection targeting safe 1920x1080.
+        // Need to create the virtual display. If a saved HiDPI mirror target is online,
+        // automatically re-attach it seamlessly (e.g. after wake or reconnect).
+        var autoMirror: PendingMirrorAttachment?
+        var extraMirrorResolutions: [VirtualDisplayCustomResolution] = []
+        if !mirroredPhysicalMonitorKey.isEmpty,
+           mirroredNativeWidth > 0,
+           mirroredNativeHeight > 0,
+           let matchedPhys = snapshots.first(where: {
+               VirtualDisplayHiDPIMirrorSupport.canMirrorPhysicalDisplay($0, activeVirtualDisplayID: nil)
+                   && DisplayModeService.stableMonitorKey(for: $0.displayID) == mirroredPhysicalMonitorKey
+           }) {
+            let steps = VirtualDisplayHiDPIMirrorSupport.scaleSteps(
+                nativePixelWidth: mirroredNativeWidth,
+                nativePixelHeight: mirroredNativeHeight
+            )
+            extraMirrorResolutions = steps.map { VirtualDisplayCustomResolution(width: $0.width, height: $0.height) }
+            autoMirror = PendingMirrorAttachment(
+                physicalDisplayID: matchedPhys.displayID,
+                monitorKey: mirroredPhysicalMonitorKey,
+                displayName: mirroredPhysicalDisplayName.isEmpty ? "External Display" : mirroredPhysicalDisplayName,
+                nativeWidth: mirroredNativeWidth,
+                nativeHeight: mirroredNativeHeight,
+                requireConfirmationHUD: false
+            )
+        }
+
         let context: CreationContext
         if let staged = pendingUnconfirmedTarget {
             context = CreationContext(
                 desired: staged,
                 rollbackTarget: .safeFallback,
                 previousCustomResolutions: nil,
-                isRecoveryFallback: false
+                isRecoveryFallback: false,
+                mirrorAttachment: autoMirror,
+                extraRequiredResolutions: extraMirrorResolutions
             )
         } else {
             context = CreationContext(
                 desired: confirmedTargetSpec,
                 rollbackTarget: nil,
                 previousCustomResolutions: nil,
-                isRecoveryFallback: false
+                isRecoveryFallback: false,
+                mirrorAttachment: autoMirror,
+                extraRequiredResolutions: extraMirrorResolutions
             )
         }
         activateVirtualDisplay(context: context)
@@ -486,6 +1062,17 @@ final class VirtualDisplayService: ObservableObject {
         if physicalDisplayCount != physCount {
             physicalDisplayCount = physCount
         }
+        // Sync live mirrored state if the physical display was unplugged or unmirrored in System Settings.
+        if let knownPhys = mirroredPhysicalDisplayID, !isTransitioning, Date() >= selfMutationSuppressUntil {
+            let stillMirrored = snapshots.contains {
+                $0.displayID == knownPhys
+                    && VirtualDisplayHiDPIMirrorSupport.isMirroredToVirtual($0, activeVirtualDisplayID: activeDisplayID)
+            }
+            if !stillMirrored {
+                mirroredPhysicalDisplayID = nil
+            }
+        }
+        guard !lifecycleState.isTemporarilyDisconnected && !lifecycleState.isSuspendedForSleep else { return }
         if let delay = VirtualDisplayReconcileScheduler.delayForTopologyEvent(
             activationMode: activationMode,
             now: Date(),
@@ -494,6 +1081,12 @@ final class VirtualDisplayService: ObservableObject {
             headlessHysteresis: Self.headlessHysteresisSeconds
         ) {
             scheduleReconcile(delay: delay)
+        } else if !mirroredPhysicalMonitorKey.isEmpty,
+                  mirroredPhysicalDisplayID == nil,
+                  unconfirmedMirrorBaseline == nil,
+                  Date() >= selfMutationSuppressUntil {
+            // Re-check for a saved physical monitor returning online while virtual display is already running.
+            scheduleReconcile(delay: 1.5)
         }
     }
 
@@ -505,7 +1098,7 @@ final class VirtualDisplayService: ObservableObject {
 
     private func handleUnexpectedTermination(token: UInt64, displayID: UInt32) {
         guard isStarted, token == activeToken, activationMode != .off else { return }
-        teardownHandle()
+        teardownHandle(forceOnUnmirrorFailure: true)
         setTransitioning(false)
         DisplayModeService.shared.refresh()
 
@@ -585,7 +1178,10 @@ final class VirtualDisplayService: ObservableObject {
         guard isSupported else { return }
         settleWorkItem?.cancel()
         settleWorkItem = nil
-        teardownHandle()
+        guard teardownHandle(forceOnUnmirrorFailure: false) else {
+            setTransitioning(false)
+            return
+        }
         activeCreationContext = context
         needsInitialModeApply = true
         setTransitioning(true)
@@ -605,11 +1201,22 @@ final class VirtualDisplayService: ObservableObject {
         }
 
         let tier = tiers[tierIndex]
-        // Always include the rollback baseline and desired resolution in the recreated mode table
-        // even if a previously confirmed custom resolution was just deleted from saved presets.
+        // Always include the rollback baseline, tier-fitting mirror steps, and desired resolution
+        // in the recreated mode table.
         var requiredResolutions: [VirtualDisplayCustomResolution] = [
             VirtualDisplayCustomResolution(width: context.desired.width, height: context.desired.height)
-        ]
+        ] + context.extraRequiredResolutions
+        if let mirror = context.mirrorAttachment {
+            let tierSteps = VirtualDisplayHiDPIMirrorSupport.scaleSteps(
+                nativePixelWidth: mirror.nativeWidth,
+                nativePixelHeight: mirror.nativeHeight,
+                maxBackingWidth: Int(tier.maxPixelsWide),
+                maxBackingHeight: Int(tier.maxPixelsHigh)
+            )
+            requiredResolutions.append(contentsOf: tierSteps.map {
+                VirtualDisplayCustomResolution(width: $0.width, height: $0.height)
+            })
+        }
         if let rollback = context.rollbackTarget {
             requiredResolutions.append(
                 VirtualDisplayCustomResolution(width: rollback.width, height: rollback.height)
@@ -704,7 +1311,41 @@ final class VirtualDisplayService: ObservableObject {
             DisplayModeService.shared.refresh()
 
             var appliedSuccessfully = false
-            if let rollback = context.rollbackTarget {
+            var appliedHiDPIVerified = false
+            if let mirror = context.mirrorAttachment {
+                // For HiDPI mirroring, strictly select a tier-fitting 2× HiDPI mode and refuse to
+                // mirror onto a non-HiDPI 1x fallback mode.
+                let maxW = Int(activeMaxPixelTier?.maxPixelsWide ?? 7680)
+                let maxH = Int(activeMaxPixelTier?.maxPixelsHigh ?? 4320)
+                let tierStep = VirtualDisplayHiDPIMirrorSupport.defaultScaleStep(
+                    nativePixelWidth: mirror.nativeWidth,
+                    nativePixelHeight: mirror.nativeHeight,
+                    maxBackingWidth: maxW,
+                    maxBackingHeight: maxH
+                )
+                let targetW = tierStep?.width ?? context.desired.width
+                let targetH = tierStep?.height ?? context.desired.height
+                if let hiDPIMatch = VirtualDisplayModeMatcher.match(
+                    width: targetW,
+                    height: targetH,
+                    preferHiDPI: true,
+                    preferHz: context.desired.hz,
+                    in: modes
+                ), hiDPIMatch.mode.isHiDPI,
+                   DisplayModeService.shared.applyVirtualModeSilently(hiDPIMatch.mode, to: displayID) {
+                    appliedSuccessfully = true
+                    appliedHiDPIVerified = true
+                    statusNote = hiDPIMatch.fallbackNote(korean: isKo)
+                    if !context.isRecoveryFallback && !mirror.requireConfirmationHUD {
+                        saveConfirmedTargetPreferences(
+                            width: hiDPIMatch.mode.logicalWidth,
+                            height: hiDPIMatch.mode.logicalHeight,
+                            hiDPI: hiDPIMatch.mode.isHiDPI,
+                            hz: hiDPIMatch.mode.roundedHz
+                        )
+                    }
+                }
+            } else if let rollback = context.rollbackTarget {
                 if let chosen = desiredMatch {
                     let rollbackMode = VirtualDisplayModeMatcher.bestMatch(
                         width: rollback.width,
@@ -748,7 +1389,7 @@ final class VirtualDisplayService: ObservableObject {
                    DisplayModeService.shared.applyVirtualModeSilently(chosen.mode, to: displayID) {
                     appliedSuccessfully = true
                     statusNote = chosen.fallbackNote(korean: isKo)
-                    if !context.isRecoveryFallback {
+                    if !context.isRecoveryFallback && context.mirrorAttachment?.requireConfirmationHUD != true {
                         saveConfirmedTargetPreferences(
                             width: chosen.mode.logicalWidth,
                             height: chosen.mode.logicalHeight,
@@ -777,6 +1418,52 @@ final class VirtualDisplayService: ObservableObject {
             pendingUnconfirmedTarget = nil
             settleWorkItem = nil
             selfMutationSuppressUntil = Date().addingTimeInterval(0.8)
+
+            // Attach requested HiDPI mirroring ONLY after a verified 2× HiDPI mode is live.
+            if let mirror = context.mirrorAttachment {
+                if appliedHiDPIVerified,
+                   commitMirrorConfiguration(physicalDisplayID: mirror.physicalDisplayID, masterDisplayID: displayID) {
+                    mirroredPhysicalDisplayID = mirror.physicalDisplayID
+                    mirroredPhysicalMonitorKey = mirror.monitorKey
+                    mirroredPhysicalDisplayName = mirror.displayName
+                    mirroredNativeWidth = mirror.nativeWidth
+                    mirroredNativeHeight = mirror.nativeHeight
+                    if mirror.requireConfirmationHUD {
+                        let registered = DisplayModeService.shared.registerHiDPIMirrorRollback(
+                            physicalDisplayID: mirror.physicalDisplayID,
+                            virtualDisplayID: displayID,
+                            displayName: isKo ? "\(mirror.displayName) · HiDPI 미러링" : "\(mirror.displayName) · HiDPI Mirror",
+                            previousSummary: isKo ? "단독 모니터" : "standalone display"
+                        )
+                        if !registered {
+                            let rolledBack = restoreMirrorRollbackBaseline(physicalDisplayID: mirror.physicalDisplayID)
+                            lastError = rolledBack
+                                ? (isKo
+                                    ? "안전 확인 타이머를 등록할 수 없어 HiDPI 미러링을 취소했습니다."
+                                    : "Could not arm rollback confirmation; cancelled HiDPI mirroring.")
+                                : (isKo
+                                    ? "안전 확인 타이머 등록 및 자동 미러링 해제에 실패했습니다. 위의 '미러링 해제' 버튼을 눌러 주세요."
+                                    : "Could not arm rollback or auto-unmirror. Click 'Unmirror' above to restore standalone display.")
+                            setTransitioning(false)
+                            DisplayModeService.shared.refresh()
+                            return
+                        }
+                    } else {
+                        persistSavedMirrorPreferences()
+                    }
+                    statusNote = isKo
+                        ? "\(mirror.displayName)에 HiDPI 미러링이 적용되었습니다."
+                        : "HiDPI mirroring is active on \(mirror.displayName)."
+                } else {
+                    lastError = isKo
+                        ? "\(mirror.displayName)에 HiDPI 미러링을 연결하지 못했습니다."
+                        : "macOS rejected mirroring \(mirror.displayName) onto the virtual display."
+                    if mirror.requireConfirmationHUD {
+                        _ = restoreMirrorRollbackBaseline(physicalDisplayID: mirror.physicalDisplayID)
+                    }
+                }
+            }
+
             setTransitioning(false)
             DisplayModeService.shared.refresh()
             return
@@ -806,6 +1493,16 @@ final class VirtualDisplayService: ObservableObject {
         needsInitialModeApply = false
         activeCreationContext = nil
 
+        // If an unconfirmed HiDPI mirror creation failed across all tiers, restore the full pre-mirror baseline.
+        if let mirror = context.mirrorAttachment, mirror.requireConfirmationHUD {
+            _ = restoreMirrorRollbackBaseline(physicalDisplayID: mirror.physicalDisplayID)
+            setTransitioning(false)
+            lastError = isKo
+                ? "\(mirror.displayName)용 2× HiDPI 가상 디스플레이 생성에 실패하여 원래 설정으로 복원했습니다."
+                : "Failed to create a 2× HiDPI virtual display for \(mirror.displayName); restored previous settings."
+            return
+        }
+
         // If a custom resolution recreate failed, automatically restore the previously working
         // virtual display so a headless RustDesk user never loses their screen.
         if !context.isRecoveryFallback, let rollback = context.rollbackTarget {
@@ -820,7 +1517,9 @@ final class VirtualDisplayService: ObservableObject {
                 desired: rollback,
                 rollbackTarget: nil,
                 previousCustomResolutions: nil,
-                isRecoveryFallback: true
+                isRecoveryFallback: true,
+                mirrorAttachment: nil,
+                extraRequiredResolutions: []
             )
             activateVirtualDisplay(context: recoveryContext)
             return
@@ -833,12 +1532,23 @@ final class VirtualDisplayService: ObservableObject {
         DisplayModeService.shared.refresh()
     }
 
-    private func teardownHandle() {
+    @discardableResult
+    private func teardownHandle(forceOnUnmirrorFailure: Bool = false) -> Bool {
         settleWorkItem?.cancel()
         settleWorkItem = nil
         needsInitialModeApply = false
         activeCreationContext = nil
         activeToken &+= 1
+        // Always unmirror any physical display BEFORE destroying the CGVirtualDisplay handle
+        // so physical monitors never get stuck orphaned or blank.
+        let unmirrored = breakMirroringSilently()
+        if !unmirrored && !forceOnUnmirrorFailure {
+            let isKo = L10n.shared.language == .ko
+            lastError = isKo
+                ? "외장 모니터 미러링 해제에 실패해 가상 화면을 안전하게 유지했습니다."
+                : "Could not unmirror the external monitor; kept the virtual display alive to protect the screen."
+            return false
+        }
         if let dyingID = activeDisplayID {
             let hadPendingTrial = DisplayModeService.shared.hasPendingRevert(for: dyingID)
             DisplayModeService.shared.clearPendingRevertIfTargeting(dyingID)
@@ -856,6 +1566,7 @@ final class VirtualDisplayService: ObservableObject {
         if isActive { isActive = false }
         if activeDisplayID != nil { activeDisplayID = nil }
         if activeMaxPixelTier != nil { activeMaxPixelTier = nil }
+        return true
     }
 
     private func cancelPendingTimers() {
@@ -953,6 +1664,39 @@ final class VirtualDisplayService: ObservableObject {
             defaults.string(forKey: DefaultsKey.virtualDisplayCustomResolutions)
         )
         if customResolutions != decodedCustom { customResolutions = decodedCustom }
+
+        let sleepProtect = defaults.object(forKey: DefaultsKey.virtualDisplayDisconnectOnSleep) as? Bool ?? true
+        if disconnectOnSleepEnabled != sleepProtect { disconnectOnSleepEnabled = sleepProtect }
+
+        let savedMirrorKey = defaults.string(forKey: DefaultsKey.virtualDisplayMirrorMonitorKey) ?? ""
+        if mirroredPhysicalMonitorKey != savedMirrorKey { mirroredPhysicalMonitorKey = savedMirrorKey }
+        let savedMirrorName = defaults.string(forKey: DefaultsKey.virtualDisplayMirrorMonitorName) ?? ""
+        if mirroredPhysicalDisplayName != savedMirrorName { mirroredPhysicalDisplayName = savedMirrorName }
+        let savedNativeW = defaults.integer(forKey: DefaultsKey.virtualDisplayMirrorNativeWidth)
+        let savedNativeH = defaults.integer(forKey: DefaultsKey.virtualDisplayMirrorNativeHeight)
+        if mirroredNativeWidth != savedNativeW { mirroredNativeWidth = savedNativeW }
+        if mirroredNativeHeight != savedNativeH { mirroredNativeHeight = savedNativeH }
+    }
+
+    private func persistSavedMirrorPreferences() {
+        let defaults = UserDefaults.standard
+        defaults.set(mirroredPhysicalMonitorKey, forKey: DefaultsKey.virtualDisplayMirrorMonitorKey)
+        defaults.set(mirroredPhysicalDisplayName, forKey: DefaultsKey.virtualDisplayMirrorMonitorName)
+        defaults.set(mirroredNativeWidth, forKey: DefaultsKey.virtualDisplayMirrorNativeWidth)
+        defaults.set(mirroredNativeHeight, forKey: DefaultsKey.virtualDisplayMirrorNativeHeight)
+    }
+
+    private func clearSavedMirrorPreferences() {
+        mirroredPhysicalDisplayID = nil
+        mirroredPhysicalMonitorKey = ""
+        mirroredPhysicalDisplayName = ""
+        mirroredNativeWidth = 0
+        mirroredNativeHeight = 0
+        let defaults = UserDefaults.standard
+        defaults.set("", forKey: DefaultsKey.virtualDisplayMirrorMonitorKey)
+        defaults.set("", forKey: DefaultsKey.virtualDisplayMirrorMonitorName)
+        defaults.set(0, forKey: DefaultsKey.virtualDisplayMirrorNativeWidth)
+        defaults.set(0, forKey: DefaultsKey.virtualDisplayMirrorNativeHeight)
     }
 
     private func stageUnconfirmedTarget(_ spec: TargetSpec) {

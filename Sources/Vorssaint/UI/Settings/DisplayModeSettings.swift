@@ -160,6 +160,8 @@ struct DisplayModeSettings: View {
         let liveBackingH = liveHiDPI ? liveHeight * 2 : liveHeight
 
         let statusColor: Color = {
+            if virtualDisplay.isTemporarilyDisconnected { return .orange }
+            if virtualDisplay.isHiDPIMirroringActive { return .indigo }
             if virtualDisplay.isActive { return .green }
             if virtualDisplay.activationMode == .autoWhenHeadless { return .blue }
             return .secondary
@@ -167,6 +169,14 @@ struct DisplayModeSettings: View {
         let statusText: String = {
             if virtualDisplay.isTransitioning {
                 return isKo ? "전환 중…" : "Switching…"
+            }
+            if virtualDisplay.isTemporarilyDisconnected {
+                return isKo ? "일시 분리됨" : "Paused"
+            }
+            if virtualDisplay.isHiDPIMirroringActive {
+                let summary = activeDisplay?.currentMode?.shortSummary
+                    ?? "\(liveWidth)×\(liveHeight) HiDPI"
+                return isKo ? "HiDPI 미러링 · \(summary)" : "HiDPI Mirror · \(summary)"
             }
             if virtualDisplay.isActive {
                 let summary = activeDisplay?.currentMode?.shortSummary
@@ -188,11 +198,11 @@ struct DisplayModeSettings: View {
                         .font(.title3)
                         .foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isKo ? "가상 디스플레이 (더미 플러그 없음 · 원격 전용)" : "Virtual Display (Headless · No Dummy Plug)")
+                        Text(isKo ? "가상 디스플레이 · 외장 모니터 HiDPI 미러링" : "Virtual Display & External HiDPI Mirroring")
                             .font(.headline)
                         Text(isKo
-                             ? "모니터를 켜지 않거나 더미 플러그 없이도 RustDesk·화면 공유에서 21:9/32:9 와이드·맥북 비율·사용자 지정 해상도를 바로 사용할 수 있습니다."
-                             : "Stream 21:9/32:9 ultrawide, MacBook 16:10, 4K, HiDPI, and custom resolutions over RustDesk without a physical monitor or HDMI dummy plug.")
+                             ? "모니터 없이 원격 해상도(21:9·32:9·4K)를 만들거나, 1080p·QHD·와이드 외장 모니터에 가상 화면을 미러링해 선명한 HiDPI 스케일링을 적용합니다."
+                             : "Create headless remote screens (21:9/32:9/4K) or mirror a physical external monitor onto a 2× HiDPI virtual display for crisp scaling.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -314,7 +324,43 @@ struct DisplayModeSettings: View {
                     .frame(width: 148)
                 }
 
+                SettingsRow(
+                    symbol: "moon.zzz",
+                    title: strings.virtualSleepProtectLabel,
+                    caption: isKo
+                        ? "Mac 잠자기 진입 시 가상 화면과 미러링을 안전하게 해제하고, 깨어난 뒤 자동 복원해 검은 화면·창 깨짐을 방지합니다."
+                        : "Cleanly disconnects the virtual display and any mirror before sleep, then restores after wake to prevent macOS black-screen or WindowServer wake bugs."
+                ) {
+                    Toggle(isKo ? "잠자기 보호" : "Sleep Protection", isOn: Binding(
+                        get: { virtualDisplay.disconnectOnSleepEnabled },
+                        set: { virtualDisplay.setDisconnectOnSleep($0) }
+                    ))
+                    .labelsHidden()
+                }
+
+                Divider()
+
+                hiDPIMirroringSection(isKo: isKo, liveWidth: liveWidth, liveHeight: liveHeight)
+
+                Divider()
+
                 HStack(spacing: 8) {
+                    if virtualDisplay.activationMode != .off {
+                        Button {
+                            virtualDisplay.toggleTemporaryDisconnect()
+                        } label: {
+                            Label(
+                                virtualDisplay.isTemporarilyDisconnected
+                                    ? (isKo ? "가상 화면 다시 연결" : "Reconnect Virtual Display")
+                                    : (isKo ? "일시 연결 해제" : "Disconnect Temporarily"),
+                                systemImage: virtualDisplay.isTemporarilyDisconnected ? "cable.connector" : "eject"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(virtualDisplay.isTransitioning)
+                    }
+
                     if virtualDisplay.isActive && virtualDisplay.physicalDisplayCount > 0 {
                         let isMain = virtualDisplay.activeDisplayID.map { CGDisplayIsMain($0) != 0 } ?? false
                         Button {
@@ -352,6 +398,148 @@ struct DisplayModeSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    @ViewBuilder
+    private func hiDPIMirroringSection(isKo: Bool, liveWidth: Int, liveHeight: Int) -> some View {
+        let externalPhysicals = service.displays.filter { !$0.isVirtualDisplay && !$0.isBuiltIn }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "rectangle.on.rectangle.angled")
+                    .foregroundStyle(virtualDisplay.isHiDPIMirroringActive ? Color.indigo : Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isKo ? "외장 모니터 선명한 HiDPI 미러링" : "Crisp External Monitor HiDPI Mirroring")
+                        .font(.callout.weight(.semibold))
+                    Text(isKo
+                         ? "macOS가 HiDPI를 제한하는 1080p·QHD·와이드 외장 모니터를 가상 화면에 미러링해 2배 밀도(2× HiDPI)로 선명하게 렌더링합니다."
+                         : "Mirrors a non-HiDPI 1080p, QHD, or ultrawide external monitor onto the HiDPI virtual display for smooth 2× HiDPI text rendering.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if virtualDisplay.isHiDPIMirroringActive {
+                    Button {
+                        virtualDisplay.disableHiDPIMirroring()
+                    } label: {
+                        Label(isKo ? "미러링 해제" : "Unmirror", systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(virtualDisplay.isTransitioning)
+                }
+            }
+
+            if virtualDisplay.isHiDPIMirroringActive {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.indigo)
+                        .font(.caption)
+                    Text(isKo
+                         ? "미러링 활성: \(virtualDisplay.mirroredPhysicalDisplayName) (\(virtualDisplay.mirroredNativeWidth)×\(virtualDisplay.mirroredNativeHeight) 패널)"
+                         : "Mirroring active: \(virtualDisplay.mirroredPhysicalDisplayName) (\(virtualDisplay.mirroredNativeWidth)×\(virtualDisplay.mirroredNativeHeight) panel)")
+                        .font(.caption.weight(.medium))
+                }
+                let steps = virtualDisplay.mirrorScaleSteps
+                if !steps.isEmpty {
+                    let cols = [GridItem(.adaptive(minimum: 118), spacing: 8)]
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        ForEach(steps) { step in
+                            let selected = liveWidth == step.width && liveHeight == step.height
+                            Button {
+                                virtualDisplay.applyHiDPIMirrorScaleStep(step)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 4) {
+                                        Text(step.percentLabel)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(selected ? Color.indigo : Color.primary)
+                                        Spacer(minLength: 2)
+                                        Text("HiDPI")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(.indigo)
+                                    }
+                                    Text(step.resolutionLabel)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(selected ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.04))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(selected ? Color.indigo : Color.primary.opacity(0.08), lineWidth: selected ? 1.4 : 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(virtualDisplay.isTransitioning)
+                        }
+                    }
+                }
+            } else if !externalPhysicals.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(externalPhysicals) { monitor in
+                        let native = nativePixelSize(for: monitor)
+                        HStack(spacing: 8) {
+                            Image(systemName: "display")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(monitor.name)
+                                    .font(.callout.weight(.medium))
+                                Text(isKo
+                                     ? "패널 \(native.width)×\(native.height) · \(monitor.hasHiDPIModes ? "기본 HiDPI 있음" : "기본 HiDPI 없음 (권장)")"
+                                     : "Panel \(native.width)×\(native.height) · \(monitor.hasHiDPIModes ? "Native HiDPI available" : "No native HiDPI (Recommended)")")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                virtualDisplay.enableHiDPIMirroring(
+                                    for: monitor.displayID,
+                                    displayName: monitor.name,
+                                    nativePixelWidth: native.width,
+                                    nativePixelHeight: native.height
+                                )
+                            } label: {
+                                Label(isKo ? "HiDPI 미러링 시작" : "Enable HiDPI Mirror", systemImage: "sparkles.tv")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(virtualDisplay.isTransitioning || native.width < VirtualDisplayCustomResolution.minWidth)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.04))
+                        )
+                    }
+                }
+            } else {
+                Text(isKo
+                     ? "연결된 물리 외장 모니터가 감지되면 이곳에서 원클릭으로 HiDPI 미러링을 시작할 수 있습니다."
+                     : "Connect a physical external monitor to enable 1-click HiDPI mirroring here.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func nativePixelSize(for display: ManagedDisplayInfo) -> (width: Int, height: Int) {
+        if let native = display.allModes.first(where: \.isNative) {
+            return (native.pixelWidth, native.pixelHeight)
+        }
+        if let largest = display.allModes.max(by: { ($0.pixelWidth * $0.pixelHeight) < ($1.pixelWidth * $1.pixelHeight) }) {
+            return (largest.pixelWidth, largest.pixelHeight)
+        }
+        if let cur = display.currentMode {
+            return (cur.pixelWidth, cur.pixelHeight)
+        }
+        return (1920, 1080)
     }
 
     private func presetTile(preset: VirtualDisplayPreset, isSelected: Bool, isKo: Bool) -> some View {
@@ -571,6 +759,30 @@ struct DisplayModeSettings: View {
             Divider()
 
             let isKo = l10n.language == .ko
+            if !display.isVirtualDisplay && !display.isBuiltIn && virtualDisplay.isSupported && !virtualDisplay.isHiDPIMirroringActive {
+                let native = nativePixelSize(for: display)
+                SettingsRow(
+                    symbol: "rectangle.on.rectangle.angled",
+                    title: strings.virtualHiDPIMirrorLabel,
+                    caption: display.hasHiDPIModes
+                        ? (isKo ? "가상 화면을 미러링해 원하는 비율의 2× HiDPI 스케일링을 추가로 사용할 수 있습니다." : "Mirror onto a HiDPI virtual display for extra 2× HiDPI scaling steps.")
+                        : (isKo ? "이 모니터에 macOS 기본 HiDPI 모드가 없습니다. 가상 화면 미러링으로 선명한 2× HiDPI 글씨를 사용할 수 있습니다." : "macOS offers no native HiDPI modes on this monitor. Mirror onto a HiDPI virtual display for crisp 2× HiDPI text.")
+                ) {
+                    Button(isKo ? "HiDPI 미러링 켜기" : "Enable HiDPI Mirror") {
+                        virtualDisplay.enableHiDPIMirroring(
+                            for: display.displayID,
+                            displayName: display.name,
+                            nativePixelWidth: native.width,
+                            nativePixelHeight: native.height
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(virtualDisplay.isTransitioning || native.width < VirtualDisplayCustomResolution.minWidth)
+                }
+                Divider()
+            }
+
             SettingsRow(
                 symbol: "rotate.right",
                 title: strings.rotationLabel,

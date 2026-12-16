@@ -1091,7 +1091,7 @@ enum DefaultsKey {
     static let tailIMEEnabled = "tailIMEEnabled"
     static let tailIMEShowMenuBarBadge = "tailIMEShowMenuBarBadge"
 
-    // Display Resolution & HiDPI (+ Headless Virtual Display)
+    // Display Resolution & HiDPI (+ Headless Virtual Display & HiDPI Mirroring)
     static let displayModeShowStandard = "displayModeShowStandard"
     static let virtualDisplayActivationMode = "virtualDisplayActivationMode"
     static let virtualDisplayTargetWidth = "virtualDisplayTargetWidth"
@@ -1099,6 +1099,11 @@ enum DefaultsKey {
     static let virtualDisplayTargetHiDPI = "virtualDisplayTargetHiDPI"
     static let virtualDisplayTargetHz = "virtualDisplayTargetHz"
     static let virtualDisplayCustomResolutions = "virtualDisplayCustomResolutions"
+    static let virtualDisplayDisconnectOnSleep = "virtualDisplayDisconnectOnSleep"
+    static let virtualDisplayMirrorMonitorKey = "virtualDisplayMirrorMonitorKey"
+    static let virtualDisplayMirrorMonitorName = "virtualDisplayMirrorMonitorName"
+    static let virtualDisplayMirrorNativeWidth = "virtualDisplayMirrorNativeWidth"
+    static let virtualDisplayMirrorNativeHeight = "virtualDisplayMirrorNativeHeight"
     static let tailscaleDisplayPreset = "tailscaleDisplayPreset"
     static let tailscaleDisplayPlacement = "tailscaleDisplayPlacement"
     static let tailscaleDisplayQuality = "tailscaleDisplayQuality"
@@ -2339,6 +2344,11 @@ enum Defaults {
         DefaultsKey.virtualDisplayTargetHiDPI: false,
         DefaultsKey.virtualDisplayTargetHz: 60,
         DefaultsKey.virtualDisplayCustomResolutions: "[]",
+        DefaultsKey.virtualDisplayDisconnectOnSleep: true,
+        DefaultsKey.virtualDisplayMirrorMonitorKey: "",
+        DefaultsKey.virtualDisplayMirrorMonitorName: "",
+        DefaultsKey.virtualDisplayMirrorNativeWidth: 0,
+        DefaultsKey.virtualDisplayMirrorNativeHeight: 0,
         DefaultsKey.tailscaleDisplayPreset: "ipadPro13",
         DefaultsKey.tailscaleDisplayPlacement: "right",
         DefaultsKey.tailscaleDisplayQuality: "balanced",

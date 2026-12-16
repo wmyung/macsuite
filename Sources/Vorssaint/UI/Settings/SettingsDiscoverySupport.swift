@@ -144,8 +144,9 @@ enum FeatureDiscoverySupport {
             ]
         case .displayMode:
             return [
-                "디스플레이", "해상도", "HiDPI", "모니터", "외장 모니터", "주사율", "Hz", "스케일링",
-                "resolution", "refresh rate", "display",
+                "디스플레이", "해상도", "HiDPI", "HiDPI 미러링", "미러링", "가상 디스플레이", "잠자기 분리",
+                "모니터", "외장 모니터", "주사율", "Hz", "스케일링",
+                "resolution", "refresh rate", "display", "virtual display", "HiDPI mirror", "mirroring",
             ]
         case .batteryLimit:
             return [

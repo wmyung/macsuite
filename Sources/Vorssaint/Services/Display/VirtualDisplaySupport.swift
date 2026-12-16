@@ -646,3 +646,190 @@ struct VirtualDisplayRecoveryPolicy: Equatable {
         recentTerminations.removeAll()
     }
 }
+
+/// Crisp HiDPI logical resolution step computed for mirroring a physical external monitor
+/// onto MacSuite's virtual display (`2×` backing pixels smoothly scaled onto the physical panel).
+struct VirtualDisplayHiDPIScaleStep: Identifiable, Equatable, Hashable {
+    let percent: Int
+    let width: Int
+    let height: Int
+    let hiDPI: Bool
+
+    var id: String { "\(percent)-\(width)x\(height)-\(hiDPI ? "2x" : "1x")" }
+    var backingWidth: Int { hiDPI ? width * 2 : width }
+    var backingHeight: Int { hiDPI ? height * 2 : height }
+    var resolutionLabel: String { "\(width)×\(height)" }
+    var percentLabel: String { "\(percent)%" }
+}
+
+/// Pure helpers for aspect-ratio-matched HiDPI mirroring of physical external monitors
+/// onto the software virtual display.
+enum VirtualDisplayHiDPIMirrorSupport {
+    static let standardPercentages: [Int] = [100, 85, 75, 67, 50]
+
+    /// Computes even-pixel, aspect-ratio-preserving HiDPI logical scale steps for a physical
+    /// monitor with native pixel dimensions `(nativePixelWidth, nativePixelHeight)`.
+    static func scaleSteps(
+        nativePixelWidth: Int,
+        nativePixelHeight: Int,
+        maxBackingWidth: Int = 7680,
+        maxBackingHeight: Int = 4320
+    ) -> [VirtualDisplayHiDPIScaleStep] {
+        guard nativePixelWidth >= VirtualDisplayCustomResolution.minWidth,
+              nativePixelHeight >= VirtualDisplayCustomResolution.minHeight,
+              maxBackingWidth >= VirtualDisplayCustomResolution.minWidth * 2,
+              maxBackingHeight >= VirtualDisplayCustomResolution.minHeight * 2 else {
+            return []
+        }
+
+        var steps: [VirtualDisplayHiDPIScaleStep] = []
+        var seenSizes: Set<String> = []
+
+        for pct in standardPercentages {
+            let rawW = Double(nativePixelWidth) * Double(pct) / 100.0
+            let rawH = Double(nativePixelHeight) * Double(pct) / 100.0
+            // Snap to even pixel dimensions so CoreGraphics HiDPI modes and encoders stay aligned.
+            let w = Int((rawW / 2.0).rounded()) * 2
+            let h = Int((rawH / 2.0).rounded()) * 2
+            guard w >= VirtualDisplayCustomResolution.minWidth,
+                  h >= VirtualDisplayCustomResolution.minHeight,
+                  w <= VirtualDisplayCustomResolution.maxWidth,
+                  h <= VirtualDisplayCustomResolution.maxHeight,
+                  w * 2 <= maxBackingWidth,
+                  h * 2 <= maxBackingHeight else {
+                continue
+            }
+            let key = "\(w)x\(h)"
+            if seenSizes.insert(key).inserted {
+                steps.append(VirtualDisplayHiDPIScaleStep(
+                    percent: pct,
+                    width: w,
+                    height: h,
+                    hiDPI: true
+                ))
+            }
+        }
+
+        // If native dimensions are ultra-high (e.g. 5K/6K where 100% 2x exceeds maxBacking),
+        // steps still include 75%/67%/50% HiDPI options automatically.
+        return steps
+    }
+
+    /// Selects the sharpest default HiDPI step for a physical monitor.
+    /// Prefers 100% native logical size at 2× HiDPI when within pipe limits (giving crisp
+    /// 2× HiDPI text at full native workspace area on 1080p, 1440p, and 3440×1440 monitors),
+    /// otherwise selects the highest-resolution HiDPI step that fits.
+    static func defaultScaleStep(
+        nativePixelWidth: Int,
+        nativePixelHeight: Int,
+        maxBackingWidth: Int = 7680,
+        maxBackingHeight: Int = 4320
+    ) -> VirtualDisplayHiDPIScaleStep? {
+        let steps = scaleSteps(
+            nativePixelWidth: nativePixelWidth,
+            nativePixelHeight: nativePixelHeight,
+            maxBackingWidth: maxBackingWidth,
+            maxBackingHeight: maxBackingHeight
+        )
+        return steps.first(where: { $0.percent == 100 }) ?? steps.first
+    }
+
+    /// Returns whether a display snapshot represents a valid physical monitor that may be
+    /// mirrored onto MacSuite's virtual display (never mirrors a virtual display or placeholder).
+    static func canMirrorPhysicalDisplay(
+        _ snapshot: DisplayIdentitySnapshot,
+        activeVirtualDisplayID: UInt32?
+    ) -> Bool {
+        guard snapshot.isActive, !snapshot.isAsleep else { return false }
+        if let activeVirtualDisplayID, snapshot.displayID == activeVirtualDisplayID {
+            return false
+        }
+        if VirtualDisplayIdentity.isMacSuiteVirtualDisplay(
+            vendor: snapshot.vendorID,
+            model: snapshot.modelID,
+            serial: snapshot.serialNumber
+        ) {
+            return false
+        }
+        if VirtualDisplayIdentity.isHeadlessPlaceholder(
+            vendor: snapshot.vendorID,
+            model: snapshot.modelID
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /// True when `snapshot` is currently mirroring our active virtual display.
+    static func isMirroredToVirtual(
+        _ snapshot: DisplayIdentitySnapshot,
+        activeVirtualDisplayID: UInt32?
+    ) -> Bool {
+        guard let activeVirtualDisplayID, activeVirtualDisplayID != 0 else { return false }
+        return snapshot.mirrorsDisplayID == activeVirtualDisplayID
+            && snapshot.displayID != activeVirtualDisplayID
+    }
+}
+
+/// Pure sleep/wake lifecycle policy preventing macOS CGVirtualDisplay black screens,
+/// frozen mirror sets, and scrambled window layouts across Mac sleep/wake cycles.
+enum VirtualDisplaySleepPolicy {
+    static func shouldDisconnectOnSleep(
+        disconnectOnSleepEnabled: Bool,
+        isActive: Bool,
+        isMirrored: Bool
+    ) -> Bool {
+        guard isActive || isMirrored else { return false }
+        // Always disconnect mirrored virtual displays when sleep protection is enabled
+        // (and any active virtual display when enabled).
+        return disconnectOnSleepEnabled
+    }
+
+    static func shouldReconnectOnWake(
+        suspendedForSleep: Bool,
+        activationMode: VirtualDisplayActivationMode,
+        temporarilyDisconnected: Bool
+    ) -> Bool {
+        guard suspendedForSleep, !temporarilyDisconnected else { return false }
+        return activationMode != .off
+    }
+}
+
+/// Pure, testable state machine for sleep/wake suspension and user pause transitions.
+struct VirtualDisplayLifecycleState: Equatable {
+    var isSuspendedForSleep: Bool = false
+    var isTemporarilyDisconnected: Bool = false
+
+    mutating func beginSleep(disconnectOnSleepEnabled: Bool, isActive: Bool, isMirrored: Bool) -> Bool {
+        guard VirtualDisplaySleepPolicy.shouldDisconnectOnSleep(
+            disconnectOnSleepEnabled: disconnectOnSleepEnabled,
+            isActive: isActive,
+            isMirrored: isMirrored
+        ) else {
+            return false
+        }
+        isSuspendedForSleep = true
+        return true
+    }
+
+    /// Invoked after the wake settle timer fires: always clears `isSuspendedForSleep`
+    /// and returns whether `reconcileNow()` should run to restore the virtual display/mirror.
+    mutating func finishWake(activationMode: VirtualDisplayActivationMode) -> Bool {
+        let shouldRestore = VirtualDisplaySleepPolicy.shouldReconnectOnWake(
+            suspendedForSleep: isSuspendedForSleep,
+            activationMode: activationMode,
+            temporarilyDisconnected: isTemporarilyDisconnected
+        )
+        isSuspendedForSleep = false
+        return shouldRestore || (!isTemporarilyDisconnected && activationMode != .off)
+    }
+
+    func allowsActivation(activationMode: VirtualDisplayActivationMode, hasPhysicalDisplay: Bool) -> Bool {
+        guard !isSuspendedForSleep, !isTemporarilyDisconnected else { return false }
+        switch activationMode {
+        case .off: return false
+        case .alwaysOn: return true
+        case .autoWhenHeadless: return !hasPhysicalDisplay
+        }
+    }
+}

@@ -29,6 +29,7 @@ enum PendingDisplayRevertKind: Equatable {
     case mode
     case rotation
     case arrangement
+    case mirror
 }
 
 struct PendingDisplayRevert: Equatable {
@@ -56,10 +57,12 @@ final class DisplayModeService: ObservableObject {
         case mode(displayID: CGDirectDisplayID, mode: CGDisplayMode)
         case rotation(displayID: CGDirectDisplayID, monitorKey: String, previousAngle: DisplayRotationAngle)
         case origins(primaryDisplayID: CGDirectDisplayID, savedOrigins: [(CGDirectDisplayID, CGPoint)])
+        case mirror(physicalDisplayID: CGDirectDisplayID, virtualDisplayID: CGDirectDisplayID)
 
         var displayID: CGDirectDisplayID {
             switch self {
             case .mode(let id, _), .rotation(let id, _, _), .origins(let id, _): return id
+            case .mirror(_, let virtualID): return virtualID
             }
         }
     }
@@ -247,7 +250,7 @@ final class DisplayModeService: ObservableObject {
             let needsRevert: Bool
             switch existing {
             case .mode(let id, _): needsRevert = (id != displayID)
-            case .rotation, .origins: needsRevert = true
+            case .rotation, .origins, .mirror: needsRevert = true
             }
             if needsRevert {
                 guard cancelRevertTimer(revert: true) else {
@@ -317,7 +320,7 @@ final class DisplayModeService: ObservableObject {
             let needsRevert: Bool
             switch existing {
             case .mode(let id, _): needsRevert = (id != displayID)
-            case .rotation, .origins: needsRevert = true
+            case .rotation, .origins, .mirror: needsRevert = true
             }
             if needsRevert {
                 guard cancelRevertTimer(revert: true) else {
@@ -355,7 +358,7 @@ final class DisplayModeService: ObservableObject {
         switch existing {
         case .mode(let id, _) where id == excludingDisplayID:
             return true
-        case .mode, .rotation, .origins:
+        case .mode, .rotation, .origins, .mirror:
             return cancelRevertTimer(revert: true)
         }
     }
@@ -400,6 +403,31 @@ final class DisplayModeService: ObservableObject {
         refresh()
     }
 
+    /// Starts a 15-second floating confirmation HUD guarding a newly enabled HiDPI mirror set.
+    /// Returns `false` without modifying the rollback slot if a prior pending change could not be reverted.
+    @discardableResult
+    func registerHiDPIMirrorRollback(
+        physicalDisplayID: CGDirectDisplayID,
+        virtualDisplayID: CGDirectDisplayID,
+        displayName: String,
+        previousSummary: String
+    ) -> Bool {
+        if rollbackTarget != nil {
+            guard cancelRevertTimer(revert: true) else {
+                lastError = "Could not revert the previous display change before applying HiDPI mirroring."
+                return false
+            }
+        }
+        startRevertCountdown(
+            target: .mirror(physicalDisplayID: physicalDisplayID, virtualDisplayID: virtualDisplayID),
+            displayName: displayName,
+            previousSummary: previousSummary,
+            showFloatingHUD: true
+        )
+        refresh()
+        return true
+    }
+
     /// Returns true if an unconfirmed trial revert is currently active on `displayID`.
     func hasPendingRevert(for displayID: CGDirectDisplayID) -> Bool {
         pendingRevert?.displayID == displayID
@@ -433,7 +461,7 @@ final class DisplayModeService: ObservableObject {
             let needsRevert: Bool
             switch existing {
             case .rotation(let id, _, _): needsRevert = (id != displayID)
-            case .mode, .origins: needsRevert = true
+            case .mode, .origins, .mirror: needsRevert = true
             }
             if needsRevert {
                 guard cancelRevertTimer(revert: true) else {
@@ -492,6 +520,9 @@ final class DisplayModeService: ObservableObject {
     }
 
     func keepPendingMode() {
+        if case .mirror = rollbackTarget {
+            VirtualDisplayService.shared.confirmHiDPIMirroring()
+        }
         if let applied = pendingAppliedMode {
             if VirtualDisplayService.shared.isVirtualDisplayID(applied.displayID) {
                 // Virtual displays disappear on quit, so never write permanent WindowServer display prefs;
@@ -689,6 +720,7 @@ final class DisplayModeService: ObservableObject {
         case .mode: kind = .mode
         case .rotation: kind = .rotation
         case .origins: kind = .arrangement
+        case .mirror: kind = .mirror
         }
         pendingRevert = PendingDisplayRevert(
             displayID: target.displayID,
@@ -737,6 +769,8 @@ final class DisplayModeService: ObservableObject {
                 ok = MonitorPanelBridge.setOrientation(previousAngle, for: displayID)
             case let .origins(_, savedOrigins):
                 ok = commitDisplayOrigins(savedOrigins, option: .forSession)
+            case let .mirror(physicalDisplayID, _):
+                ok = VirtualDisplayService.shared.revertUnconfirmedHiDPIMirroring(physicalDisplayID: physicalDisplayID)
             }
             if !ok {
                 lastError = "화면을 자동으로 되돌리지 못했습니다. '지금 되돌리기'를 다시 눌러 주세요."
@@ -821,6 +855,10 @@ final class DisplayModeService: ObservableObject {
     private func dismissFloatingRevertHUD() {
         hudPanel?.orderOut(nil)
         hudPanel = nil
+    }
+
+    static func stableMonitorKey(for displayID: CGDirectDisplayID) -> String {
+        monitorKey(for: displayID)
     }
 
     private static func monitorKey(for displayID: CGDirectDisplayID) -> String {
@@ -953,6 +991,7 @@ private struct DisplayRotationRevertHUDView: View {
                     case .rotation: return "rotate.right.fill"
                     case .mode: return "display"
                     case .arrangement: return "rectangle.on.rectangle"
+                    case .mirror: return "rectangle.on.rectangle.angled"
                     }
                 }()
                 let messageText: String = {
@@ -969,6 +1008,10 @@ private struct DisplayRotationRevertHUDView: View {
                         return isKo
                             ? "\(pending.secondsRemaining)초 후 자동으로 \(pending.previousSummary) 배치로 되돌아갑니다."
                             : "Reverting to \(pending.previousSummary) automatically in \(pending.secondsRemaining)s."
+                    case .mirror:
+                        return isKo
+                            ? "\(pending.secondsRemaining)초 후 자동으로 HiDPI 미러링이 해제되고 \(pending.previousSummary)로 되돌아갑니다."
+                            : "Disabling HiDPI mirroring and restoring \(pending.previousSummary) automatically in \(pending.secondsRemaining)s."
                     }
                 }()
                 let keepLabel: String = {
@@ -976,6 +1019,7 @@ private struct DisplayRotationRevertHUDView: View {
                     case .rotation: return isKo ? "이 방향 유지" : "Keep Rotation"
                     case .mode: return isKo ? "이 해상도 유지" : "Keep Resolution"
                     case .arrangement: return isKo ? "이 배치 유지" : "Keep Arrangement"
+                    case .mirror: return isKo ? "이 미러링 유지" : "Keep Mirroring"
                     }
                 }()
                 HStack(spacing: 10) {
