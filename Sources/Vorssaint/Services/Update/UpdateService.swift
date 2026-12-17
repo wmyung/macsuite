@@ -38,11 +38,25 @@ final class UpdateService: ObservableObject {
     /// visibility and preferred positions.
     var beforeUpdateTerminate: ((String) -> Void)?
 
-    static let latestReleasePageURL = URL(string: "https://github.com/wmyung/macsuite/releases/latest")!
+    static let latestReleasePageURL = URL(string: "https://games.snumood.com/apps/macsuite/")!
+    private static let updateFeedBaseURL = "https://games.snumood.com/api/macsuite-feed"
+    static let allowedDownloadHosts: Set<String> = [
+        "games.snumood.com",
+        "github.com",
+        "objects.githubusercontent.com",
+    ]
+    static func isAllowedDownloadURL(_ url: URL?) -> Bool {
+        guard let url,
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              allowedDownloadHosts.contains(host) else {
+            return false
+        }
+        return true
+    }
     private static let visibleFailureBannerKey = "updateVisibleInstallFailureCode"
     private static let visibleFailureURLKey = "updateVisibleInstallFailureURL"
 
-    private let repository = "wmyung/macsuite"
     private var downloadURL: URL?
     private var releasePageURL: URL?
     /// Size the release advertises for the asset, used to bound the download.
@@ -135,28 +149,33 @@ final class UpdateService: ObservableObject {
         if case .installing = state { return }
         state = .checking
 
-        let endpoint = includeBetaUpdates
-            ? "https://api.github.com/repos/\(repository)/releases?per_page=10"
-            : "https://api.github.com/repos/\(repository)/releases/latest"
+        let includeBetas = includeBetaUpdates
+        let endpoint = includeBetas
+            ? "\(Self.updateFeedBaseURL)/releases.json"
+            : "\(Self.updateFeedBaseURL)/latest.json"
 
         var request = URLRequest(url: URL(string: endpoint)!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("MacSuite/\(AppInfo.version)", forHTTPHeaderField: "User-Agent")
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
-        URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             guard let self else { return }
             DispatchQueue.main.async {
                 self.lastChecked = Date()
-                guard let data, error == nil else {
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data, error == nil,
+                      (200...299).contains(statusCode),
+                      Self.isAllowedDownloadURL(response?.url) else {
                     self.availableNotes = nil
-                    self.state = .failed(error?.localizedDescription ?? "-")
+                    let detail = error?.localizedDescription ?? (statusCode > 0 ? "HTTP \(statusCode)" : "-")
+                    self.state = .failed(detail)
                     if manual { self.flashManualFeedback(duration: 6) }
                     return
                 }
 
                 let releases: [GitHubRelease]
-                if self.includeBetaUpdates {
+                if includeBetas {
                     releases = (try? JSONDecoder().decode([GitHubRelease].self, from: data)) ?? []
                 } else if let single = try? JSONDecoder().decode(GitHubRelease.self, from: data) {
                     releases = [single]
@@ -172,7 +191,9 @@ final class UpdateService: ObservableObject {
                 }
 
                 let candidates = releases.map { rel -> UpdateServiceSupport.ReleaseCandidate in
-                    let asset = rel.assets.first { $0.name.hasSuffix(".dmg") }
+                    let asset = rel.assets.first { item in
+                        item.name.hasSuffix(".dmg") && Self.isAllowedDownloadURL(item.browserDownloadURL)
+                    }
                     return UpdateServiceSupport.ReleaseCandidate(
                         tagName: rel.tagName,
                         isPrerelease: rel.prerelease ?? false,
@@ -186,7 +207,7 @@ final class UpdateService: ObservableObject {
                 if let chosen = UpdateServiceSupport.selectUpdate(
                     from: candidates,
                     currentVersion: AppInfo.version,
-                    includeBetas: self.includeBetaUpdates
+                    includeBetas: includeBetas
                 ) {
                     let versionClean = chosen.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
                     self.downloadURL = chosen.dmgURL
@@ -298,7 +319,8 @@ final class UpdateService: ObservableObject {
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     let received = (try? FileManager.default.attributesOfItem(atPath: tempURL.path))
                         .flatMap { $0[.size] as? NSNumber }?.int64Value ?? 0
-                    guard UpdateInstallerSupport.downloadIsUsable(status: status,
+                    guard Self.isAllowedDownloadURL(response?.url),
+                          UpdateInstallerSupport.downloadIsUsable(status: status,
                                                                   receivedBytes: received,
                                                                   expectedBytes: expectedBytes) else {
                         try? FileManager.default.removeItem(at: tempURL)
@@ -601,10 +623,26 @@ final class BoundedUpdateDownloadDelegate: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        guard UpdateService.isAllowedDownloadURL(request.url) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(_ session: URLSession,
                     dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         self.response = response
+        guard UpdateService.isAllowedDownloadURL(response.url) else {
+            completionHandler(.cancel)
+            return
+        }
         responseExpectedBytes = response.expectedContentLength > 0 ? response.expectedContentLength : nil
         completionHandler(.allow)
     }

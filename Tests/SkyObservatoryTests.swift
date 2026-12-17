@@ -605,8 +605,41 @@ enum SkyObservatoryTests {
                      && svcSrc.contains("CGDisplayRegisterReconfigurationCallback")
                      && svcSrc.contains("reconcileWallpaperWindows")
                      && svcSrc.contains("reconcileScreenSaverWindows")
-                     && svcSrc.contains("orderFrontRegardless()"),
-                     "SkyObservatoryService reconciles all displays (incl. extended) with unconstrained windows, CGDisplay reconfig hooks, and guarded snapshots")
+                     && svcSrc.contains("orderFrontRegardless()")
+                     && svcSrc.contains("setUnifiedObservatoryEnabled")
+                     && svcSrc.contains("MeridianObservatoryCoordinator.shared")
+                     && svcSrc.contains("MeridianManagedSurfaceView")
+                     && svcSrc.contains("renderCurrentSnapshotImage("),
+                     "SkyObservatoryService reconciles all displays (incl. extended) with Metal Observatory engine, unified activation, CGDisplay reconfig hooks, and guarded snapshots")
+
+        // MARK: MeridianSky v2.0 Native 60fps Metal Engine Assets & Self-Hosted Update Feed
+        let meridianAssets = [
+            "Resources/MeridianSky/Data/stars.json",
+            "Resources/MeridianSky/Data/constellations.json",
+            "Resources/MeridianSky/Data/dso.json",
+            "Resources/MeridianSky/Data/cities.json",
+            "Resources/MeridianSky/Data/gallery.json",
+            "Resources/MeridianSky/Data/DATA_PROVENANCE.json",
+            "Resources/MeridianSky/Textures/earth_day.jpg",
+            "Resources/MeridianSky/Textures/earth_night.jpg",
+            "Resources/MeridianSky/Textures/earth_clouds.jpg",
+            "Resources/MeridianSky/Textures/moon.jpg",
+        ]
+        for asset in meridianAssets {
+            suite.expect(fm.fileExists(atPath: asset), "required Meridian Metal Observatory asset exists: \(asset)")
+        }
+        let skySettingsSrc = (try? String(contentsOfFile: "Sources/Vorssaint/UI/Settings/SkyObservatorySettings.swift", encoding: .utf8)) ?? ""
+        suite.expect(skySettingsSrc.contains("MeridianObservatoryCompositeView")
+                     && skySettingsSrc.contains("setUnifiedObservatoryEnabled")
+                     && !skySettingsSrc.lowercased().contains("snumood"),
+                     "SkyObservatorySettings embeds live Metal Observatory preview with unified all-surface toggle and zero internal brand terms")
+        let updateSvcSrc = (try? String(contentsOfFile: "Sources/Vorssaint/Services/Update/UpdateService.swift", encoding: .utf8)) ?? ""
+        suite.expect(updateSvcSrc.contains("https://games.snumood.com/api/macsuite-feed")
+                     && updateSvcSrc.contains("allowedDownloadHosts")
+                     && updateSvcSrc.contains("200...299"),
+                     "UpdateService targets self-hosted DMG update feed with HTTPS host allowlist and HTTP 2xx validation")
+        suite.expect(fm.isExecutableFile(atPath: "Scripts/publish_games_release.sh"),
+                     "Scripts/publish_games_release.sh is present and executable")
         let attrSrc = (try? String(contentsOfFile: "Resources/SkyObservatory/ATTRIBUTION.txt", encoding: .utf8)) ?? ""
         suite.expect(attrSrc.contains("Permission is hereby granted, free of charge")
                      && attrSrc.contains("Copyright (c) 2010-2023 three.js authors")

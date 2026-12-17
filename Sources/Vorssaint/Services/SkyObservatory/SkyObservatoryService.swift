@@ -5,6 +5,9 @@ import AppKit
 import Combine
 import CoreGraphics
 import Foundation
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 private final class SkyDesktopWallpaperWindow: NSWindow {
@@ -65,11 +68,16 @@ final class SkyObservatoryService: ObservableObject {
     var currentNASAImage: NSImage? { displayedNASAPhoto?.image }
 
     private enum SurfaceRenderer {
+        case metal(NSHostingView<MeridianManagedSurfaceView>, MeridianSurfacePauseController)
         case web(SkyObservatoryWebHost)
         case nasa(SkyNASAPhotoCanvasView)
 
         func setPaused(_ paused: Bool) {
             switch self {
+            case .metal(_, let ctrl):
+                MainActor.assumeIsolated {
+                    ctrl.isPaused = paused
+                }
             case .web(let host): host.setPaused(paused)
             case .nasa(let view): view.setPaused(paused)
             }
@@ -77,6 +85,11 @@ final class SkyObservatoryService: ObservableObject {
 
         func teardown() {
             switch self {
+            case .metal(let hosting, let ctrl):
+                MainActor.assumeIsolated {
+                    ctrl.isPaused = true
+                }
+                hosting.removeFromSuperview()
             case .web(let host): host.teardown()
             case .nasa(let view):
                 view.teardown()
@@ -155,6 +168,73 @@ final class SkyObservatoryService: ObservableObject {
         return current
     }
 
+    var isMetalEngineAvailable: Bool {
+        MainActor.assumeIsolated {
+            MeridianMetalHub.shared.device != nil && MeridianMetalHub.shared.shaderCompileError == nil
+        }
+    }
+
+    var isUnifiedObservatoryActive: Bool {
+        config.wallpaperEnabled && config.lockScreenEnabled && config.screenSaverEnabled
+    }
+
+    /// 1-click unified activation: enables Sky Observatory across Live Desktop Wallpaper,
+    /// macOS Lock Screen / Static Wallpaper, and Live Screen Saver on ALL monitors (including extended displays).
+    func setUnifiedObservatoryEnabled(_ enabled: Bool, mode: ObservatoryMode? = nil) {
+        guard isAvailable else { return }
+        if enabled {
+            MainActor.assumeIsolated {
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.syncAppLanguage(L10n.shared.language)
+                coord.startServicesIfNeeded()
+                if let mode {
+                    coord.selectMode(mode)
+                }
+                coord.settings.state.liveWallpaperEnabled = true
+                coord.settings.state.coverAllDisplays = true
+            }
+            updateConfig { cfg in
+                cfg.wallpaperEnabled = true
+                cfg.wallpaperAllDisplays = true
+                cfg.lockScreenEnabled = true
+                cfg.screenSaverEnabled = true
+                if cfg.screenSaverIdleSeconds <= 0 {
+                    cfg.screenSaverIdleSeconds = SkyObservatoryIdleTimeout.fiveMinutes.rawValue
+                }
+            }
+            applyCurrentSkyAsStaticWallpaper(silent: false)
+        } else {
+            MainActor.assumeIsolated {
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.settings.state.liveWallpaperEnabled = false
+                coord.stopServices()
+            }
+            updateConfig { cfg in
+                cfg.wallpaperEnabled = false
+                cfg.lockScreenEnabled = false
+                cfg.screenSaverEnabled = false
+            }
+        }
+    }
+
+    /// Selects a Powers-of-Ten Metal Observatory mode and ensures Wallpaper + Lock Screen + Screen Saver
+    /// across all monitors reflect it immediately when active.
+    func selectMeridianMode(_ mode: ObservatoryMode, activateAllIfOff: Bool = false) {
+        guard isAvailable else { return }
+        MainActor.assumeIsolated {
+            let coord = MeridianObservatoryCoordinator.shared
+            coord.syncAppLanguage(L10n.shared.language)
+            coord.selectMode(mode)
+        }
+        if activateAllIfOff && !config.wallpaperEnabled {
+            setUnifiedObservatoryEnabled(true, mode: mode)
+            return
+        }
+        if config.lockScreenEnabled {
+            scheduleLockScreenSync(delay: 0.7)
+        }
+    }
+
     func syncWithPreferences() {
         guard isAvailable else {
             stopAll()
@@ -167,6 +247,14 @@ final class SkyObservatoryService: ObservableObject {
         knownTopologyDisplayIDs = Set(initialPairs.map(\.spec.displayID))
         IdleMemoryReclaimCoordinator.shared.register(key: "sky_observatory") { [weak self] trigger in
             self?.handleMemoryReclaim(trigger) ?? false
+        }
+
+        if config.wallpaperEnabled || config.screenSaverEnabled || config.lockScreenEnabled {
+            MainActor.assumeIsolated {
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.syncAppLanguage(L10n.shared.language)
+                coord.startServicesIfNeeded()
+            }
         }
 
         if config.wallpaperEnabled {
@@ -189,6 +277,9 @@ final class SkyObservatoryService: ObservableObject {
         cancelScheduledDisplayReconciles()
         stopScreenSaver()
         teardownWallpaperWindows()
+        MainActor.assumeIsolated {
+            MeridianObservatoryCoordinator.shared.stopServices()
+        }
         cancelSnapshotCapture()
         idlePollTimer?.invalidate()
         idlePollTimer = nil
@@ -232,6 +323,24 @@ final class SkyObservatoryService: ObservableObject {
         let layoutChanged = old.wallpaperEnabled != next.wallpaperEnabled
             || old.wallpaperAllDisplays != next.wallpaperAllDisplays
             || wallpaperRendererKindChanged
+
+        let anySurfaceEnabled = next.wallpaperEnabled || next.screenSaverEnabled || next.lockScreenEnabled
+        let hadSurfaceEnabled = old.wallpaperEnabled || old.screenSaverEnabled || old.lockScreenEnabled
+        if anySurfaceEnabled {
+            MainActor.assumeIsolated {
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.syncAppLanguage(L10n.shared.language)
+                coord.startServicesIfNeeded()
+                coord.settings.state.liveWallpaperEnabled = next.wallpaperEnabled
+                coord.settings.state.coverAllDisplays = true
+            }
+        } else if hadSurfaceEnabled && !isScreenSaverActive {
+            MainActor.assumeIsolated {
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.settings.state.liveWallpaperEnabled = false
+                coord.stopServices()
+            }
+        }
 
         if next.wallpaperEnabled {
             if layoutChanged || wallpaperSurfaces.isEmpty {
@@ -315,7 +424,7 @@ final class SkyObservatoryService: ObservableObject {
 
     func toggleLiveWallpaper() {
         guard isAvailable else { return }
-        updateConfig { $0.wallpaperEnabled.toggle() }
+        setUnifiedObservatoryEnabled(!config.wallpaperEnabled)
     }
 
     // MARK: - Curated NASA Space Photo Gallery
@@ -332,6 +441,15 @@ final class SkyObservatoryService: ObservableObject {
 
     func nextRandomNASAPhoto() {
         guard isAvailable else { return }
+        if isMetalEngineAvailable {
+            let handledByMeridian = MainActor.assumeIsolated { () -> Bool in
+                let coord = MeridianObservatoryCoordinator.shared
+                guard coord.settings.state.mode == .deepSpaceGallery else { return false }
+                coord.nextGalleryItem()
+                return true
+            }
+            if handledByMeridian { return }
+        }
         let excluding = currentNASAPhoto?.id ?? config.nasaPhotoCurrentID
         guard let next = SkyObservatoryNASAGalleryStore.shared.pickRandom(excludingID: excluding) else {
             return
@@ -553,6 +671,29 @@ final class SkyObservatoryService: ObservableObject {
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         window.setFrame(screen.frame, display: true)
 
+        if isMetalEngineAvailable {
+            let (hosting, ctrl) = MainActor.assumeIsolated { () -> (NSHostingView<MeridianManagedSurfaceView>, MeridianSurfacePauseController) in
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.syncAppLanguage(language)
+                coord.startServicesIfNeeded()
+                let pauseCtrl = MeridianSurfacePauseController()
+                pauseCtrl.isPaused = false
+                pauseCtrl.showHUD = config.wallpaperShowHUD
+                pauseCtrl.isScreenSaver = false
+                let view = MeridianManagedSurfaceView(coordinator: coord, pauseController: pauseCtrl)
+                let host = NSHostingView(rootView: view)
+                host.frame = localRect
+                host.autoresizingMask = [.width, .height]
+                return (host, pauseCtrl)
+            }
+            window.contentView = hosting
+            window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
+                window.setFrame(screen.frame, display: true)
+            }
+            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .metal(hosting, ctrl))
+        }
+
         if useNASA {
             let photoView = SkyNASAPhotoCanvasView(frame: localRect)
             photoView.autoresizingMask = [.width, .height]
@@ -734,6 +875,11 @@ final class SkyObservatoryService: ObservableObject {
         let language = L10n.shared.language
         for surface in wallpaperSurfaces {
             switch surface.renderer {
+            case .metal(_, let ctrl):
+                MainActor.assumeIsolated {
+                    MeridianObservatoryCoordinator.shared.syncAppLanguage(language)
+                    ctrl.showHUD = config.wallpaperShowHUD
+                }
             case .web(let host):
                 host.apply(config: config, surface: .wallpaper, language: language)
             case .nasa(let view):
@@ -857,6 +1003,29 @@ final class SkyObservatoryService: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 self?.stopScreenSaver()
             }
+        }
+
+        if isMetalEngineAvailable {
+            let (hosting, ctrl) = MainActor.assumeIsolated { () -> (NSHostingView<MeridianManagedSurfaceView>, MeridianSurfacePauseController) in
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.syncAppLanguage(language)
+                coord.startServicesIfNeeded()
+                let pauseCtrl = MeridianSurfacePauseController()
+                pauseCtrl.isPaused = false
+                pauseCtrl.showHUD = config.screenSaverShowHUD
+                pauseCtrl.isScreenSaver = true
+                let view = MeridianManagedSurfaceView(coordinator: coord, pauseController: pauseCtrl)
+                let host = NSHostingView(rootView: view)
+                host.frame = localRect
+                host.autoresizingMask = [.width, .height]
+                return (host, pauseCtrl)
+            }
+            window.contentView = hosting
+            window.orderFrontRegardless()
+            if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
+                window.setFrame(screen.frame, display: true)
+            }
+            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .metal(hosting, ctrl)), window)
         }
 
         if useNASA {
@@ -1069,6 +1238,11 @@ final class SkyObservatoryService: ObservableObject {
         let language = L10n.shared.language
         for surface in screenSaverSurfaces {
             switch surface.renderer {
+            case .metal(_, let ctrl):
+                MainActor.assumeIsolated {
+                    MeridianObservatoryCoordinator.shared.syncAppLanguage(language)
+                    ctrl.showHUD = config.screenSaverShowHUD
+                }
             case .web(let host):
                 host.apply(config: config, surface: .screenSaver, language: language)
             case .nasa(let view):
@@ -1203,7 +1377,7 @@ final class SkyObservatoryService: ObservableObject {
 
     private func updateLockScreenSyncTimer(forceReschedule: Bool = false) {
         // NASA photo mode syncs automatically on every photo load driven by updateNASARotationTimer.
-        guard isAvailable, config.lockScreenEnabled, config.wallpaperMode != .nasaPhoto else {
+        guard isAvailable, config.lockScreenEnabled, (isMetalEngineAvailable || config.wallpaperMode != .nasaPhoto) else {
             lockScreenSyncTimer?.invalidate()
             lockScreenSyncTimer = nil
             lockScreenSyncTimerInterval = nil
@@ -1236,7 +1410,7 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.lockScreenSyncTimer = nil
             self.lockScreenSyncTimerInterval = nil
-            guard self.isAvailable, self.config.lockScreenEnabled, self.config.wallpaperMode != .nasaPhoto else {
+            guard self.isAvailable, self.config.lockScreenEnabled, (self.isMetalEngineAvailable || self.config.wallpaperMode != .nasaPhoto) else {
                 return
             }
             if self.isDisplayAsleep { return }
@@ -1281,13 +1455,38 @@ final class SkyObservatoryService: ObservableObject {
             statusMessage = strings.staticWallpaperApplying
         }
 
+        let pairs = activeScreenPairs()
+        let captureSize = SkyObservatoryDisplayReconciler.snapshotCaptureSize(for: pairs.map(\.spec))
+
+        if isMetalEngineAvailable {
+            let pngData: Data? = MainActor.assumeIsolated {
+                let coord = MeridianObservatoryCoordinator.shared
+                coord.syncAppLanguage(L10n.shared.language)
+                coord.startServicesIfNeeded()
+                guard let cgImage = coord.renderCurrentSnapshotImage(
+                    pixelWidth: Int(captureSize.width),
+                    pixelHeight: Int(captureSize.height),
+                    includePosterFooter: false
+                ) else { return nil }
+                let mutable = NSMutableData()
+                guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
+                    return nil
+                }
+                CGImageDestinationAddImage(dest, cgImage, nil)
+                guard CGImageDestinationFinalize(dest) else { return nil }
+                return mutable as Data
+            }
+            if let pngData, let fileURL = writeSnapshotPNG(pngData) {
+                finishApplyingStaticWallpaperFile(fileURL, token: token)
+                return
+            }
+        }
+
         if targetMode == .nasaPhoto {
             applyStaticNASAPhotoWallpaper(token: token)
             return
         }
 
-        let pairs = activeScreenPairs()
-        let captureSize = SkyObservatoryDisplayReconciler.snapshotCaptureSize(for: pairs.map(\.spec))
         let screen = pairs.first?.screen ?? NSScreen.main ?? NSScreen.screens.first
         let origin = screen?.frame.origin ?? .zero
         let offscreenWindow = NSWindow(
@@ -1440,7 +1639,7 @@ final class SkyObservatoryService: ObservableObject {
         let strings = FeatureStrings.skyObservatory(L10n.shared.language)
         let appliedAllDisplaysMode = config.wallpaperAllDisplays
         let wasSilent = activeSnapshotIsSilent
-        applyDesktopImageURL(fileURL, token: token) { [weak self] applied, safeToSweepOld in
+        applyDesktopImageURL(fileURL, token: token) { [weak self] applied, safeToSweepOld, storeSucceeded in
             guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else {
                 return
             }
@@ -1468,7 +1667,7 @@ final class SkyObservatoryService: ObservableObject {
                 let inUseByAnyScreen = NSScreen.screens.contains {
                     NSWorkspace.shared.desktopImageURL(for: $0)?.standardizedFileURL == fileURL.standardizedFileURL
                 }
-                if !inUseByAnyScreen {
+                if !inUseByAnyScreen && !storeSucceeded {
                     try? FileManager.default.removeItem(at: fileURL)
                 }
                 if !wasSilent {
@@ -1556,10 +1755,10 @@ final class SkyObservatoryService: ObservableObject {
 
     private func applyDesktopImageURL(_ url: URL,
                                       token: UUID,
-                                      completion: @escaping (_ applied: Bool, _ safeToSweepOld: Bool) -> Void) {
+                                      completion: @escaping (_ applied: Bool, _ safeToSweepOld: Bool, _ storeSucceeded: Bool) -> Void) {
         let screens = targetWallpaperScreens()
         guard !screens.isEmpty else {
-            completion(false, false)
+            completion(false, false, false)
             return
         }
 
@@ -1580,13 +1779,13 @@ final class SkyObservatoryService: ObservableObject {
                 self?.currentSnapshotGeneration() == token
             }
             DispatchQueue.main.async {
-                let applied = allCurrentScreensOK || storeOK
+                let applied = allCurrentScreensOK
                 let safeToSweepOld = SkyObservatoryIdlePolicy.shouldSweepPreviousSnapshots(
                     applyAllDisplays: true,
                     allCurrentScreensSucceeded: allCurrentScreensOK,
                     allSpacesStoreSucceeded: storeOK
                 )
-                completion(applied, safeToSweepOld)
+                completion(applied, safeToSweepOld, storeOK)
             }
         }
     }
@@ -1770,7 +1969,7 @@ final class SkyObservatoryService: ObservableObject {
             self.isScreenLocked = true
             self.stopScreenSaver()
             self.refreshWallpaperPauseState()
-            if self.isAvailable && self.config.lockScreenEnabled && self.config.wallpaperMode != .nasaPhoto {
+            if self.isAvailable && self.config.lockScreenEnabled && (self.isMetalEngineAvailable || self.config.wallpaperMode != .nasaPhoto) {
                 let staleThreshold = min(300.0, self.config.lockScreenSyncIntervalSeconds())
                 let isStale = self.resolvedLastLockScreenSyncDate().map {
                     Date().timeIntervalSince($0) >= staleThreshold
@@ -1788,11 +1987,23 @@ final class SkyObservatoryService: ObservableObject {
             self.flushPendingLockScreenSyncIfNeeded()
         }
 
+        MainActor.assumeIsolated {
+            MeridianObservatoryCoordinator.shared.onVisualChange = { [weak self] in
+                guard let self, self.isAvailable else { return }
+                if self.config.lockScreenEnabled && !self.isDisplayAsleep && !self.isScreenLocked {
+                    self.scheduleLockScreenSync(delay: 1.0)
+                }
+            }
+        }
+
         languageObserver = L10n.shared.$language
             .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                MainActor.assumeIsolated {
+                    MeridianObservatoryCoordinator.shared.syncAppLanguage(L10n.shared.language)
+                }
                 if self.isWallpaperRunning {
                     self.pushConfigToWallpaperWindows()
                 }

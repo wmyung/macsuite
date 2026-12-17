@@ -1,0 +1,55 @@
+{
+  "policy": "Zero-Copyleft & Zero-NC Commercial Clean-Room",
+  "sources": {
+    "hipparcos": {
+      "url": "https://heasarc.gsfc.nasa.gov/FTP/heasarc/dbase/dump/heasarc_hipparcos.tdat.gz",
+      "sha256": "e0e1e94344ada0010a1843c03cd4fc0e5276d28c5e2770bd86b7361ecc0fe10d",
+      "license": "NASA HEASARC / ESA Hipparcos 1997 Public Scientific Data"
+    },
+    "messier": {
+      "url": "https://heasarc.gsfc.nasa.gov/FTP/heasarc/dbase/dump/heasarc_messier.tdat.gz",
+      "sha256": "baab27aa9877af1e57ad73affa106a91a2bec329fc20fed98e97e7231e9d56dc",
+      "license": "NASA HEASARC Historical Public Domain"
+    },
+    "iau_wgsn": {
+      "url": "https://www.pas.rochester.edu/~emamajek/WGSN/IAU-CSN.txt",
+      "sha256": "84fac0c90f1b19abc491c2793469e0caa7b003ad1bc93a790ca41147010d0eb0",
+      "license": "CC BY 4.0 (IAU Division C WGSN)"
+    },
+    "earth_day": {
+      "url": "https://svs.gsfc.nasa.gov/vis/a000000/a002900/a002915/bluemarble-2048.png",
+      "sha256": "e38579bb22086df1b4ae564221bf74cc0f0f938ec3770eb88f12586bcc0c71ec",
+      "license": "US Gov Public Domain (NASA SVS Blue Marble)"
+    },
+    "earth_night": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/79000/79765/dnb_land_ocean_ice.2012.3600x1800.jpg",
+      "sha256": "373e5a08c9f378a2ce6320214a613148e4b1e3946b3f39a516c9093b76cb7124",
+      "license": "US Gov Public Domain (NASA Earth Observatory Black Marble)"
+    },
+    "moon": {
+      "url": "https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_poles_1k.jpg",
+      "sha256": "31bb931ea6e304a9b49cce579f173f78f949a16e4692d567b2c2fa0b1928a9b1",
+      "license": "US Gov Public Domain (NASA SVS LRO CGI Moon Kit)"
+    },
+    "constellations": {
+      "url": "original://meridiansky/cleanroom",
+      "license": "Copyright © 2026 Meridian Sky (Original Clean-Room Authoring)"
+    },
+    "cities": {
+      "url": "https://www.geonames.org/",
+      "license": "CC BY 4.0 (GeoNames)"
+    }
+  },
+  "files": {
+    "constellations.json": {
+      "sha256": "bc811b5c1a1e8ef44fc125e55d03addb172106eda7fd3fd6bdc97a2f4e0ec9e3",
+      "license": "Original clean-room geometry authored for Meridian Sky (Zero Stellarium lineage)",
+      "source": "Clean-room Hipparcos bright-star geometric figures verified <= 22 deg max edge"
+    },
+    "Textures/earth_clouds.jpg": {
+      "sha256": "06e0d5fca6c01d3ea20c86cee0329109e5cd0ccc34498f3dda70193d2cde3798",
+      "license": "US Government Public Domain (NASA EOSDIS GIBS)",
+      "source": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi (VIIRS_NOAA20_Brightness_Temp_BandI5_Day+Night thermal infrared cloud-top extraction)"
+    }
+  }
+}

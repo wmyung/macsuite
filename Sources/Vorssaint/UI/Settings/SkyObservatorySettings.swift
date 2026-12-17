@@ -7,9 +7,8 @@ import SwiftUI
 struct SkyObservatorySettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = SkyObservatoryService.shared
-    @StateObject private var previewBridge = SkyObservatoryPreviewBridge()
+    @State private var meridian = MeridianObservatoryCoordinator.shared
 
-    @State private var previewMode: SkyObservatoryViewMode = .earth
     @State private var customLatText = ""
     @State private var customLonText = ""
 
@@ -17,24 +16,29 @@ struct SkyObservatorySettings: View {
         FeatureStrings.skyObservatory(l10n.language)
     }
 
+    private var isKo: Bool {
+        l10n.language == .ko
+    }
+
     var body: some View {
-        let isKo = l10n.language == .ko
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(strings.pageTitle).font(.title2.bold())
-                    Text(strings.subtitle)
+                    Text(isKo
+                         ? "10⁻¹⁵ m 입자 안개상자부터 55 km 실제 지형 지평선·살아있는 지구·태양 코로나 타임랩스·4K 심우주까지, 선택한 화면을 모든 모니터(확장 보조 포함)의 바탕화면·잠금화면·화면보호기에 실시간으로 반영합니다."
+                         : "From a 10⁻¹⁵ m live cosmic-ray chamber through real 55 km DEM horizons, living Earth with VIIRS clouds, 24h solar corona timelapses, and 4K deep space — applied live across Wallpaper, Lock Screen, and Screen Saver on every display.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                previewCard(isKo: isKo)
-                wallpaperCard(isKo: isKo)
-                screenSaverCard(isKo: isKo)
-                nasaGalleryCard(isKo: isKo)
-                locationCard(isKo: isKo)
-                appearanceCard(isKo: isKo)
+                previewAndScaleCard
+                unifiedSurfaceCard
+                modeSpecificCard
+                liveMomentsCard
+                locationCard
+                atlasAndSoundCard
 
                 if let profile = AppFeature.skyObservatory.activeMemoryProfile {
                     Text(profile.summary(language: l10n.language))
@@ -48,157 +52,169 @@ struct SkyObservatorySettings: View {
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: 760)
+            .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
             .padding(22)
         }
         .toggleStyle(.macSuiteSwitch)
         .onAppear {
-            previewMode = service.config.wallpaperMode == .cycle ? .earth : service.config.wallpaperMode
-            syncCoordinateFields()
-            if previewMode == .nasaPhoto || service.config.wallpaperMode == .nasaPhoto || service.config.screenSaverMode == .nasaPhoto {
-                service.ensureInitialNASAPhotoLoaded()
-            }
-        }
-        .onChange(of: service.config.location) { _, _ in
+            meridian.syncAppLanguage(l10n.language)
+            meridian.startServicesIfNeeded()
             syncCoordinateFields()
         }
-        .onChange(of: previewMode) { _, newMode in
-            if newMode == .nasaPhoto {
-                service.ensureInitialNASAPhotoLoaded()
-            }
+        .onChange(of: meridian.settings.state.cityID) { _, _ in
+            syncCoordinateFields()
         }
     }
 
-    // MARK: - Live 3D & NASA Photo Preview Card
+    // MARK: - Live 60fps Metal Preview & Powers-of-Ten Scale Ladder
 
-    private func previewCard(isKo: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var previewAndScaleCard: some View {
+        let mode = meridian.settings.state.mode
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(strings.previewSection, systemImage: previewMode.symbolName)
+                Label(isKo ? "실시간 60fps Metal 관측소 미리보기" : "Live 60fps Metal Observatory Preview",
+                      systemImage: mode.sfSymbol)
                     .font(.headline)
                 Spacer()
-                Text(previewMode == .nasaPhoto
-                     ? (service.currentNASAPhoto?.credit ?? "NASA")
-                     : service.config.location.displayName(language: l10n.language))
-                    .font(.caption.weight(.medium))
+                Text("\(mode.scaleBadge) · \(isKo ? mode.titleKo : mode.titleEn)")
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
 
             ZStack(alignment: .topTrailing) {
-                if previewMode == .nasaPhoto {
-                    nasaPreviewSurface(isKo: isKo)
-                } else {
-                    SkyObservatoryPreviewView(
-                        config: service.config,
-                        mode: previewMode,
-                        language: l10n.language,
-                        bridge: previewBridge,
-                        onCameraChange: { update in
-                            service.applyPreviewCamera(update)
-                        }
-                    )
-                }
+                MeridianObservatoryCompositeView(
+                    coordinator: meridian,
+                    isInteractive: true,
+                    isPausedExternally: false,
+                    showHUD: true,
+                    isScreenSaver: false
+                )
             }
-            .frame(height: 270)
+            .frame(height: 310)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
             )
             .overlay(alignment: .topTrailing) {
-                Text(strings.modeLabel(previewMode))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
+                if meridian.isMediaLoading || meridian.isTerrainLoading || meridian.isRefreshingFeeds {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text(isKo ? "실시간 데이터 수신 중" : "Syncing live feed")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(.ultraThinMaterial, in: Capsule())
                     .padding(10)
-            }
-
-            HStack(spacing: 6) {
-                ForEach([SkyObservatoryViewMode.ground, .earth, .space, .nasaPhoto]) { mode in
-                    Button {
-                        previewMode = mode
-                    } label: {
-                        Label(shortPreviewTabLabel(mode, isKo: isKo), systemImage: mode.symbolName)
-                            .font(.callout.weight(previewMode == mode ? .semibold : .regular))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(previewMode == mode ? .accentColor : .secondary)
                 }
             }
 
-            if previewMode == .nasaPhoto {
-                HStack(spacing: 8) {
-                    Button {
-                        service.nextRandomNASAPhoto()
-                    } label: {
-                        Label(strings.nasaNextRandomButton, systemImage: "shuffle")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(service.isLoadingNASAPhoto)
-
-                    if let sourceURL = service.currentNASAPhoto?.validatedSourceURL {
-                        Button {
-                            NSWorkspace.shared.open(sourceURL)
-                        } label: {
-                            Label(strings.nasaOpenSourceButton, systemImage: "arrow.up.right.square")
+            if let target = meridian.selectedTarget {
+                HStack(spacing: 10) {
+                    Image(systemName: "scope")
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(target.title)
+                            .font(.callout.weight(.semibold))
+                        if let sub = target.subtitle {
+                            Text(sub)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
-
                     Spacer()
-
-                    Text(String(format: strings.nasaCatalogSummaryFormat, locale: l10n.language == .ko ? Locale(identifier: "ko_KR") : Locale(identifier: "en_US"), service.nasaCatalogCount))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Text(cameraReadout(for: previewMode, isKo: isKo))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Spacer()
-
                     Button {
-                        previewBridge.zoomOut()
+                        meridian.selectedTarget = nil
                     } label: {
-                        Image(systemName: "minus.magnifyingglass")
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(strings.zoomOutButton)
-
-                    Button {
-                        previewBridge.zoomIn()
-                    } label: {
-                        Image(systemName: "plus.magnifyingglass")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(strings.zoomInButton)
-
-                    Button(strings.resetViewButton) {
-                        service.resetCamera(for: previewMode)
-                        previewBridge.resetCamera(for: previewMode)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                 }
-
-                Text(strings.previewHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
+
+            // 7+1 Powers-of-Ten Mode Grid
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(ObservatoryMode.allCases) { item in
+                    let selected = (item == mode)
+                    Button {
+                        service.selectMeridianMode(item, activateAllIfOff: false)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Image(systemName: item.sfSymbol)
+                                    .font(.caption)
+                                Text(item.scaleBadge)
+                                    .font(.caption2.monospaced().weight(.bold))
+                            }
+                            Text(isKo ? item.titleKo : item.titleEn)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(selected ? .accentColor : .secondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    service.setUnifiedObservatoryEnabled(true, mode: mode)
+                } label: {
+                    Label(
+                        isKo ? "이 화면으로 바탕화면·잠금화면·화면보호기 전체 적용" : "Apply to Wallpaper, Lock Screen & Screen Saver",
+                        systemImage: "sparkles.tv"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button {
+                    var cam = meridian.settings.camera(for: mode)
+                    cam.zoom *= 0.84
+                    meridian.settings.setCamera(cam, for: mode)
+                    meridian.onVisualChange?()
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(strings.zoomOutButton)
+
+                Button {
+                    var cam = meridian.settings.camera(for: mode)
+                    cam.zoom *= 1.18
+                    meridian.settings.setCamera(cam, for: mode)
+                    meridian.onVisualChange?()
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(strings.zoomInButton)
+
+                Button(strings.resetViewButton) {
+                    meridian.settings.resetCamera(for: mode)
+                    meridian.onVisualChange?()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Text(strings.previewHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(16)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -208,123 +224,22 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    private func nasaPreviewSurface(isKo: Bool) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            Color(red: 0.008, green: 0.016, blue: 0.039)
+    // MARK: - Unified Wallpaper, Lock Screen & Screen Saver Card
 
-            if let image = service.currentNASAImage {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            } else {
-                VStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(strings.nasaLoadingPhoto)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            LinearGradient(
-                colors: [Color.black.opacity(0.75), Color.black.opacity(0.18), .clear],
-                startPoint: .bottom,
-                endPoint: .top
-            )
-            .frame(height: 110)
-
-            if let photo = service.currentNASAPhoto {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(photo.displayTitle(language: l10n.language))
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        if !photo.catalogId.isEmpty {
-                            Text("✦ \(photo.catalogId)")
-                                .font(.caption2.monospaced().weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.cyan.opacity(0.42), in: Capsule())
-                        }
-
-                        Text(photo.credit)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.75), in: Capsule())
-
-                        if let dist = SkyObservatoryNASACatalog.formattedDistance(photo.distanceLy, language: l10n.language) {
-                            Text(dist)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.85))
-                        }
-
-                        let sub = photo.displaySubtitle(language: l10n.language)
-                        if !sub.isEmpty && sub != photo.displayTitle(language: l10n.language) {
-                            Text(sub)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.78))
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .padding(14)
-            }
-        }
-    }
-
-    private func shortPreviewTabLabel(_ mode: SkyObservatoryViewMode, isKo: Bool) -> String {
-        switch mode {
-        case .ground: return isKo ? "땅의 하늘" : "Ground"
-        case .earth: return isKo ? "지구" : "Earth"
-        case .space: return isKo ? "천구" : "Sphere"
-        case .nasaPhoto: return isKo ? "NASA 사진" : "NASA Photos"
-        case .cycle: return strings.modeCycle
-        }
-    }
-
-    private func cameraReadout(for mode: SkyObservatoryViewMode, isKo: Bool) -> String {
-        let posix = Locale(identifier: "en_US_POSIX")
-        switch mode {
-        case .ground:
-            let az = Int(service.config.azimuth.rounded())
-            let alt = Int(service.config.altitude.rounded())
-            let fov = Int(service.config.fov.rounded())
-            return isKo
-                ? "저장된 시점 · 방위 \(az)° · 고도 \(alt)° · 시야각 \(fov)°"
-                : "Saved view · Az \(az)° · Alt \(alt)° · FOV \(fov)°"
-        case .earth:
-            let dist = String(format: "%.2f", locale: posix, service.config.earthDistance)
-            let zoomRatio = String(format: "%.1f", locale: posix, SkyObservatoryConfig.defaultEarthDistance / max(service.config.earthDistance, 0.1))
-            return isKo
-                ? "저장된 지구 확대 · \(zoomRatio)× (거리 \(dist))"
-                : "Saved Earth zoom · \(zoomRatio)× (dist \(dist))"
-        case .space:
-            let dist = String(format: "%.1f", locale: posix, service.config.spaceDistance)
-            let zoomRatio = String(format: "%.1f", locale: posix, SkyObservatoryConfig.defaultSpaceDistance / max(service.config.spaceDistance, 0.1))
-            return isKo
-                ? "저장된 천구 확대 · \(zoomRatio)× (거리 \(dist))"
-                : "Saved Sphere zoom · \(zoomRatio)× (dist \(dist))"
-        case .cycle, .nasaPhoto:
-            return strings.previewCameraSyncedNote
-        }
-    }
-
-    // MARK: - Live Desktop Wallpaper Card
-
-    private func wallpaperCard(isKo: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var unifiedSurfaceCard: some View {
+        let count = max(1, service.connectedDisplayCount)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(strings.wallpaperSection, systemImage: "macwindow.on.rectangle")
+                Label(isKo ? "바탕화면 · 잠금화면 · 화면보호기 (모든 모니터)" : "Wallpaper, Lock Screen & Screen Saver (All Displays)",
+                      systemImage: "display.2")
                     .font(.headline)
                 Spacer()
+                Text(isKo ? "현재 \(count)대 적용" : "\(count) display\(count == 1 ? "" : "s")")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
                 if service.isWallpaperRunning {
                     Text(service.isWallpaperPaused
                          ? (isKo ? "일시정지됨" : "Paused")
@@ -340,27 +255,75 @@ struct SkyObservatorySettings: View {
                 }
             }
 
-            Toggle(strings.wallpaperEnableToggle, isOn: binding(\.wallpaperEnabled))
+            Toggle(
+                isKo ? "별그대 관측소 전체 사용 (바탕화면 · 잠금화면 · 화면보호기 · 모든 모니터 일괄 반영)"
+                     : "Enable Sky Observatory Everywhere (Wallpaper, Lock Screen & Screen Saver on All Displays)",
+                isOn: Binding(
+                    get: { service.isUnifiedObservatoryActive },
+                    set: { enabled in service.setUnifiedObservatoryEnabled(enabled) }
+                )
+            )
+            .font(.callout.weight(.semibold))
+
+            Divider()
+
+            Toggle(strings.wallpaperEnableToggle, isOn: configBinding(\.wallpaperEnabled))
+            Toggle(strings.lockScreenToggle, isOn: configBinding(\.lockScreenEnabled))
+            Toggle(strings.screenSaverEnableToggle, isOn: configBinding(\.screenSaverEnabled))
 
             HStack {
-                Text(strings.wallpaperModeLabel)
+                Text(strings.wallpaperFPSLabel)
                 Spacer()
-                Picker("", selection: binding(\.wallpaperMode)) {
-                    ForEach(SkyObservatoryViewMode.allCases) { mode in
-                        Text(strings.modeLabel(mode)).tag(mode)
+                Picker("", selection: meridianBinding(\.refreshCadence)) {
+                    ForEach(RefreshCadence.allCases) { cadence in
+                        Text(isKo ? cadence.labelKo : cadence.labelEn).tag(cadence)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 240)
+                .frame(width: 210)
             }
 
-            if service.config.wallpaperMode == .cycle {
+            HStack {
+                Text(strings.screenSaverIdleLabel)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { SkyObservatoryIdleTimeout(rawValue: service.config.screenSaverIdleSeconds) ?? .fiveMinutes },
+                    set: { newVal in service.updateConfig { $0.screenSaverIdleSeconds = newVal.rawValue } }
+                )) {
+                    ForEach(SkyObservatoryIdleTimeout.allCases) { timeout in
+                        Text(strings.idleLabel(timeout, language: l10n.language)).tag(timeout)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 150)
+            }
+
+            Toggle(strings.wallpaperPauseFullscreenToggle, isOn: configBinding(\.wallpaperPauseOnFullscreen))
+            Toggle(strings.wallpaperHUDToggle, isOn: configBinding(\.wallpaperShowHUD))
+            Toggle(strings.screenSaverHUDToggle, isOn: configBinding(\.screenSaverShowHUD))
+
+            Toggle(
+                isKo ? "7단계 우주 스케일 자동 순환 (입자멍 → 지평선 → 지구 → 천구 → 태양 → 태양계 → 심우주)"
+                     : "Auto-cycle through the 7 Powers-of-Ten cosmic scales",
+                isOn: Binding(
+                    get: { meridian.settings.state.autoCycleModes },
+                    set: { val in
+                        meridian.settings.state.autoCycleModes = val
+                        meridian.rescheduleGalleryAndCycleTimers()
+                    }
+                )
+            )
+
+            if meridian.settings.state.autoCycleModes {
                 HStack {
                     Text(strings.wallpaperCycleIntervalLabel)
                     Spacer()
                     Picker("", selection: Binding(
-                        get: { SkyObservatoryPhotoInterval.nearest(to: service.config.cycleIntervalSeconds) },
-                        set: { newVal in service.updateConfig { $0.cycleIntervalSeconds = newVal.rawValue } }
+                        get: { SkyObservatoryPhotoInterval.nearest(to: Int(meridian.settings.state.autoCycleIntervalSeconds)) },
+                        set: { val in
+                            meridian.settings.state.autoCycleIntervalSeconds = Double(val.rawValue)
+                            meridian.rescheduleGalleryAndCycleTimers()
+                        }
                     )) {
                         ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
                             Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
@@ -369,72 +332,26 @@ struct SkyObservatorySettings: View {
                     .labelsHidden()
                     .frame(width: 170)
                 }
-            } else if service.config.wallpaperMode == .nasaPhoto {
-                HStack {
-                    Text(strings.nasaPhotoIntervalLabel)
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { SkyObservatoryPhotoInterval(rawValue: service.config.nasaPhotoIntervalSeconds) ?? .fiveMinutes },
-                        set: { newVal in service.updateConfig { $0.nasaPhotoIntervalSeconds = newVal.rawValue } }
-                    )) {
-                        ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
-                            Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 170)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Label(strings.wallpaperAllDisplaysToggle, systemImage: "display.2")
-                    .font(.callout)
-                Spacer()
-                let count = max(1, service.connectedDisplayCount)
-                Text(isKo ? "현재 \(count)대 적용" : "\(count) display\(count == 1 ? "" : "s")")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.primary.opacity(0.07), in: Capsule())
-            }
-
-            if !service.config.wallpaperMode.isNASAPhotoMode {
-                HStack {
-                    Text(strings.wallpaperFPSLabel)
-                    Spacer()
-                    Picker("", selection: binding(\.wallpaperFPS)) {
-                        ForEach(SkyObservatoryFPS.allCases) { fps in
-                            Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
-                }
-            }
-
-            Toggle(strings.wallpaperPauseFullscreenToggle, isOn: binding(\.wallpaperPauseOnFullscreen))
-            Toggle(strings.wallpaperHUDToggle, isOn: binding(\.wallpaperShowHUD))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(strings.lockScreenToggle, isOn: binding(\.lockScreenEnabled))
-                Text(strings.lockScreenCaption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
 
             HStack(spacing: 10) {
                 Button {
-                    service.applyCurrentSkyAsStaticWallpaper(mode: previewMode)
+                    service.startScreenSaver(preview: true)
+                } label: {
+                    Label(strings.startScreenSaverButton, systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    service.applyCurrentSkyAsStaticWallpaper(silent: false)
                 } label: {
                     Label(
                         service.isCapturingSnapshot
                             ? strings.staticWallpaperApplying
-                            : (previewMode == .nasaPhoto ? strings.applyNASAPhotoStaticButton : strings.applyStaticWallpaperButton),
-                        systemImage: previewMode == .nasaPhoto ? "photo.badge.checkmark" : "camera.aperture"
+                            : (isKo ? "잠금화면·정지 배경 지금 동기화" : "Sync Lock Screen & Static Now"),
+                        systemImage: "camera.aperture"
                     )
                 }
                 .buttonStyle(.bordered)
@@ -442,6 +359,10 @@ struct SkyObservatorySettings: View {
 
                 Spacer()
             }
+
+            Text(strings.screenSaverDismissHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             if let status = service.statusMessage, !status.isEmpty {
                 Text(status)
@@ -462,34 +383,88 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Live Screen Saver Card
+    // MARK: - Mode-Specific Controls
 
-    private func screenSaverCard(isKo: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(strings.screenSaverSection, systemImage: "sparkles.tv")
+    private var modeSpecificCard: some View {
+        let mode = meridian.settings.state.mode
+        return VStack(alignment: .leading, spacing: 12) {
+            Label(isKo ? "모드별 세부 설정 (\(mode.titleKo))" : "Mode Controls (\(mode.titleEn))",
+                  systemImage: "slider.horizontal.3")
                 .font(.headline)
 
-            Toggle(strings.screenSaverEnableToggle, isOn: binding(\.screenSaverEnabled))
-
-            HStack {
-                Text(strings.screenSaverModeLabel)
-                Spacer()
-                Picker("", selection: binding(\.screenSaverMode)) {
-                    ForEach(SkyObservatoryViewMode.allCases) { mode in
-                        Text(strings.modeLabel(mode)).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 240)
-            }
-
-            if service.config.screenSaverMode == .cycle {
+            if mode == .horizon {
                 HStack {
-                    Text(strings.wallpaperCycleIntervalLabel)
+                    Text(strings.landscapeLabel)
                     Spacer()
                     Picker("", selection: Binding(
-                        get: { SkyObservatoryPhotoInterval.nearest(to: service.config.cycleIntervalSeconds) },
-                        set: { newVal in service.updateConfig { $0.cycleIntervalSeconds = newVal.rawValue } }
+                        get: { meridian.settings.state.terrainStyle },
+                        set: { meridian.selectTerrainStyle($0) }
+                    )) {
+                        ForEach(HorizonTerrainStyle.allCases) { st in
+                            Text(isKo ? st.labelKo : st.labelEn).tag(st)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 260)
+                }
+                Toggle(isKo ? "산 능선 뒤 Depth-Effect 천문시계 표시" : "Show Depth-Effect Clock behind mountain ridge",
+                       isOn: meridianBinding(\.showDepthClock))
+            } else if mode == .livingEarth {
+                HStack {
+                    Text(isKo ? "지구 영상 소스" : "Earth Imagery Source")
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { meridian.settings.state.earthSatellite },
+                        set: { meridian.selectEarthSatellite($0) }
+                    )) {
+                        ForEach(LiveEarthSatellite.allCases) { sat in
+                            Text(isKo ? sat.titleKo : sat.titleEn).tag(sat)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 260)
+                }
+                Toggle(isKo ? "NASA VIIRS 실시간 글로벌 구름층" : "Live NASA VIIRS global cloud layer",
+                       isOn: meridianBinding(\.showLiveClouds))
+                Toggle(isKo ? "NOAA 실시간 오로라 오발 표시" : "Live NOAA aurora oval",
+                       isOn: meridianBinding(\.showLiveAurora))
+                Toggle(isKo ? "ISS 국제우주정거장 실시간 궤도 표시" : "Live ISS orbital track",
+                       isOn: meridianBinding(\.showISSTrack))
+                Toggle(isKo ? "USGS 지진 파동 · NASA EONET 자연재해 표시" : "Live USGS earthquakes & NASA EONET events",
+                       isOn: meridianBinding(\.showEarthEvents))
+            } else if mode == .liveSun {
+                HStack {
+                    Text(isKo ? "태양 관측 채널 (SDO / SUVI / CCOR / LASCO)" : "Solar Channel (SDO / SUVI / CCOR / LASCO)")
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { meridian.settings.state.solarChannel },
+                        set: { meridian.selectSolarChannel($0) }
+                    )) {
+                        ForEach(LiveSolarChannel.allCases) { ch in
+                            Text(isKo ? ch.titleKo : ch.titleEn).tag(ch)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 270)
+                }
+                Toggle(isKo ? "24시간 실시간 태양 타임랩스 모션" : "24-hour animated solar timelapse motion",
+                       isOn: Binding(
+                           get: { meridian.settings.state.enableTimelapseMotion },
+                           set: { val in
+                               meridian.settings.state.enableTimelapseMotion = val
+                               Task { await meridian.refreshActiveMediaFrame() }
+                           }
+                       ))
+            } else if mode == .deepSpaceGallery {
+                HStack {
+                    Text(strings.nasaPhotoIntervalLabel)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { SkyObservatoryPhotoInterval.nearest(to: Int(meridian.settings.state.galleryRotationSeconds)) },
+                        set: { val in
+                            meridian.settings.state.galleryRotationSeconds = Double(val.rawValue)
+                            meridian.rescheduleGalleryAndCycleTimers()
+                        }
                     )) {
                         ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
                             Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
@@ -498,53 +473,28 @@ struct SkyObservatorySettings: View {
                     .labelsHidden()
                     .frame(width: 170)
                 }
-            }
-
-            HStack {
-                Text(strings.screenSaverIdleLabel)
-                Spacer()
-                Picker("", selection: Binding(
-                    get: { SkyObservatoryIdleTimeout(rawValue: service.config.screenSaverIdleSeconds) ?? .fiveMinutes },
-                    set: { newVal in service.updateConfig { $0.screenSaverIdleSeconds = newVal.rawValue } }
-                )) {
-                    ForEach(SkyObservatoryIdleTimeout.allCases) { timeout in
-                        Text(strings.idleLabel(timeout, language: l10n.language)).tag(timeout)
+                Toggle(strings.nasaPhotoKenBurnsToggle, isOn: meridianBinding(\.galleryKenBurns))
+                HStack(spacing: 8) {
+                    Button {
+                        meridian.previousGalleryItem()
+                    } label: {
+                        Label(isKo ? "이전 사진" : "Previous", systemImage: "chevron.left")
                     }
-                }
-                .labelsHidden()
-                .frame(width: 150)
-            }
-
-            if !service.config.screenSaverMode.isNASAPhotoMode {
-                HStack {
-                    Text(strings.screenSaverFPSLabel)
+                    .buttonStyle(.bordered)
+                    Button {
+                        meridian.nextGalleryItem()
+                    } label: {
+                        Label(strings.nasaNextRandomButton, systemImage: "chevron.right")
+                    }
+                    .buttonStyle(.bordered)
                     Spacer()
-                    Picker("", selection: binding(\.screenSaverFPS)) {
-                        ForEach(SkyObservatoryFPS.allCases) { fps in
-                            Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
                 }
-            }
-
-            Toggle(strings.screenSaverHUDToggle, isOn: binding(\.screenSaverShowHUD))
-
-            Divider()
-
-            HStack(spacing: 12) {
-                Button {
-                    service.startScreenSaver(preview: true)
-                } label: {
-                    Label(strings.startScreenSaverButton, systemImage: "play.fill")
-                }
-                .buttonStyle(.borderedProminent)
-
-                Text(strings.screenSaverDismissHint)
+            } else {
+                Text(isKo
+                     ? "현재 모드(\(mode.titleKo))는 NOAA/NASA/JPL 실시간 천문 데이터와 9,096개 별·88개 별자리 카탈로그로 60fps Metal 셰이더에서 실시간 렌더링됩니다."
+                     : "\(mode.titleEn) renders live in 60fps Metal from NOAA/NASA/JPL telemetry and the 9,096-star / 88-constellation catalog.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16)
@@ -555,55 +505,57 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - NASA Random Space Photo Gallery Card
+    // MARK: - Right Now Live Cosmic Moments
 
-    private func nasaGalleryCard(isKo: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(strings.nasaGallerySection, systemImage: "photo.stack.fill")
-                .font(.headline)
-
-            Text(String(format: strings.nasaCatalogSummaryFormat, locale: isKo ? Locale(identifier: "ko_KR") : Locale(identifier: "en_US"), service.nasaCatalogCount))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+    private var liveMomentsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(strings.nasaPhotoIntervalLabel)
+                Label(isKo ? "지금 이 순간 (실시간 우주·지구 피드)" : "Right Now (Live Earth & Space Moments)",
+                      systemImage: "waveform.path.ecg")
+                    .font(.headline)
                 Spacer()
-                Picker("", selection: Binding(
-                    get: { SkyObservatoryPhotoInterval(rawValue: service.config.nasaPhotoIntervalSeconds) ?? .fiveMinutes },
-                    set: { newVal in service.updateConfig { $0.nasaPhotoIntervalSeconds = newVal.rawValue } }
-                )) {
-                    ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
-                        Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
-                    }
+                Button {
+                    Task { await meridian.refreshAllLiveData() }
+                } label: {
+                    Label(isKo ? "새로고침" : "Refresh", systemImage: "arrow.clockwise")
                 }
-                .labelsHidden()
-                .frame(width: 170)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(meridian.isRefreshingFeeds)
             }
 
-            Toggle(strings.nasaPhotoCaptionToggle, isOn: binding(\.nasaPhotoShowCaption))
-            Toggle(strings.nasaPhotoKenBurnsToggle, isOn: binding(\.nasaPhotoKenBurns))
-
-            Divider()
-
-            HStack(spacing: 10) {
-                Button {
-                    service.nextRandomNASAPhoto()
-                } label: {
-                    Label(strings.nasaNextRandomButton, systemImage: "shuffle")
+            if meridian.liveWorldMoments.isEmpty {
+                Text(isKo ? "실시간 NOAA/NASA/USGS 천문 데이터를 불러오는 중…" : "Loading live NOAA/NASA/USGS telemetry…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(meridian.liveWorldMoments.prefix(4)) { moment in
+                    Button {
+                        meridian.focusOnMoment(moment)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(moment.scaleLabel)
+                                .font(.caption2.monospaced().weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(isKo ? moment.titleKo : moment.titleEn)
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text(isKo ? moment.detailKo : moment.detailEn)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.right.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.bordered)
-                .disabled(service.isLoadingNASAPhoto)
-
-                Button {
-                    service.applyCurrentSkyAsStaticWallpaper(mode: .nasaPhoto)
-                } label: {
-                    Label(strings.applyNASAPhotoStaticButton, systemImage: "photo.badge.checkmark")
-                }
-                .buttonStyle(.bordered)
-                .disabled(service.isCapturingSnapshot)
-
-                Spacer()
             }
         }
         .padding(16)
@@ -614,10 +566,11 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Location Card
+    // MARK: - Location Card (40 Cities + Custom Lat/Lon)
 
-    private func locationCard(isKo: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var locationCard: some View {
+        let cities = CatalogRepository.shared.cities
+        return VStack(alignment: .leading, spacing: 12) {
             Label(strings.locationSection, systemImage: "location.circle")
                 .font(.headline)
 
@@ -625,26 +578,19 @@ struct SkyObservatorySettings: View {
                 Text(strings.cityPresetLabel)
                 Spacer()
                 Picker("", selection: Binding(
-                    get: {
-                        SkyObservatoryLocation.presets.contains(where: { $0.id == service.config.location.id })
-                            ? service.config.location.id
-                            : "custom"
-                    },
-                    set: { selectedID in
-                        if let preset = SkyObservatoryLocation.presets.first(where: { $0.id == selectedID }) {
-                            service.updateConfig { $0.location = preset }
+                    get: { meridian.settings.state.cityID },
+                    set: { id in
+                        if let city = cities.first(where: { $0.id == id }) {
+                            meridian.selectCity(city)
                         }
                     }
                 )) {
-                    ForEach(SkyObservatoryLocation.presets) { preset in
-                        Text(preset.displayName(language: l10n.language)).tag(preset.id)
-                    }
-                    if !SkyObservatoryLocation.presets.contains(where: { $0.id == service.config.location.id }) {
-                        Text(service.config.location.displayName(language: l10n.language)).tag("custom")
+                    ForEach(cities) { city in
+                        Text(isKo ? "\(city.ko) (\(city.country))" : "\(city.en) (\(city.country))").tag(city.id)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 200)
+                .frame(width: 220)
             }
 
             HStack(spacing: 10) {
@@ -678,78 +624,52 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Appearance Card
+    // MARK: - Celestial Atlas Layers & Cosmic Soundscape
 
-    private func appearanceCard(isKo: Bool) -> some View {
+    private var atlasAndSoundCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(strings.appearanceSection, systemImage: "slider.horizontal.3")
+            Label(strings.appearanceSection, systemImage: "sparkles")
                 .font(.headline)
 
-            HStack {
-                Text(strings.landscapeLabel)
-                Spacer()
-                Picker("", selection: binding(\.landscape)) {
-                    ForEach(SkyObservatoryLandscape.allCases) { land in
-                        Text(strings.landscapeLabel(land)).tag(land)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 180)
-            }
-
-            HStack {
-                Text(strings.lightPollutionLabel)
-                Spacer()
-                Picker("", selection: binding(\.lightPollution)) {
-                    ForEach(SkyObservatoryLightPollution.allCases) { lp in
-                        Text(strings.lightPollutionLabel(lp)).tag(lp)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 180)
-            }
-
-            HStack {
-                Text(strings.groundDirectionLabel)
-                Spacer()
-                HStack(spacing: 6) {
-                    directionButton(strings.dirNorth, az: 0)
-                    directionButton(strings.dirEast, az: 90)
-                    directionButton(strings.dirSouth, az: 180)
-                    directionButton(strings.dirWest, az: 270)
-                }
-            }
-
-            HStack {
-                Text(strings.altitudeLabel)
-                Spacer()
-                Slider(value: binding(\.altitude), in: 0...75, step: 1)
-                    .frame(width: 180)
-                Text("\(Int(service.config.altitude.rounded()))°")
-                    .monospacedDigit()
-                    .frame(width: 38, alignment: .trailing)
-            }
-
-            HStack {
-                Text(strings.fovLabel)
-                Spacer()
-                Slider(value: binding(\.fov), in: 22...115, step: 1)
-                    .frame(width: 180)
-                Text("\(Int(service.config.fov.rounded()))°")
-                    .monospacedDigit()
-                    .frame(width: 38, alignment: .trailing)
-            }
+            Toggle(strings.constellationsToggle, isOn: meridianBinding(\.showConstellationLines))
+            Toggle(isKo ? "별자리 이름 표시" : "Show constellation names", isOn: meridianBinding(\.showConstellationLabels))
+            Toggle(strings.labelsToggle, isOn: meridianBinding(\.showStarLabels))
+            Toggle(isKo ? "계절별 길잡이 별무리 표시 (북두칠성 · 대삼각형)" : "Show seasonal asterisms", isOn: meridianBinding(\.showAsterisms))
+            Toggle(isKo ? "심우주 천체 (성운·은하·성단 DSO) 표시" : "Show deep-sky objects (DSO)", isOn: meridianBinding(\.showDSOLabels))
+            Toggle(strings.planetsToggle, isOn: meridianBinding(\.showPlanetLabels))
+            Toggle(strings.milkyWayToggle, isOn: meridianBinding(\.showMilkyWay))
+            Toggle(isKo ? "별빛 대기 반짝임 효과" : "Atmospheric star twinkle", isOn: meridianBinding(\.showAtmosphericTwinkle))
+            Toggle(isKo ? "우주 텔레메트리 HUD 카드 표시" : "Show telemetry HUD card", isOn: meridianBinding(\.showTelemetryHUD))
 
             Divider()
 
-            Toggle(strings.constellationsToggle, isOn: binding(\.showConstellations))
-            Toggle(strings.labelsToggle, isOn: binding(\.showLabels))
-            Toggle(strings.milkyWayToggle, isOn: binding(\.showMilkyWay))
-            Toggle(strings.atmosphereToggle, isOn: binding(\.showAtmosphere))
-            Toggle(strings.planetsToggle, isOn: binding(\.showPlanets))
-            Toggle(strings.horizonToggle, isOn: binding(\.showHorizon))
-            Toggle(strings.observerMarkerToggle, isOn: binding(\.showObserverMarker))
-            Toggle(strings.autoDriftToggle, isOn: binding(\.autoDrift))
+            Toggle(
+                isKo ? "우주 사운드스케이프 (실시간 태양풍 소니피케이션)" : "Cosmic Soundscape (Live Solar-Wind Sonification)",
+                isOn: Binding(
+                    get: { meridian.settings.state.soundscapeEnabled },
+                    set: { val in
+                        meridian.settings.state.soundscapeEnabled = val
+                        meridian.applySoundscapeSettings()
+                    }
+                )
+            )
+            if meridian.settings.state.soundscapeEnabled {
+                HStack {
+                    Text(isKo ? "음량" : "Volume")
+                    Spacer()
+                    Slider(
+                        value: Binding(
+                            get: { meridian.settings.state.soundscapeVolume },
+                            set: { val in
+                                meridian.settings.state.soundscapeVolume = val
+                                meridian.applySoundscapeSettings()
+                            }
+                        ),
+                        in: 0.05...1.0
+                    )
+                    .frame(width: 200)
+                }
+            }
         }
         .padding(16)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -759,27 +679,30 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    private func directionButton(_ title: String, az: Double) -> some View {
-        let selected = abs(service.config.azimuth - az) < 1.0
-        return Button(title) {
-            service.updateConfig { $0.azimuth = az }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(selected ? .accentColor : .secondary)
-    }
+    // MARK: - Bindings & Helpers
 
-    private func binding<T: Equatable>(_ keyPath: WritableKeyPath<SkyObservatoryConfig, T>) -> Binding<T> {
+    private func configBinding<T: Equatable>(_ keyPath: WritableKeyPath<SkyObservatoryConfig, T>) -> Binding<T> {
         Binding(
             get: { service.config[keyPath: keyPath] },
             set: { newValue in service.updateConfig { $0[keyPath: keyPath] = newValue } }
         )
     }
 
+    private func meridianBinding<T: Equatable>(_ keyPath: WritableKeyPath<MeridianSettings.Snapshot, T>) -> Binding<T> {
+        Binding(
+            get: { meridian.settings.state[keyPath: keyPath] },
+            set: { newValue in
+                meridian.settings.state[keyPath: keyPath] = newValue
+                meridian.onVisualChange?()
+            }
+        )
+    }
+
     private func syncCoordinateFields() {
+        let city = meridian.settings.currentCity
         let posix = Locale(identifier: "en_US_POSIX")
-        customLatText = String(format: "%.4f", locale: posix, service.config.location.latitude)
-        customLonText = String(format: "%.4f", locale: posix, service.config.location.longitude)
+        customLatText = String(format: "%.4f", locale: posix, city.lat)
+        customLonText = String(format: "%.4f", locale: posix, city.lon)
     }
 
     private func applyCustomCoordinates() {
@@ -787,7 +710,6 @@ struct SkyObservatorySettings: View {
               let lon = Double(customLonText.trimmingCharacters(in: .whitespaces)) else {
             return
         }
-        let custom = SkyObservatoryLocation.custom(name: "", latitude: lat, longitude: lon)
-        service.updateConfig { $0.location = custom }
+        meridian.setCustomCoordinates(lat: lat, lon: lon)
     }
 }

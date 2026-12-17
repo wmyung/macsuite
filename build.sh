@@ -1023,6 +1023,17 @@ for sky_req in observatory.html observatory.js three.js astro.js ATTRIBUTION.txt
         exit 1
     fi
 done
+if [[ -d Resources/MeridianSky ]]; then
+    mkdir -p "$STAGE/Contents/Resources/MeridianSky"
+    cp -R Resources/MeridianSky/. "$STAGE/Contents/Resources/MeridianSky/"
+fi
+for ms_req in Data/stars.json Data/constellations.json Data/dso.json Data/cities.json Data/gallery.json \
+    Textures/earth_day.jpg Textures/earth_night.jpg Textures/earth_clouds.jpg Textures/moon.jpg; do
+    if [[ ! -s "$STAGE/Contents/Resources/MeridianSky/$ms_req" ]]; then
+        echo "MeridianSky bundled asset is missing: $ms_req" >&2
+        exit 1
+    fi
+done
 xattr -c -r "$STAGE" 2>/dev/null || true
 
 # Signing, in order of preference:
