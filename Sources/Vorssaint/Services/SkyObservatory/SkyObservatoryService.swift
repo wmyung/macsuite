@@ -69,8 +69,8 @@ final class SkyObservatoryService: ObservableObject {
 
     private enum SurfaceRenderer {
         case metal(NSHostingView<MeridianManagedSurfaceView>, MeridianSurfacePauseController)
-        case web(SkyObservatoryWebHost)
-        case nasa(SkyNASAPhotoCanvasView)
+        case web(SkyObservatoryWebHost, NSHostingView<SkyObservatoryClassicClockHostView>, ClassicClockOverlayController)
+        case nasa(SkyNASAPhotoCanvasView, NSHostingView<SkyObservatoryClassicClockHostView>, ClassicClockOverlayController)
 
         func setPaused(_ paused: Bool) {
             switch self {
@@ -78,8 +78,12 @@ final class SkyObservatoryService: ObservableObject {
                 MainActor.assumeIsolated {
                     ctrl.isPaused = paused
                 }
-            case .web(let host): host.setPaused(paused)
-            case .nasa(let view): view.setPaused(paused)
+            case .web(let host, _, let clk):
+                host.setPaused(paused)
+                MainActor.assumeIsolated { clk.isPaused = paused }
+            case .nasa(let view, _, let clk):
+                view.setPaused(paused)
+                MainActor.assumeIsolated { clk.isPaused = paused }
             }
         }
 
@@ -90,8 +94,13 @@ final class SkyObservatoryService: ObservableObject {
                     ctrl.isPaused = true
                 }
                 hosting.removeFromSuperview()
-            case .web(let host): host.teardown()
-            case .nasa(let view):
+            case .web(let host, let clkView, let clk):
+                MainActor.assumeIsolated { clk.isPaused = true }
+                clkView.removeFromSuperview()
+                host.teardown()
+            case .nasa(let view, let clkView, let clk):
+                MainActor.assumeIsolated { clk.isPaused = true }
+                clkView.removeFromSuperview()
                 view.teardown()
                 view.removeFromSuperview()
             }
@@ -106,8 +115,10 @@ final class SkyObservatoryService: ObservableObject {
     }
 
     private var wallpaperSurfaces: [SurfaceWindow] = []
+    private var wallpaperUsesMetal = false
     private var wallpaperUsesNASAMode = false
     private var screenSaverSurfaces: [SurfaceWindow] = []
+    private var screenSaverUsesMetal = false
     private var screenSaverUsesNASAMode = false
     private var displayReconcileWorks: [DispatchWorkItem] = []
     private var cgReconfigCallbackInstalled = false
@@ -122,7 +133,13 @@ final class SkyObservatoryService: ObservableObject {
     private var idlePollTimer: Timer?
     private var fullscreenPollTimer: Timer?
     private var nasaRotationTimer: Timer?
+    private var wallpaperCycleTimer: Timer?
+    private var wallpaperCycleTimerInterval: TimeInterval?
+    private var screenSaverCycleTimer: Timer?
+    private var screenSaverCycleTimerInterval: TimeInterval?
     private var lastAppliedStaticWallpaperURL: URL?
+    private var lastAppliedStaticWallpaperURLsByDisplay: [UInt32: URL] = [:]
+    private var lastLockScreenClassicCycledMode: SkyObservatoryViewMode? = nil
     private var knownTopologyDisplayIDs = Set<UInt32>()
     private var nasaRotationTimerInterval: TimeInterval?
     private var lastNASARotationDate: Date?
@@ -178,26 +195,71 @@ final class SkyObservatoryService: ObservableObject {
         config.wallpaperEnabled && config.lockScreenEnabled && config.screenSaverEnabled
     }
 
+    func resolvedMeridianMode(for raw: String?) -> ObservatoryMode? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return ObservatoryMode(rawValue: raw)
+    }
+
+    private func shouldUseMetalForWallpaper(_ cfg: SkyObservatoryConfig) -> Bool {
+        isMetalEngineAvailable && cfg.wallpaperEngine == .meridian
+    }
+
+    private func shouldUseMetalForScreenSaver(_ cfg: SkyObservatoryConfig) -> Bool {
+        isMetalEngineAvailable && cfg.screenSaverEngine == .meridian
+    }
+
+    private func shouldUseMetalForLockScreen(_ cfg: SkyObservatoryConfig) -> Bool {
+        isMetalEngineAvailable && cfg.lockScreenEngine == .meridian
+    }
+
+    private static let meridianCycleOrder: [ObservatoryMode] = [
+        .particleChamber, .horizon, .livingEarth, .celestialSphere, .liveSun, .solarSystem, .deepSpaceGallery
+    ]
+
     /// 1-click unified activation: enables Sky Observatory across Live Desktop Wallpaper,
     /// macOS Lock Screen / Static Wallpaper, and Live Screen Saver on ALL monitors (including extended displays).
-    func setUnifiedObservatoryEnabled(_ enabled: Bool, mode: ObservatoryMode? = nil) {
+    /// Supports BOTH native 60fps Metal Observatory modes AND original Classic 3D / NASA Space Photo modes.
+    func setUnifiedObservatoryEnabled(
+        _ enabled: Bool,
+        engine: SkyObservatoryEngine? = nil,
+        mode: ObservatoryMode? = nil,
+        classicMode: SkyObservatoryViewMode? = nil
+    ) {
         guard isAvailable else { return }
         if enabled {
-            MainActor.assumeIsolated {
-                let coord = MeridianObservatoryCoordinator.shared
-                coord.syncAppLanguage(L10n.shared.language)
-                coord.startServicesIfNeeded()
-                if let mode {
-                    coord.selectMode(mode)
+            let chosenEngine = engine ?? config.wallpaperEngine
+            if chosenEngine == .meridian {
+                MainActor.assumeIsolated {
+                    let coord = MeridianObservatoryCoordinator.shared
+                    coord.syncAppLanguage(L10n.shared.language)
+                    coord.startServicesIfNeeded()
+                    if let mode {
+                        coord.selectMode(mode)
+                    }
+                    coord.settings.state.liveWallpaperEnabled = true
+                    coord.settings.state.coverAllDisplays = true
                 }
-                coord.settings.state.liveWallpaperEnabled = true
-                coord.settings.state.coverAllDisplays = true
             }
             updateConfig { cfg in
                 cfg.wallpaperEnabled = true
                 cfg.wallpaperAllDisplays = true
                 cfg.lockScreenEnabled = true
                 cfg.screenSaverEnabled = true
+                if let engine {
+                    cfg.wallpaperEngine = engine
+                    cfg.screenSaverEngine = engine
+                    cfg.lockScreenEngine = engine
+                }
+                if let mode {
+                    cfg.wallpaperMeridianModeRaw = mode.rawValue
+                    cfg.screenSaverMeridianModeRaw = mode.rawValue
+                    cfg.lockScreenMeridianModeRaw = mode.rawValue
+                }
+                if let classicMode {
+                    cfg.wallpaperMode = classicMode
+                    cfg.screenSaverMode = classicMode
+                    cfg.lockScreenClassicMode = classicMode
+                }
                 if cfg.screenSaverIdleSeconds <= 0 {
                     cfg.screenSaverIdleSeconds = SkyObservatoryIdleTimeout.fiveMinutes.rawValue
                 }
@@ -227,10 +289,10 @@ final class SkyObservatoryService: ObservableObject {
             coord.selectMode(mode)
         }
         if activateAllIfOff && !config.wallpaperEnabled {
-            setUnifiedObservatoryEnabled(true, mode: mode)
+            setUnifiedObservatoryEnabled(true, engine: .meridian, mode: mode)
             return
         }
-        if config.lockScreenEnabled {
+        if config.lockScreenEnabled && shouldUseMetalForLockScreen(config) && resolvedMeridianMode(for: config.lockScreenMeridianModeRaw) == nil {
             scheduleLockScreenSync(delay: 0.7)
         }
     }
@@ -265,6 +327,7 @@ final class SkyObservatoryService: ObservableObject {
 
         updateIdleTimer()
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
         if config.lockScreenEnabled && resolvedLastLockScreenSyncDate() == nil {
             scheduleLockScreenSync(delay: 0.5)
             updateLockScreenSyncTimer(forceReschedule: true)
@@ -288,6 +351,12 @@ final class SkyObservatoryService: ObservableObject {
         nasaRotationTimer?.invalidate()
         nasaRotationTimer = nil
         nasaRotationTimerInterval = nil
+        wallpaperCycleTimer?.invalidate()
+        wallpaperCycleTimer = nil
+        wallpaperCycleTimerInterval = nil
+        screenSaverCycleTimer?.invalidate()
+        screenSaverCycleTimer = nil
+        screenSaverCycleTimerInterval = nil
         lockScreenDebounceWork?.cancel()
         lockScreenDebounceWork = nil
         pendingSilentLockScreenSync = false
@@ -319,22 +388,27 @@ final class SkyObservatoryService: ObservableObject {
 
         ensureObserversInstalled()
 
-        let wallpaperRendererKindChanged = old.wallpaperMode.isNASAPhotoMode != next.wallpaperMode.isNASAPhotoMode
+        let wallpaperRendererKindChanged = old.wallpaperEngine != next.wallpaperEngine
+            || old.wallpaperMode.isNASAPhotoMode != next.wallpaperMode.isNASAPhotoMode
         let layoutChanged = old.wallpaperEnabled != next.wallpaperEnabled
             || old.wallpaperAllDisplays != next.wallpaperAllDisplays
             || wallpaperRendererKindChanged
 
-        let anySurfaceEnabled = next.wallpaperEnabled || next.screenSaverEnabled || next.lockScreenEnabled
-        let hadSurfaceEnabled = old.wallpaperEnabled || old.screenSaverEnabled || old.lockScreenEnabled
-        if anySurfaceEnabled {
+        let anyMeridianSurfaceEnabled = (next.wallpaperEnabled && next.wallpaperEngine == .meridian)
+            || (next.screenSaverEnabled && next.screenSaverEngine == .meridian)
+            || (next.lockScreenEnabled && next.lockScreenEngine == .meridian)
+        let hadMeridianSurfaceEnabled = (old.wallpaperEnabled && old.wallpaperEngine == .meridian)
+            || (old.screenSaverEnabled && old.screenSaverEngine == .meridian)
+            || (old.lockScreenEnabled && old.lockScreenEngine == .meridian)
+        if anyMeridianSurfaceEnabled {
             MainActor.assumeIsolated {
                 let coord = MeridianObservatoryCoordinator.shared
                 coord.syncAppLanguage(L10n.shared.language)
                 coord.startServicesIfNeeded()
-                coord.settings.state.liveWallpaperEnabled = next.wallpaperEnabled
+                coord.settings.state.liveWallpaperEnabled = next.wallpaperEnabled && next.wallpaperEngine == .meridian
                 coord.settings.state.coverAllDisplays = true
             }
-        } else if hadSurfaceEnabled && !isScreenSaverActive {
+        } else if hadMeridianSurfaceEnabled && !isScreenSaverActive {
             MainActor.assumeIsolated {
                 let coord = MeridianObservatoryCoordinator.shared
                 coord.settings.state.liveWallpaperEnabled = false
@@ -354,7 +428,8 @@ final class SkyObservatoryService: ObservableObject {
         }
 
         if isScreenSaverActive {
-            let ssKindChanged = old.screenSaverMode.isNASAPhotoMode != next.screenSaverMode.isNASAPhotoMode
+            let ssKindChanged = old.screenSaverEngine != next.screenSaverEngine
+                || old.screenSaverMode.isNASAPhotoMode != next.screenSaverMode.isNASAPhotoMode
             if ssKindChanged {
                 stopScreenSaver()
                 startScreenSaver(preview: true)
@@ -365,8 +440,21 @@ final class SkyObservatoryService: ObservableObject {
 
         updateIdleTimer()
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
         if next.lockScreenEnabled {
-            let visualChanged = old.wallpaperMode != next.wallpaperMode
+            let lockVisualChanged = old.lockScreenEngine != next.lockScreenEngine
+                || old.lockScreenMeridianModeRaw != next.lockScreenMeridianModeRaw
+                || old.lockScreenClassicMode != next.lockScreenClassicMode
+                || old.lockScreenShowClock != next.lockScreenShowClock
+                || old.clockStyle != next.clockStyle
+                || old.clockFontDesign != next.clockFontDesign
+                || old.clockFontWeight != next.clockFontWeight
+                || old.clockUse24Hour != next.clockUse24Hour
+                || old.clockShowSeconds != next.clockShowSeconds
+                || old.clockShowDate != next.clockShowDate
+                || old.clockScale != next.clockScale
+                || old.clockOpacity != next.clockOpacity
+                || old.wallpaperMode != next.wallpaperMode
                 || old.wallpaperAllDisplays != next.wallpaperAllDisplays
                 || old.location != next.location
                 || old.landscape != next.landscape
@@ -391,14 +479,16 @@ final class SkyObservatoryService: ObservableObject {
             if !old.lockScreenEnabled {
                 scheduleLockScreenSync(delay: 0.2)
                 scheduledImmediate = true
-            } else if visualChanged {
-                scheduleLockScreenSync(delay: 1.2)
+            } else if lockVisualChanged {
+                scheduleLockScreenSync(delay: 1.0)
                 scheduledImmediate = true
             }
             updateLockScreenSyncTimer(
                 forceReschedule: scheduledImmediate
                     || old.wallpaperFPS != next.wallpaperFPS
                     || old.wallpaperMode != next.wallpaperMode
+                    || old.lockScreenSyncIntervalSecondsOverride != next.lockScreenSyncIntervalSecondsOverride
+                    || old.lockScreenAutoCycle != next.lockScreenAutoCycle
             )
         } else {
             lockScreenDebounceWork?.cancel()
@@ -441,7 +531,7 @@ final class SkyObservatoryService: ObservableObject {
 
     func nextRandomNASAPhoto() {
         guard isAvailable else { return }
-        if isMetalEngineAvailable {
+        if shouldUseMetalForWallpaper(config) && !config.wallpaperMode.isNASAPhotoMode {
             let handledByMeridian = MainActor.assumeIsolated { () -> Bool in
                 let coord = MeridianObservatoryCoordinator.shared
                 guard coord.settings.state.mode == .deepSpaceGallery else { return false }
@@ -501,21 +591,22 @@ final class SkyObservatoryService: ObservableObject {
 
     private func pushNASAPhotoToActiveSurfaces(image: NSImage, photo: SkyObservatoryNASAPhoto, animated: Bool) {
         for surface in wallpaperSurfaces {
-            if case .nasa(let view) = surface.renderer {
+            if case .nasa(let view, _, _) = surface.renderer {
                 view.display(image: image, photo: photo, animated: animated)
             }
         }
         for surface in screenSaverSurfaces {
-            if case .nasa(let view) = surface.renderer {
+            if case .nasa(let view, _, _) = surface.renderer {
                 view.display(image: image, photo: photo, animated: animated)
             }
         }
     }
 
     private func updateNASARotationTimer(forceReschedule: Bool = false) {
-        let wallpaperNeedsNASA = isWallpaperRunning && wallpaperUsesNASAMode && !isWallpaperPaused
-        let screenSaverNeedsNASA = isScreenSaverActive && screenSaverUsesNASAMode
-        let lockScreenNeedsNASA = config.lockScreenEnabled && config.wallpaperMode == .nasaPhoto && !isScreenLocked && !isDisplayAsleep
+        let wallpaperNeedsNASA = isWallpaperRunning && !wallpaperUsesMetal && wallpaperUsesNASAMode && !isWallpaperPaused
+        let screenSaverNeedsNASA = isScreenSaverActive && !screenSaverUsesMetal && screenSaverUsesNASAMode
+        let lockScreenClassicMode = config.lockScreenClassicMode ?? config.wallpaperMode
+        let lockScreenNeedsNASA = config.lockScreenEnabled && !shouldUseMetalForLockScreen(config) && lockScreenClassicMode == .nasaPhoto && !isScreenLocked && !isDisplayAsleep
         guard isAvailable, wallpaperNeedsNASA || screenSaverNeedsNASA || lockScreenNeedsNASA else {
             nasaRotationTimer?.invalidate()
             nasaRotationTimer = nil
@@ -641,11 +732,34 @@ final class SkyObservatoryService: ObservableObject {
         activeScreenPairs().map(\.screen)
     }
 
+    private func makeClassicClockOverlay(
+        frame: NSRect,
+        enabled: Bool,
+        language: AppLanguage
+    ) -> (NSHostingView<SkyObservatoryClassicClockHostView>, ClassicClockOverlayController) {
+        MainActor.assumeIsolated {
+            let ctrl = ClassicClockOverlayController()
+            ctrl.isPaused = false
+            ctrl.clockOptions = config.clockRenderOptions(enabled: enabled)
+            ctrl.cityID = config.location.id
+            ctrl.cityName = config.location.displayName(language: language)
+            ctrl.cityLonDeg = config.location.longitude
+            ctrl.language = language
+            let host = NSHostingView(rootView: SkyObservatoryClassicClockHostView(controller: ctrl))
+            host.frame = frame
+            host.autoresizingMask = [.width, .height]
+            host.wantsLayer = true
+            host.layer?.backgroundColor = NSColor.clear.cgColor
+            return (host, ctrl)
+        }
+    }
+
     private func createWallpaperSurface(
         for screen: NSScreen,
         spec: SkyObservatoryScreenSpec,
         level: NSWindow.Level,
         bgColor: NSColor,
+        useMetal: Bool,
         useNASA: Bool,
         language: AppLanguage
     ) -> SurfaceWindow? {
@@ -671,7 +785,7 @@ final class SkyObservatoryService: ObservableObject {
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         window.setFrame(screen.frame, display: true)
 
-        if isMetalEngineAvailable {
+        if useMetal {
             let (hosting, ctrl) = MainActor.assumeIsolated { () -> (NSHostingView<MeridianManagedSurfaceView>, MeridianSurfacePauseController) in
                 let coord = MeridianObservatoryCoordinator.shared
                 coord.syncAppLanguage(language)
@@ -680,6 +794,9 @@ final class SkyObservatoryService: ObservableObject {
                 pauseCtrl.isPaused = false
                 pauseCtrl.showHUD = config.wallpaperShowHUD
                 pauseCtrl.isScreenSaver = false
+                pauseCtrl.overrideMode = resolvedMeridianMode(for: config.wallpaperMeridianModeRaw)
+                pauseCtrl.overrideCadence = RefreshCadence.from(fps: config.wallpaperFPS)
+                pauseCtrl.clockOptions = config.clockRenderOptions(enabled: config.wallpaperShowClock)
                 let view = MeridianManagedSurfaceView(coordinator: coord, pauseController: pauseCtrl)
                 let host = NSHostingView(rootView: view)
                 host.frame = localRect
@@ -706,12 +823,14 @@ final class SkyObservatoryService: ObservableObject {
             if let img = currentNASAImage, let photo = currentNASAPhoto {
                 photoView.display(image: img, photo: photo, animated: false)
             }
+            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.wallpaperShowClock, language: language)
+            photoView.addSubview(clkView)
             window.contentView = photoView
             window.orderFrontRegardless()
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
-            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .nasa(photoView))
+            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .nasa(photoView, clkView, clkCtrl))
         } else {
             guard let host = SkyObservatoryWebHost(
                 frame: localRect,
@@ -723,12 +842,19 @@ final class SkyObservatoryService: ObservableObject {
                 window.close()
                 return nil
             }
-            window.contentView = host.webView
+            let container = NSView(frame: localRect)
+            container.autoresizingMask = [.width, .height]
+            host.webView.frame = localRect
+            host.webView.autoresizingMask = [.width, .height]
+            container.addSubview(host.webView)
+            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.wallpaperShowClock, language: language)
+            container.addSubview(clkView)
+            window.contentView = container
             window.orderFrontRegardless()
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
-            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .web(host))
+            return SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .web(host, clkView, clkCtrl))
         }
     }
 
@@ -741,7 +867,9 @@ final class SkyObservatoryService: ObservableObject {
         let level = NSWindow.Level(rawValue: SkyObservatoryIdlePolicy.desktopWallpaperWindowLevel())
         let language = L10n.shared.language
         let bgColor = NSColor(calibratedRed: 0.008, green: 0.016, blue: 0.039, alpha: 1.0)
-        let useNASA = config.wallpaperMode.isNASAPhotoMode
+        let useMetal = shouldUseMetalForWallpaper(config)
+        let useNASA = !useMetal && config.wallpaperMode.isNASAPhotoMode
+        wallpaperUsesMetal = useMetal
         wallpaperUsesNASAMode = useNASA
 
         for pair in pairs {
@@ -750,6 +878,7 @@ final class SkyObservatoryService: ObservableObject {
                 spec: pair.spec,
                 level: level,
                 bgColor: bgColor,
+                useMetal: useMetal,
                 useNASA: useNASA,
                 language: language
             ) {
@@ -763,6 +892,7 @@ final class SkyObservatoryService: ObservableObject {
         }
         refreshWallpaperPauseState()
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
     }
 
     private func reconcileWallpaperWindows() {
@@ -777,8 +907,9 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
 
-        let useNASA = config.wallpaperMode.isNASAPhotoMode
-        if wallpaperSurfaces.isEmpty || wallpaperUsesNASAMode != useNASA {
+        let useMetal = shouldUseMetalForWallpaper(config)
+        let useNASA = !useMetal && config.wallpaperMode.isNASAPhotoMode
+        if wallpaperSurfaces.isEmpty || wallpaperUsesMetal != useMetal || wallpaperUsesNASAMode != useNASA {
             startOrRefreshWallpaperWindows()
             return
         }
@@ -840,6 +971,7 @@ final class SkyObservatoryService: ObservableObject {
                     spec: pair.spec,
                     level: level,
                     bgColor: bgColor,
+                    useMetal: useMetal,
                     useNASA: useNASA,
                     language: language
                 ) {
@@ -864,31 +996,53 @@ final class SkyObservatoryService: ObservableObject {
             surface.window.close()
         }
         wallpaperSurfaces.removeAll()
+        wallpaperUsesMetal = false
         wallpaperUsesNASAMode = false
         isWallpaperRunning = false
         isWallpaperPaused = false
         updateFullscreenPollTimer()
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
     }
 
     private func pushConfigToWallpaperWindows() {
         let language = L10n.shared.language
+        let clockOpts = config.clockRenderOptions(enabled: config.wallpaperShowClock)
+        let cadence = RefreshCadence.from(fps: config.wallpaperFPS)
+        let modeOverride = resolvedMeridianMode(for: config.wallpaperMeridianModeRaw)
         for surface in wallpaperSurfaces {
             switch surface.renderer {
             case .metal(_, let ctrl):
                 MainActor.assumeIsolated {
                     MeridianObservatoryCoordinator.shared.syncAppLanguage(language)
                     ctrl.showHUD = config.wallpaperShowHUD
+                    ctrl.overrideMode = modeOverride
+                    ctrl.overrideCadence = cadence
+                    ctrl.clockOptions = clockOpts
                 }
-            case .web(let host):
+            case .web(let host, _, let clk):
                 host.apply(config: config, surface: .wallpaper, language: language)
-            case .nasa(let view):
+                MainActor.assumeIsolated {
+                    clk.clockOptions = clockOpts
+                    clk.cityID = config.location.id
+                    clk.cityName = config.location.displayName(language: language)
+                    clk.cityLonDeg = config.location.longitude
+                    clk.language = language
+                }
+            case .nasa(let view, _, let clk):
                 view.configure(
                     showHUD: config.wallpaperShowHUD,
                     showCaption: config.nasaPhotoShowCaption,
                     kenBurns: config.nasaPhotoKenBurns,
                     language: language
                 )
+                MainActor.assumeIsolated {
+                    clk.clockOptions = clockOpts
+                    clk.cityID = config.location.id
+                    clk.cityName = config.location.displayName(language: language)
+                    clk.cityLonDeg = config.location.longitude
+                    clk.language = language
+                }
             }
         }
     }
@@ -918,6 +1072,7 @@ final class SkyObservatoryService: ObservableObject {
         isWallpaperPaused = allPaused
         updateFullscreenPollTimer()
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
     }
 
     private func updateFullscreenPollTimer() {
@@ -976,6 +1131,7 @@ final class SkyObservatoryService: ObservableObject {
         spec: SkyObservatoryScreenSpec,
         level: NSWindow.Level,
         bgColor: NSColor,
+        useMetal: Bool,
         useNASA: Bool,
         language: AppLanguage
     ) -> (surface: SurfaceWindow, window: SkyScreenSaverWindow)? {
@@ -1005,7 +1161,7 @@ final class SkyObservatoryService: ObservableObject {
             }
         }
 
-        if isMetalEngineAvailable {
+        if useMetal {
             let (hosting, ctrl) = MainActor.assumeIsolated { () -> (NSHostingView<MeridianManagedSurfaceView>, MeridianSurfacePauseController) in
                 let coord = MeridianObservatoryCoordinator.shared
                 coord.syncAppLanguage(language)
@@ -1014,6 +1170,9 @@ final class SkyObservatoryService: ObservableObject {
                 pauseCtrl.isPaused = false
                 pauseCtrl.showHUD = config.screenSaverShowHUD
                 pauseCtrl.isScreenSaver = true
+                pauseCtrl.overrideMode = resolvedMeridianMode(for: config.screenSaverMeridianModeRaw)
+                pauseCtrl.overrideCadence = RefreshCadence.from(fps: config.screenSaverFPS)
+                pauseCtrl.clockOptions = config.clockRenderOptions(enabled: config.screenSaverShowClock)
                 let view = MeridianManagedSurfaceView(coordinator: coord, pauseController: pauseCtrl)
                 let host = NSHostingView(rootView: view)
                 host.frame = localRect
@@ -1040,12 +1199,14 @@ final class SkyObservatoryService: ObservableObject {
             if let img = currentNASAImage, let photo = currentNASAPhoto {
                 photoView.display(image: img, photo: photo, animated: false)
             }
+            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.screenSaverShowClock, language: language)
+            photoView.addSubview(clkView)
             window.contentView = photoView
             window.orderFrontRegardless()
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
-            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .nasa(photoView)), window)
+            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .nasa(photoView, clkView, clkCtrl)), window)
         } else {
             guard let host = SkyObservatoryWebHost(
                 frame: localRect,
@@ -1057,12 +1218,19 @@ final class SkyObservatoryService: ObservableObject {
                 window.close()
                 return nil
             }
-            window.contentView = host.webView
+            let container = NSView(frame: localRect)
+            container.autoresizingMask = [.width, .height]
+            host.webView.frame = localRect
+            host.webView.autoresizingMask = [.width, .height]
+            container.addSubview(host.webView)
+            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.screenSaverShowClock, language: language)
+            container.addSubview(clkView)
+            window.contentView = container
             window.orderFrontRegardless()
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
-            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .web(host)), window)
+            return (SurfaceWindow(displayID: spec.displayID, frame: screen.frame, window: window, renderer: .web(host, clkView, clkCtrl)), window)
         }
     }
 
@@ -1076,7 +1244,9 @@ final class SkyObservatoryService: ObservableObject {
         guard !pairs.isEmpty else { return }
 
         ensureObserversInstalled()
-        let useNASA = config.screenSaverMode.isNASAPhotoMode
+        let useMetal = shouldUseMetalForScreenSaver(config)
+        let useNASA = !useMetal && config.screenSaverMode.isNASAPhotoMode
+        screenSaverUsesMetal = useMetal
         screenSaverUsesNASAMode = useNASA
         isScreenSaverActive = true
         refreshWallpaperPauseState()
@@ -1095,6 +1265,7 @@ final class SkyObservatoryService: ObservableObject {
                 spec: pair.spec,
                 level: level,
                 bgColor: bgColor,
+                useMetal: useMetal,
                 useNASA: useNASA,
                 language: language
             ) {
@@ -1105,6 +1276,7 @@ final class SkyObservatoryService: ObservableObject {
 
         guard !screenSaverSurfaces.isEmpty else {
             isScreenSaverActive = false
+            screenSaverUsesMetal = false
             screenSaverUsesNASAMode = false
             refreshWallpaperPauseState()
             return
@@ -1136,6 +1308,7 @@ final class SkyObservatoryService: ObservableObject {
         }
 
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
         installScreenSaverDismissMonitors(allowGracePeriod: preview)
     }
 
@@ -1196,6 +1369,7 @@ final class SkyObservatoryService: ObservableObject {
                     spec: pair.spec,
                     level: level,
                     bgColor: bgColor,
+                    useMetal: screenSaverUsesMetal,
                     useNASA: screenSaverUsesNASAMode,
                     language: language
                 ) {
@@ -1226,33 +1400,111 @@ final class SkyObservatoryService: ObservableObject {
             surface.window.close()
         }
         screenSaverSurfaces.removeAll()
+        screenSaverUsesMetal = false
         screenSaverUsesNASAMode = false
         if isScreenSaverActive {
             isScreenSaverActive = false
             refreshWallpaperPauseState()
         }
         updateNASARotationTimer()
+        updateSurfaceCycleTimers()
     }
 
     private func pushConfigToScreenSaverWindows() {
         let language = L10n.shared.language
+        let clockOpts = config.clockRenderOptions(enabled: config.screenSaverShowClock)
+        let cadence = RefreshCadence.from(fps: config.screenSaverFPS)
+        let modeOverride = resolvedMeridianMode(for: config.screenSaverMeridianModeRaw)
         for surface in screenSaverSurfaces {
             switch surface.renderer {
             case .metal(_, let ctrl):
                 MainActor.assumeIsolated {
                     MeridianObservatoryCoordinator.shared.syncAppLanguage(language)
                     ctrl.showHUD = config.screenSaverShowHUD
+                    ctrl.overrideMode = modeOverride
+                    ctrl.overrideCadence = cadence
+                    ctrl.clockOptions = clockOpts
                 }
-            case .web(let host):
+            case .web(let host, _, let clk):
                 host.apply(config: config, surface: .screenSaver, language: language)
-            case .nasa(let view):
+                MainActor.assumeIsolated {
+                    clk.clockOptions = clockOpts
+                    clk.cityID = config.location.id
+                    clk.cityName = config.location.displayName(language: language)
+                    clk.cityLonDeg = config.location.longitude
+                    clk.language = language
+                }
+            case .nasa(let view, _, let clk):
                 view.configure(
                     showHUD: config.screenSaverShowHUD,
                     showCaption: config.nasaPhotoShowCaption,
                     kenBurns: config.nasaPhotoKenBurns,
                     language: language
                 )
+                MainActor.assumeIsolated {
+                    clk.clockOptions = clockOpts
+                    clk.cityID = config.location.id
+                    clk.cityName = config.location.displayName(language: language)
+                    clk.cityLonDeg = config.location.longitude
+                    clk.language = language
+                }
             }
+        }
+    }
+
+    // MARK: - Independent Wallpaper & Screen Saver Mode Auto-Cycle Timers
+
+    private func nextMeridianMode(after currentRaw: String?) -> ObservatoryMode {
+        let current = resolvedMeridianMode(for: currentRaw)
+            ?? MainActor.assumeIsolated { MeridianObservatoryCoordinator.shared.settings.state.mode }
+        let order = Self.meridianCycleOrder
+        guard let idx = order.firstIndex(of: current) else { return .horizon }
+        return order[(idx + 1) % order.count]
+    }
+
+    private func updateSurfaceCycleTimers() {
+        // Wallpaper independent auto-cycle
+        let needWallCycle = isAvailable && isWallpaperRunning && wallpaperUsesMetal && config.wallpaperCycleEnabled && !isWallpaperPaused
+        if needWallCycle {
+            let interval = TimeInterval(min(max(SkyObservatoryConfig.minRotationIntervalSeconds, config.wallpaperCycleIntervalSeconds), SkyObservatoryConfig.maxRotationIntervalSeconds))
+            if wallpaperCycleTimer == nil || wallpaperCycleTimerInterval != interval {
+                wallpaperCycleTimer?.invalidate()
+                wallpaperCycleTimerInterval = interval
+                let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+                    guard let self, self.isWallpaperRunning, self.wallpaperUsesMetal, !self.isWallpaperPaused else { return }
+                    let next = self.nextMeridianMode(after: self.config.wallpaperMeridianModeRaw)
+                    self.updateConfig { $0.wallpaperMeridianModeRaw = next.rawValue }
+                }
+                timer.tolerance = min(15.0, interval * 0.1)
+                RunLoop.main.add(timer, forMode: .common)
+                wallpaperCycleTimer = timer
+            }
+        } else {
+            wallpaperCycleTimer?.invalidate()
+            wallpaperCycleTimer = nil
+            wallpaperCycleTimerInterval = nil
+        }
+
+        // Screen Saver independent auto-cycle
+        let needSSCycle = isAvailable && isScreenSaverActive && screenSaverUsesMetal && config.screenSaverCycleEnabled
+        if needSSCycle {
+            let interval = TimeInterval(min(max(SkyObservatoryConfig.minRotationIntervalSeconds, config.screenSaverCycleIntervalSeconds), SkyObservatoryConfig.maxRotationIntervalSeconds))
+            if screenSaverCycleTimer == nil || screenSaverCycleTimerInterval != interval {
+                screenSaverCycleTimer?.invalidate()
+                screenSaverCycleTimerInterval = interval
+                let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+                    guard let self, self.isScreenSaverActive, self.screenSaverUsesMetal else { return }
+                    let next = self.nextMeridianMode(after: self.config.screenSaverMeridianModeRaw)
+                    self.updateConfig { $0.screenSaverMeridianModeRaw = next.rawValue }
+                }
+                timer.tolerance = min(10.0, interval * 0.1)
+                RunLoop.main.add(timer, forMode: .common)
+                screenSaverCycleTimer = timer
+            }
+        } else {
+            screenSaverCycleTimer?.invalidate()
+            screenSaverCycleTimer = nil
+            screenSaverCycleTimerInterval = nil
         }
     }
 
@@ -1369,21 +1621,30 @@ final class SkyObservatoryService: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isAvailable, self.config.lockScreenEnabled else { return }
             self.lockScreenDebounceWork = nil
-            self.applyCurrentSkyAsStaticWallpaper(mode: self.config.wallpaperMode, silent: true)
+            self.applyCurrentSkyAsStaticWallpaper(
+                mode: self.config.lockScreenClassicMode ?? self.config.wallpaperMode,
+                silent: true
+            )
         }
         lockScreenDebounceWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: work)
     }
 
     private func updateLockScreenSyncTimer(forceReschedule: Bool = false) {
-        // NASA photo mode syncs automatically on every photo load driven by updateNASARotationTimer.
-        guard isAvailable, config.lockScreenEnabled, (isMetalEngineAvailable || config.wallpaperMode != .nasaPhoto) else {
+        let interval = config.lockScreenSyncIntervalSeconds()
+        let useMetalLock = shouldUseMetalForLockScreen(config)
+        let lockClassicMode = config.lockScreenClassicMode ?? config.wallpaperMode
+        // Classic NASA photo mode syncs automatically on every photo load unless explicit lock override is set.
+        let allowTimer = isAvailable
+            && config.lockScreenEnabled
+            && interval > 0
+            && (useMetalLock || lockClassicMode != .nasaPhoto || config.lockScreenSyncIntervalSecondsOverride != nil)
+        guard allowTimer else {
             lockScreenSyncTimer?.invalidate()
             lockScreenSyncTimer = nil
             lockScreenSyncTimerInterval = nil
             return
         }
-        let interval = config.lockScreenSyncIntervalSeconds()
         if !forceReschedule && lockScreenSyncTimer != nil && lockScreenSyncTimerInterval == interval {
             return
         }
@@ -1394,7 +1655,7 @@ final class SkyObservatoryService: ObservableObject {
             now: now
         )
         if !forceReschedule && remaining <= 0.5 && !isDisplayAsleep {
-            applyCurrentSkyAsStaticWallpaper(mode: config.wallpaperMode, silent: true)
+            applyCurrentSkyAsStaticWallpaper(mode: lockClassicMode, silent: true)
             scheduleNextLockScreenSyncTimer(delay: interval, interval: interval)
             return
         }
@@ -1410,21 +1671,55 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.lockScreenSyncTimer = nil
             self.lockScreenSyncTimerInterval = nil
-            guard self.isAvailable, self.config.lockScreenEnabled, (self.isMetalEngineAvailable || self.config.wallpaperMode != .nasaPhoto) else {
+            let currentInterval = self.config.lockScreenSyncIntervalSeconds()
+            let useMetalLock = self.shouldUseMetalForLockScreen(self.config)
+            let lockClassicMode = self.config.lockScreenClassicMode ?? self.config.wallpaperMode
+            guard self.isAvailable, self.config.lockScreenEnabled, currentInterval > 0 else {
                 return
             }
             if self.isDisplayAsleep { return }
             let remaining = SkyObservatoryConfig.remainingRotationDelay(
-                intervalSeconds: Int(self.config.lockScreenSyncIntervalSeconds().rounded()),
+                intervalSeconds: Int(currentInterval.rounded()),
                 lastRotationAt: self.resolvedLastLockScreenSyncDate(),
                 now: Date()
             )
             if remaining > 1.0 {
-                self.scheduleNextLockScreenSyncTimer(delay: remaining, interval: interval)
+                self.scheduleNextLockScreenSyncTimer(delay: remaining, interval: currentInterval)
                 return
             }
-            self.applyCurrentSkyAsStaticWallpaper(mode: self.config.wallpaperMode, silent: true)
-            self.scheduleNextLockScreenSyncTimer(delay: interval, interval: interval)
+            if self.config.lockScreenAutoCycle {
+                if useMetalLock {
+                    let next = self.nextMeridianMode(after: self.config.lockScreenMeridianModeRaw)
+                    self.config.lockScreenMeridianModeRaw = next.rawValue
+                    self.persistConfig()
+                } else if lockClassicMode == .nasaPhoto {
+                    self.nextRandomNASAPhoto()
+                    self.scheduleNextLockScreenSyncTimer(delay: currentInterval, interval: currentInterval)
+                    return
+                } else {
+                    let classicOrder: [SkyObservatoryViewMode] = [.ground, .earth, .space]
+                    let current = self.lastLockScreenClassicCycledMode ?? lockClassicMode
+                    let nextIdx = ((classicOrder.firstIndex(of: current) ?? 0) + 1) % classicOrder.count
+                    let nextMode = classicOrder[nextIdx]
+                    self.lastLockScreenClassicCycledMode = nextMode
+                    self.applyCurrentSkyAsStaticWallpaper(mode: nextMode, silent: true)
+                    self.scheduleNextLockScreenSyncTimer(delay: currentInterval, interval: currentInterval)
+                    return
+                }
+            }
+            let effectiveClassic: SkyObservatoryViewMode
+            if !useMetalLock && lockClassicMode == .cycle {
+                let classicOrder: [SkyObservatoryViewMode] = [.ground, .earth, .space]
+                let current = self.lastLockScreenClassicCycledMode ?? .earth
+                let nextIdx = ((classicOrder.firstIndex(of: current) ?? 0) + 1) % classicOrder.count
+                let nextMode = classicOrder[nextIdx]
+                self.lastLockScreenClassicCycledMode = nextMode
+                effectiveClassic = nextMode
+            } else {
+                effectiveClassic = lockClassicMode
+            }
+            self.applyCurrentSkyAsStaticWallpaper(mode: effectiveClassic, silent: true)
+            self.scheduleNextLockScreenSyncTimer(delay: currentInterval, interval: currentInterval)
         }
         timer.tolerance = min(30.0, delay * 0.1)
         RunLoop.main.add(timer, forMode: .common)
@@ -1432,6 +1727,19 @@ final class SkyObservatoryService: ObservableObject {
     }
 
     // MARK: - 1-Click Static Sky / NASA Wallpaper Snapshot
+
+    private static func nativeSnapshotPixelSize(for screen: NSScreen) -> (width: Int, height: Int) {
+        let scale = max(1.0, min(2.0, screen.backingScaleFactor))
+        let rawW = max(640.0, Double(screen.frame.size.width) * Double(scale))
+        let rawH = max(360.0, Double(screen.frame.size.height) * Double(scale))
+        // Cap at 5K (5120px) so 5K Retina displays render at 1:1 native pixels while avoiding 8K+ OOM.
+        let maxEdge = 5120.0
+        let longest = max(rawW, rawH)
+        let factor = longest > maxEdge ? (maxEdge / longest) : 1.0
+        let w = max(640, Int((rawW * factor).rounded()))
+        let h = max(360, Int((rawH * factor).rounded()))
+        return (w, h)
+    }
 
     func applyCurrentSkyAsStaticWallpaper(mode: SkyObservatoryViewMode? = nil, silent: Bool = false) {
         guard isAvailable else { return }
@@ -1443,7 +1751,7 @@ final class SkyObservatoryService: ObservableObject {
             pendingSilentLockScreenSync = false
         }
         let strings = FeatureStrings.skyObservatory(L10n.shared.language)
-        let targetMode = (mode ?? config.wallpaperMode).snapshotMode
+        let targetMode = (mode ?? config.lockScreenClassicMode ?? config.wallpaperMode).snapshotMode
 
         cancelSnapshotCapture()
         let token = UUID()
@@ -1458,26 +1766,45 @@ final class SkyObservatoryService: ObservableObject {
         let pairs = activeScreenPairs()
         let captureSize = SkyObservatoryDisplayReconciler.snapshotCaptureSize(for: pairs.map(\.spec))
 
-        if isMetalEngineAvailable {
-            let pngData: Data? = MainActor.assumeIsolated {
-                let coord = MeridianObservatoryCoordinator.shared
-                coord.syncAppLanguage(L10n.shared.language)
-                coord.startServicesIfNeeded()
-                guard let cgImage = coord.renderCurrentSnapshotImage(
-                    pixelWidth: Int(captureSize.width),
-                    pixelHeight: Int(captureSize.height),
-                    includePosterFooter: false
-                ) else { return nil }
-                let mutable = NSMutableData()
-                guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
-                    return nil
+        if shouldUseMetalForLockScreen(config), !pairs.isEmpty {
+            let lockMeridianOverride = resolvedMeridianMode(for: config.lockScreenMeridianModeRaw)
+            let lockClockOpts = config.clockRenderOptions(enabled: config.lockScreenShowClock)
+            // Render exact native-aspect Retina PNG per unique display dimension so ultrawide & auxiliary monitors NEVER stretch!
+            var sizeKeyToURL: [String: URL] = [:]
+            var displayURLs: [(screen: NSScreen, displayID: UInt32, url: URL)] = []
+            for pair in pairs {
+                let dims = Self.nativeSnapshotPixelSize(for: pair.screen)
+                let key = "\(dims.width)x\(dims.height)"
+                if let cached = sizeKeyToURL[key] {
+                    displayURLs.append((pair.screen, pair.spec.displayID, cached))
+                    continue
                 }
-                CGImageDestinationAddImage(dest, cgImage, nil)
-                guard CGImageDestinationFinalize(dest) else { return nil }
-                return mutable as Data
+                let pngData: Data? = MainActor.assumeIsolated {
+                    let coord = MeridianObservatoryCoordinator.shared
+                    coord.syncAppLanguage(L10n.shared.language)
+                    coord.startServicesIfNeeded()
+                    guard let cgImage = coord.renderCurrentSnapshotImage(
+                        pixelWidth: dims.width,
+                        pixelHeight: dims.height,
+                        overrideMode: lockMeridianOverride,
+                        clockOptions: lockClockOpts,
+                        includePosterFooter: false
+                    ) else { return nil }
+                    let mutable = NSMutableData()
+                    guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
+                        return nil
+                    }
+                    CGImageDestinationAddImage(dest, cgImage, nil)
+                    guard CGImageDestinationFinalize(dest) else { return nil }
+                    return mutable as Data
+                }
+                if let pngData, let fileURL = writeSnapshotPNG(pngData) {
+                    sizeKeyToURL[key] = fileURL
+                    displayURLs.append((pair.screen, pair.spec.displayID, fileURL))
+                }
             }
-            if let pngData, let fileURL = writeSnapshotPNG(pngData) {
-                finishApplyingStaticWallpaperFile(fileURL, token: token)
+            if !displayURLs.isEmpty {
+                finishApplyingPerDisplayStaticWallpapers(displayURLs, expectedScreenCount: pairs.count, token: token)
                 return
             }
         }
@@ -1542,8 +1869,12 @@ final class SkyObservatoryService: ObservableObject {
     private func applyStaticNASAPhotoWallpaper(token: UUID) {
         let applyImage: (NSImage) -> Void = { [weak self] image in
             guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else { return }
-            guard let pngData = SkyObservatoryNASAGalleryStore.shared.pngData(from: image),
-                  let fileURL = self.writeSnapshotPNG(pngData) else {
+            guard let rawPNG = SkyObservatoryNASAGalleryStore.shared.pngData(from: image) else {
+                self.failStaticWallpaperSnapshot(token: token)
+                return
+            }
+            let pngData = self.maybeCompositeClockOntoClassicSnapshot(rawPNG)
+            guard let fileURL = self.writeSnapshotPNG(pngData) else {
                 self.failStaticWallpaperSnapshot(token: token)
                 return
             }
@@ -1623,8 +1954,12 @@ final class SkyObservatoryService: ObservableObject {
                         self.teardownSnapshotHost()
 
                         guard snapError == nil, let image,
-                              let pngData = self.pngData(from: image),
-                              let fileURL = self.writeSnapshotPNG(pngData) else {
+                              let rawPNG = self.pngData(from: image) else {
+                            self.failStaticWallpaperSnapshot(token: token)
+                            return
+                        }
+                        let pngData = self.maybeCompositeClockOntoClassicSnapshot(rawPNG)
+                        guard let fileURL = self.writeSnapshotPNG(pngData) else {
                             self.failStaticWallpaperSnapshot(token: token)
                             return
                         }
@@ -1647,6 +1982,7 @@ final class SkyObservatoryService: ObservableObject {
             self.isCapturingSnapshot = false
             if applied {
                 self.lastAppliedStaticWallpaperURL = fileURL
+                self.lastAppliedStaticWallpaperURLsByDisplay.removeAll()
                 if safeToSweepOld {
                     self.sweepOldSnapshots(keeping: fileURL)
                 } else if !appliedAllDisplaysMode {
@@ -1711,12 +2047,114 @@ final class SkyObservatoryService: ObservableObject {
         }
     }
 
+    private func maybeCompositeClockOntoClassicSnapshot(_ pngData: Data) -> Data {
+        guard config.lockScreenShowClock else { return pngData }
+        let lang = L10n.shared.language
+        return MainActor.assumeIsolated {
+            MeridianMetalHub.compositeClock(
+                onto: pngData,
+                options: config.clockRenderOptions(enabled: true),
+                cityID: config.location.id,
+                cityName: config.location.displayName(language: lang),
+                lonDeg: config.location.longitude,
+                language: lang
+            ) ?? pngData
+        }
+    }
+
+    private func finishApplyingPerDisplayStaticWallpapers(
+        _ entries: [(screen: NSScreen, displayID: UInt32, url: URL)],
+        expectedScreenCount: Int,
+        token: UUID
+    ) {
+        let strings = FeatureStrings.skyObservatory(L10n.shared.language)
+        let wasSilent = activeSnapshotIsSilent
+        let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+            .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+            .allowClipping: true,
+        ]
+        var appliedCount = 0
+        for item in entries {
+            if (try? NSWorkspace.shared.setDesktopImageURL(item.url, for: item.screen, options: options)) != nil {
+                appliedCount += 1
+            }
+        }
+        let allCurrentScreensOK = (entries.count == expectedScreenCount && appliedCount == expectedScreenCount)
+        let primaryURL = entries[0].url
+        let uniqueURLs = Set(entries.map { $0.url.standardizedFileURL })
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let storeOK = WallpaperStore.setImageOnAllSpaces(primaryURL) { [weak self] in
+                self?.currentSnapshotGeneration() == token
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isAvailable, self.currentSnapshotGeneration() == token else { return }
+                self.activeSnapshotIsSilent = false
+                self.isCapturingSnapshot = false
+                let applied = allCurrentScreensOK
+                let safeToSweepOld = SkyObservatoryIdlePolicy.shouldSweepPreviousSnapshots(
+                    applyAllDisplays: true,
+                    allCurrentScreensSucceeded: allCurrentScreensOK,
+                    allSpacesStoreSucceeded: storeOK
+                )
+                if applied {
+                    self.lastAppliedStaticWallpaperURL = primaryURL
+                    var map: [UInt32: URL] = [:]
+                    for item in entries { map[item.displayID] = item.url }
+                    self.lastAppliedStaticWallpaperURLsByDisplay = map
+                    if safeToSweepOld {
+                        self.sweepOldSnapshots(keeping: uniqueURLs)
+                    }
+                    if !wasSilent {
+                        self.lastError = nil
+                        self.statusMessage = strings.staticWallpaperSuccess
+                    }
+                    if !wasSilent && self.pendingSilentLockScreenSync && self.config.lockScreenEnabled {
+                        self.pendingSilentLockScreenSync = false
+                        self.scheduleLockScreenSync(delay: 0.2)
+                    } else if self.config.lockScreenEnabled || wasSilent {
+                        self.recordLockScreenSyncTimestamp(Date())
+                        self.updateLockScreenSyncTimer(forceReschedule: true)
+                    }
+                } else {
+                    let activeInSystem = Set(NSScreen.screens.compactMap {
+                        NSWorkspace.shared.desktopImageURL(for: $0)?.standardizedFileURL
+                    })
+                    for url in uniqueURLs {
+                        let referencedByStore = storeOK && (url == primaryURL.standardizedFileURL)
+                        if !activeInSystem.contains(url) && !referencedByStore {
+                            try? FileManager.default.removeItem(at: url)
+                        }
+                    }
+                    if !wasSilent {
+                        self.statusMessage = nil
+                        self.lastError = strings.staticWallpaperFailed
+                        if self.pendingSilentLockScreenSync && self.config.lockScreenEnabled {
+                            self.pendingSilentLockScreenSync = false
+                            self.scheduleLockScreenSync(delay: 0.2)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func sweepOldSnapshots(keeping currentURL: URL) {
+        sweepOldSnapshots(keeping: [currentURL.standardizedFileURL])
+    }
+
+    private func sweepOldSnapshots(keeping keptURLs: Set<URL>) {
         guard let folder = snapshotDirectory(),
               let existing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
             return
         }
-        for url in existing where url.lastPathComponent.hasPrefix("sky-wallpaper-") && url != currentURL {
+        var protected = keptURLs
+        for screen in NSScreen.screens {
+            if let active = NSWorkspace.shared.desktopImageURL(for: screen) {
+                protected.insert(active.standardizedFileURL)
+            }
+        }
+        for url in existing where url.lastPathComponent.hasPrefix("sky-wallpaper-") && !protected.contains(url.standardizedFileURL) {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -1872,10 +2310,24 @@ final class SkyObservatoryService: ObservableObject {
             let targetPairs = config.lockScreenEnabled
                 ? pairs
                 : pairs.filter { newlyAddedIDs.contains($0.spec.displayID) }
+            var needsFreshPerDisplayRender = false
             for pair in targetPairs {
-                if NSWorkspace.shared.desktopImageURL(for: pair.screen)?.standardizedFileURL != url.standardizedFileURL {
-                    _ = try? NSWorkspace.shared.setDesktopImageURL(url, for: pair.screen, options: options)
+                if let perDisplayURL = lastAppliedStaticWallpaperURLsByDisplay[pair.spec.displayID],
+                   FileManager.default.fileExists(atPath: perDisplayURL.path) {
+                    if NSWorkspace.shared.desktopImageURL(for: pair.screen)?.standardizedFileURL != perDisplayURL.standardizedFileURL {
+                        _ = try? NSWorkspace.shared.setDesktopImageURL(perDisplayURL, for: pair.screen, options: options)
+                    }
+                } else {
+                    if NSWorkspace.shared.desktopImageURL(for: pair.screen)?.standardizedFileURL != url.standardizedFileURL {
+                        _ = try? NSWorkspace.shared.setDesktopImageURL(url, for: pair.screen, options: options)
+                    }
+                    if config.lockScreenEnabled && shouldUseMetalForLockScreen(config) {
+                        needsFreshPerDisplayRender = true
+                    }
                 }
+            }
+            if needsFreshPerDisplayRender {
+                scheduleLockScreenSync(delay: 0.6)
             }
         } else if config.lockScreenEnabled {
             scheduleLockScreenSync(delay: 0.8)
@@ -1969,13 +2421,16 @@ final class SkyObservatoryService: ObservableObject {
             self.isScreenLocked = true
             self.stopScreenSaver()
             self.refreshWallpaperPauseState()
-            if self.isAvailable && self.config.lockScreenEnabled && (self.isMetalEngineAvailable || self.config.wallpaperMode != .nasaPhoto) {
-                let staleThreshold = min(300.0, self.config.lockScreenSyncIntervalSeconds())
+            let lockSyncInterval = self.config.lockScreenSyncIntervalSeconds()
+            let lockClassicMode = self.config.lockScreenClassicMode ?? self.config.wallpaperMode
+            if self.isAvailable && self.config.lockScreenEnabled && lockSyncInterval > 0
+                && (self.shouldUseMetalForLockScreen(self.config) || lockClassicMode != .nasaPhoto) {
+                let staleThreshold = min(300.0, lockSyncInterval)
                 let isStale = self.resolvedLastLockScreenSyncDate().map {
                     Date().timeIntervalSince($0) >= staleThreshold
                 } ?? true
                 if isStale {
-                    self.applyCurrentSkyAsStaticWallpaper(mode: self.config.wallpaperMode, silent: true)
+                    self.applyCurrentSkyAsStaticWallpaper(mode: lockClassicMode, silent: true)
                 }
             }
         }
@@ -1990,7 +2445,11 @@ final class SkyObservatoryService: ObservableObject {
         MainActor.assumeIsolated {
             MeridianObservatoryCoordinator.shared.onVisualChange = { [weak self] in
                 guard let self, self.isAvailable else { return }
-                if self.config.lockScreenEnabled && !self.isDisplayAsleep && !self.isScreenLocked {
+                if self.config.lockScreenEnabled
+                    && self.shouldUseMetalForLockScreen(self.config)
+                    && self.config.lockScreenSyncIntervalSeconds() > 0
+                    && !self.isDisplayAsleep
+                    && !self.isScreenLocked {
                     self.scheduleLockScreenSync(delay: 1.0)
                 }
             }

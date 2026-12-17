@@ -146,8 +146,10 @@ struct SkyObservatoryStrings {
         case .everyOneMinute: return isKo ? "1분마다 (초절전)" : "Every 1 min (Ultra low power)"
         case .everyFiveMinutes: return isKo ? "5분마다 (초절전)" : "Every 5 min (Ultra low power)"
         case .everyTenMinutes: return isKo ? "10분마다 (초절전)" : "Every 10 min (Ultra low power)"
+        case .everyFifteenMinutes: return isKo ? "15분마다 (초절전)" : "Every 15 min (Ultra low power)"
         case .everyThirtyMinutes: return isKo ? "30분마다 (초절전)" : "Every 30 min (Ultra low power)"
         case .everyOneHour: return isKo ? "1시간마다 (초절전)" : "Every 1 hour (Ultra low power)"
+        case .everySixHours: return isKo ? "6시간마다 (초절전)" : "Every 6 hours (Ultra low power)"
         case .everyTwentyFourHours: return isKo ? "24시간마다 (초절전)" : "Every 24 hours (Ultra low power)"
         }
     }

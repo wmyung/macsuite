@@ -328,7 +328,7 @@ public struct LiveCosmosBundle: Sendable {
             titleEn: "Light from Millions to Billions of Years Ago",
             titleKo: "수백만~수십억 년 전 출발한 빛",
             detailEn: "Enter Zen Drift mode with 4K NASA & ESA/Webb deep-space masterpieces and pin directly to your desktop.",
-            detailKo: "4K 제임스웹·허블 심우주 시네마로 우주멍을 즐기고, 감동을 바탕화면으로 바로 이어보세요.",
+            detailKo: "4K 제임스웹·허블 심우주 갤러리를 감상하고, 원하는 장면을 바탕화면·잠금화면으로 바로 적용해 보세요.",
             targetMode: .deepSpaceGallery,
             targetLatDeg: nil, targetLonDeg: nil, targetRADeg: nil, targetDecDeg: nil,
             accentHex: "B8A1F5"

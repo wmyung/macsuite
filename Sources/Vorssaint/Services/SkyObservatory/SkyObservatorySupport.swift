@@ -4,6 +4,85 @@
 import CoreGraphics
 import Foundation
 
+enum SkyObservatoryEngine: String, CaseIterable, Codable, Identifiable {
+    case meridian
+    case classic
+
+    var id: String { rawValue }
+}
+
+enum SkyObservatoryClockStyle: String, CaseIterable, Codable, Identifiable {
+    case depth
+    case center
+    case top
+    case corner
+
+    var id: String { rawValue }
+}
+
+enum SkyObservatoryClockFontDesign: String, CaseIterable, Codable, Identifiable {
+    case `default`
+    case rounded
+    case serif
+    case monospaced
+
+    var id: String { rawValue }
+}
+
+enum SkyObservatoryClockFontWeight: String, CaseIterable, Codable, Identifiable {
+    case ultraLight
+    case thin
+    case regular
+    case semibold
+
+    var id: String { rawValue }
+}
+
+struct SkyObservatoryClockRenderOptions: Equatable, Sendable {
+    var enabled: Bool
+    var style: SkyObservatoryClockStyle
+    var fontDesign: SkyObservatoryClockFontDesign
+    var fontWeight: SkyObservatoryClockFontWeight
+    var use24Hour: Bool
+    var showSeconds: Bool
+    var showDate: Bool
+    var scale: Double
+    var opacity: Double
+
+    static let disabled = SkyObservatoryClockRenderOptions(
+        enabled: false,
+        style: .depth,
+        fontDesign: .default,
+        fontWeight: .thin,
+        use24Hour: true,
+        showSeconds: false,
+        showDate: true,
+        scale: 1.0,
+        opacity: 0.92
+    )
+}
+
+enum SkyObservatoryLockScreenInterval: Int, CaseIterable, Codable, Identifiable {
+    case manual = 0
+    case oneMinute = 60
+    case fiveMinutes = 300
+    case tenMinutes = 600
+    case fifteenMinutes = 900
+    case thirtyMinutes = 1800
+    case oneHour = 3600
+    case threeHours = 10800
+    case sixHours = 21600
+    case twelveHours = 43200
+    case twentyFourHours = 86400
+
+    var id: Int { rawValue }
+
+    static func nearest(to seconds: Int) -> SkyObservatoryLockScreenInterval {
+        if seconds <= 0 { return .manual }
+        return allCases.filter { $0.rawValue > 0 }.min(by: { abs($0.rawValue - seconds) < abs($1.rawValue - seconds) }) ?? .thirtyMinutes
+    }
+}
+
 enum SkyObservatoryViewMode: String, CaseIterable, Codable, Identifiable {
     case ground
     case space
@@ -62,8 +141,10 @@ enum SkyObservatoryFPS: Int, CaseIterable, Codable, Identifiable {
     case everyOneMinute = -60
     case everyFiveMinutes = -300
     case everyTenMinutes = -600
+    case everyFifteenMinutes = -900
     case everyThirtyMinutes = -1800
     case everyOneHour = -3600
+    case everySixHours = -21600
     case everyTwentyFourHours = -86400
 
     var id: Int { rawValue }
@@ -260,6 +341,50 @@ struct SkyObservatoryConfig: Codable, Equatable {
     var nasaPhotoKenBurns: Bool = true
     var nasaPhotoCurrentID: String? = nil
 
+    // Engine & per-surface mode/cadence independence (Meridian 60fps Metal vs Classic 3D/NASA)
+    var wallpaperEngine: SkyObservatoryEngine = .meridian
+    var screenSaverEngine: SkyObservatoryEngine = .meridian
+    var lockScreenEngine: SkyObservatoryEngine = .meridian
+    var wallpaperMeridianModeRaw: String? = nil
+    var screenSaverMeridianModeRaw: String? = nil
+    var lockScreenMeridianModeRaw: String? = nil
+    var lockScreenClassicMode: SkyObservatoryViewMode? = nil
+
+    // Independent mode/photo auto-change cadences for Wallpaper, Screen Saver, and Lock Screen
+    var wallpaperCycleEnabled: Bool = false
+    var wallpaperCycleIntervalSeconds: Int = 900
+    var screenSaverCycleEnabled: Bool = false
+    var screenSaverCycleIntervalSeconds: Int = 180
+    var lockScreenSyncIntervalSecondsOverride: Int? = nil
+    var lockScreenAutoCycle: Bool = false
+
+    // Crisp Retina Vector Clock settings (independent of background sky refresh cadence)
+    var wallpaperShowClock: Bool = true
+    var screenSaverShowClock: Bool = true
+    var lockScreenShowClock: Bool = false
+    var clockStyle: SkyObservatoryClockStyle = .depth
+    var clockFontDesign: SkyObservatoryClockFontDesign = .default
+    var clockFontWeight: SkyObservatoryClockFontWeight = .thin
+    var clockUse24Hour: Bool = true
+    var clockShowSeconds: Bool = false
+    var clockShowDate: Bool = true
+    var clockScale: Double = 1.0
+    var clockOpacity: Double = 0.92
+
+    func clockRenderOptions(enabled: Bool) -> SkyObservatoryClockRenderOptions {
+        SkyObservatoryClockRenderOptions(
+            enabled: enabled,
+            style: clockStyle,
+            fontDesign: clockFontDesign,
+            fontWeight: clockFontWeight,
+            use24Hour: clockUse24Hour,
+            showSeconds: clockShowSeconds,
+            showDate: clockShowDate,
+            scale: min(1.5, max(0.6, clockScale)),
+            opacity: min(1.0, max(0.35, clockOpacity))
+        )
+    }
+
     init() {}
 
     init(from decoder: Decoder) throws {
@@ -312,6 +437,33 @@ struct SkyObservatoryConfig: Codable, Equatable {
         nasaPhotoShowCaption = try c.decodeIfPresent(Bool.self, forKey: .nasaPhotoShowCaption) ?? true
         nasaPhotoKenBurns = try c.decodeIfPresent(Bool.self, forKey: .nasaPhotoKenBurns) ?? true
         nasaPhotoCurrentID = try c.decodeIfPresent(String.self, forKey: .nasaPhotoCurrentID)
+
+        wallpaperEngine = try c.decodeIfPresent(SkyObservatoryEngine.self, forKey: .wallpaperEngine) ?? .meridian
+        screenSaverEngine = try c.decodeIfPresent(SkyObservatoryEngine.self, forKey: .screenSaverEngine) ?? .meridian
+        lockScreenEngine = try c.decodeIfPresent(SkyObservatoryEngine.self, forKey: .lockScreenEngine) ?? .meridian
+        wallpaperMeridianModeRaw = try c.decodeIfPresent(String.self, forKey: .wallpaperMeridianModeRaw)
+        screenSaverMeridianModeRaw = try c.decodeIfPresent(String.self, forKey: .screenSaverMeridianModeRaw)
+        lockScreenMeridianModeRaw = try c.decodeIfPresent(String.self, forKey: .lockScreenMeridianModeRaw)
+        lockScreenClassicMode = try c.decodeIfPresent(SkyObservatoryViewMode.self, forKey: .lockScreenClassicMode)
+
+        wallpaperCycleEnabled = try c.decodeIfPresent(Bool.self, forKey: .wallpaperCycleEnabled) ?? false
+        wallpaperCycleIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .wallpaperCycleIntervalSeconds) ?? 900
+        screenSaverCycleEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenSaverCycleEnabled) ?? false
+        screenSaverCycleIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .screenSaverCycleIntervalSeconds) ?? 180
+        lockScreenSyncIntervalSecondsOverride = try c.decodeIfPresent(Int.self, forKey: .lockScreenSyncIntervalSecondsOverride)
+        lockScreenAutoCycle = try c.decodeIfPresent(Bool.self, forKey: .lockScreenAutoCycle) ?? false
+
+        wallpaperShowClock = try c.decodeIfPresent(Bool.self, forKey: .wallpaperShowClock) ?? true
+        screenSaverShowClock = try c.decodeIfPresent(Bool.self, forKey: .screenSaverShowClock) ?? true
+        lockScreenShowClock = try c.decodeIfPresent(Bool.self, forKey: .lockScreenShowClock) ?? false
+        clockStyle = try c.decodeIfPresent(SkyObservatoryClockStyle.self, forKey: .clockStyle) ?? .depth
+        clockFontDesign = try c.decodeIfPresent(SkyObservatoryClockFontDesign.self, forKey: .clockFontDesign) ?? .default
+        clockFontWeight = try c.decodeIfPresent(SkyObservatoryClockFontWeight.self, forKey: .clockFontWeight) ?? .thin
+        clockUse24Hour = try c.decodeIfPresent(Bool.self, forKey: .clockUse24Hour) ?? true
+        clockShowSeconds = try c.decodeIfPresent(Bool.self, forKey: .clockShowSeconds) ?? false
+        clockShowDate = try c.decodeIfPresent(Bool.self, forKey: .clockShowDate) ?? true
+        clockScale = try c.decodeIfPresent(Double.self, forKey: .clockScale) ?? 1.0
+        clockOpacity = try c.decodeIfPresent(Double.self, forKey: .clockOpacity) ?? 0.92
     }
 
     private static func normalizedSignedPi(_ value: Double?) -> Double? {
@@ -360,6 +512,15 @@ struct SkyObservatoryConfig: Codable, Equatable {
         if SkyObservatoryPhotoInterval(rawValue: copy.nasaPhotoIntervalSeconds) == nil {
             copy.nasaPhotoIntervalSeconds = SkyObservatoryPhotoInterval.fiveMinutes.rawValue
         }
+        copy.wallpaperCycleIntervalSeconds = min(max(copy.wallpaperCycleIntervalSeconds, Self.minRotationIntervalSeconds), Self.maxRotationIntervalSeconds)
+        copy.screenSaverCycleIntervalSeconds = min(max(copy.screenSaverCycleIntervalSeconds, Self.minRotationIntervalSeconds), Self.maxRotationIntervalSeconds)
+        if let override = copy.lockScreenSyncIntervalSecondsOverride {
+            copy.lockScreenSyncIntervalSecondsOverride = override <= 0
+                ? 0
+                : min(max(override, 60), Self.maxRotationIntervalSeconds)
+        }
+        copy.clockScale = copy.clockScale.isFinite ? min(max(copy.clockScale, 0.6), 1.5) : 1.0
+        copy.clockOpacity = copy.clockOpacity.isFinite ? min(max(copy.clockOpacity, 0.35), 1.0) : 0.92
         return copy
     }
 
@@ -406,9 +567,12 @@ struct SkyObservatoryConfig: Codable, Equatable {
     }
 
     /// Computes how often the macOS Lock Screen static snapshot should refresh in the background
-    /// when `lockScreenEnabled` is active.
+    /// when `lockScreenEnabled` is active. Returns 0 when set to manual-only sync.
     func lockScreenSyncIntervalSeconds() -> TimeInterval {
-        if wallpaperMode == .nasaPhoto {
+        if let override = lockScreenSyncIntervalSecondsOverride {
+            return override <= 0 ? 0 : TimeInterval(min(max(60, override), Self.maxRotationIntervalSeconds))
+        }
+        if wallpaperEngine == .classic && wallpaperMode == .nasaPhoto {
             return TimeInterval(min(max(Self.minRotationIntervalSeconds, nasaPhotoIntervalSeconds), Self.maxRotationIntervalSeconds))
         }
         if wallpaperFPS.isPeriodicInterval {
@@ -455,6 +619,14 @@ struct SkyObservatoryConfig: Codable, Equatable {
 
         let fpsValue = selectedFPS.isPeriodicInterval ? 0 : selectedFPS.rawValue
 
+        let surfaceCycleSec: Int
+        switch surface {
+        case .screenSaver:
+            surfaceCycleSec = safe.screenSaverCycleIntervalSeconds
+        default:
+            surfaceCycleSec = safe.cycleIntervalSeconds
+        }
+
         return [
             "mode": mode.rawValue,
             "lang": language == .ko ? "ko" : "en",
@@ -484,7 +656,7 @@ struct SkyObservatoryConfig: Codable, Equatable {
             "spaceDistance": safe.spaceDistance,
             "spaceTheta": safe.spaceTheta ?? NSNull(),
             "spacePhi": safe.spacePhi ?? NSNull(),
-            "cycleIntervalSec": safe.cycleIntervalSeconds,
+            "cycleIntervalSec": surfaceCycleSec,
             "snapshotMode": snapshotMode,
         ]
     }

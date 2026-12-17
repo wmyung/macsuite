@@ -23,7 +23,7 @@ struct FrameUniforms {
     float4 mediaParams;          // x=kenBurnsPhase, y=imageAspect, z=solarWindSpeed, w=earthIsLiveSat
     float4 issAndFlag;           // xyz=issECEFUnit, w=showISS
     float4 mediaCropParams;      // x=maskInner, y=maskOuter, z=yShift, w=timelapseBlend
-    float4 particleParams;       // x=protonFlux, y=electronFlux, z=flarePower, w=showDepthClock
+    float4 particleParams;       // x=protonFlux, y=electronFlux, z=flarePower, w=starBrightness
     float4 flagsC;               // x=showLiveClouds, y=showEarthEvents, z=meteorActivity, w=hasCloudTex
     float4 planetPos[9];         // mode 3: orrery pos (Mercury..Pluto); mode 1/2: live USGS/EONET Earth pulse beacons
     float4 planetColors[9];      // mode 3: rgb=color, a=radius; mode 1/2: rgb=beaconColor, a=kind (1=quake, 2=eonet)
@@ -289,16 +289,20 @@ fragment float4 horizonSkyFragment(
     float  showAu   = u.flagsA.z;
     float  showTer  = u.flagsA.w;
     float  redNV    = u.flagsB.x;
-    float  showClock = u.particleParams.w;
     float  meteorAct = max(0.35, u.flagsC.z);
 
     float2 ndc = float2(in.uv.x * 2.0 - 1.0, (1.0 - in.uv.y) * 2.0 - 1.0);
     float aspect = viewport.x / max(1.0, viewport.y);
-    float tanHalfFov = tan(fovRad * 0.5) / camZoom;
+    float vHalf = clamp(fovRad * 0.5 / camZoom, 0.14, 1.15);
+    float tanVHalf = tan(vHalf);
+    float hHalf = min(2.65, vHalf * aspect);
 
-    float3 fwd, right, up;
-    horizonCameraBasis(camYaw, camPitch, fwd, right, up);
-    float3 dir = normalize(fwd + right * (ndc.x * aspect * tanHalfFov) + up * (ndc.y * tanHalfFov));
+    // Cylindrical-azimuthal panoramic projection: wider displays reveal genuinely MORE horizontal sky
+    // and continuous 55 km mountain horizon with ZERO edge stretching on ultrawide monitors.
+    float rayAz  = camYaw + ndc.x * hHalf;
+    float rayAlt = clamp(camPitch + atan(ndc.y * tanVHalf), -1.52, 1.52);
+    float cAlt   = cos(rayAlt);
+    float3 dir   = normalize(float3(cAlt * sin(rayAz), sin(rayAlt), -cAlt * cos(rayAz)));
 
     float altDeg = asin(clamp(dir.y, -1.0, 1.0)) * 57.2957795;
     float azRad  = atan2(dir.x, -dir.z);
@@ -412,15 +416,8 @@ fragment float4 horizonSkyFragment(
         }
     }
 
-    // Apple Lock-Screen-Style DEPTH-EFFECT HOROLOGICAL CLOCK (rendered *BEHIND* the 55 km real mountain silhouette!)
-    if (showClock > 0.5) {
-        float4 clk = depthClockTex.sample(linClamp, in.uv);
-        if (clk.a > 0.005) {
-            float3 clkCol = mix(float3(0.94, 0.92, 0.87), float3(0.98, 0.96, 0.90), dayT);
-            // Soft atmospheric fade toward the bottom so the mountain peaks emerge dramatically across the numerals
-            sky = mix(sky, clkCol, clk.a * 0.86);
-        }
-    }
+    // Clock is now rendered at full native Retina vector resolution in SwiftUI / CoreGraphics
+    // (decoupled from sky refresh cadence so it always ticks in real time with zero aliasing or stretching).
 
     // 5-Band Real 55 km Copernicus DEM Terrain Horizon Silhouette (with layered atmospheric depth & starlit crest!)
     if (showTer > 0.5) {
@@ -503,7 +500,8 @@ fragment float4 livingEarthFragment(
     float aspect = viewport.x / max(1.0, viewport.y);
 
     float isSphere = (mode == 2) ? 1.0 : 0.0;
-    float camDist = mix(2.75, 4.05, isSphere) / zoom;
+    float portraitScale = (aspect < 1.0) ? (1.0 / max(0.55, aspect)) : 1.0;
+    float camDist = mix(2.75, 4.05, isSphere) * portraitScale / zoom;
     float3 camPos = camDist * float3(cos(pitch) * cos(yaw), sin(pitch), cos(pitch) * sin(yaw));
     float3 fwd = normalize(-camPos);
     float3 right = normalize(cross(fwd, float3(0.0, 1.0, 0.0)));
@@ -520,7 +518,7 @@ fragment float4 livingEarthFragment(
     // Live GOES-19 / GOES-18 / DSCOVR EPIC Satellite Timelapse Mode
     if (mode == 1 && earthSat > 0.5 && hasLive > 0.5) {
         float2 p = float2(ndc.x * aspect, ndc.y);
-        float scale = 0.88 * clamp(zoom, 0.65, 2.2);
+        float scale = 0.88 * min(1.0, aspect) * clamp(zoom, 0.65, 2.2);
         float2 tuv = (p / scale) * 0.5 + 0.5;
         tuv.y = 1.0 - tuv.y;
         float r2 = dot(p / scale, p / scale);
@@ -704,7 +702,8 @@ fragment float4 solarSystemFragment(
     float2 ndc = float2(in.uv.x * 2.0 - 1.0, (1.0 - in.uv.y) * 2.0 - 1.0);
     float aspect = viewport.x / max(1.0, viewport.y);
 
-    float dist = 16.0 / zoom;
+    float portraitScale = (aspect < 1.0) ? (1.0 / max(0.55, aspect)) : 1.0;
+    float dist = 16.0 * portraitScale / zoom;
     float3 camPos = dist * float3(cos(pitch) * cos(yaw), sin(pitch), cos(pitch) * sin(yaw));
     float3 fwd = normalize(-camPos);
     float3 right = normalize(cross(fwd, float3(0.0, 1.0, 0.0)));
@@ -897,7 +896,7 @@ fragment float4 liveMediaFragment(
         float3 bg = float3(0.006, 0.005, 0.009);
         float2 p = float2(ndc.x * aspect, ndc.y);
         float r = length(p);
-        float scale = 0.94 * clamp(camZoom, 0.6, 2.6);
+        float scale = 0.94 * min(1.0, aspect) * clamp(camZoom, 0.6, 2.6);
 
         if (hasLive > 0.5) {
             float2 tuv = (p / scale) * 0.5 + 0.5;
@@ -969,7 +968,7 @@ fragment float4 retroCRTFragment(
     float2 viewport = u.viewportTimeMode.xy;
     float2 ndc = float2(in.uv.x * 2.0 - 1.0, (1.0 - in.uv.y) * 2.0 - 1.0);
     float aspect = viewport.x / max(1.0, viewport.y);
-    float2 p = float2(ndc.x * aspect, ndc.y);
+    float2 p = float2(ndc.x * aspect, ndc.y) / max(0.55, min(1.0, aspect));
     float r = length(p);
 
     float3 col = float3(0.010, 0.028, 0.018);
@@ -985,7 +984,7 @@ fragment float4 retroCRTFragment(
     return float4(col * scan * vig, 1.0);
 }
 
-// ---------------- Mode 7: 10^-15 m Subatomic Cloud Chamber ("입자멍") ----------------
+// ---------------- Mode 7: 10^-15 m Subatomic Cloud Chamber ----------------
 // Driven live by NOAA GOES >=10 MeV Solar Protons, >=2 MeV Relativistic Electrons, and DSCOVR Solar Wind.
 
 fragment float4 particleChamberFragment(
@@ -1155,12 +1154,16 @@ vertex StarOut starVertex(
         }
 
         if (altDeg > horizonFloor - 0.12) {
-            float3 fwd, right, up;
-            horizonCameraBasis(camYaw, camPitch, fwd, right, up);
-            float z = dot(h, fwd);
-            if (z > 0.05) {
-                float tanHalf = tan(fovRad * 0.5) / camZoom;
-                proj = float2(dot(h, right) / (z * aspect * tanHalf), dot(h, up) / (z * tanHalf));
+            float vHalf = clamp(fovRad * 0.5 / camZoom, 0.14, 1.15);
+            float tanVHalf = tan(vHalf);
+            float hHalf = min(2.65, vHalf * aspect);
+            float az = atan2(h.x, -h.z);
+            float alt = asin(clamp(h.y, -1.0, 1.0));
+            float dAz = az - camYaw;
+            dAz = atan2(sin(dAz), cos(dAz));
+            float dAlt = alt - camPitch;
+            if (abs(dAlt) < 1.38 && abs(dAz) < hHalf * 1.08) {
+                proj = float2(dAz / hHalf, tan(dAlt) / tanVHalf);
                 float nightT = 1.0 - smoothstep(-10.0, 4.0, sunAlt);
                 float airmassFade = smoothstep(horizonFloor - 0.05, horizonFloor + 5.0, altDeg);
                 vis = nightT * airmassFade * (1.0 - 0.30 * lp * smoothstep(2.2, 6.2, mag));
@@ -1168,7 +1171,8 @@ vertex StarOut starVertex(
         }
     } else if (mode == 1 || mode == 2) {
         float isSphere = (mode == 2) ? 1.0 : 0.0;
-        float camDist = mix(2.75, 4.05, isSphere) / max(0.45, camZoom);
+        float portraitScale = (aspect < 1.0) ? (1.0 / max(0.55, aspect)) : 1.0;
+        float camDist = mix(2.75, 4.05, isSphere) * portraitScale / max(0.45, camZoom);
         float pClamped = clamp(camPitch, -1.42, 1.42);
         float3 camPos = camDist * float3(cos(pClamped) * cos(camYaw), sin(pClamped), cos(pClamped) * sin(camYaw));
         float3 fwd = normalize(-camPos);
@@ -1189,13 +1193,14 @@ vertex StarOut starVertex(
             bool blocked = (b * b - c) > 0.0 && (-b > 0.0);
             if (mode == 1 && earthSat > 0.5 && hasLive > 0.5) {
                 float2 p = float2(proj.x * aspect, proj.y);
-                float satScale = 0.88 * clamp(camZoom, 0.65, 2.2);
+                float satScale = 0.88 * min(1.0, aspect) * clamp(camZoom, 0.65, 2.2);
                 blocked = length(p / satScale) < 1.02;
             }
             if (!blocked) vis = 0.96;
         }
     } else if (mode == 3) {
-        float dist = 16.0 / camZoom;
+        float portraitScale = (aspect < 1.0) ? (1.0 / max(0.55, aspect)) : 1.0;
+        float dist = 16.0 * portraitScale / camZoom;
         float pClamped = clamp(camPitch, 0.14, 1.48);
         float3 camPos = dist * float3(cos(pClamped) * cos(camYaw), sin(pClamped), cos(pClamped) * sin(camYaw));
         float3 fwd = normalize(-camPos);
@@ -1209,7 +1214,8 @@ vertex StarOut starVertex(
     } else if (mode == 6) {
         float3 h = eqToHoriz(eqPos, latRad, lstRad);
         if (h.y > 0.0) {
-            float r = (1.0 - h.y) * 0.90;
+            float crtScale = max(0.55, min(1.0, aspect));
+            float r = (1.0 - h.y) * 0.90 * crtScale;
             float2 dir2 = normalize(float2(h.x, -h.z) + 1e-6);
             proj = float2(dir2.x * r / aspect, dir2.y * r);
             vis = 0.96;
@@ -1232,14 +1238,15 @@ vertex StarOut starVertex(
         twinkle = 1.0 + lowAltBoost * twinkleS * sin(time * (3.2 + fract(phase) * 4.5) + phase * 6.283);
     }
 
+    float starBoost = clamp(u.particleParams.w > 0.1 ? u.particleParams.w : 1.0, 0.5, 1.8);
     float scaleDPI = clamp(viewport.y / 820.0, 1.0, 2.8);
     // Rich HDR dynamic range: Sirius/Rigel/Betelgeuse truly bloom like astronomical jewels
-    float pSize = (2.4 + pow(bright, 1.85) * 26.0) * scaleDPI * twinkle;
+    float pSize = (2.4 + pow(bright, 1.85) * 26.0) * scaleDPI * twinkle * mix(0.85, 1.25, (starBoost - 0.5) / 1.3);
 
     out.position = float4(proj, 0.0, 1.0);
-    out.pointSize = clamp(pSize, 2.2, 46.0);
+    out.pointSize = clamp(pSize, 2.2, 48.0);
     out.color = (mode == 6) ? float3(0.32, 1.0, 0.56) : rgb;
-    out.alpha = clamp(pow(bright, 0.85) * vis * twinkle * 1.25, 0.16, 1.0);
+    out.alpha = clamp(pow(bright, 0.85) * vis * twinkle * 1.25 * starBoost, 0.14, 1.0);
     out.spike = (mag < 2.35 && mode != 6) ? clamp((2.50 - mag) / 3.2, 0.0, 1.0) : 0.0;
     return out;
 }
@@ -1303,20 +1310,32 @@ vertex LineOut lineVertex(
         if (mode == 0) {
             float3 hA = eqToHoriz(eqA, latRad, lstRad);
             float3 hB = eqToHoriz(eqB, latRad, lstRad);
-            float3 fwd, right, up;
-            horizonCameraBasis(camYaw, camPitch, fwd, right, up);
-            float zA = dot(hA, fwd);
-            float zB = dot(hB, fwd);
-            if (zA > 0.16 && zB > 0.16 && hA.y > 0.0 && hB.y > 0.0) {
-                float tanHalf = tan(fovRad * 0.5) / camZoom;
-                proj = float2(dot(hA, right) / (zA * aspect * tanHalf), dot(hA, up) / (zA * tanHalf));
-                float nightT = 1.0 - smoothstep(-8.0, 4.0, sunAlt);
-                float hMin = min(hA.y, hB.y);
-                alpha = v.color.a * nightT * smoothstep(0.0, 0.10, hMin);
+            if (hA.y > 0.0 && hB.y > 0.0) {
+                float vHalf = clamp(fovRad * 0.5 / camZoom, 0.14, 1.15);
+                float tanVHalf = tan(vHalf);
+                float hHalf = min(2.65, vHalf * aspect);
+                float azA = atan2(hA.x, -hA.z);
+                float azB = atan2(hB.x, -hB.z);
+                float altA = asin(clamp(hA.y, -1.0, 1.0));
+                float altB = asin(clamp(hB.y, -1.0, 1.0));
+                float dAzA = atan2(sin(azA - camYaw), cos(azA - camYaw));
+                float dAzB = atan2(sin(azB - camYaw), cos(azB - camYaw));
+                float dAltA = altA - camPitch;
+                float dAltB = altB - camPitch;
+                // Strict seam guard: never connect endpoints across the ±pi azimuth wrap boundary
+                if (abs(dAltA) < 1.32 && abs(dAltB) < 1.32
+                    && abs(dAzA) < hHalf * 1.06 && abs(dAzB) < hHalf * 1.06
+                    && abs(dAzA - dAzB) < 1.15) {
+                    proj = float2(dAzA / hHalf, tan(dAltA) / tanVHalf);
+                    float nightT = 1.0 - smoothstep(-8.0, 4.0, sunAlt);
+                    float hMin = min(hA.y, hB.y);
+                    alpha = v.color.a * nightT * smoothstep(0.0, 0.10, hMin);
+                }
             }
         } else if (mode == 1 || mode == 2) {
             float isSphere = (mode == 2) ? 1.0 : 0.0;
-            float camDist = mix(2.75, 4.05, isSphere) / max(0.45, camZoom);
+            float portraitScale = (aspect < 1.0) ? (1.0 / max(0.55, aspect)) : 1.0;
+            float camDist = mix(2.75, 4.05, isSphere) * portraitScale / max(0.45, camZoom);
             float pClamped = clamp(camPitch, -1.42, 1.42);
             float3 camPos = camDist * float3(cos(pClamped) * cos(camYaw), sin(pClamped), cos(pClamped) * sin(camYaw));
             float3 fwd = normalize(-camPos);
@@ -1352,7 +1371,8 @@ vertex LineOut lineVertex(
             float3 hA = eqToHoriz(eqA, latRad, lstRad);
             float3 hB = eqToHoriz(eqB, latRad, lstRad);
             if (hA.y > 0.02 && hB.y > 0.02) {
-                float r = (1.0 - hA.y) * 0.90;
+                float crtScale = max(0.55, min(1.0, aspect));
+                float r = (1.0 - hA.y) * 0.90 * crtScale;
                 float2 dir2 = normalize(float2(hA.x, -hA.z) + 1e-6);
                 proj = float2(dir2.x * r / aspect, dir2.y * r);
                 alpha = v.color.a * 0.82;

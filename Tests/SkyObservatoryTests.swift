@@ -630,9 +630,58 @@ enum SkyObservatoryTests {
         }
         let skySettingsSrc = (try? String(contentsOfFile: "Sources/Vorssaint/UI/Settings/SkyObservatorySettings.swift", encoding: .utf8)) ?? ""
         suite.expect(skySettingsSrc.contains("MeridianObservatoryCompositeView")
+                     && skySettingsSrc.contains("SkyObservatoryPreviewView")
                      && skySettingsSrc.contains("setUnifiedObservatoryEnabled")
-                     && !skySettingsSrc.lowercased().contains("snumood"),
-                     "SkyObservatorySettings embeds live Metal Observatory preview with unified all-surface toggle and zero internal brand terms")
+                     && !skySettingsSrc.lowercased().contains("snumood")
+                     && !skySettingsSrc.contains("멍"),
+                     "SkyObservatorySettings supports both Metal and Classic 3D/NASA previews with unified toggle, zero internal brand terms, and clean Korean labels")
+
+        // Ensure zero informal "멍" labels remain anywhere in SkyObservatory or MeridianEngine
+        let meridianCheckedFiles = [
+            "Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/MeridianSettings.swift",
+            "Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/MeridianLocalization.swift",
+            "Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/LiveSpaceFeedService.swift",
+            "Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/MetalShaders.swift",
+            "Sources/Vorssaint/UI/Settings/SkyObservatorySettings.swift",
+        ]
+        for path in meridianCheckedFiles {
+            let content = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            suite.expect(!content.contains("멍"), "no informal '멍' wording in \(path)")
+        }
+
+        // Per-surface independent schedules, dual engine & crisp Retina vector clock config round-trip
+        var richCfg = SkyObservatoryConfig()
+        richCfg.wallpaperEngine = .meridian
+        richCfg.screenSaverEngine = .classic
+        richCfg.lockScreenEngine = .meridian
+        richCfg.wallpaperFPS = .everyFifteenMinutes
+        richCfg.screenSaverFPS = .fluid
+        richCfg.wallpaperCycleEnabled = true
+        richCfg.wallpaperCycleIntervalSeconds = 600
+        richCfg.screenSaverCycleEnabled = true
+        richCfg.screenSaverCycleIntervalSeconds = 45
+        richCfg.lockScreenSyncIntervalSecondsOverride = SkyObservatoryLockScreenInterval.sixHours.rawValue
+        richCfg.lockScreenAutoCycle = true
+        richCfg.wallpaperShowClock = true
+        richCfg.screenSaverShowClock = false
+        richCfg.lockScreenShowClock = false
+        richCfg.clockStyle = .top
+        richCfg.clockFontDesign = .rounded
+        richCfg.clockFontWeight = .regular
+        richCfg.clockShowSeconds = true
+        richCfg.clockScale = 1.25
+        richCfg.clockOpacity = 0.85
+        let richRoundTrip = SkyObservatoryConfig.decode(richCfg.encode())
+        suite.expect(richRoundTrip == richCfg
+                     && richRoundTrip.lockScreenSyncIntervalSeconds() == 21_600
+                     && SkyObservatoryFPS.everyFifteenMinutes.frameIntervalSeconds == 900
+                     && SkyObservatoryFPS.everySixHours.frameIntervalSeconds == 21_600,
+                     "per-surface engines, independent cadences, and vector clock typography round-trip cleanly")
+
+        var manualLockCfg = SkyObservatoryConfig()
+        manualLockCfg.lockScreenSyncIntervalSecondsOverride = SkyObservatoryLockScreenInterval.manual.rawValue
+        suite.expect(manualLockCfg.sanitized().lockScreenSyncIntervalSeconds() == 0,
+                     "manual-only Lock Screen schedule reports 0 interval")
         let updateSvcSrc = (try? String(contentsOfFile: "Sources/Vorssaint/Services/Update/UpdateService.swift", encoding: .utf8)) ?? ""
         suite.expect(updateSvcSrc.contains("https://games.snumood.com/api/macsuite-feed")
                      && updateSvcSrc.contains("allowedDownloadHosts")

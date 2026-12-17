@@ -8,7 +8,10 @@ struct SkyObservatorySettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = SkyObservatoryService.shared
     @State private var meridian = MeridianObservatoryCoordinator.shared
+    @StateObject private var classicPreviewBridge = SkyObservatoryPreviewBridge()
 
+    @State private var previewEngine: SkyObservatoryEngine = .meridian
+    @State private var classicPreviewMode: SkyObservatoryViewMode = .earth
     @State private var customLatText = ""
     @State private var customLonText = ""
 
@@ -26,15 +29,17 @@ struct SkyObservatorySettings: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(strings.pageTitle).font(.title2.bold())
                     Text(isKo
-                         ? "10⁻¹⁵ m 입자 안개상자부터 55 km 실제 지형 지평선·살아있는 지구·태양 코로나 타임랩스·4K 심우주까지, 선택한 화면을 모든 모니터(확장 보조 포함)의 바탕화면·잠금화면·화면보호기에 실시간으로 반영합니다."
-                         : "From a 10⁻¹⁵ m live cosmic-ray chamber through real 55 km DEM horizons, living Earth with VIIRS clouds, 24h solar corona timelapses, and 4K deep space — applied live across Wallpaper, Lock Screen, and Screen Saver on every display.")
+                         ? "네이티브 60fps Metal 천문 관측소(55 km 실제 지형·실시간 지구 구름·태양 코로나·심우주)와 클래식 별그대 3D·NASA 우주 사진 갤러리를 모두 사용할 수 있으며, 바탕화면·화면보호기·잠금화면 각각의 화면과 변경 주기, 시계 폰트를 독립적으로 세밀하게 조절할 수 있습니다."
+                         : "Use both the native 60fps Metal Observatory (55 km DEM terrain, live Earth clouds, solar corona, deep space) and the original Classic 3D Sky & curated NASA Photo gallery, with independent per-surface cadences and crisp Retina clock controls.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                previewAndScaleCard
-                unifiedSurfaceCard
+                previewAndModeCard
+                perSurfaceScheduleCard
+                clockTypographyCard
+                opticsAndTimeCard
                 modeSpecificCard
                 liveMomentsCard
                 locationCard
@@ -58,8 +63,13 @@ struct SkyObservatorySettings: View {
         }
         .toggleStyle(.macSuiteSwitch)
         .onAppear {
+            previewEngine = service.config.wallpaperEngine
+            classicPreviewMode = service.config.wallpaperMode
             meridian.syncAppLanguage(l10n.language)
             meridian.startServicesIfNeeded()
+            if classicPreviewMode == .nasaPhoto {
+                service.ensureInitialNASAPhotoLoaded()
+            }
             syncCoordinateFields()
         }
         .onChange(of: meridian.settings.state.cityID) { _, _ in
@@ -67,149 +77,33 @@ struct SkyObservatorySettings: View {
         }
     }
 
-    // MARK: - Live 60fps Metal Preview & Powers-of-Ten Scale Ladder
+    // MARK: - 1. Interactive Preview (Meridian 60fps Metal + Classic 3D & NASA Photos)
 
-    private var previewAndScaleCard: some View {
+    private var previewAndModeCard: some View {
         let mode = meridian.settings.state.mode
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(isKo ? "실시간 60fps Metal 관측소 미리보기" : "Live 60fps Metal Observatory Preview",
-                      systemImage: mode.sfSymbol)
-                    .font(.headline)
-                Spacer()
-                Text("\(mode.scaleBadge) · \(isKo ? mode.titleKo : mode.titleEn)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-
-            ZStack(alignment: .topTrailing) {
-                MeridianObservatoryCompositeView(
-                    coordinator: meridian,
-                    isInteractive: true,
-                    isPausedExternally: false,
-                    showHUD: true,
-                    isScreenSaver: false
+                Label(
+                    previewEngine == .meridian
+                        ? (isKo ? "실시간 60fps Metal 관측소 미리보기" : "Live 60fps Metal Observatory Preview")
+                        : (isKo ? "클래식 별그대 3D · NASA 사진 미리보기" : "Classic 3D Sky & NASA Photos Preview"),
+                    systemImage: previewEngine == .meridian ? mode.sfSymbol : classicPreviewMode.symbolName
                 )
-            }
-            .frame(height: 310)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-            )
-            .overlay(alignment: .topTrailing) {
-                if meridian.isMediaLoading || meridian.isTerrainLoading || meridian.isRefreshingFeeds {
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.mini)
-                        Text(isKo ? "실시간 데이터 수신 중" : "Syncing live feed")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(10)
-                }
-            }
-
-            if let target = meridian.selectedTarget {
-                HStack(spacing: 10) {
-                    Image(systemName: "scope")
-                        .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(target.title)
-                            .font(.callout.weight(.semibold))
-                        if let sub = target.subtitle {
-                            Text(sub)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        meridian.selectedTarget = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
-            // 7+1 Powers-of-Ten Mode Grid
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                ForEach(ObservatoryMode.allCases) { item in
-                    let selected = (item == mode)
-                    Button {
-                        service.selectMeridianMode(item, activateAllIfOff: false)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Image(systemName: item.sfSymbol)
-                                    .font(.caption)
-                                Text(item.scaleBadge)
-                                    .font(.caption2.monospaced().weight(.bold))
-                            }
-                            Text(isKo ? item.titleKo : item.titleEn)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(selected ? .accentColor : .secondary)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    service.setUnifiedObservatoryEnabled(true, mode: mode)
-                } label: {
-                    Label(
-                        isKo ? "이 화면으로 바탕화면·잠금화면·화면보호기 전체 적용" : "Apply to Wallpaper, Lock Screen & Screen Saver",
-                        systemImage: "sparkles.tv"
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-
+                .font(.headline)
                 Spacer()
-
-                Button {
-                    var cam = meridian.settings.camera(for: mode)
-                    cam.zoom *= 0.84
-                    meridian.settings.setCamera(cam, for: mode)
-                    meridian.onVisualChange?()
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
+                Picker("", selection: $previewEngine) {
+                    Text(isKo ? "60fps Metal 관측소" : "60fps Metal").tag(SkyObservatoryEngine.meridian)
+                    Text(isKo ? "클래식 3D · NASA 사진" : "Classic 3D · NASA").tag(SkyObservatoryEngine.classic)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(strings.zoomOutButton)
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 280)
+            }
 
-                Button {
-                    var cam = meridian.settings.camera(for: mode)
-                    cam.zoom *= 1.18
-                    meridian.settings.setCamera(cam, for: mode)
-                    meridian.onVisualChange?()
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(strings.zoomInButton)
-
-                Button(strings.resetViewButton) {
-                    meridian.settings.resetCamera(for: mode)
-                    meridian.onVisualChange?()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            if previewEngine == .meridian {
+                meridianPreviewSection(mode: mode)
+            } else {
+                classicPreviewSection
             }
 
             Text(strings.previewHint)
@@ -224,13 +118,253 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Unified Wallpaper, Lock Screen & Screen Saver Card
+    @ViewBuilder
+    private func meridianPreviewSection(mode: ObservatoryMode) -> some View {
+        ZStack(alignment: .topTrailing) {
+            MeridianObservatoryCompositeView(
+                coordinator: meridian,
+                isInteractive: true,
+                isPausedExternally: false,
+                showHUD: true,
+                isScreenSaver: false,
+                clockOptions: service.config.clockRenderOptions(enabled: service.config.wallpaperShowClock)
+            )
+        }
+        .frame(height: 310)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+        .overlay(alignment: .topTrailing) {
+            if meridian.isMediaLoading || meridian.isTerrainLoading || meridian.isRefreshingFeeds {
+                HStack(spacing: 5) {
+                    ProgressView().controlSize(.mini)
+                    Text(isKo ? "실시간 데이터 수신 중" : "Syncing live feed")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(10)
+            }
+        }
 
-    private var unifiedSurfaceCard: some View {
+        if let target = meridian.selectedTarget {
+            HStack(spacing: 10) {
+                Image(systemName: "scope").foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(target.title).font(.callout.weight(.semibold))
+                    if let sub = target.subtitle {
+                        Text(sub).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button { meridian.selectedTarget = nil } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            ForEach(ObservatoryMode.allCases) { item in
+                let selected = (item == mode)
+                Button {
+                    service.selectMeridianMode(item, activateAllIfOff: false)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Image(systemName: item.sfSymbol).font(.caption)
+                            Text(item.scaleBadge).font(.caption2.monospaced().weight(.bold))
+                        }
+                        Text(isKo ? item.titleKo : item.titleEn)
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(selected ? .accentColor : .secondary)
+            }
+        }
+
+        HStack(spacing: 8) {
+            Button {
+                service.setUnifiedObservatoryEnabled(true, engine: .meridian, mode: mode)
+            } label: {
+                Label(
+                    isKo ? "이 화면으로 바탕화면·잠금화면·화면보호기 전체 적용" : "Apply to Wallpaper, Lock Screen & Screen Saver",
+                    systemImage: "sparkles.tv"
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Spacer()
+
+            Button {
+                var cam = meridian.settings.camera(for: mode)
+                cam.zoom *= 0.84
+                meridian.settings.setCamera(cam, for: mode)
+                meridian.onVisualChange?()
+            } label: { Image(systemName: "minus.magnifyingglass") }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(strings.zoomOutButton)
+
+            Button {
+                var cam = meridian.settings.camera(for: mode)
+                cam.zoom *= 1.18
+                meridian.settings.setCamera(cam, for: mode)
+                meridian.onVisualChange?()
+            } label: { Image(systemName: "plus.magnifyingglass") }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(strings.zoomInButton)
+
+            Button(strings.resetViewButton) {
+                meridian.settings.resetCamera(for: mode)
+                meridian.onVisualChange?()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var classicPreviewSection: some View {
+        ZStack {
+            if classicPreviewMode == .nasaPhoto {
+                if let img = service.currentNASAImage {
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                } else {
+                    ZStack {
+                        Color(red: 0.01, green: 0.02, blue: 0.05)
+                        VStack(spacing: 8) {
+                            ProgressView()
+                            Text(isKo ? "NASA 우주 사진을 불러오는 중…" : "Loading curated NASA astronomy photo…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } else {
+                SkyObservatoryPreviewView(
+                    config: service.config,
+                    mode: classicPreviewMode,
+                    language: l10n.language,
+                    bridge: classicPreviewBridge,
+                    onCameraChange: { update in
+                        service.applyPreviewCamera(update)
+                    }
+                )
+            }
+
+            if service.config.wallpaperShowClock {
+                let tz = MeridianMetalHub.timeZone(forCityID: service.config.location.id, lonDeg: service.config.location.longitude)
+                SkyObservatoryVectorClockOverlay(
+                    options: service.config.clockRenderOptions(enabled: true),
+                    cityName: service.config.location.displayName(language: l10n.language),
+                    timeZone: tz,
+                    languageCode: l10n.language.rawValue,
+                    isKorean: isKo,
+                    isPaused: false
+                )
+            }
+        }
+        .frame(height: 310)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+            ForEach(SkyObservatoryViewMode.allCases) { item in
+                let selected = (item == classicPreviewMode)
+                Button {
+                    classicPreviewMode = item
+                    if item == .nasaPhoto {
+                        service.ensureInitialNASAPhotoLoaded()
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: item.symbolName).font(.caption)
+                        Text(classicModeTitle(item))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(selected ? .accentColor : .secondary)
+            }
+        }
+
+        HStack(spacing: 8) {
+            Button {
+                service.setUnifiedObservatoryEnabled(true, engine: .classic, classicMode: classicPreviewMode)
+            } label: {
+                Label(
+                    isKo ? "이 클래식 화면으로 바탕화면·잠금화면·화면보호기 전체 적용" : "Apply Classic View to Wallpaper, Lock Screen & Screen Saver",
+                    systemImage: "sparkles.tv"
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Spacer()
+
+            if classicPreviewMode == .nasaPhoto {
+                Button {
+                    service.nextRandomNASAPhoto()
+                } label: {
+                    Label(isKo ? "다음 NASA 사진" : "Next NASA Photo", systemImage: "shuffle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else {
+                Button {
+                    classicPreviewBridge.zoomOut()
+                } label: { Image(systemName: "minus.magnifyingglass") }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    classicPreviewBridge.zoomIn()
+                } label: { Image(systemName: "plus.magnifyingglass") }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(strings.resetViewButton) {
+                    service.resetCamera(for: classicPreviewMode)
+                    classicPreviewBridge.resetCamera(for: classicPreviewMode)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: - 2. Independent Per-Surface Controls (Wallpaper / Screen Saver / Lock Screen)
+
+    private var perSurfaceScheduleCard: some View {
         let count = max(1, service.connectedDisplayCount)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label(isKo ? "바탕화면 · 잠금화면 · 화면보호기 (모든 모니터)" : "Wallpaper, Lock Screen & Screen Saver (All Displays)",
+                Label(isKo ? "바탕화면 · 화면보호기 · 잠금화면 개별 설정 (모든 모니터)" : "Wallpaper, Screen Saver & Lock Screen (All Displays)",
                       systemImage: "display.2")
                     .font(.headline)
                 Spacer()
@@ -256,82 +390,222 @@ struct SkyObservatorySettings: View {
             }
 
             Toggle(
-                isKo ? "별그대 관측소 전체 사용 (바탕화면 · 잠금화면 · 화면보호기 · 모든 모니터 일괄 반영)"
-                     : "Enable Sky Observatory Everywhere (Wallpaper, Lock Screen & Screen Saver on All Displays)",
+                isKo ? "별그대 관측소 전체 사용 (바탕화면 · 잠금화면 · 화면보호기 일괄 켜기/끄기)"
+                     : "Enable Sky Observatory Everywhere (Wallpaper, Lock Screen & Screen Saver)",
                 isOn: Binding(
                     get: { service.isUnifiedObservatoryActive },
-                    set: { enabled in service.setUnifiedObservatoryEnabled(enabled) }
+                    set: { enabled in
+                        service.setUnifiedObservatoryEnabled(
+                            enabled,
+                            engine: previewEngine,
+                            mode: previewEngine == .meridian ? meridian.settings.state.mode : nil,
+                            classicMode: previewEngine == .classic ? classicPreviewMode : nil
+                        )
+                    }
                 )
             )
             .font(.callout.weight(.semibold))
 
             Divider()
 
-            Toggle(strings.wallpaperEnableToggle, isOn: configBinding(\.wallpaperEnabled))
-            Toggle(strings.lockScreenToggle, isOn: configBinding(\.lockScreenEnabled))
-            Toggle(strings.screenSaverEnableToggle, isOn: configBinding(\.screenSaverEnabled))
+            // A. Desktop Live Wallpaper
+            VStack(alignment: .leading, spacing: 8) {
+                Label(isKo ? "라이브 바탕화면" : "Live Desktop Wallpaper", systemImage: "macwindow")
+                    .font(.subheadline.weight(.semibold))
+                Toggle(strings.wallpaperEnableToggle, isOn: configBinding(\.wallpaperEnabled))
 
-            HStack {
-                Text(strings.wallpaperFPSLabel)
-                Spacer()
-                Picker("", selection: meridianBinding(\.refreshCadence)) {
-                    ForEach(RefreshCadence.allCases) { cadence in
-                        Text(isKo ? cadence.labelKo : cadence.labelEn).tag(cadence)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 210)
-            }
-
-            HStack {
-                Text(strings.screenSaverIdleLabel)
-                Spacer()
-                Picker("", selection: Binding(
-                    get: { SkyObservatoryIdleTimeout(rawValue: service.config.screenSaverIdleSeconds) ?? .fiveMinutes },
-                    set: { newVal in service.updateConfig { $0.screenSaverIdleSeconds = newVal.rawValue } }
-                )) {
-                    ForEach(SkyObservatoryIdleTimeout.allCases) { timeout in
-                        Text(strings.idleLabel(timeout, language: l10n.language)).tag(timeout)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 150)
-            }
-
-            Toggle(strings.wallpaperPauseFullscreenToggle, isOn: configBinding(\.wallpaperPauseOnFullscreen))
-            Toggle(strings.wallpaperHUDToggle, isOn: configBinding(\.wallpaperShowHUD))
-            Toggle(strings.screenSaverHUDToggle, isOn: configBinding(\.screenSaverShowHUD))
-
-            Toggle(
-                isKo ? "7단계 우주 스케일 자동 순환 (입자멍 → 지평선 → 지구 → 천구 → 태양 → 태양계 → 심우주)"
-                     : "Auto-cycle through the 7 Powers-of-Ten cosmic scales",
-                isOn: Binding(
-                    get: { meridian.settings.state.autoCycleModes },
-                    set: { val in
-                        meridian.settings.state.autoCycleModes = val
-                        meridian.rescheduleGalleryAndCycleTimers()
-                    }
-                )
-            )
-
-            if meridian.settings.state.autoCycleModes {
                 HStack {
-                    Text(strings.wallpaperCycleIntervalLabel)
+                    Text(isKo ? "바탕화면 엔진 · 화면" : "Wallpaper Engine & View")
+                    Spacer()
+                    Picker("", selection: configBinding(\.wallpaperEngine)) {
+                        Text("Metal").tag(SkyObservatoryEngine.meridian)
+                        Text(isKo ? "클래식" : "Classic").tag(SkyObservatoryEngine.classic)
+                    }
+                    .labelsHidden()
+                    .frame(width: 96)
+
+                    if service.config.wallpaperEngine == .meridian {
+                        meridianModePicker(selection: meridianModeBinding(\.wallpaperMeridianModeRaw))
+                    } else {
+                        classicModePicker(selection: configBinding(\.wallpaperMode))
+                    }
+                }
+
+                HStack {
+                    Text(isKo ? "바탕화면 새로고침 주기" : "Wallpaper Refresh Cadence")
+                    Spacer()
+                    fpsPicker(selection: configBinding(\.wallpaperFPS))
+                }
+
+                if service.config.wallpaperEngine == .meridian {
+                    Toggle(
+                        isKo ? "바탕화면 모드 자동 순환" : "Auto-cycle Wallpaper Modes",
+                        isOn: configBinding(\.wallpaperCycleEnabled)
+                    )
+                    if service.config.wallpaperCycleEnabled {
+                        HStack {
+                            Text(isKo ? "바탕화면 화면 변경 주기" : "Wallpaper Mode Change Interval")
+                            Spacer()
+                            intervalPicker(selection: Binding(
+                                get: { SkyObservatoryPhotoInterval.nearest(to: service.config.wallpaperCycleIntervalSeconds) },
+                                set: { val in service.updateConfig { $0.wallpaperCycleIntervalSeconds = val.rawValue } }
+                            ))
+                        }
+                    }
+                } else if service.config.wallpaperMode == .nasaPhoto {
+                    HStack {
+                        Text(isKo ? "NASA 우주 사진 변경 주기" : "NASA Photo Change Interval")
+                        Spacer()
+                        intervalPicker(selection: Binding(
+                            get: { SkyObservatoryPhotoInterval.nearest(to: service.config.nasaPhotoIntervalSeconds) },
+                            set: { val in service.updateConfig { $0.nasaPhotoIntervalSeconds = val.rawValue } }
+                        ))
+                    }
+                } else if service.config.wallpaperMode == .cycle {
+                    HStack {
+                        Text(isKo ? "클래식 3D 자동 순환 주기" : "Classic 3D Cycle Interval")
+                        Spacer()
+                        intervalPicker(selection: Binding(
+                            get: { SkyObservatoryPhotoInterval.nearest(to: service.config.cycleIntervalSeconds) },
+                            set: { val in service.updateConfig { $0.cycleIntervalSeconds = val.rawValue } }
+                        ))
+                    }
+                }
+
+                HStack(spacing: 16) {
+                    Toggle(isKo ? "시계 표시" : "Show Clock", isOn: configBinding(\.wallpaperShowClock))
+                    Toggle(isKo ? "정보 HUD" : "Show HUD", isOn: configBinding(\.wallpaperShowHUD))
+                }
+                Toggle(strings.wallpaperPauseFullscreenToggle, isOn: configBinding(\.wallpaperPauseOnFullscreen))
+            }
+
+            Divider()
+
+            // B. Live Screen Saver
+            VStack(alignment: .leading, spacing: 8) {
+                Label(isKo ? "라이브 화면보호기 (스크린세이버)" : "Live Screen Saver", systemImage: "moon.stars")
+                    .font(.subheadline.weight(.semibold))
+                Toggle(strings.screenSaverEnableToggle, isOn: configBinding(\.screenSaverEnabled))
+
+                HStack {
+                    Text(strings.screenSaverIdleLabel)
                     Spacer()
                     Picker("", selection: Binding(
-                        get: { SkyObservatoryPhotoInterval.nearest(to: Int(meridian.settings.state.autoCycleIntervalSeconds)) },
-                        set: { val in
-                            meridian.settings.state.autoCycleIntervalSeconds = Double(val.rawValue)
-                            meridian.rescheduleGalleryAndCycleTimers()
-                        }
+                        get: { SkyObservatoryIdleTimeout(rawValue: service.config.screenSaverIdleSeconds) ?? .fiveMinutes },
+                        set: { newVal in service.updateConfig { $0.screenSaverIdleSeconds = newVal.rawValue } }
                     )) {
-                        ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
-                            Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
+                        ForEach(SkyObservatoryIdleTimeout.allCases) { timeout in
+                            Text(strings.idleLabel(timeout, language: l10n.language)).tag(timeout)
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 170)
+                    .frame(width: 150)
                 }
+
+                HStack {
+                    Text(isKo ? "화면보호기 엔진 · 화면" : "Screen Saver Engine & View")
+                    Spacer()
+                    Picker("", selection: configBinding(\.screenSaverEngine)) {
+                        Text("Metal").tag(SkyObservatoryEngine.meridian)
+                        Text(isKo ? "클래식" : "Classic").tag(SkyObservatoryEngine.classic)
+                    }
+                    .labelsHidden()
+                    .frame(width: 96)
+
+                    if service.config.screenSaverEngine == .meridian {
+                        meridianModePicker(selection: meridianModeBinding(\.screenSaverMeridianModeRaw))
+                    } else {
+                        classicModePicker(selection: configBinding(\.screenSaverMode))
+                    }
+                }
+
+                HStack {
+                    Text(isKo ? "화면보호기 새로고침 주기" : "Screen Saver Refresh Cadence")
+                    Spacer()
+                    fpsPicker(selection: configBinding(\.screenSaverFPS))
+                }
+
+                if service.config.screenSaverEngine == .meridian {
+                    Toggle(
+                        isKo ? "화면보호기 모드 자동 순환" : "Auto-cycle Screen Saver Modes",
+                        isOn: configBinding(\.screenSaverCycleEnabled)
+                    )
+                    if service.config.screenSaverCycleEnabled {
+                        HStack {
+                            Text(isKo ? "화면보호기 화면 변경 주기" : "Screen Saver Change Interval")
+                            Spacer()
+                            intervalPicker(selection: Binding(
+                                get: { SkyObservatoryPhotoInterval.nearest(to: service.config.screenSaverCycleIntervalSeconds) },
+                                set: { val in service.updateConfig { $0.screenSaverCycleIntervalSeconds = val.rawValue } }
+                            ))
+                        }
+                    }
+                }
+
+                HStack(spacing: 16) {
+                    Toggle(isKo ? "시계 표시" : "Show Clock", isOn: configBinding(\.screenSaverShowClock))
+                    Toggle(isKo ? "정보 HUD" : "Show HUD", isOn: configBinding(\.screenSaverShowHUD))
+                }
+            }
+
+            Divider()
+
+            // C. Lock Screen & Static Wallpaper Sync
+            VStack(alignment: .leading, spacing: 8) {
+                Label(isKo ? "잠금화면 · 정적 바탕화면 동기화 (모니터별 해상도 자동 맞춤)" : "Lock Screen & Static Wallpaper Sync (Per-Display Native Aspect)",
+                      systemImage: "lock.display")
+                    .font(.subheadline.weight(.semibold))
+                Toggle(strings.lockScreenToggle, isOn: configBinding(\.lockScreenEnabled))
+
+                HStack {
+                    Text(isKo ? "잠금화면 엔진 · 화면" : "Lock Screen Engine & View")
+                    Spacer()
+                    Picker("", selection: configBinding(\.lockScreenEngine)) {
+                        Text("Metal").tag(SkyObservatoryEngine.meridian)
+                        Text(isKo ? "클래식" : "Classic").tag(SkyObservatoryEngine.classic)
+                    }
+                    .labelsHidden()
+                    .frame(width: 96)
+
+                    if service.config.lockScreenEngine == .meridian {
+                        meridianModePicker(selection: meridianModeBinding(\.lockScreenMeridianModeRaw))
+                    } else {
+                        classicModePicker(selection: Binding(
+                            get: { service.config.lockScreenClassicMode ?? service.config.wallpaperMode },
+                            set: { val in service.updateConfig { $0.lockScreenClassicMode = val } }
+                        ))
+                    }
+                }
+
+                HStack {
+                    Text(isKo ? "잠금화면 변경 주기" : "Lock Screen Change Interval")
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: {
+                            let secs = service.config.lockScreenSyncIntervalSecondsOverride
+                                ?? Int(service.config.lockScreenSyncIntervalSeconds().rounded())
+                            return SkyObservatoryLockScreenInterval.nearest(to: secs)
+                        },
+                        set: { val in
+                            service.updateConfig { $0.lockScreenSyncIntervalSecondsOverride = val.rawValue }
+                        }
+                    )) {
+                        ForEach(SkyObservatoryLockScreenInterval.allCases) { item in
+                            Text(lockIntervalLabel(item)).tag(item)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 175)
+                }
+
+                Toggle(
+                    isKo ? "잠금화면 변경 시마다 다음 화면·사진으로 자동 전환" : "Advance to next mode/photo on each Lock Screen refresh",
+                    isOn: configBinding(\.lockScreenAutoCycle)
+                )
+                Toggle(
+                    isKo ? "잠금화면 이미지에 관측소 시계 포함 (macOS 기본 시계와 겹치면 끄기)" : "Include Observatory Clock in Lock Screen snapshot",
+                    isOn: configBinding(\.lockScreenShowClock)
+                )
             }
 
             Divider()
@@ -348,31 +622,19 @@ struct SkyObservatorySettings: View {
                     service.applyCurrentSkyAsStaticWallpaper(silent: false)
                 } label: {
                     Label(
-                        service.isCapturingSnapshot
-                            ? strings.staticWallpaperApplying
-                            : (isKo ? "잠금화면·정지 배경 지금 동기화" : "Sync Lock Screen & Static Now"),
-                        systemImage: "camera.aperture"
+                        isKo ? "잠금화면·바탕화면 지금 적용" : "Sync Lock Screen & Wallpaper Now",
+                        systemImage: "photo.on.rectangle.angled"
                     )
                 }
                 .buttonStyle(.bordered)
                 .disabled(service.isCapturingSnapshot)
-
-                Spacer()
             }
 
-            Text(strings.screenSaverDismissHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if let status = service.statusMessage, !status.isEmpty {
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let msg = service.statusMessage, !msg.isEmpty {
+                Text(msg).font(.caption).foregroundStyle(.secondary)
             }
-            if let error = service.lastError, !error.isEmpty {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+            if let err = service.lastError, !err.isEmpty {
+                Text(err).font(.caption).foregroundStyle(.red)
             }
         }
         .padding(16)
@@ -383,118 +645,355 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Mode-Specific Controls
+    // MARK: - 3. Crisp Retina Vector Clock Settings (Independent of Sky Refresh Cadence)
+
+    private var clockTypographyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(isKo ? "시계 폰트 · 표시 설정 (Retina 벡터 · 실시간 독립 동작)" : "Clock Typography & Display (Retina Vector · Real-Time)",
+                  systemImage: "clock.badge.checkmark")
+                .font(.headline)
+
+            Text(isKo
+                 ? "시계는 배경 화면 새로고침 주기(5분·1시간·24시간 등)와 별개로 실제 시간에 맞춰 매초 부드럽게 갱신되며, 와이드 모니터에서도 늘어나거나 계단 현상 없이 선명하게 렌더링됩니다."
+                 : "The vector clock always ticks in real time regardless of slow background refresh intervals (5m, 1h, 24h) and renders crisply at native Retina scale with zero stretching on ultrawide displays.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Text(isKo ? "시계 위치 · 스타일" : "Clock Style")
+                Spacer()
+                Picker("", selection: configBinding(\.clockStyle)) {
+                    Text(isKo ? "깊이감 산맥 시계" : "Depth Behind Mountains").tag(SkyObservatoryClockStyle.depth)
+                    Text(isKo ? "중앙 플로팅" : "Center Floating").tag(SkyObservatoryClockStyle.center)
+                    Text(isKo ? "상단 중앙" : "Top Center").tag(SkyObservatoryClockStyle.top)
+                    Text(isKo ? "우측 하단 미니멀" : "Bottom-Right Minimal").tag(SkyObservatoryClockStyle.corner)
+                }
+                .labelsHidden()
+                .frame(width: 195)
+            }
+
+            HStack {
+                Text(isKo ? "폰트 서체" : "Font Design")
+                Spacer()
+                Picker("", selection: configBinding(\.clockFontDesign)) {
+                    Text(isKo ? "기본 (SF Pro)" : "Default (SF Pro)").tag(SkyObservatoryClockFontDesign.default)
+                    Text(isKo ? "둥근체 (Rounded)" : "Rounded").tag(SkyObservatoryClockFontDesign.rounded)
+                    Text(isKo ? "세리프 (Serif)" : "Serif").tag(SkyObservatoryClockFontDesign.serif)
+                    Text(isKo ? "고정폭 (Mono)" : "Monospaced").tag(SkyObservatoryClockFontDesign.monospaced)
+                }
+                .labelsHidden()
+                .frame(width: 195)
+            }
+
+            HStack {
+                Text(isKo ? "폰트 굵기" : "Font Weight")
+                Spacer()
+                Picker("", selection: configBinding(\.clockFontWeight)) {
+                    Text(isKo ? "아주 가늘게" : "Ultra Light").tag(SkyObservatoryClockFontWeight.ultraLight)
+                    Text(isKo ? "가늘게" : "Thin").tag(SkyObservatoryClockFontWeight.thin)
+                    Text(isKo ? "보통" : "Regular").tag(SkyObservatoryClockFontWeight.regular)
+                    Text(isKo ? "굵게" : "Semibold").tag(SkyObservatoryClockFontWeight.semibold)
+                }
+                .labelsHidden()
+                .frame(width: 195)
+            }
+
+            HStack(spacing: 16) {
+                Toggle(isKo ? "24시간 표시" : "24-Hour Format", isOn: configBinding(\.clockUse24Hour))
+                Toggle(isKo ? "초(:ss) 표시" : "Show Seconds", isOn: configBinding(\.clockShowSeconds))
+                Toggle(isKo ? "날짜·도시 표시" : "Show Date & City", isOn: configBinding(\.clockShowDate))
+            }
+
+            HStack {
+                Text(isKo ? "시계 크기 (\(Int((service.config.clockScale * 100).rounded()))%)" : "Clock Size (\(Int((service.config.clockScale * 100).rounded()))%)")
+                Spacer()
+                Slider(value: configBinding(\.clockScale), in: 0.6...1.5, step: 0.05)
+                    .frame(width: 210)
+            }
+
+            HStack {
+                Text(isKo ? "시계 투명도 (\(Int((service.config.clockOpacity * 100).rounded()))%)" : "Clock Opacity (\(Int((service.config.clockOpacity * 100).rounded()))%)")
+                Spacer()
+                Slider(value: configBinding(\.clockOpacity), in: 0.35...1.0, step: 0.05)
+                    .frame(width: 210)
+            }
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 4. Wide-Angle Optics, Brightness & Time Travel
+
+    private var opticsAndTimeCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(isKo ? "와이드 화각 · 밝기 · 시간 여행" : "Wide-Angle Optics, Brightness & Time Travel",
+                  systemImage: "camera.aperture")
+                .font(.headline)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isKo ? "지평선 시야각 (FOV): \(Int(meridian.settings.state.horizonFovDeg.rounded()))°"
+                              : "Horizon Field of View: \(Int(meridian.settings.state.horizonFovDeg.rounded()))°")
+                    Text(isKo ? "와이드 모니터에서는 늘어지지 않고 가로로 더 넓은 밤하늘과 별자리를 표시합니다."
+                              : "Wider monitors expand horizontally to reveal more sky without stretching.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Slider(value: meridianBinding(\.horizonFovDeg), in: 42...105, step: 1)
+                    .frame(width: 190)
+            }
+
+            HStack {
+                Text(isKo ? "별 밝기 (\(Int((meridian.settings.state.starBrightness * 100).rounded()))%)"
+                          : "Star Brightness (\(Int((meridian.settings.state.starBrightness * 100).rounded()))%)")
+                Spacer()
+                Slider(value: meridianBinding(\.starBrightness), in: 0.5...1.8, step: 0.05)
+                    .frame(width: 190)
+            }
+
+            HStack {
+                Text(isKo ? "천체 라벨 밀도 (\(Int((meridian.settings.state.labelDensity * 100).rounded()))%)"
+                          : "Atlas Label Density (\(Int((meridian.settings.state.labelDensity * 100).rounded()))%)")
+                Spacer()
+                Slider(value: meridianBinding(\.labelDensity), in: 0.25...1.5, step: 0.05)
+                    .frame(width: 190)
+            }
+
+            HStack {
+                Text(isKo ? "광공해 수준 (\(Int((meridian.settings.state.lightPollutionLevel * 100).rounded()))%)"
+                          : "Light Pollution (\(Int((meridian.settings.state.lightPollutionLevel * 100).rounded()))%)")
+                Spacer()
+                Slider(value: meridianBinding(\.lightPollutionLevel), in: 0.0...1.0, step: 0.05)
+                    .frame(width: 190)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text(isKo ? "시간 제어" : "Time Machine")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Button(isKo ? "-1일" : "-1d") { meridian.settings.shiftTime(by: -86400); meridian.recomputeDerivedAstronomy() }
+                    .buttonStyle(.bordered).controlSize(.small)
+                Button(isKo ? "-1시간" : "-1h") { meridian.settings.shiftTime(by: -3600); meridian.recomputeDerivedAstronomy() }
+                    .buttonStyle(.bordered).controlSize(.small)
+                Button(meridian.settings.state.isTimePaused ? (isKo ? "재생" : "Resume") : (isKo ? "정지" : "Pause")) {
+                    meridian.settings.toggleTimePaused()
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                Button(isKo ? "+1시간" : "+1h") { meridian.settings.shiftTime(by: 3600); meridian.recomputeDerivedAstronomy() }
+                    .buttonStyle(.bordered).controlSize(.small)
+                Button(isKo ? "+1일" : "+1d") { meridian.settings.shiftTime(by: 86400); meridian.recomputeDerivedAstronomy() }
+                    .buttonStyle(.bordered).controlSize(.small)
+                Button(isKo ? "지금" : "Live") { meridian.settings.jumpToNow(); meridian.recomputeDerivedAstronomy() }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            }
+
+            HStack {
+                Text(isKo ? "시간 흐름 배속" : "Time Speed Multiplier")
+                Spacer()
+                Picker("", selection: meridianBinding(\.timeSpeedMultiplier)) {
+                    Text("1× (실시간)").tag(1.0)
+                    Text("10×").tag(10.0)
+                    Text("60× (1초=1분)").tag(60.0)
+                    Text("600×").tag(600.0)
+                    Text("3600× (1초=1시간)").tag(3600.0)
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 5. Mode-Specific Controls (Metal + Classic 3D / NASA Photos)
 
     private var modeSpecificCard: some View {
         let mode = meridian.settings.state.mode
         return VStack(alignment: .leading, spacing: 12) {
-            Label(isKo ? "모드별 세부 설정 (\(mode.titleKo))" : "Mode Controls (\(mode.titleEn))",
-                  systemImage: "slider.horizontal.3")
-                .font(.headline)
+            Label(
+                previewEngine == .meridian
+                    ? (isKo ? "Metal 관측소 세부 옵션 · \(mode.titleKo)" : "Metal Observatory Options · \(mode.titleEn)")
+                    : (isKo ? "클래식 별그대 3D · NASA 사진 세부 옵션" : "Classic 3D & NASA Photo Options"),
+                systemImage: "slider.horizontal.3"
+            )
+            .font(.headline)
 
-            if mode == .horizon {
+            if previewEngine == .meridian {
+                switch mode {
+                case .horizon:
+                    HStack {
+                        Text(isKo ? "지평선 지형" : "Horizon Terrain")
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { meridian.settings.state.terrainStyle },
+                            set: { val in
+                                meridian.settings.state.terrainStyle = val
+                                Task { await meridian.refreshTerrainForCurrentCity() }
+                            }
+                        )) {
+                            ForEach(HorizonTerrainStyle.allCases) { style in
+                                Text(isKo ? style.labelKo : style.labelEn).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 240)
+                    }
+                    Toggle(isKo ? "대기 별 반짝임 (Twinkle)" : "Atmospheric Star Twinkle", isOn: meridianBinding(\.showAtmosphericTwinkle))
+
+                case .livingEarth, .celestialSphere:
+                    if mode == .livingEarth {
+                        HStack {
+                            Text(isKo ? "지구 영상 소스" : "Earth Feed Source")
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { meridian.settings.state.earthSatellite },
+                                set: { val in meridian.selectEarthSatellite(val) }
+                            )) {
+                                ForEach(LiveEarthSatellite.allCases) { sat in
+                                    Text(isKo ? sat.titleKo : sat.titleEn).tag(sat)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 240)
+                        }
+                    }
+                    Toggle(isKo ? "실시간 NASA VIIRS 구름 레이어" : "Live NASA VIIRS Cloud Layer", isOn: meridianBinding(\.showLiveClouds))
+                    Toggle(isKo ? "실시간 NOAA OVATION 오로라" : "Live NOAA OVATION Aurora", isOn: meridianBinding(\.showLiveAurora))
+                    Toggle(isKo ? "실시간 국제우주정거장 (ISS) 위치" : "Live ISS Orbital Marker", isOn: meridianBinding(\.showISSTrack))
+                    Toggle(isKo ? "실시간 USGS 지진 · NASA EONET 폭풍/화산" : "Live USGS Earthquakes & EONET Events", isOn: meridianBinding(\.showEarthEvents))
+                    Toggle(isKo ? "24시간 위성 타임랩스 모션" : "24h Satellite Timelapse Motion", isOn: Binding(
+                        get: { meridian.settings.state.enableTimelapseMotion },
+                        set: { val in
+                            meridian.settings.state.enableTimelapseMotion = val
+                            Task { await meridian.refreshActiveMediaFrame(includeTimelapse: val) }
+                        }
+                    ))
+
+                case .liveSun:
+                    HStack {
+                        Text(isKo ? "태양 관측 채널" : "Solar Observatory Channel")
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { meridian.settings.state.solarChannel },
+                            set: { val in meridian.selectSolarChannel(val) }
+                        )) {
+                            ForEach(LiveSolarChannel.allCases) { ch in
+                                Text(isKo ? ch.titleKo : ch.titleEn).tag(ch)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 240)
+                    }
+                    Toggle(isKo ? "24시간 태양 코로나 타임랩스 재생" : "24h Solar Corona Timelapse", isOn: Binding(
+                        get: { meridian.settings.state.enableTimelapseMotion },
+                        set: { val in
+                            meridian.settings.state.enableTimelapseMotion = val
+                            Task { await meridian.refreshActiveMediaFrame(includeTimelapse: val) }
+                        }
+                    ))
+
+                case .deepSpaceGallery:
+                    HStack {
+                        let items = CatalogRepository.shared.gallery
+                        let idx = items.isEmpty ? 0 : (abs(meridian.settings.state.galleryIndex) % items.count)
+                        let current = items.isEmpty ? nil : items[idx]
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(current.map { isKo ? $0.titleKo : $0.titleEn } ?? "Hubble / JWST")
+                                .font(.callout.weight(.semibold))
+                            if let current {
+                                Text("\(current.telescope) · \(current.constellation)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button { meridian.nextGalleryItem() } label: {
+                            Label(isKo ? "다음 우주 작품" : "Next Artwork", systemImage: "forward.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    Toggle(isKo ? "부드러운 Ken Burns 패닝" : "Gentle Ken Burns Drift", isOn: meridianBinding(\.galleryKenBurns))
+                    HStack {
+                        Text(isKo ? "심우주 갤러리 자동 전환 주기" : "Gallery Auto-Advance Interval")
+                        Spacer()
+                        intervalPicker(selection: Binding(
+                            get: { SkyObservatoryPhotoInterval.nearest(to: Int(meridian.settings.state.galleryRotationSeconds)) },
+                            set: { val in
+                                meridian.settings.state.galleryRotationSeconds = Double(val.rawValue)
+                                meridian.rescheduleGalleryAndCycleTimers()
+                            }
+                        ))
+                    }
+
+                case .particleChamber, .solarSystem, .retroTerminal:
+                    Text(isKo
+                         ? "실시간 NOAA GOES 태양 입자 · JPL 소행성 근접 · 행성 궤도 데이터가 5분마다 자동 갱신됩니다."
+                         : "Live NOAA GOES energetic particles, JPL close approaches, and planetary ephemeris refresh automatically every 5 minutes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                // Classic 별그대 3D & Curated NASA Space Photo Options
                 HStack {
                     Text(strings.landscapeLabel)
                     Spacer()
-                    Picker("", selection: Binding(
-                        get: { meridian.settings.state.terrainStyle },
-                        set: { meridian.selectTerrainStyle($0) }
-                    )) {
-                        ForEach(HorizonTerrainStyle.allCases) { st in
-                            Text(isKo ? st.labelKo : st.labelEn).tag(st)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 260)
-                }
-                Toggle(isKo ? "산 능선 뒤 Depth-Effect 천문시계 표시" : "Show Depth-Effect Clock behind mountain ridge",
-                       isOn: meridianBinding(\.showDepthClock))
-            } else if mode == .livingEarth {
-                HStack {
-                    Text(isKo ? "지구 영상 소스" : "Earth Imagery Source")
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { meridian.settings.state.earthSatellite },
-                        set: { meridian.selectEarthSatellite($0) }
-                    )) {
-                        ForEach(LiveEarthSatellite.allCases) { sat in
-                            Text(isKo ? sat.titleKo : sat.titleEn).tag(sat)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 260)
-                }
-                Toggle(isKo ? "NASA VIIRS 실시간 글로벌 구름층" : "Live NASA VIIRS global cloud layer",
-                       isOn: meridianBinding(\.showLiveClouds))
-                Toggle(isKo ? "NOAA 실시간 오로라 오발 표시" : "Live NOAA aurora oval",
-                       isOn: meridianBinding(\.showLiveAurora))
-                Toggle(isKo ? "ISS 국제우주정거장 실시간 궤도 표시" : "Live ISS orbital track",
-                       isOn: meridianBinding(\.showISSTrack))
-                Toggle(isKo ? "USGS 지진 파동 · NASA EONET 자연재해 표시" : "Live USGS earthquakes & NASA EONET events",
-                       isOn: meridianBinding(\.showEarthEvents))
-            } else if mode == .liveSun {
-                HStack {
-                    Text(isKo ? "태양 관측 채널 (SDO / SUVI / CCOR / LASCO)" : "Solar Channel (SDO / SUVI / CCOR / LASCO)")
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { meridian.settings.state.solarChannel },
-                        set: { meridian.selectSolarChannel($0) }
-                    )) {
-                        ForEach(LiveSolarChannel.allCases) { ch in
-                            Text(isKo ? ch.titleKo : ch.titleEn).tag(ch)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 270)
-                }
-                Toggle(isKo ? "24시간 실시간 태양 타임랩스 모션" : "24-hour animated solar timelapse motion",
-                       isOn: Binding(
-                           get: { meridian.settings.state.enableTimelapseMotion },
-                           set: { val in
-                               meridian.settings.state.enableTimelapseMotion = val
-                               Task { await meridian.refreshActiveMediaFrame() }
-                           }
-                       ))
-            } else if mode == .deepSpaceGallery {
-                HStack {
-                    Text(strings.nasaPhotoIntervalLabel)
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { SkyObservatoryPhotoInterval.nearest(to: Int(meridian.settings.state.galleryRotationSeconds)) },
-                        set: { val in
-                            meridian.settings.state.galleryRotationSeconds = Double(val.rawValue)
-                            meridian.rescheduleGalleryAndCycleTimers()
-                        }
-                    )) {
-                        ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
-                            Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
-                        }
+                    Picker("", selection: configBinding(\.landscape)) {
+                        Text(isKo ? "산 능선" : "Hills").tag(SkyObservatoryLandscape.hills)
+                        Text(isKo ? "도시 스카이라인" : "City").tag(SkyObservatoryLandscape.city)
+                        Text(isKo ? "바다 수평선" : "Sea").tag(SkyObservatoryLandscape.sea)
+                        Text(isKo ? "없음" : "None").tag(SkyObservatoryLandscape.none)
                     }
                     .labelsHidden()
                     .frame(width: 170)
                 }
-                Toggle(strings.nasaPhotoKenBurnsToggle, isOn: meridianBinding(\.galleryKenBurns))
-                HStack(spacing: 8) {
-                    Button {
-                        meridian.previousGalleryItem()
-                    } label: {
-                        Label(isKo ? "이전 사진" : "Previous", systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.bordered)
-                    Button {
-                        meridian.nextGalleryItem()
-                    } label: {
-                        Label(strings.nasaNextRandomButton, systemImage: "chevron.right")
-                    }
-                    .buttonStyle(.bordered)
+
+                HStack {
+                    Text(strings.lightPollutionLabel)
                     Spacer()
+                    Picker("", selection: configBinding(\.lightPollution)) {
+                        Text(isKo ? "시골 (맑은 밤하늘)" : "Rural").tag(SkyObservatoryLightPollution.rural)
+                        Text(isKo ? "교외" : "Suburb").tag(SkyObservatoryLightPollution.suburb)
+                        Text(isKo ? "도심" : "City").tag(SkyObservatoryLightPollution.city)
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
                 }
-            } else {
-                Text(isKo
-                     ? "현재 모드(\(mode.titleKo))는 NOAA/NASA/JPL 실시간 천문 데이터와 9,096개 별·88개 별자리 카탈로그로 60fps Metal 셰이더에서 실시간 렌더링됩니다."
-                     : "\(mode.titleEn) renders live in 60fps Metal from NOAA/NASA/JPL telemetry and the 9,096-star / 88-constellation catalog.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 16) {
+                    Toggle(strings.constellationsToggle, isOn: configBinding(\.showConstellations))
+                    Toggle(strings.labelsToggle, isOn: configBinding(\.showLabels))
+                }
+                HStack(spacing: 16) {
+                    Toggle(strings.milkyWayToggle, isOn: configBinding(\.showMilkyWay))
+                    Toggle(strings.planetsToggle, isOn: configBinding(\.showPlanets))
+                }
+                HStack(spacing: 16) {
+                    Toggle(strings.atmosphereToggle, isOn: configBinding(\.showAtmosphere))
+                    Toggle(strings.horizonToggle, isOn: configBinding(\.showHorizon))
+                }
+                HStack(spacing: 16) {
+                    Toggle(strings.observerMarkerToggle, isOn: configBinding(\.showObserverMarker))
+                    Toggle(strings.autoDriftToggle, isOn: configBinding(\.autoDrift))
+                }
+
+                Divider()
+                HStack(spacing: 16) {
+                    Toggle(isKo ? "NASA 사진 캡션 표시" : "Show NASA Photo Caption", isOn: configBinding(\.nasaPhotoShowCaption))
+                    Toggle(isKo ? "NASA 사진 Ken Burns 모션" : "NASA Photo Ken Burns Motion", isOn: configBinding(\.nasaPhotoKenBurns))
+                }
             }
         }
         .padding(16)
@@ -505,12 +1004,12 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Right Now Live Cosmic Moments
+    // MARK: - 6. Live Moments Feed
 
     private var liveMomentsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(isKo ? "지금 이 순간 (실시간 우주·지구 피드)" : "Right Now (Live Earth & Space Moments)",
+                Label(isKo ? "지금 이 순간 (실시간 천문 하이라이트)" : "Live Cosmos Right Now",
                       systemImage: "waveform.path.ecg")
                     .font(.headline)
                 Spacer()
@@ -531,6 +1030,7 @@ struct SkyObservatorySettings: View {
             } else {
                 ForEach(meridian.liveWorldMoments.prefix(4)) { moment in
                     Button {
+                        previewEngine = .meridian
                         meridian.focusOnMoment(moment)
                     } label: {
                         HStack(spacing: 10) {
@@ -566,54 +1066,58 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Location Card (40 Cities + Custom Lat/Lon)
+    // MARK: - 7. Location Card (40 Cities + Custom Lat/Lon)
 
     private var locationCard: some View {
         let cities = CatalogRepository.shared.cities
-        return VStack(alignment: .leading, spacing: 12) {
-            Label(strings.locationSection, systemImage: "location.circle")
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(strings.locationSection, systemImage: "location.north.circle.fill")
                 .font(.headline)
 
             HStack {
                 Text(strings.cityPresetLabel)
                 Spacer()
                 Picker("", selection: Binding(
-                    get: { meridian.settings.state.cityID },
+                    get: { meridian.settings.state.useCustomCoords ? "custom" : meridian.settings.state.cityID },
                     set: { id in
-                        if let city = cities.first(where: { $0.id == id }) {
-                            meridian.selectCity(city)
+                        if id == "custom" {
+                            meridian.settings.state.useCustomCoords = true
+                        } else if let c = cities.first(where: { $0.id == id }) {
+                            meridian.selectCity(c)
+                            service.updateConfig {
+                                $0.location = SkyObservatoryLocation(
+                                    id: c.id, nameKo: c.ko, nameEn: c.en,
+                                    latitude: c.lat, longitude: c.lon
+                                )
+                            }
                         }
                     }
                 )) {
                     ForEach(cities) { city in
-                        Text(isKo ? "\(city.ko) (\(city.country))" : "\(city.en) (\(city.country))").tag(city.id)
+                        Text(isKo ? "\(city.ko) (\(city.country))" : "\(city.en) (\(city.country))")
+                            .tag(city.id)
                     }
+                    Text(isKo ? "사용자 좌표 직접 입력" : "Custom Coordinates").tag("custom")
                 }
                 .labelsHidden()
-                .frame(width: 220)
+                .frame(width: 240)
             }
 
             HStack(spacing: 10) {
-                Text(strings.latitudeLabel)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                TextField("37.5665", text: $customLatText)
+                Text(strings.latitudeLabel).font(.caption).foregroundStyle(.secondary)
+                TextField("37.57", text: $customLatText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 100)
-
-                Text(strings.longitudeLabel)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                TextField("126.9780", text: $customLonText)
+                    .frame(width: 90)
+                Text(strings.longitudeLabel).font(.caption).foregroundStyle(.secondary)
+                TextField("126.98", text: $customLonText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 100)
-
-                Spacer()
-
+                    .frame(width: 90)
                 Button(strings.applyCustomLocationButton) {
                     applyCustomCoordinates()
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
+                Spacer()
             }
         }
         .padding(16)
@@ -624,27 +1128,35 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Celestial Atlas Layers & Cosmic Soundscape
+    // MARK: - 8. Celestial Atlas Layers & Cosmic Soundscape
 
     private var atlasAndSoundCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(strings.appearanceSection, systemImage: "sparkles")
+        VStack(alignment: .leading, spacing: 10) {
+            Label(isKo ? "천체 아틀라스 레이어 · 사운드스케이프" : "Celestial Atlas Layers & Cosmic Soundscape",
+                  systemImage: "sparkles")
                 .font(.headline)
 
-            Toggle(strings.constellationsToggle, isOn: meridianBinding(\.showConstellationLines))
-            Toggle(isKo ? "별자리 이름 표시" : "Show constellation names", isOn: meridianBinding(\.showConstellationLabels))
-            Toggle(strings.labelsToggle, isOn: meridianBinding(\.showStarLabels))
-            Toggle(isKo ? "계절별 길잡이 별무리 표시 (북두칠성 · 대삼각형)" : "Show seasonal asterisms", isOn: meridianBinding(\.showAsterisms))
-            Toggle(isKo ? "심우주 천체 (성운·은하·성단 DSO) 표시" : "Show deep-sky objects (DSO)", isOn: meridianBinding(\.showDSOLabels))
-            Toggle(strings.planetsToggle, isOn: meridianBinding(\.showPlanetLabels))
-            Toggle(strings.milkyWayToggle, isOn: meridianBinding(\.showMilkyWay))
-            Toggle(isKo ? "별빛 대기 반짝임 효과" : "Atmospheric star twinkle", isOn: meridianBinding(\.showAtmosphericTwinkle))
-            Toggle(isKo ? "우주 텔레메트리 HUD 카드 표시" : "Show telemetry HUD card", isOn: meridianBinding(\.showTelemetryHUD))
+            HStack(spacing: 16) {
+                Toggle(isKo ? "별 이름·분광색" : "Star Names", isOn: meridianBinding(\.showStarLabels))
+                Toggle(isKo ? "별자리 선" : "Constellation Lines", isOn: meridianBinding(\.showConstellationLines))
+            }
+            HStack(spacing: 16) {
+                Toggle(isKo ? "별자리 이름" : "Constellation Labels", isOn: meridianBinding(\.showConstellationLabels))
+                Toggle(isKo ? "성단·성운·은하 (DSO)" : "Deep-Sky Objects (DSO)", isOn: meridianBinding(\.showDSOLabels))
+            }
+            HStack(spacing: 16) {
+                Toggle(isKo ? "계절 성군 (대삼각형 등)" : "Seasonal Asterisms", isOn: meridianBinding(\.showAsterisms))
+                Toggle(isKo ? "은하수" : "Milky Way", isOn: meridianBinding(\.showMilkyWay))
+            }
+            HStack(spacing: 16) {
+                Toggle(isKo ? "행성·태양·달 라벨" : "Planet Labels", isOn: meridianBinding(\.showPlanetLabels))
+                Toggle(isKo ? "야간 적색 시력 보호" : "Red Night Vision", isOn: meridianBinding(\.redNightVision))
+            }
 
             Divider()
 
             Toggle(
-                isKo ? "우주 사운드스케이프 (실시간 태양풍 소니피케이션)" : "Cosmic Soundscape (Live Solar-Wind Sonification)",
+                isKo ? "코스믹 사운드스케이프 (실시간 태양풍·자기폭풍 반응 앰비언트)" : "Cosmic Soundscape (Solar Wind Reactive Ambient)",
                 isOn: Binding(
                     get: { meridian.settings.state.soundscapeEnabled },
                     set: { val in
@@ -653,22 +1165,32 @@ struct SkyObservatorySettings: View {
                     }
                 )
             )
+
             if meridian.settings.state.soundscapeEnabled {
                 HStack {
                     Text(isKo ? "음량" : "Volume")
-                    Spacer()
                     Slider(
                         value: Binding(
-                            get: { meridian.settings.state.soundscapeVolume },
+                            get: { Double(meridian.settings.state.soundscapeVolume) },
                             set: { val in
-                                meridian.settings.state.soundscapeVolume = val
+                                meridian.settings.state.soundscapeVolume = Float(val)
                                 meridian.applySoundscapeSettings()
                             }
                         ),
                         in: 0.05...1.0
                     )
-                    .frame(width: 200)
+                    .frame(width: 220)
                 }
+                Toggle(
+                    isKo ? "태양풍 속도 음향화" : "Solar Wind Sonification",
+                    isOn: Binding(
+                        get: { meridian.settings.state.solarWindSonification },
+                        set: { val in
+                            meridian.settings.state.solarWindSonification = val
+                            meridian.applySoundscapeSettings()
+                        }
+                    )
+                )
             }
         }
         .padding(16)
@@ -679,37 +1201,127 @@ struct SkyObservatorySettings: View {
         )
     }
 
-    // MARK: - Bindings & Helpers
+    // MARK: - Reusable Pickers & Helpers
+
+    private func meridianModePicker(selection: Binding<String>) -> some View {
+        Picker("", selection: selection) {
+            Text(isKo ? "미리보기와 동일" : "Same as Preview").tag("")
+            ForEach(ObservatoryMode.allCases) { m in
+                Text("\(m.scaleBadge) · \(isKo ? m.titleKo : m.titleEn)").tag(m.rawValue)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 215)
+    }
+
+    private func classicModePicker(selection: Binding<SkyObservatoryViewMode>) -> some View {
+        Picker("", selection: selection) {
+            ForEach(SkyObservatoryViewMode.allCases) { m in
+                Text(classicModeTitle(m)).tag(m)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 215)
+    }
+
+    private func fpsPicker(selection: Binding<SkyObservatoryFPS>) -> some View {
+        Picker("", selection: selection) {
+            ForEach(SkyObservatoryFPS.allCases) { fps in
+                Text(strings.fpsLabel(fps, language: l10n.language)).tag(fps)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 215)
+    }
+
+    private func intervalPicker(selection: Binding<SkyObservatoryPhotoInterval>) -> some View {
+        Picker("", selection: selection) {
+            ForEach(SkyObservatoryPhotoInterval.allCases) { interval in
+                Text(strings.photoIntervalLabel(interval, language: l10n.language)).tag(interval)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 175)
+    }
+
+    private func classicModeTitle(_ mode: SkyObservatoryViewMode) -> String {
+        switch mode {
+        case .ground:    return isKo ? "땅에서 본 하늘" : "Ground Sky"
+        case .earth:     return isKo ? "지구 3D" : "Earth 3D"
+        case .space:     return isKo ? "천구 3D" : "Celestial 3D"
+        case .cycle:     return isKo ? "자동 순환" : "Auto Cycle"
+        case .nasaPhoto: return isKo ? "NASA 사진" : "NASA Photos"
+        }
+    }
+
+    private func lockIntervalLabel(_ item: SkyObservatoryLockScreenInterval) -> String {
+        switch item {
+        case .manual:          return isKo ? "수동 적용만" : "Manual Only"
+        case .oneMinute:       return isKo ? "1분마다" : "Every 1 min"
+        case .fiveMinutes:     return isKo ? "5분마다" : "Every 5 min"
+        case .tenMinutes:      return isKo ? "10분마다" : "Every 10 min"
+        case .fifteenMinutes:  return isKo ? "15분마다" : "Every 15 min"
+        case .thirtyMinutes:   return isKo ? "30분마다" : "Every 30 min"
+        case .oneHour:         return isKo ? "1시간마다" : "Every 1 hour"
+        case .threeHours:      return isKo ? "3시간마다" : "Every 3 hours"
+        case .sixHours:        return isKo ? "6시간마다" : "Every 6 hours"
+        case .twelveHours:     return isKo ? "12시간마다" : "Every 12 hours"
+        case .twentyFourHours: return isKo ? "24시간마다" : "Every 24 hours"
+        }
+    }
 
     private func configBinding<T: Equatable>(_ keyPath: WritableKeyPath<SkyObservatoryConfig, T>) -> Binding<T> {
         Binding(
             get: { service.config[keyPath: keyPath] },
-            set: { newValue in service.updateConfig { $0[keyPath: keyPath] = newValue } }
+            set: { newVal in
+                service.updateConfig { cfg in
+                    cfg[keyPath: keyPath] = newVal
+                }
+            }
+        )
+    }
+
+    private func meridianModeBinding(_ keyPath: WritableKeyPath<SkyObservatoryConfig, String?>) -> Binding<String> {
+        Binding(
+            get: { service.config[keyPath: keyPath] ?? "" },
+            set: { newVal in
+                service.updateConfig { cfg in
+                    cfg[keyPath: keyPath] = newVal.isEmpty ? nil : newVal
+                }
+            }
         )
     }
 
     private func meridianBinding<T: Equatable>(_ keyPath: WritableKeyPath<MeridianSettings.Snapshot, T>) -> Binding<T> {
         Binding(
             get: { meridian.settings.state[keyPath: keyPath] },
-            set: { newValue in
-                meridian.settings.state[keyPath: keyPath] = newValue
+            set: { newVal in
+                meridian.settings.state[keyPath: keyPath] = newVal
                 meridian.onVisualChange?()
             }
         )
     }
 
     private func syncCoordinateFields() {
-        let city = meridian.settings.currentCity
-        let posix = Locale(identifier: "en_US_POSIX")
-        customLatText = String(format: "%.4f", locale: posix, city.lat)
-        customLonText = String(format: "%.4f", locale: posix, city.lon)
+        let c = meridian.settings.currentCity
+        customLatText = String(format: "%.4f", c.lat)
+        customLonText = String(format: "%.4f", c.lon)
     }
 
     private func applyCustomCoordinates() {
         guard let lat = Double(customLatText.trimmingCharacters(in: .whitespaces)),
-              let lon = Double(customLonText.trimmingCharacters(in: .whitespaces)) else {
-            return
+              let lon = Double(customLonText.trimmingCharacters(in: .whitespaces)),
+              lat.isFinite, lon.isFinite else { return }
+        let clampedLat = SkyObservatoryLocation.clampedLatitude(lat)
+        let clampedLon = SkyObservatoryLocation.clampedLongitude(lon)
+        meridian.settings.state.customLatDeg = clampedLat
+        meridian.settings.state.customLonDeg = clampedLon
+        meridian.settings.state.useCustomCoords = true
+        Task { await meridian.refreshTerrainForCurrentCity() }
+        meridian.recomputeDerivedAstronomy()
+        service.updateConfig {
+            $0.location = SkyObservatoryLocation.custom(name: "", latitude: clampedLat, longitude: clampedLon)
         }
-        meridian.setCustomCoordinates(lat: lat, lon: lon)
+        syncCoordinateFields()
     }
 }

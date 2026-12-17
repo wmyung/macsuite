@@ -555,11 +555,19 @@ final class MeridianObservatoryCoordinator {
         }
     }
 
-    /// Renders the exact current Metal observatory scene (including Depth Clock, 55 km DEM,
-    /// live NASA VIIRS clouds, aurora, solar corona, gallery photo, and celestial atlas labels)
-    /// into a high-resolution CGImage suitable for macOS Lock Screen & all-monitor static wallpaper.
-    func renderCurrentSnapshotImage(pixelWidth: Int, pixelHeight: Int, includePosterFooter: Bool = false) -> CGImage? {
-        let s = settings.state
+    /// Renders the exact current (or surface-overridden) Metal observatory scene into a
+    /// display-native Retina CGImage suitable for macOS Lock Screen & all-monitor static wallpaper.
+    func renderCurrentSnapshotImage(
+        pixelWidth: Int,
+        pixelHeight: Int,
+        overrideMode: ObservatoryMode? = nil,
+        clockOptions: SkyObservatoryClockRenderOptions? = nil,
+        includePosterFooter: Bool = false
+    ) -> CGImage? {
+        var s = settings.state
+        if let overrideMode {
+            s.mode = overrideMode
+        }
         return metalHub.renderOffscreenSnapshot(
             pixelWidth: max(640, pixelWidth),
             pixelHeight: max(360, pixelHeight),
@@ -572,7 +580,8 @@ final class MeridianObservatoryCoordinator {
             issPosition: issPosition,
             includePosterFooter: includePosterFooter,
             customCreditLine: currentLiveFrame?.credit,
-            elapsedTime: 18.0
+            elapsedTime: 18.0,
+            clockOptions: clockOptions
         )
     }
 }

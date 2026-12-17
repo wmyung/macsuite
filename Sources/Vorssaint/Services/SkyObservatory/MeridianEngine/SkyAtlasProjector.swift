@@ -62,22 +62,24 @@ public enum SkyAtlasProjector {
         let ko = settings.preferKorean
 
         let aspect = Double(size.width / max(1.0, size.height))
-        let fovRad = 68.0 * EphemerisEngine.deg2rad
+        let fovRad = min(105.0, max(42.0, settings.horizonFovDeg)) * EphemerisEngine.deg2rad
         let yawRad = camera.yawDeg * EphemerisEngine.deg2rad
         let pitchRad = camera.pitchDeg * EphemerisEngine.deg2rad
         let zoom = max(0.45, camera.zoom)
+        let portraitScale = (aspect < 1.0) ? (1.0 / max(0.55, aspect)) : 1.0
 
         var extraExclusions: [CGRect] = []
         if let hud = hudExclusionRect {
             extraExclusions.append(hud.insetBy(dx: -12, dy: -12))
         }
-        // Keep labels clear of the giant Apple-style Depth-Effect Clock in Horizon mode
+        // Keep labels clear of the aspect-neutral Retina Clock zone when enabled
         if mode == .horizon && settings.showDepthClock {
-            let clkW = size.width * 0.42
-            let clkH = size.height * 0.28
+            let refH = min(size.height, size.width / 1.45)
+            let clkW = min(size.width * 0.65, refH * 0.72)
+            let clkH = refH * 0.28
             extraExclusions.append(CGRect(
                 x: (size.width - clkW) * 0.5,
-                y: size.height * 0.54,
+                y: size.height * 0.52,
                 width: clkW,
                 height: clkH
             ))
@@ -87,7 +89,8 @@ public enum SkyAtlasProjector {
             let eq = EphemerisEngine.equatorialUnitVector(raDeg: raDeg, decDeg: decDeg)
             if mode == .horizon {
                 let h = eqToHoriz(eq, latRad: latRad, lstRad: lstRad)
-                let altDeg = asin(max(-1.0, min(1.0, h.y))) * EphemerisEngine.rad2deg
+                let altRad = asin(max(-1.0, min(1.0, h.y)))
+                let altDeg = altRad * EphemerisEngine.rad2deg
                 if checkTerrain && settings.terrainStyle != .none {
                     let azDeg = EphemerisEngine.normDeg(atan2(h.x, -h.z) * EphemerisEngine.rad2deg)
                     let floorDeg = Double(terrain?.maxElevationDeg(atAzimuthDeg: azDeg) ?? 0.0)
@@ -95,16 +98,19 @@ public enum SkyAtlasProjector {
                 } else if altDeg < -1.0 {
                     return nil
                 }
-                let (fwd, right, up) = horizonBasis(yawRad: yawRad, pitchRad: pitchRad)
-                let z = simd_dot(h, fwd)
-                guard z > 0.08 else { return nil }
-                let tanHalf = tan(fovRad * 0.5) / zoom
-                let nx = simd_dot(h, right) / (z * aspect * tanHalf)
-                let ny = simd_dot(h, up) / (z * tanHalf)
+                let vHalf = min(1.15, max(0.14, fovRad * 0.5 / zoom))
+                let tanVHalf = tan(vHalf)
+                let hHalf = min(2.65, vHalf * aspect)
+                let az = atan2(h.x, -h.z)
+                let dAz = atan2(sin(az - yawRad), cos(az - yawRad))
+                let dAlt = altRad - pitchRad
+                guard abs(dAlt) < 1.35, abs(dAz) < hHalf * 1.02 else { return nil }
+                let nx = dAz / hHalf
+                let ny = tan(dAlt) / tanVHalf
                 return ndcToScreen(nx: nx, ny: ny, size: size)
             } else if mode == .livingEarth || mode == .celestialSphere {
                 let isSphere = (mode == .celestialSphere)
-                let camDist = (isSphere ? 4.05 : 2.75) / zoom
+                let camDist = (isSphere ? 4.05 : 2.75) * portraitScale / zoom
                 let pClamped = max(-1.42, min(1.42, pitchRad))
                 let camPos = camDist * SIMD3<Double>(cos(pClamped) * cos(yawRad), sin(pClamped), cos(pClamped) * sin(yawRad))
                 let fwd = simd_normalize(-camPos)
@@ -129,7 +135,8 @@ public enum SkyAtlasProjector {
             } else if mode == .retroTerminal {
                 let h = eqToHoriz(eq, latRad: latRad, lstRad: lstRad)
                 guard h.y > 0.03 else { return nil }
-                let r = (1.0 - h.y) * 0.90
+                let crtScale = max(0.55, min(1.0, aspect))
+                let r = (1.0 - h.y) * 0.90 * crtScale
                 let len = max(1e-6, sqrt(h.x * h.x + h.z * h.z))
                 let nx = (h.x / len) * r / aspect
                 let ny = (-h.z / len) * r
@@ -142,7 +149,7 @@ public enum SkyAtlasProjector {
 
         // Solar System Orrery: heliocentric AU distances + planet-radius clearance so ZERO labels collide with Sun/Saturn/Venus!
         if mode == .solarSystem {
-            let dist = 16.0 / max(0.35, zoom)
+            let dist = 16.0 * portraitScale / max(0.35, zoom)
             let pClamped = max(0.14, min(1.48, pitchRad))
             let camPos = dist * SIMD3<Double>(cos(pClamped) * cos(yawRad), sin(pClamped), cos(pClamped) * sin(yawRad))
             let fwd = simd_normalize(-camPos)
@@ -251,7 +258,7 @@ public enum SkyAtlasProjector {
         // Earth Surface Markers (ISS + Live USGS Earthquakes + NASA EONET Volcanoes/Storms + JPL Fireballs)
         if (mode == .livingEarth || mode == .celestialSphere) && settings.earthSatellite == .composite3D {
             let isSphere = (mode == .celestialSphere)
-            let camDist = (isSphere ? 4.05 : 2.75) / zoom
+            let camDist = (isSphere ? 4.05 : 2.75) * portraitScale / zoom
             let pClamped = max(-1.42, min(1.42, pitchRad))
             let camPos = camDist * SIMD3<Double>(cos(pClamped) * cos(yawRad), sin(pClamped), cos(pClamped) * sin(yawRad))
             let fwd = simd_normalize(-camPos)

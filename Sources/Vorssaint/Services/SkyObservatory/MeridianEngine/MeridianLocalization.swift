@@ -179,7 +179,7 @@ public enum MeridianL10n {
 
     public static func modeTitle(_ mode: ObservatoryMode, lang: MeridianLanguage) -> String {
         switch (mode, lang.resolved) {
-        case (.particleChamber, .ko): return "입자멍 · 우주입자"
+        case (.particleChamber, .ko): return "입자 관측 · 우주선"
         case (.particleChamber, .ja): return "粒子チャンバー"
         case (.particleChamber, .zhHans): return "宇宙粒子室"
         case (.particleChamber, .zhHant): return "宇宙粒子室"
@@ -190,7 +190,7 @@ public enum MeridianL10n {
         case (.particleChamber, .it): return "Camera a Particelle"
         case (.particleChamber, _): return "Particle Pulse"
 
-        case (.horizon, .ko): return "지평선멍 · 하늘"
+        case (.horizon, .ko): return "지평선 하늘"
         case (.horizon, .ja): return "地平線天文台"
         case (.horizon, .zhHans): return "地平线天文台"
         case (.horizon, .zhHant): return "地平線天文台"
@@ -383,8 +383,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS（省電力）"
             case .every1m: return "1分ごと（超省電力）"
             case .every5m: return "5分ごと"
+            case .every10m: return "10分ごと"
             case .every15m: return "15分ごと"
+            case .every30m: return "30分ごと"
             case .every1h: return "1時間ごと"
+            case .every6h: return "6時間ごと"
             case .daily24h: return "24時間ごと"
             }
         case .zhHans:
@@ -394,8 +397,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS（省电）"
             case .every1m: return "每1分钟（超低功耗）"
             case .every5m: return "每5分钟"
+            case .every10m: return "每10分钟"
             case .every15m: return "每15分钟"
+            case .every30m: return "每30分钟"
             case .every1h: return "每1小时"
+            case .every6h: return "每6小时"
             case .daily24h: return "每24小时"
             }
         case .zhHant:
@@ -405,8 +411,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS（省電）"
             case .every1m: return "每1分鐘（超低功耗）"
             case .every5m: return "每5分鐘"
+            case .every10m: return "每10分鐘"
             case .every15m: return "每15分鐘"
+            case .every30m: return "每30分鐘"
             case .every1h: return "每1小時"
+            case .every6h: return "每6小時"
             case .daily24h: return "每24小時"
             }
         case .es:
@@ -416,8 +425,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS (Bajo consumo)"
             case .every1m: return "Cada 1 min (Ultra ahorro)"
             case .every5m: return "Cada 5 min"
+            case .every10m: return "Cada 10 min"
             case .every15m: return "Cada 15 min"
+            case .every30m: return "Cada 30 min"
             case .every1h: return "Cada 1 hora"
+            case .every6h: return "Cada 6 horas"
             case .daily24h: return "Cada 24 horas"
             }
         case .fr:
@@ -427,8 +439,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS (Éco)"
             case .every1m: return "Toutes les 1 min (Ultra-éco)"
             case .every5m: return "Toutes les 5 min"
+            case .every10m: return "Toutes les 10 min"
             case .every15m: return "Toutes les 15 min"
+            case .every30m: return "Toutes les 30 min"
             case .every1h: return "Toutes les heures"
+            case .every6h: return "Toutes les 6 h"
             case .daily24h: return "Toutes les 24 h"
             }
         case .de:
@@ -438,8 +453,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS (Energiesparen)"
             case .every1m: return "Alle 1 Min. (Ultra-Sparmodus)"
             case .every5m: return "Alle 5 Min."
+            case .every10m: return "Alle 10 Min."
             case .every15m: return "Alle 15 Min."
+            case .every30m: return "Alle 30 Min."
             case .every1h: return "Stündlich"
+            case .every6h: return "Alle 6 Stunden"
             case .daily24h: return "Alle 24 Stunden"
             }
         case .ptBR:
@@ -449,8 +467,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS (Econômico)"
             case .every1m: return "A cada 1 min (Ultra-econ.)"
             case .every5m: return "A cada 5 min"
+            case .every10m: return "A cada 10 min"
             case .every15m: return "A cada 15 min"
+            case .every30m: return "A cada 30 min"
             case .every1h: return "A cada 1 hora"
+            case .every6h: return "A cada 6 horas"
             case .daily24h: return "A cada 24 horas"
             }
         case .it:
@@ -460,8 +481,11 @@ public enum MeridianL10n {
             case .fps15: return "15 FPS (Risparmio)"
             case .every1m: return "Ogni 1 min (Ultra-risparmio)"
             case .every5m: return "Ogni 5 min"
+            case .every10m: return "Ogni 10 min"
             case .every15m: return "Ogni 15 min"
+            case .every30m: return "Ogni 30 min"
             case .every1h: return "Ogni ora"
+            case .every6h: return "Ogni 6 ore"
             case .daily24h: return "Ogni 24 ore"
             }
         default:
@@ -1012,7 +1036,7 @@ public enum MeridianL10n {
             .de: "Keine aktiven NOAA-Weltraumwetterwarnungen.", .ptBR: "Nenhum alerta ativo de clima espacial NOAA.", .it: "Nessuna allerta meteo spaziale NOAA attiva.",
         ],
         .zenDrift: [
-            .en: "Zen Drift", .ko: "우주멍 · 몰입", .ja: "宇宙ぼーっと", .zhHans: "沉浸发呆", .zhHant: "沉浸冥想",
+            .en: "Zen Drift", .ko: "몰입 관측", .ja: "没入観測", .zhHans: "沉浸观测", .zhHant: "沉浸觀測",
             .es: "Modo Contemplar", .fr: "Mode Contemplation", .de: "Zen-Modus", .ptBR: "Modo Contemplar", .it: "Modalità Zen",
         ],
         .exitZenDrift: [

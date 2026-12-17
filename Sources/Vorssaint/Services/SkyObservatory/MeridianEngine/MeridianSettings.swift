@@ -5,18 +5,18 @@ import Foundation
 import Observation
 
 public enum ObservatoryMode: String, CaseIterable, Codable, Sendable, Identifiable {
-    case particleChamber  // 10^-15 m: Live NOAA GOES Subatomic Proton/Electron/X-ray Cloud Chamber ("입자멍")
-    case horizon          // 10^4 m:   Real 55km DEM horizon + Depth Clock + Meteors + Sky ("지평선멍")
-    case livingEarth      // 10^7 m:   3D Earth + Live NASA VIIRS Clouds + USGS Quakes + EONET + Aurora + ISS ("지구멍")
-    case celestialSphere  // 10^8 m:   Translucent Armillary Celestial Sphere around Living Earth ("천구멍")
-    case liveSun          // 10^9 m:   24h Animated SDO / SUVI / SWFO-L1 CCOR-2 / CCOR-1 / LASCO C3 Timelapse ("태양멍")
-    case solarSystem      // 10^12 m:  Textured 3D Orrery + Saturn Ring Shadows + Asteroid Belt + JPL NEOs ("태양계멍")
-    case deepSpaceGallery // 10^26 m:  Curated 4K Hubble / JWST / Cassini / Apollo Cinema + Ken Burns ("우주멍")
+    case particleChamber  // 10^-15 m: Live NOAA GOES Subatomic Proton/Electron/X-ray Cloud Chamber
+    case horizon          // 10^4 m:   Real 55km DEM horizon + Depth Clock + Meteors + Sky
+    case livingEarth      // 10^7 m:   3D Earth + Live NASA VIIRS Clouds + USGS Quakes + EONET + Aurora + ISS
+    case celestialSphere  // 10^8 m:   Translucent Armillary Celestial Sphere around Living Earth
+    case liveSun          // 10^9 m:   24h Animated SDO / SUVI / SWFO-L1 CCOR-2 / CCOR-1 / LASCO C3 Timelapse
+    case solarSystem      // 10^12 m:  Textured 3D Orrery + Saturn Ring Shadows + Asteroid Belt + JPL NEOs
+    case deepSpaceGallery // 10^26 m:  Curated 4K Hubble / JWST / Cassini / Apollo Cinema + Ken Burns
     case retroTerminal    // Classic Phosphor Green CRT Observatory Star Map
 
     public var id: String { rawValue }
 
-    /// Powers-of-Ten cosmic scale badge for the "세상멍 · 우주멍" journey ladder.
+    /// Powers-of-Ten cosmic scale badge.
     public var scaleBadge: String {
         switch self {
         case .particleChamber:  return "10⁻¹⁵ m"
@@ -45,13 +45,13 @@ public enum ObservatoryMode: String, CaseIterable, Codable, Sendable, Identifiab
 
     public var titleKo: String {
         switch self {
-        case .particleChamber:  return "입자멍 · 우주선"
-        case .horizon:          return "지평선멍 · 하늘"
-        case .livingEarth:      return "지구멍 · 살아있는 지구"
-        case .celestialSphere:  return "천구멍 · 별자리 구"
-        case .liveSun:          return "태양멍 · 실시간 코로나"
-        case .solarSystem:      return "태양계멍 · 오러리"
-        case .deepSpaceGallery: return "우주멍 · 심우주"
+        case .particleChamber:  return "입자 관측 · 우주선"
+        case .horizon:          return "지평선 하늘"
+        case .livingEarth:      return "살아있는 지구"
+        case .celestialSphere:  return "천구 · 별자리"
+        case .liveSun:          return "실시간 태양 코로나"
+        case .solarSystem:      return "태양계 오러리"
+        case .deepSpaceGallery: return "심우주 갤러리"
         case .retroTerminal:    return "레트로 성도"
         }
     }
@@ -83,8 +83,11 @@ public enum RefreshCadence: String, CaseIterable, Codable, Sendable, Identifiabl
     case fps15
     case every1m
     case every5m
+    case every10m
     case every15m
+    case every30m
     case every1h
+    case every6h
     case daily24h
 
     public var id: String { rawValue }
@@ -94,10 +97,13 @@ public enum RefreshCadence: String, CaseIterable, Codable, Sendable, Identifiabl
         case .fps60:    return "60 FPS (Smooth)"
         case .fps30:    return "30 FPS (Balanced)"
         case .fps15:    return "15 FPS (Low Power)"
-        case .every1m:  return "Every 1 min (Ultra-Low)"
+        case .every1m:  return "Every 1 min"
         case .every5m:  return "Every 5 min"
+        case .every10m: return "Every 10 min"
         case .every15m: return "Every 15 min"
+        case .every30m: return "Every 30 min"
         case .every1h:  return "Every 1 hour"
+        case .every6h:  return "Every 6 hours"
         case .daily24h: return "Every 24 hours"
         }
     }
@@ -109,8 +115,11 @@ public enum RefreshCadence: String, CaseIterable, Codable, Sendable, Identifiabl
         case .fps15:    return "15 FPS (절전)"
         case .every1m:  return "1분마다 (초절전)"
         case .every5m:  return "5분마다"
+        case .every10m: return "10분마다"
         case .every15m: return "15분마다"
+        case .every30m: return "30분마다"
         case .every1h:  return "1시간마다"
+        case .every6h:  return "6시간마다"
         case .daily24h: return "24시간마다"
         }
     }
@@ -138,9 +147,29 @@ public enum RefreshCadence: String, CaseIterable, Codable, Sendable, Identifiabl
         case .fps15:    return 1.0 / 15.0
         case .every1m:  return 60
         case .every5m:  return 300
+        case .every10m: return 600
         case .every15m: return 900
+        case .every30m: return 1800
         case .every1h:  return 3600
+        case .every6h:  return 21600
         case .daily24h: return 86400
+        }
+    }
+
+    /// Maps MacSuite's SkyObservatoryFPS setting cleanly to a Metal RefreshCadence.
+    static func from(fps: SkyObservatoryFPS) -> RefreshCadence {
+        switch fps {
+        case .fluid: return .fps60
+        case .smooth, .balanced: return .fps30
+        case .powerSaver: return .fps15
+        case .everyOneMinute: return .every1m
+        case .everyFiveMinutes: return .every5m
+        case .everyTenMinutes: return .every10m
+        case .everyFifteenMinutes: return .every15m
+        case .everyThirtyMinutes: return .every30m
+        case .everyOneHour: return .every1h
+        case .everySixHours: return .every6h
+        case .everyTwentyFourHours: return .daily24h
         }
     }
 
@@ -266,6 +295,8 @@ public final class MeridianSettings {
         public var redNightVision: Bool = false
         public var lightPollutionLevel: Double = 0.25 // 0 = pristine dark sky, 1 = urban
         public var labelDensity: Double = 0.85
+        public var horizonFovDeg: Double = 68.0        // 42...105 deg vertical FOV (wide screens expand horizontally without stretching)
+        public var starBrightness: Double = 1.0        // 0.5...1.8 star brightness multiplier
 
         // Global 10-language preference (defaults to automatic macOS system language detection)
         public var language: MeridianLanguage = .system
@@ -332,6 +363,8 @@ public final class MeridianSettings {
             redNightVision = try c.decodeIfPresent(Bool.self, forKey: .redNightVision) ?? d.redNightVision
             lightPollutionLevel = try c.decodeIfPresent(Double.self, forKey: .lightPollutionLevel) ?? d.lightPollutionLevel
             labelDensity = try c.decodeIfPresent(Double.self, forKey: .labelDensity) ?? d.labelDensity
+            horizonFovDeg = min(105.0, max(42.0, try c.decodeIfPresent(Double.self, forKey: .horizonFovDeg) ?? d.horizonFovDeg))
+            starBrightness = min(1.8, max(0.5, try c.decodeIfPresent(Double.self, forKey: .starBrightness) ?? d.starBrightness))
             language = try c.decodeIfPresent(MeridianLanguage.self, forKey: .language) ?? d.language
             timeOffsetSeconds = try c.decodeIfPresent(Double.self, forKey: .timeOffsetSeconds) ?? d.timeOffsetSeconds
             timeSpeedMultiplier = try c.decodeIfPresent(Double.self, forKey: .timeSpeedMultiplier) ?? d.timeSpeedMultiplier

@@ -8,6 +8,7 @@ import ImageIO
 import Metal
 import MetalKit
 import simd
+import UniformTypeIdentifiers
 
 /// Bit-exact Swift mirror of MSL `FrameUniforms` (strictly 16-byte `SIMD4<Float>` lanes).
 public struct MetalFrameUniforms {
@@ -312,30 +313,38 @@ public final class MeridianMetalHub {
         auroraTex = tex
     }
 
-    private static func timeZone(for city: CityEntry) -> TimeZone {
+    static func timeZone(forCityID cityID: String, lonDeg: Double) -> TimeZone {
         let map: [String: String] = [
-            "seoul": "Asia/Seoul", "busan": "Asia/Seoul", "jeju": "Asia/Seoul",
+            "seoul": "Asia/Seoul", "bundang": "Asia/Seoul", "busan": "Asia/Seoul", "jeju": "Asia/Seoul",
+            "daejeon": "Asia/Seoul", "daegu": "Asia/Seoul",
             "tokyo": "Asia/Tokyo", "kyoto": "Asia/Tokyo", "osaka": "Asia/Tokyo",
             "taipei": "Asia/Taipei", "hongkong": "Asia/Hong_Kong", "shanghai": "Asia/Shanghai", "beijing": "Asia/Shanghai",
             "singapore": "Asia/Singapore", "bangkok": "Asia/Bangkok", "mumbai": "Asia/Kolkata", "delhi": "Asia/Kolkata",
             "dubai": "Asia/Dubai", "istanbul": "Europe/Istanbul", "athens": "Europe/Athens", "cairo": "Africa/Cairo",
             "london": "Europe/London", "paris": "Europe/Paris", "berlin": "Europe/Berlin", "zurich": "Europe/Zurich",
             "rome": "Europe/Rome", "madrid": "Europe/Madrid", "reykjavik": "Atlantic/Reykjavik", "tromso": "Europe/Oslo",
-            "newyork": "America/New_York", "boston": "America/New_York", "toronto": "America/Toronto", "chicago": "America/Chicago",
-            "denver": "America/Denver", "losangeles": "America/Los_Angeles", "sanfrancisco": "America/Los_Angeles",
+            "newyork": "America/New_York", "new_york": "America/New_York", "boston": "America/New_York",
+            "toronto": "America/Toronto", "chicago": "America/Chicago", "denver": "America/Denver",
+            "losangeles": "America/Los_Angeles", "sanfrancisco": "America/Los_Angeles",
             "seattle": "America/Los_Angeles", "vancouver": "America/Vancouver", "fairbanks": "America/Anchorage",
             "honolulu": "Pacific/Honolulu", "maunakea": "Pacific/Honolulu", "atacama": "America/Santiago",
             "santiago": "America/Santiago", "saopaulo": "America/Sao_Paulo", "buenosaires": "America/Argentina/Buenos_Aires",
             "sydney": "Australia/Sydney", "auckland": "Pacific/Auckland", "capetown": "Africa/Johannesburg",
         ]
-        if let id = map[city.id.lowercased()], let tz = TimeZone(identifier: id) {
+        if let id = map[cityID.lowercased()], let tz = TimeZone(identifier: id) {
             return tz
         }
-        if city.id == "custom" {
+        let approxOffset = Int((lonDeg / 15.0).rounded()) * 3600
+        let localOffset = TimeZone.current.secondsFromGMT()
+        // If custom coordinates fall in the user's own UTC offset band, keep system TimeZone (preserving DST).
+        if abs(approxOffset - localOffset) <= 1800 {
             return .current
         }
-        let tzSeconds = Int((city.lon / 15.0).rounded()) * 3600
-        return TimeZone(secondsFromGMT: tzSeconds) ?? .current
+        return TimeZone(secondsFromGMT: approxOffset) ?? .current
+    }
+
+    private static func timeZone(for city: CityEntry) -> TimeZone {
+        timeZone(forCityID: city.id, lonDeg: city.lon)
     }
 
     /// Generates and caches an Apple Lock-Screen-style Horological Depth-Effect Clock RGBA texture
@@ -442,10 +451,6 @@ public final class MeridianMetalHub {
         case .particleChamber:  modeIndex = 7
         }
 
-        if settings.mode == .horizon && settings.showDepthClock {
-            ensureDepthClockTexture(date: date, city: city, language: settings.language)
-        }
-
         let jdUT = EphemerisEngine.julianDate(from: date)
         let latRad = Float(city.lat * EphemerisEngine.deg2rad)
         let lonRad = Float(city.lon * EphemerisEngine.deg2rad)
@@ -474,12 +479,13 @@ public final class MeridianMetalHub {
 
         let meteorActivity: Float = EphemerisEngine.activeMeteorShowers(on: date).isEmpty ? 0.50 : 0.92
 
+        let fovDeg = min(105.0, max(42.0, settings.horizonFovDeg))
         u.viewportTimeMode = SIMD4<Float>(Float(viewport.width), Float(viewport.height), elapsedTime, modeIndex)
         u.camParams = SIMD4<Float>(
             Float(camera.yawDeg * EphemerisEngine.deg2rad),
             Float(camera.pitchDeg * EphemerisEngine.deg2rad),
             Float(camera.zoom),
-            Float(68.0 * EphemerisEngine.deg2rad)
+            Float(fovDeg * EphemerisEngine.deg2rad)
         )
         u.geoTime = SIMD4<Float>(latRad, lonRad, lstRad, gmstRad)
         u.sunHorizAndAlt = SIMD4<Float>(sunH.x, sunH.y, sunH.z, Float(sun.horizontal.altDeg))
@@ -510,7 +516,7 @@ public final class MeridianMetalHub {
             Float(sw.protonFluxGPU),
             Float(sw.electronFluxGPU),
             Float(sw.kpIndex / 9.0),
-            (settings.showDepthClock && depthClockTex != nil) ? 1.0 : 0.0
+            Float(min(1.8, max(0.5, settings.starBrightness)))
         )
         u.flagsC = SIMD4<Float>(
             settings.showLiveClouds ? 1 : 0,
@@ -643,7 +649,7 @@ public final class MeridianMetalHub {
 
     /// Renders a crisp offscreen 4K/display-native CGImage (with Metal sky + Depth Clock + CoreGraphics Observatory Atlas labels
     /// + optional Horological telemetry footer) for static wallpaper, Lock Screen sync, and viral 4K share cards.
-    public func renderOffscreenSnapshot(
+    func renderOffscreenSnapshot(
         pixelWidth: Int,
         pixelHeight: Int,
         settings: MeridianSettings.Snapshot,
@@ -655,7 +661,8 @@ public final class MeridianMetalHub {
         issPosition: ISSLivePosition,
         includePosterFooter: Bool = false,
         customCreditLine: String? = nil,
-        elapsedTime: Float = 2.4
+        elapsedTime: Float = 2.4,
+        clockOptions: SkyObservatoryClockRenderOptions? = nil
     ) -> CGImage? {
         guard let device, let queue = commandQueue else { return nil }
         let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -708,10 +715,43 @@ public final class MeridianMetalHub {
             bitmapInfo: bitmapInfo
         ) else { return nil }
 
-        // Composite Observatory Atlas Labels cleanly using CoreGraphics (respecting Depth Clock & footer zones)
+        // Enforce crisp Retina vector antialiasing & subpixel font positioning (zero stair-stepping!)
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelQuantization(false)
+        ctx.setShouldSubpixelQuantizeFonts(false)
+
+        var labelSettings = settings
+        labelSettings.showDepthClock = clockOptions?.enabled ?? false
+
+        // Composite crisp Retina vector clock directly at full native display resolution (never stretched!)
+        if let clk = clockOptions, clk.enabled {
+            let depthTerrain = (settings.mode == .horizon && settings.terrainStyle != .none && clk.style == .depth) ? terrain : nil
+            Self.drawCrispVectorClock(
+                in: ctx,
+                width: pixelWidth,
+                height: pixelHeight,
+                date: Date(),
+                cityID: city.id,
+                cityName: settings.preferKorean ? city.ko : city.en,
+                lonDeg: city.lon,
+                languageCode: settings.language.resolved.rawValue,
+                isKorean: settings.preferKorean,
+                options: clk,
+                depthTerrain: depthTerrain,
+                depthCamera: depthTerrain != nil ? camera : nil,
+                depthFovDeg: settings.horizonFovDeg
+            )
+        }
+
+        // Composite Observatory Atlas Labels cleanly using CoreGraphics (respecting Clock & footer zones)
         let labels = SkyAtlasProjector.projectLabels(
             size: CGSize(width: pixelWidth, height: pixelHeight),
-            settings: settings,
+            settings: labelSettings,
             camera: camera,
             city: city,
             date: date,
@@ -720,7 +760,7 @@ public final class MeridianMetalHub {
             issPosition: issPosition,
             hudExclusionRect: includePosterFooter ? CGRect(x: 0, y: CGFloat(pixelHeight) - 180, width: CGFloat(pixelWidth), height: 180) : nil
         )
-        drawAtlasLabels(in: ctx, width: pixelWidth, height: pixelHeight, labels: labels, settings: settings)
+        drawAtlasLabels(in: ctx, width: pixelWidth, height: pixelHeight, labels: labels, settings: labelSettings)
 
         if includePosterFooter {
             drawSharePosterFooter(
@@ -820,6 +860,193 @@ public final class MeridianMetalHub {
         let meta = "\(settings.mode.titleEn.uppercased())  ·  \(ts)  ·  \(kpPart)  ·  \(swPart)  ·  \(credit)"
         drawText(headline, at: CGPoint(x: 36 * scale, y: 50 * scale), size: 18 * scale, color: CGColor(red: 0.851, green: 0.722, blue: 0.510, alpha: 1.0), in: ctx)
         drawText(meta, at: CGPoint(x: 36 * scale, y: 24 * scale), size: 12 * scale, color: CGColor(red: 0.82, green: 0.85, blue: 0.90, alpha: 0.90), in: ctx)
+    }
+
+    /// Composites the crisp Retina vector clock onto an existing PNG (used by Classic 3D & NASA Photo Lock Screen snapshots).
+    static func compositeClock(
+        onto pngData: Data,
+        options: SkyObservatoryClockRenderOptions,
+        cityID: String,
+        cityName: String,
+        lonDeg: Double,
+        language: AppLanguage
+    ) -> Data? {
+        guard options.enabled,
+              let src = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return pngData
+        }
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w >= 64, h >= 64 else { return pngData }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bi = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: bi) else {
+            return pngData
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelQuantization(false)
+        ctx.setShouldSubpixelQuantizeFonts(false)
+
+        drawCrispVectorClock(
+            in: ctx,
+            width: w,
+            height: h,
+            date: Date(),
+            cityID: cityID,
+            cityName: cityName,
+            lonDeg: lonDeg,
+            languageCode: language.rawValue,
+            isKorean: language == .ko,
+            options: options
+        )
+        guard let outImg = ctx.makeImage() else { return pngData }
+        let mutable = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
+            return pngData
+        }
+        CGImageDestinationAddImage(dest, outImg, nil)
+        guard CGImageDestinationFinalize(dest) else { return pngData }
+        return mutable as Data
+    }
+
+    static func drawCrispVectorClock(
+        in ctx: CGContext,
+        width: Int,
+        height: Int,
+        date: Date,
+        cityID: String,
+        cityName: String,
+        lonDeg: Double,
+        languageCode: String,
+        isKorean: Bool,
+        options: SkyObservatoryClockRenderOptions,
+        depthTerrain: TerrainHorizonProfile? = nil,
+        depthCamera: CameraState? = nil,
+        depthFovDeg: Double = 68.0
+    ) {
+        let tz = Self.timeZone(forCityID: cityID, lonDeg: lonDeg)
+        let tf = DateFormatter()
+        tf.timeZone = tz
+        tf.dateFormat = options.use24Hour
+            ? (options.showSeconds ? "HH:mm:ss" : "HH:mm")
+            : (options.showSeconds ? "h:mm:ss a" : "h:mm a")
+        let timeStr = tf.string(from: date)
+
+        let df = DateFormatter()
+        df.timeZone = tz
+        df.locale = Locale(identifier: languageCode)
+        df.dateFormat = isKorean ? "M월 d일 EEEE" : "EEE, MMM d"
+        let dateStr = "\(df.string(from: date))  ·  \(cityName)"
+
+        // Aspect-neutral sizing based on min(height, width/1.45) so ultrawide monitors never stretch or oversize text
+        let refH = min(CGFloat(height), CGFloat(width) / 1.45)
+        let baseSize = max(28.0, refH * (options.style == .corner ? 0.085 : 0.165) * CGFloat(options.scale))
+        let nsFont = options.makeNSFont(size: baseSize)
+        let alpha = CGFloat(options.opacity)
+
+        ctx.saveGState()
+
+        // In Depth style with Horizon terrain, clip clock strictly ABOVE the full 5-band mountain silhouette
+        // so mountain ridges cleanly occlude the lower edge of the numerals without altering terrain pixels!
+        if options.style == .depth,
+           let terrain = depthTerrain,
+           let cam = depthCamera,
+           terrain.bandsDeg.count == TerrainHorizonProfile.bandCount * TerrainHorizonProfile.azimuthBins {
+            let aspect = Double(width) / Double(max(1, height))
+            let camZoom = max(0.35, cam.zoom)
+            let fovRad = min(105.0, max(42.0, depthFovDeg)) * EphemerisEngine.deg2rad
+            let vHalf = min(1.15, max(0.14, fovRad * 0.5 / camZoom))
+            let tanVHalf = tan(vHalf)
+            let hHalf = min(2.65, vHalf * aspect)
+            let camYaw = cam.yawDeg * EphemerisEngine.deg2rad
+            let camPitch = cam.pitchDeg * EphemerisEngine.deg2rad
+            let visibleBins = Int(ceil((2.0 * hHalf * EphemerisEngine.rad2deg) * 2.0))
+            let steps = min(1440, max(visibleBins * 2, 240))
+
+            let clipPath = CGMutablePath()
+            clipPath.move(to: CGPoint(x: 0, y: CGFloat(height) + 4))
+            for i in 0...steps {
+                let u = Double(i) / Double(steps)
+                let rayAz = camYaw + (u * 2.0 - 1.0) * hHalf
+                var azDeg = (rayAz * EphemerisEngine.rad2deg).truncatingRemainder(dividingBy: 360.0)
+                if azDeg < 0 { azDeg += 360.0 }
+                let binF = azDeg * 2.0
+                let i0 = Int(floor(binF)) % 720
+                let i1 = (i0 + 1) % 720
+                let frac = Float(binF - floor(binF))
+                var maxRidge: Float = -5.0
+                for b in 0..<TerrainHorizonProfile.bandCount {
+                    let baseIdx = b * TerrainHorizonProfile.azimuthBins
+                    let r = terrain.bandsDeg[baseIdx + i0] * (1.0 - frac) + terrain.bandsDeg[baseIdx + i1] * frac
+                    if r > maxRidge { maxRidge = r }
+                }
+                let dAlt = Double(maxRidge) * EphemerisEngine.deg2rad - camPitch
+                let ndcY = tan(max(-1.35, min(1.35, dAlt))) / tanVHalf
+                // CGContext origin is bottom-left!
+                let cgY = CGFloat(ndcY * 0.5 + 0.5) * CGFloat(height)
+                clipPath.addLine(to: CGPoint(x: CGFloat(u) * CGFloat(width), y: cgY))
+            }
+            clipPath.addLine(to: CGPoint(x: CGFloat(width), y: CGFloat(height) + 4))
+            clipPath.closeSubpath()
+            ctx.addPath(clipPath)
+            ctx.clip()
+        }
+
+        ctx.setShadow(offset: CGSize(width: 0, height: -refH * 0.004), blur: refH * 0.018, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.48 * alpha))
+
+        let timeAttrs: [CFString: Any] = [
+            kCTFontAttributeName: nsFont as CTFont,
+            kCTForegroundColorAttributeName: CGColor(red: 0.97, green: 0.96, blue: 0.93, alpha: alpha),
+            kCTKernAttributeName: (baseSize * 0.02) as CFNumber,
+        ]
+        let timeLine = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, timeStr as CFString, timeAttrs as CFDictionary)!)
+        let timeBounds = CTLineGetBoundsWithOptions(timeLine, .useOpticalBounds)
+
+        let xPos: CGFloat
+        let yPos: CGFloat
+        switch options.style {
+        case .depth:
+            xPos = (CGFloat(width) - timeBounds.width) * 0.5
+            yPos = CGFloat(height) * 0.24
+        case .center:
+            xPos = (CGFloat(width) - timeBounds.width) * 0.5
+            yPos = (CGFloat(height) - timeBounds.height) * 0.52
+        case .top:
+            xPos = (CGFloat(width) - timeBounds.width) * 0.5
+            yPos = CGFloat(height) * 0.72
+        case .corner:
+            xPos = CGFloat(width) - timeBounds.width - refH * 0.05
+            yPos = refH * 0.06
+        }
+
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: xPos, y: yPos)
+        CTLineDraw(timeLine, ctx)
+
+        if options.showDate {
+            let eyeSize = max(14.0, baseSize * 0.145)
+            let eyeFont = NSFont.systemFont(ofSize: eyeSize, weight: .medium)
+            let eyeAttrs: [CFString: Any] = [
+                kCTFontAttributeName: eyeFont as CTFont,
+                kCTForegroundColorAttributeName: CGColor(red: 0.91, green: 0.82, blue: 0.65, alpha: alpha * 0.90),
+                kCTKernAttributeName: (eyeSize * 0.12) as CFNumber,
+            ]
+            let eyeLine = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, dateStr as CFString, eyeAttrs as CFDictionary)!)
+            let eyeBounds = CTLineGetBoundsWithOptions(eyeLine, .useOpticalBounds)
+            let eyeX = (options.style == .corner)
+                ? (CGFloat(width) - eyeBounds.width - refH * 0.05)
+                : ((CGFloat(width) - eyeBounds.width) * 0.5)
+            ctx.textPosition = CGPoint(x: eyeX, y: yPos + timeBounds.height + eyeSize * 0.65)
+            CTLineDraw(eyeLine, ctx)
+        }
+        ctx.restoreGState()
     }
 
     private func drawText(_ text: String, at point: CGPoint, size: CGFloat, color: CGColor, in ctx: CGContext) {
