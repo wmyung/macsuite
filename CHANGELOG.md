@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.20.0:
+  - **Desk Hub — Zero-Install Browser Companion (`DeskHubSupport` / `DeskHubWebUI` / `DeskHubService` / `DeskHubSettings` / `DeskHubStrings`)**:
+    - Connect any iPhone, iPad, Android, Windows, Linux, or Mac browser with zero client installation via QR code or 6-digit PIN (`Add to Home Screen` PWA ready) over local Wi-Fi or Tailscale.
+    - **Bidirectional Real-Time Clipboard Sync**: Live SSE clipboard sync between Mac and paired browsers with automatic exclusion of password-manager `ConcealedType` / `TransientType` items and zero polling unless running with at least one connected device.
+    - **Bidirectional File, Photo, Note & Link Drop Feed**: Send notes, links, photos, and streamed file uploads up to 200 MB directly to a configurable incoming folder on Mac, and share local Mac files to connected browsers via allowlisted per-file download IDs.
+    - **Opt-In Remote Trackpad, Unicode Keyboard, Media/Volume/Brightness & Lock/Sleep**: Relative touch-surface trackpad, Korean/English/Emoji keyboard input, and quick shortcuts (`⌘C`/`⌘V`/`⌘Tab`/Spotlight) using synthetic `CGEvent` posting with zero global `CGEventTap` hooks so existing input, audio, and display features remain completely untouched; defaults to OFF with strict LAN/Tailscale-only peer IP filtering, single-use 5-minute QR tokens, brute-force lockout, `HttpOnly; SameSite=Strict` session cookies, and CSRF validation.
 - MacSuite v1.19.1:
   - **Sky Observatory — Dual Engine (60fps Metal + Original Classic 3D / NASA Photos), Ultrawide Panorama Projection, Retina Real-Time Vector Clock & Independent Per-Surface Cadences (`SkyObservatorySupport` / `SkyObservatoryService` / `SkyObservatorySettings` / `MetalShaders` / `MeridianMetalRenderer` / `MeridianCanvasView` / `SkyAtlasProjector`)**:
     - **Both Engines Available**: Restored full access to the original Classic Sky Observatory modes (`Ground 3D`, `Earth 3D`, `Celestial Sphere 3D`, `Auto Cycle`, and the curated `60+ NASA Space Photos` gallery) alongside the native 60fps Metal Observatory, selectable independently per surface (Wallpaper, Screen Saver, Lock Screen) and in Settings Preview.

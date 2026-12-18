@@ -373,6 +373,7 @@ final class FeatureRuntime: ObservableObject {
         .voiceDictation: { VoiceDictationService.shared.syncWithPreferences() },
         .presentationTools: { PresentationToolsService.shared.syncWithPreferences() },
         .appLock: { AppLockService.shared.syncWithPreferences() },
+        .deskHub: { DeskHubService.shared.syncWithPreferences() },
         .radialMenu: { RadialMenuService.shared.syncWithPreferences() },
         .notch: { NotchService.shared.syncWithPreferences() },
         .notchGestures: {

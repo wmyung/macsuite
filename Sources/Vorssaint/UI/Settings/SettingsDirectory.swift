@@ -291,6 +291,7 @@ enum SettingsDirectory {
         let voiceDictation = FeatureStrings.voiceDictation(language)
         let presentationTools = FeatureStrings.presentationTools(language)
         let appLock = FeatureStrings.appLock(language)
+        let deskHub = FeatureStrings.deskHub(language)
         let devCache = FeatureStrings.devCache(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
@@ -1008,6 +1009,18 @@ enum SettingsDirectory {
                                                  appLock.lockAllNowButton,
                                                  "App Lock", "Touch ID", "Face ID", "Apple Watch", "Password", "Biometric", "Privacy Shield",
                                                  "앱 잠금", "지문인식", "지문", "비밀번호", "암호 잠금", "앱 보호", "프라이버시"]),
+                SettingsDirectoryItem(page: .deskHub,
+                                      title: deskHub.pageTitle,
+                                      icon: "macbook.and.iphone",
+                                      keywords: [deskHub.masterSection,
+                                                 deskHub.connectionSection,
+                                                 deskHub.devicesSection,
+                                                 deskHub.dropSection,
+                                                 deskHub.capabilitiesSection,
+                                                 "Desk Hub", "Browser Companion", "QR Pairing", "PIN", "Clipboard Sync",
+                                                 "File Drop", "Remote Trackpad", "Remote Keyboard", "Media Remote", "PWA",
+                                                 "데스크 허브", "무설치 웹", "스마트폰 연결", "폰 연결", "클립보드 공유",
+                                                 "파일 드롭", "원격 트랙패드", "원격 키보드", "미디어 리모컨", "화면 잠금"]),
                 SettingsDirectoryItem(page: .keyboardMapper,
                                       title: keyboardMapper.pageTitle,
                                       icon: "keyboard.badge.ellipsis",

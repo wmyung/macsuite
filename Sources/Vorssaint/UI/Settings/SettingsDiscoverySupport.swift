@@ -118,6 +118,12 @@ enum FeatureDiscoverySupport {
                 "앱 잠금", "지문인식", "지문", "Touch ID", "Face ID", "비밀번호", "암호 잠금",
                 "Apple Watch", "블러 쉴드", "프라이버시", "app lock", "app locker", "biometric",
             ]
+        case .deskHub:
+            return [
+                "데스크 허브", "무설치 웹", "스마트폰 연결", "아이폰 연결", "안드로이드 연결",
+                "클립보드 동기화", "파일 드롭", "원격 트랙패드", "원격 키보드", "미디어 리모컨",
+                "QR 페어링", "PIN", "desk hub", "web companion", "remote trackpad", "file drop",
+            ]
         case .youtubeDownloader:
             return [
                 "유튜브", "YouTube", "다운로드", "다운로더", "영상 저장", "음성 추출", "음원 추출",

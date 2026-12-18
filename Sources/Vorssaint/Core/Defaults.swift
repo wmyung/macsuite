@@ -1234,6 +1234,10 @@ enum DefaultsKey {
     static let appLockConfig = "appLockConfig"
     static let appLockNowShortcut = "appLockNowShortcut"
 
+    // Desk Hub (Zero-Install Browser Companion)
+    static let deskHubEnabled = "deskHubEnabled"
+    static let deskHubConfig = "deskHubConfig"
+
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
     static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"
@@ -1767,6 +1771,7 @@ enum Defaults {
         DefaultsKey.devCacheAgeFilter: 0,
         DefaultsKey.appLockEnabled: false,
         DefaultsKey.appLockNowShortcut: GlobalShortcut.appLockNowDefault.storageValue,
+        DefaultsKey.deskHubEnabled: false,
         DefaultsKey.notchAgentsEnabled: false,
         DefaultsKey.notchAgentsClaude: true,
         DefaultsKey.notchAgentsClaudeProfile: "",

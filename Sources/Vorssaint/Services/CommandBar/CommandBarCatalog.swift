@@ -549,6 +549,19 @@ enum CommandBarCatalog {
                 isActive: AppLockService.shared.isMonitoring,
                 run: { _ in afterBeat(0.12) { AppLockService.shared.lockAllNow(showBanner: true) } }))
         }
+        if AppFeature.deskHub.isAvailable {
+            let dh = FeatureStrings.deskHub(language)
+            entries.append(CommandBarEntry(
+                id: "action.toggleDeskHub",
+                title: dh.commandToggleDeskHub,
+                subtitle: area(.deskHub, under: dh.pageTitle),
+                keywords: [dh.pageTitle, dh.commandToggleDeskHub, "desk hub", "qr", "pin", "phone", "clipboard", "remote", "데스크 허브", "스마트폰", "클립보드", "원격"].joined(separator: " "),
+                icon: .symbol("macbook.and.iphone"),
+                isActive: DeskHubService.shared.isRunning,
+                run: { _ in
+                    DeskHubService.shared.updateConfig { $0.enabled.toggle() }
+                }))
+        }
         if AppFeature.cleaner.isAvailable {
             let dc = FeatureStrings.devCache(language)
             entries.append(CommandBarEntry(
