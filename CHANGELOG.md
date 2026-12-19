@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.21.0:
+  - **AI Playlist DJ — Liked Songs (`♥`) & Custom Classification Folders (`AIPlaylistSupport` / `AIPlaylistService` / `AIPlaylistSettings`)**:
+    - Added 1-click Heart (`♥`) buttons on the Now Playing card and every queue row so liked tracks are saved persistently and playable anytime via **Play Liked** or **Shuffle Liked**.
+    - Added custom **Classification Folders** (create, rename, delete, add/remove tracks via folder menu or quick "+ New Folder & Add" sheet) so users can organize songs by mood/topic and launch playback directly from any folder.
+  - **Sky Observatory — Lock Screen Single-Clock Cleanliness (`SkyObservatorySupport` / `SkyObservatoryService` / `SkyObservatorySettings`)**:
+    - Automatically suppresses the observatory clock on Lock Screen snapshots and hides desktop live clock overlays while the screen is locked so macOS’s native Lock Screen clock is never duplicated.
+  - **Precision District Location Detection (`MacSuiteLocationSupport` / `MacSuiteLocationService`)**:
+    - Added CoreLocation + dual-locale (`ko_KR` / `en_US`) reverse geocoding and a fine-grained Korean district gazetteer (`성남 분당`, `용인 수지`, `수원`, `고양 일산`, `화성 동탄`, `인천 송도`, etc.) with 1-click **Detect Current Location** synced across Sky Observatory, Meridian Engine, and AI Playlist DJ weather/Star News.
+  - **Living Earth — Sunlit Parallax 3D Cloud Deck, Multi-Layer Rayleigh Atmosphere & Global Real-Time Telemetry (`GlobalEarthTelemetryService` / `MetalShaders` / `MeridianMetalRenderer` / `SkyAtlasProjector` / `observatory.js`)**:
+    - Upgraded both 60fps Metal Living Earth and Classic 3D Earth with multi-layer Rayleigh/Mie atmospheric scattering limb glow and sunlit/terminator/night parallax 3D cloud decks (live NASA GIBS VIIRS + procedural relief + drop shadows).
+    - Expanded 3D Earth with a 64-marker GPU telemetry buffer, Retina vector labels, live dashboard counters, per-layer toggles, and visual sensor filters (`Natural`, `Night Vision NVG`, `Thermal FLIR`, `Noir`) powered by keyless open feeds: **ADSB.lol / OpenSky** regional & military flights, **Digitraffic AIS** vessels & global maritime corridors, **UN GDACS / NASA EONET / USGS** earthquakes, wildfires, volcanoes, cyclones & floods, and geo-tagged **BBC World / Al Jazeera** global conflict/crisis alerts.
 - MacSuite v1.20.0:
   - **Desk Hub — Zero-Install Browser Companion (`DeskHubSupport` / `DeskHubWebUI` / `DeskHubService` / `DeskHubSettings` / `DeskHubStrings`)**:
     - Connect any iPhone, iPad, Android, Windows, Linux, or Mac browser with zero client installation via QR code or 6-digit PIN (`Add to Home Screen` PWA ready) over local Wi-Fi or Tailscale.

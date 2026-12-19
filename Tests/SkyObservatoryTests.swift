@@ -713,5 +713,109 @@ enum SkyObservatoryTests {
                              "SkyObservatoryStrings(\(lang.rawValue)) uses curly apostrophes only: \(text)")
             }
         }
+
+        // MARK: v1.21.0 Lock Screen Clock Suppression, Precision Location & Global Earth Telemetry
+
+        var lockCfg = SkyObservatoryConfig()
+        lockCfg.lockScreenShowClock = true
+        suite.expect(!lockCfg.sanitized().lockScreenShowClock,
+                     "SkyObservatoryConfig.sanitized() always suppresses observatory clock on Lock Screen to avoid duplicate macOS Lock Screen clock")
+
+        let bundangDistrict = MacSuiteLocationSupport.nearestKoreanDistrict(latitude: 37.3519, longitude: 127.1237)
+        suite.expect(bundangDistrict?.nameKo == "성남 분당" && bundangDistrict?.nameEn == "Bundang, Seongnam",
+                     "nearestKoreanDistrict resolves Bundang coordinates to 성남 분당 rather than Seoul")
+
+        let formattedKo = MacSuiteLocationSupport.formatKoreanPlacemark(
+            countryCode: "KR",
+            administrativeArea: "경기도",
+            locality: "성남시",
+            subLocality: "분당구",
+            latitude: 37.3784,
+            longitude: 127.1145
+        )
+        let formattedEn = MacSuiteLocationSupport.formatEnglishPlacemark(
+            countryCode: "KR",
+            administrativeArea: "Gyeonggi-do",
+            locality: "Seongnam-si",
+            subLocality: "Bundang-gu",
+            latitude: 37.3784,
+            longitude: 127.1145
+        )
+        suite.expect(formattedKo == "성남 분당" && formattedEn == "Bundang, Seongnam",
+                     "CoreLocation placemark formatting produces precise district names (성남 분당 / Bundang, Seongnam)")
+
+        let overriddenKo = MacSuiteLocationSupport.formatKoreanPlacemark(
+            countryCode: "KR",
+            administrativeArea: "서울특별시",
+            locality: "서울특별시",
+            subLocality: nil,
+            latitude: 37.3784,
+            longitude: 127.1145
+        )
+        let overriddenEn = MacSuiteLocationSupport.formatEnglishPlacemark(
+            countryCode: "KR",
+            administrativeArea: "Seoul",
+            locality: "Seoul",
+            subLocality: nil,
+            latitude: 37.3784,
+            longitude: 127.1145
+        )
+        suite.expect(overriddenKo == "성남 분당" && overriddenEn == "Bundang, Seongnam",
+                     "Bundang coordinates override coarse Seoul geocoder fallback in both Korean and English")
+
+        // Global Earth Telemetry Parsers & Numeric Safety
+        suite.expect(GlobalEarthTelemetrySupport.safeRoundedInt(Double.nan, min: 0, max: 100_000) == nil
+                     && GlobalEarthTelemetrySupport.safeRoundedInt(Double.infinity, min: 0, max: 100_000) == nil
+                     && GlobalEarthTelemetrySupport.safeRoundedInt(1e30, min: 0, max: 100_000) == nil
+                     && GlobalEarthTelemetrySupport.safeRoundedInt(32000.4, min: 0, max: 100_000) == 32000,
+                     "safeRoundedInt rejects NaN/Infinity/overflow values and rounds valid telemetry safely")
+
+        let extremeADSB = Data("""
+        {"ac":[{"hex":"71be99","flight":"OVR999","lat":37.46,"lon":126.44,"alt_baro":1e30,"gs":1e30,"track":112.0}]}
+        """.utf8)
+        let parsedExtreme = GlobalEarthTelemetrySupport.parseADSBJSON(extremeADSB, isMilitary: false)
+        suite.expect(parsedExtreme.count == 1 && parsedExtreme[0].altitudeFt == nil && parsedExtreme[0].speedKt == nil,
+                     "parseADSBJSON survives extreme float overflow without trapping")
+
+        let sampleADSB = Data("""
+        {"ac":[{"hex":"71be12","flight":"KAL123 ","lat":37.46,"lon":126.44,"alt_baro":32000,"gs":455.2,"track":112.0,"t":"B77W"}]}
+        """.utf8)
+        let parsedADSB = GlobalEarthTelemetrySupport.parseADSBJSON(sampleADSB, isMilitary: false)
+        suite.expect(parsedADSB.count == 1 && parsedADSB[0].callsign == "KAL123" && parsedADSB[0].altitudeFt == 32000 && !parsedADSB[0].isMilitary,
+                     "parseADSBJSON extracts live flight callsign, coordinates, and altitude cleanly")
+
+        let sampleAIS = Data("""
+        {"type":"FeatureCollection","features":[{"mmsi":230123456,"geometry":{"type":"Point","coordinates":[24.94,60.15]},"properties":{"sog":12.4,"cog":185.0}}]}
+        """.utf8)
+        let parsedAIS = GlobalEarthTelemetrySupport.parseDigitrafficAISGeoJSON(sampleAIS)
+        suite.expect(parsedAIS.count == 1 && parsedAIS[0].id == "ais-230123456" && !parsedAIS[0].isChokepoint,
+                     "parseDigitrafficAISGeoJSON parses underway AIS vessels cleanly")
+
+        let mixedBundle = GlobalEarthTelemetryBundle(
+            vessels: parsedAIS + GlobalEarthTelemetrySupport.globalMaritimeCorridors,
+            aisLiveOK: true
+        )
+        suite.expect(mixedBundle.liveAISVesselsCount == 1 && mixedBundle.maritimeCorridorsCount == GlobalEarthTelemetrySupport.globalMaritimeCorridors.count,
+                     "GlobalEarthTelemetryBundle distinguishes live AIS vessels from static maritime corridors")
+
+        let sampleGDACS = Data("""
+        {"type":"FeatureCollection","features":[{"geometry":{"type":"Point","coordinates":[139.7,35.6]},"properties":{"eventtype":"TC","alertlevel":"Red","name":"Typhoon Test","country":"Japan","eventid":1001}}]}
+        """.utf8)
+        let parsedGDACS = GlobalEarthTelemetrySupport.parseGDACSGeoJSON(sampleGDACS)
+        suite.expect(parsedGDACS.count == 1 && parsedGDACS[0].kind == .cyclone && parsedGDACS[0].alertLevel == "Red",
+                     "parseGDACSGeoJSON parses UN GDACS global disaster alerts cleanly")
+
+        let sampleRSS = Data("""
+        <rss><channel><item><title>Missile strike reported near Kyiv in ongoing Ukraine war</title></item><item><title>Local flower festival opens in spring</title></item></channel></rss>
+        """.utf8)
+        let parsedConflicts = GlobalEarthTelemetrySupport.parseConflictRSS(sampleRSS, sourceName: "BBC World")
+        suite.expect(parsedConflicts.count == 1 && parsedConflicts[0].regionKo == "우크라이나 전선" && parsedConflicts[0].severity == .high,
+                     "parseConflictRSS geo-tags conflict headlines and filters unrelated news")
+
+        suite.expect(AllowlistedHTTPSClient.allowedHosts.contains("api.adsb.lol")
+                     && AllowlistedHTTPSClient.allowedHosts.contains("meri.digitraffic.fi")
+                     && AllowlistedHTTPSClient.allowedHosts.contains("www.gdacs.org")
+                     && AllowlistedHTTPSClient.allowedHosts.contains("feeds.bbci.co.uk"),
+                     "AllowlistedHTTPSClient strictly allowlists verified keyless global Earth telemetry hosts")
     }
 }

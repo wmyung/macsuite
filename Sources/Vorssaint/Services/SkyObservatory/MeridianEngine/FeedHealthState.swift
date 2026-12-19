@@ -56,6 +56,14 @@ public actor AllowlistedHTTPSClient {
         "earthquake.usgs.gov",
         "eonet.gsfc.nasa.gov",
         "gibs.earthdata.nasa.gov",
+        "api.adsb.lol",
+        "opensky-network.org",
+        "meri.digitraffic.fi",
+        "www.gdacs.org",
+        "www.nhc.noaa.gov",
+        "feeds.bbci.co.uk",
+        "www.aljazeera.com",
+        "celestrak.org",
     ]
 
     public static let maxPayloadBytes = 25 * 1024 * 1024
@@ -194,6 +202,7 @@ public actor AllowlistedHTTPSClient {
     private static func streamAllowlistedBytes(url: URL, session: URLSession, maxBytes: Int) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("MeridianSky/2.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, application/xml, text/xml, */*;q=0.8", forHTTPHeaderField: "Accept")
 
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {

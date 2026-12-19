@@ -303,6 +303,22 @@ public enum SkyAtlasProjector {
                         ))
                     }
                 }
+                for d in liveBundle.globalTelemetry.disasters.prefix(4) {
+                    if let pt = projectEarthPoint(latDeg: d.latDeg, lonDeg: d.lonDeg, r: 1.02) {
+                        let shortTitle = d.title.count > 24 ? String(d.title.prefix(23)) + "…" : d.title
+                        let kindLabel = settings.preferKorean ? d.kind.labelKo : d.kind.labelEn
+                        let col: SIMD3<Float> = d.alertLevel.lowercased() == "red"
+                            ? SIMD3<Float>(1.0, 0.25, 0.30)
+                            : SIMD3<Float>(1.0, 0.62, 0.22)
+                        candidates.append(AtlasProjectedLabel(
+                            id: "earth-gdacs-\(d.id)", kind: .earthEvent,
+                            title: shortTitle,
+                            subtitle: "GDACS · \(kindLabel)",
+                            badge: d.alertLevel.uppercased(), screenPoint: pt,
+                            dotRGB: col, priority: d.alertLevel.lowercased() == "red" ? 94 : 88, raDeg: nil, decDeg: nil
+                        ))
+                    }
+                }
                 for ev in liveBundle.naturalEvents.prefix(3) {
                     if let pt = projectEarthPoint(latDeg: ev.latDeg, lonDeg: ev.lonDeg, r: 1.02) {
                         let shortTitle = ev.title.count > 26 ? String(ev.title.prefix(25)) + "…" : ev.title
@@ -311,7 +327,72 @@ public enum SkyAtlasProjector {
                             title: shortTitle,
                             subtitle: "NASA EONET · \(ev.categoryTitle)",
                             badge: ev.categoryID == "severeStorms" ? "STORM" : "EARTH", screenPoint: pt,
-                            dotRGB: SIMD3<Float>(0.96, 0.42, 0.48), priority: 89, raDeg: nil, decDeg: nil
+                            dotRGB: SIMD3<Float>(0.96, 0.42, 0.48), priority: 86, raDeg: nil, decDeg: nil
+                        ))
+                    }
+                }
+            }
+
+            if settings.showEarthConflicts {
+                for conflict in liveBundle.globalTelemetry.conflicts.prefix(4) {
+                    if let pt = projectEarthPoint(latDeg: conflict.latDeg, lonDeg: conflict.lonDeg, r: 1.025) {
+                        let title = settings.preferKorean ? conflict.regionKo : conflict.regionEn
+                        let shortHead = conflict.headline.count > 28 ? String(conflict.headline.prefix(27)) + "…" : conflict.headline
+                        candidates.append(AtlasProjectedLabel(
+                            id: "earth-conflict-\(conflict.id)", kind: .earthEvent,
+                            title: title,
+                            subtitle: shortHead,
+                            badge: settings.preferKorean ? "분쟁" : "CONFLICT", screenPoint: pt,
+                            dotRGB: SIMD3<Float>(1.0, 0.22, 0.28), priority: 95, raDeg: nil, decDeg: nil
+                        ))
+                    }
+                }
+            }
+
+            if settings.showEarthFlights {
+                for mil in liveBundle.globalTelemetry.militaryFlights.prefix(3) {
+                    if let pt = projectEarthPoint(latDeg: mil.latDeg, lonDeg: mil.lonDeg, r: 1.03) {
+                        let altStr = mil.altitudeFt.map { "FL\($0 / 100)" } ?? "ADS-B"
+                        let spdStr = mil.speedKt.map { "\($0) kt" } ?? ""
+                        candidates.append(AtlasProjectedLabel(
+                            id: "earth-mil-\(mil.id)", kind: .iss,
+                            title: mil.callsign,
+                            subtitle: spdStr.isEmpty ? altStr : "\(altStr) · \(spdStr)",
+                            badge: "MIL", screenPoint: pt,
+                            dotRGB: SIMD3<Float>(1.0, 0.82, 0.28), priority: 84, raDeg: nil, decDeg: nil
+                        ))
+                    }
+                }
+                for flt in liveBundle.globalTelemetry.flights.prefix(4) {
+                    if let pt = projectEarthPoint(latDeg: flt.latDeg, lonDeg: flt.lonDeg, r: 1.028) {
+                        let altStr = flt.altitudeFt.map { "FL\($0 / 100)" } ?? "ADS-B"
+                        let spdStr = flt.speedKt.map { "\($0) kt" } ?? ""
+                        candidates.append(AtlasProjectedLabel(
+                            id: "earth-flt-\(flt.id)", kind: .iss,
+                            title: flt.callsign,
+                            subtitle: spdStr.isEmpty ? altStr : "\(altStr) · \(spdStr)",
+                            badge: "✈", screenPoint: pt,
+                            dotRGB: SIMD3<Float>(0.38, 0.90, 1.0), priority: 81, raDeg: nil, decDeg: nil
+                        ))
+                    }
+                }
+            }
+
+            if settings.showEarthShips {
+                for ship in liveBundle.globalTelemetry.vessels.prefix(4) {
+                    if let pt = projectEarthPoint(latDeg: ship.latDeg, lonDeg: ship.lonDeg, r: 1.02) {
+                        let sub: String
+                        if let spd = ship.speedKt {
+                            sub = String(format: "AIS · %.1f kt", spd)
+                        } else {
+                            sub = settings.preferKorean ? "주요 해상 항로" : "Maritime Corridor"
+                        }
+                        candidates.append(AtlasProjectedLabel(
+                            id: "earth-ship-\(ship.id)", kind: .earthEvent,
+                            title: ship.name,
+                            subtitle: sub,
+                            badge: "⚓", screenPoint: pt,
+                            dotRGB: SIMD3<Float>(0.22, 0.95, 0.74), priority: 78, raDeg: nil, decDeg: nil
                         ))
                     }
                 }

@@ -748,6 +748,9 @@ if (( TEST )); then
         Sources/Vorssaint/Services/DeskHub/DeskHubSupport.swift
         Sources/Vorssaint/Services/DeskHub/DeskHubWebUI.swift
         Sources/Vorssaint/Core/DeskHubStrings.swift
+        Sources/Vorssaint/Services/Location/MacSuiteLocationSupport.swift
+        Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/FeedHealthState.swift
+        Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/GlobalEarthTelemetryService.swift
         Sources/Vorssaint/Services/Input/MacSuiteInputAction.swift
         Sources/Vorssaint/Services/WindowLayout/RectangleImportSupport.swift
         Sources/Vorssaint/Services/KeyboardMapper/UnifiedHIDRemapSupport.swift

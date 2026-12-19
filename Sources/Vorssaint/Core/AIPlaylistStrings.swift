@@ -62,6 +62,7 @@ struct AIPlaylistStrings {
     var voiceStarNewsLabel: String = "Star News (tonight’s constellations)"
     var voiceWeatherCityLabel: String = "Weather & night-sky city"
     var playStarNewsNowButton: String = "Play Star News now"
+    var favoritesFoldersSection: String = "Liked Songs & Folders"
 }
 
 extension FeatureStrings {
@@ -170,6 +171,7 @@ private extension AIPlaylistStrings {
         voiceDateWeatherCaption: "곡 사이에 오늘 날짜와 현재 날씨·기온 멘트를 자연스럽게 들려줍니다.",
         voiceStarNewsLabel: "별그대소식 (오늘의 밤하늘 별자리)",
         voiceWeatherCityLabel: "날씨·밤하늘 기준 도시",
-        playStarNewsNowButton: "별그대소식 지금 듣기"
+        playStarNewsNowButton: "별그대소식 지금 듣기",
+        favoritesFoldersSection: "하트 표시한 곡 · 분류 폴더"
     )
 }

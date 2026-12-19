@@ -954,10 +954,21 @@ enum AIPlaylistTests {
                      && AIDJRadioCornerSupport.koreanSinoNumber(-3) == "영하 삼",
                      "koreanSinoNumber formats positive, zero, and sub-zero temperatures cleanly for Korean TTS")
 
-        // Open-Meteo URL & JSON parser
-        let meteoURL = AIDJRadioCornerSupport.openMeteoURL(for: .seoul)
-        suite.expect(meteoURL?.scheme == "https" && meteoURL?.host == "api.open-meteo.com",
-                     "openMeteoURL strictly targets HTTPS api.open-meteo.com")
+        // Open-Meteo URL & JSON parser (coarse ~20 km rounded coordinates + valid IANA/auto timezone)
+        let meteoURL = AIDJRadioCornerSupport.openMeteoURL(for: .bundang)
+        suite.expect(meteoURL?.scheme == "https"
+                     && meteoURL?.host == "api.open-meteo.com"
+                     && (meteoURL?.absoluteString.contains("latitude=37.4") == true)
+                     && (meteoURL?.absoluteString.contains("longitude=127.2") == true)
+                     && (meteoURL?.absoluteString.contains("timezone=Asia/Seoul") == true),
+                     "openMeteoURL strictly targets HTTPS api.open-meteo.com with 0.2 deg coarse rounded coordinates and IANA timezone")
+        let bundangTZ = AIDJWeatherCity.validatedTimeZoneIdentifier(nil, latitude: 37.3784, longitude: 127.1145)
+        let nyTZ = AIDJWeatherCity.validatedTimeZoneIdentifier("America/New_York", latitude: 40.7128, longitude: -74.0060)
+        suite.expect(bundangTZ == "Asia/Seoul" && nyTZ == "America/New_York",
+                     "validatedTimeZoneIdentifier preserves Asia/Seoul for Bundang (127.11E) and IANA timezones for overseas cities")
+        let nonIANACity = AIDJWeatherCity(id: "custom", nameKo: "커스텀", nameEn: "Custom", latitude: 37.3784, longitude: 127.1145, timeZoneIdentifier: "GMT+0800")
+        suite.expect(AIDJRadioCornerSupport.openMeteoURL(for: nonIANACity)?.absoluteString.contains("timezone=auto") == true,
+                     "openMeteoURL falls back to timezone=auto instead of sending non-IANA GMT offsets")
         let meteoJSON = Data(#"{"current":{"temperature_2m":4.2,"weather_code":0}}"#.utf8)
         let parsedWeather = AIDJRadioCornerSupport.parseOpenMeteoJSON(meteoJSON)
         suite.expect(parsedWeather?.weatherCode == 0 && parsedWeather?.temperatureC == 4.2,
@@ -1088,5 +1099,51 @@ enum AIPlaylistTests {
         )
         suite.expect(weatherTransitionClips.count == 3 && weatherTransitionClips[1].text.contains("서울"),
                      "buildTransitionClips inserts Date/Weather briefing cleanly between recap and next song")
+
+        // MARK: Hearted Favorites & Classification Folders (v1.21.0)
+
+        var favs: [AIPlaylistTrack] = []
+        let t1 = AIPlaylistSupport.toggleFavorite(track: sampleTrack1, in: favs)
+        favs = t1.tracks
+        suite.expect(t1.isNowFavorited && favs.count == 1 && favs[0].id == sampleTrack1.id,
+                     "toggleFavorite adds a track to hearted favorites")
+        let t2 = AIPlaylistSupport.toggleFavorite(track: track3, in: favs)
+        favs = t2.tracks
+        suite.expect(favs.count == 2 && favs[0].id == track3.id,
+                     "toggleFavorite inserts most recently liked track at the top")
+        let decodedFavs = AIPlaylistSupport.decodeFavoriteTracks(AIPlaylistSupport.encodeFavoriteTracks(favs))
+        suite.expect(decodedFavs == favs,
+                     "favorite tracks encode and decode cleanly")
+        let t3 = AIPlaylistSupport.toggleFavorite(track: sampleTrack1, in: favs)
+        suite.expect(!t3.isNowFavorited && t3.tracks.count == 1 && t3.tracks[0].id == track3.id,
+                     "toggleFavorite removes an already hearted track")
+
+        var folders: [AIPlaylistFolder] = []
+        let created1 = AIPlaylistSupport.createFolder(named: "  새벽 재즈  ", in: folders)
+        folders = created1.folders
+        suite.expect(created1.created?.name == "새벽 재즈" && folders.count == 1,
+                     "createFolder trims name and creates a new folder")
+        let dupCreate = AIPlaylistSupport.createFolder(named: "새벽 재즈", in: folders)
+        suite.expect(dupCreate.folders.count == 1 && dupCreate.created?.id == created1.created?.id,
+                     "createFolder reuses existing folder on duplicate name")
+        if let fID = created1.created?.id {
+            folders = AIPlaylistSupport.addTrack(sampleTrack1, toFolder: fID, in: folders)
+            folders = AIPlaylistSupport.addTrack(sampleTrack1, toFolder: fID, in: folders) // dedupe
+            folders = AIPlaylistSupport.addTrack(track3, toFolder: fID, in: folders)
+            suite.expect(folders[0].tracks.count == 2 && folders[0].tracks[0].id == track3.id,
+                         "addTrack deduplicates and inserts newest track first")
+            folders = AIPlaylistSupport.renameFolder(id: fID, newName: "드라이브", in: folders)
+            suite.expect(folders[0].name == "드라이브",
+                         "renameFolder updates folder name cleanly")
+            let decodedFolders = AIPlaylistSupport.decodeFolders(AIPlaylistSupport.encodeFolders(folders))
+            suite.expect(decodedFolders == folders,
+                         "classification folders encode and decode cleanly")
+            folders = AIPlaylistSupport.removeTrack(trackID: sampleTrack1.id, fromFolder: fID, in: folders)
+            suite.expect(folders[0].tracks.count == 1,
+                         "removeTrack removes only the specified track")
+            folders = AIPlaylistSupport.deleteFolder(id: fID, in: folders)
+            suite.expect(folders.isEmpty,
+                         "deleteFolder removes the folder cleanly")
+        }
     }
 }

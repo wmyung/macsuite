@@ -7,6 +7,7 @@ import SwiftUI
 struct SkyObservatorySettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = SkyObservatoryService.shared
+    @ObservedObject private var locationService = MacSuiteLocationService.shared
     @State private var meridian = MeridianObservatoryCoordinator.shared
     @StateObject private var classicPreviewBridge = SkyObservatoryPreviewBridge()
 
@@ -42,6 +43,7 @@ struct SkyObservatorySettings: View {
                 opticsAndTimeCard
                 modeSpecificCard
                 liveMomentsCard
+                earthTelemetryCard
                 locationCard
                 atlasAndSoundCard
 
@@ -602,10 +604,15 @@ struct SkyObservatorySettings: View {
                     isKo ? "잠금화면 변경 시마다 다음 화면·사진으로 자동 전환" : "Advance to next mode/photo on each Lock Screen refresh",
                     isOn: configBinding(\.lockScreenAutoCycle)
                 )
-                Toggle(
-                    isKo ? "잠금화면 이미지에 관측소 시계 포함 (macOS 기본 시계와 겹치면 끄기)" : "Include Observatory Clock in Lock Screen snapshot",
-                    isOn: configBinding(\.lockScreenShowClock)
-                )
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.badge.xmark")
+                        .foregroundStyle(.secondary)
+                    Text(isKo
+                         ? "잠금화면에서는 macOS 기본 시계와 겹치지 않도록 관측소 시계를 자동으로 숨깁니다."
+                         : "The observatory clock is automatically hidden on Lock Screen snapshots so it never overlaps macOS’s native Lock Screen clock.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Divider()
@@ -1070,9 +1077,58 @@ struct SkyObservatorySettings: View {
 
     private var locationCard: some View {
         let cities = CatalogRepository.shared.cities
+        let activeCity = meridian.settings.currentCity
         return VStack(alignment: .leading, spacing: 10) {
-            Label(strings.locationSection, systemImage: "location.north.circle.fill")
-                .font(.headline)
+            HStack {
+                Label(strings.locationSection, systemImage: "location.north.circle.fill")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    locationService.detectCurrentLocation(applyGlobally: true) { _ in
+                        syncCoordinateFields()
+                    }
+                } label: {
+                    if locationService.isDetecting {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini)
+                            Text(isKo ? "위치 확인 중…" : "Detecting…")
+                        }
+                    } else {
+                        Label(isKo ? "현재 위치 자동 감지" : "Detect Current Location", systemImage: "location.fill")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(locationService.isDetecting)
+            }
+
+            HStack(spacing: 8) {
+                Text(isKo ? "현재 표시 지역:" : "Active Location:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(isKo ? activeCity.ko : activeCity.en)
+                    .font(.caption.weight(.semibold))
+                Text(String(format: "(%.4f°, %.4f°)", activeCity.lat, activeCity.lon))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+
+            if let msg = locationService.statusMessage {
+                HStack(spacing: 8) {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(locationService.permissionDenied ? .orange : .secondary)
+                    if locationService.permissionDenied {
+                        Spacer()
+                        Button(isKo ? "위치 권한 열기" : "Location Settings") {
+                            locationService.openLocationPrivacySettings()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
 
             HStack {
                 Text(strings.cityPresetLabel)
@@ -1083,6 +1139,13 @@ struct SkyObservatorySettings: View {
                         if id == "custom" {
                             meridian.settings.state.useCustomCoords = true
                         } else if let c = cities.first(where: { $0.id == id }) {
+                            locationService.applyManualSelection(
+                                nameKo: c.ko,
+                                nameEn: c.en,
+                                latitude: c.lat,
+                                longitude: c.lon,
+                                timeZoneIdentifier: MeridianMetalHub.timeZone(forCityID: c.id, lonDeg: c.lon).identifier
+                            )
                             meridian.selectCity(c)
                             service.updateConfig {
                                 $0.location = SkyObservatoryLocation(
@@ -1090,6 +1153,7 @@ struct SkyObservatorySettings: View {
                                     latitude: c.lat, longitude: c.lon
                                 )
                             }
+                            syncCoordinateFields()
                         }
                     }
                 )) {
@@ -1097,7 +1161,7 @@ struct SkyObservatorySettings: View {
                         Text(isKo ? "\(city.ko) (\(city.country))" : "\(city.en) (\(city.country))")
                             .tag(city.id)
                     }
-                    Text(isKo ? "사용자 좌표 직접 입력" : "Custom Coordinates").tag("custom")
+                    Text(isKo ? "감지됨 / 사용자 좌표 (\(activeCity.ko))" : "Detected / Custom (\(activeCity.en))").tag("custom")
                 }
                 .labelsHidden()
                 .frame(width: 240)
@@ -1105,11 +1169,11 @@ struct SkyObservatorySettings: View {
 
             HStack(spacing: 10) {
                 Text(strings.latitudeLabel).font(.caption).foregroundStyle(.secondary)
-                TextField("37.57", text: $customLatText)
+                TextField("37.3784", text: $customLatText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 90)
                 Text(strings.longitudeLabel).font(.caption).foregroundStyle(.secondary)
-                TextField("126.98", text: $customLonText)
+                TextField("127.1145", text: $customLonText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 90)
                 Button(strings.applyCustomLocationButton) {
@@ -1126,6 +1190,122 @@ struct SkyObservatorySettings: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    // MARK: - 7.5. Living Earth — Atmosphere, Clouds & Global Intelligence Layers
+
+    private var earthTelemetryCard: some View {
+        let gt = meridian.liveBundle.globalTelemetry
+        let eqCount = meridian.liveBundle.earthquakes.count
+        let disasterTotal = meridian.liveBundle.naturalEvents.count + gt.totalDisastersCount
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(
+                    isKo ? "살아있는 지구 · 대기·구름·글로벌 실시간 관측" : "Living Earth · Atmosphere, Clouds & Global Telemetry",
+                    systemImage: "globe.asia.australia.fill"
+                )
+                .font(.headline)
+                Spacer()
+                Button {
+                    Task { await meridian.refreshAllLiveData() }
+                } label: {
+                    if meridian.isRefreshingFeeds {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Label(isKo ? "실시간 갱신" : "Refresh Feeds", systemImage: "arrow.clockwise")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(meridian.isRefreshingFeeds)
+            }
+
+            // Live Global Pulse Dashboard counters
+            HStack(spacing: 8) {
+                telemetryStatPill(
+                    "✈",
+                    label: isKo ? "항공기" : "Flights",
+                    valueText: "\(gt.totalFlightsCount)",
+                    tint: gt.flightsLiveOK ? .cyan : .secondary
+                )
+                telemetryStatPill(
+                    "⚓",
+                    label: gt.aisLiveOK ? (isKo ? "실시간 AIS" : "Live AIS") : (isKo ? "주요 항로" : "Sea Lanes"),
+                    valueText: gt.aisLiveOK ? "\(gt.liveAISVesselsCount)+\(gt.maritimeCorridorsCount)" : "\(gt.maritimeCorridorsCount)",
+                    tint: gt.aisLiveOK ? .mint : .secondary
+                )
+                telemetryStatPill(
+                    "⚠",
+                    label: isKo ? "분쟁·위기" : "Conflicts",
+                    valueText: "\(gt.totalConflictsCount)",
+                    tint: gt.conflictsLiveOK ? .red : .secondary
+                )
+                telemetryStatPill(
+                    "🌋",
+                    label: isKo ? "재난" : "Disasters",
+                    valueText: "\(disasterTotal)",
+                    tint: gt.disastersLiveOK ? .orange : .secondary
+                )
+                telemetryStatPill(
+                    "●",
+                    label: isKo ? "지진" : "Quakes",
+                    valueText: "\(eqCount)",
+                    tint: .yellow
+                )
+            }
+
+            Divider()
+
+            HStack(spacing: 16) {
+                Toggle(isKo ? "지구 대기권 산란·림 글로우" : "Atmosphere Scattering & Rim Glow", isOn: meridianBinding(\.showEarthAtmosphere))
+                Toggle(isKo ? "실시간 위성·시차 구름층" : "Live Satellite & Parallax Clouds", isOn: meridianBinding(\.showLiveClouds))
+            }
+            HStack(spacing: 16) {
+                Toggle(isKo ? "실시간 항공기 · 군용기 (ADS-B)" : "Live Flights & Military (ADS-B)", isOn: meridianBinding(\.showEarthFlights))
+                Toggle(isKo ? "해상 선박 · 주요 항로 (AIS)" : "Maritime Vessels & Lanes (AIS)", isOn: meridianBinding(\.showEarthShips))
+            }
+            HStack(spacing: 16) {
+                Toggle(isKo ? "글로벌 분쟁 · 위기 경보" : "Global Conflict & Crisis Alerts", isOn: meridianBinding(\.showEarthConflicts))
+                Toggle(isKo ? "지진·산불·화산·태풍 (USGS/GDACS/EONET)" : "Quakes, Wildfires & Storms", isOn: meridianBinding(\.showEarthEvents))
+            }
+
+            HStack {
+                Text(isKo ? "지구 관측 센서 필터" : "Earth Visual Sensor Mode")
+                Spacer()
+                Picker("", selection: meridianBinding(\.earthSensorMode)) {
+                    ForEach(EarthSensorMode.allCases) { mode in
+                        Text(isKo ? mode.labelKo : mode.labelEn).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 420)
+            }
+
+            Text(isKo
+                 ? "데이터 출처(API 키 불필요): NASA GIBS VIIRS 구름 · NOAA OVATION 오로라 · USGS 지진 · NASA EONET · UN GDACS 재난 · ADSB.lol/OpenSky 항공 · Digitraffic AIS 해상 · BBC/Al Jazeera 글로벌 분쟁 RSS"
+                 : "Keyless open feeds: NASA GIBS VIIRS Clouds · NOAA OVATION · USGS Quakes · NASA EONET · UN GDACS · ADSB.lol/OpenSky Flights · Digitraffic AIS · BBC/Al Jazeera Conflict RSS")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func telemetryStatPill(_ icon: String, label: String, valueText: String, tint: Color) -> some View {
+        HStack(spacing: 4) {
+            Text(icon).font(.caption2)
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(valueText).font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(tint)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.10), in: Capsule())
     }
 
     // MARK: - 8. Celestial Atlas Layers & Cosmic Soundscape
@@ -1314,13 +1494,28 @@ struct SkyObservatorySettings: View {
               lat.isFinite, lon.isFinite else { return }
         let clampedLat = SkyObservatoryLocation.clampedLatitude(lat)
         let clampedLon = SkyObservatoryLocation.clampedLongitude(lon)
-        meridian.settings.state.customLatDeg = clampedLat
-        meridian.settings.state.customLonDeg = clampedLon
-        meridian.settings.state.useCustomCoords = true
-        Task { await meridian.refreshTerrainForCurrentCity() }
-        meridian.recomputeDerivedAstronomy()
+        let district = MacSuiteLocationSupport.nearestKoreanDistrict(latitude: clampedLat, longitude: clampedLon)
+        let nameKo = district?.nameKo ?? String(format: "%.2f°, %.2f°", clampedLat, clampedLon)
+        let nameEn = district?.nameEn ?? String(format: "%.2f°, %.2f°", clampedLat, clampedLon)
+        locationService.applyManualSelection(
+            nameKo: nameKo,
+            nameEn: nameEn,
+            latitude: clampedLat,
+            longitude: clampedLon,
+            timeZoneIdentifier: district != nil ? "Asia/Seoul" : nil
+        )
+        meridian.setCustomCoordinates(
+            lat: clampedLat,
+            lon: clampedLon,
+            nameKo: district?.nameKo,
+            nameEn: district?.nameEn
+        )
         service.updateConfig {
-            $0.location = SkyObservatoryLocation.custom(name: "", latitude: clampedLat, longitude: clampedLon)
+            if let d = district {
+                $0.location = SkyObservatoryLocation(id: d.id, nameKo: d.nameKo, nameEn: d.nameEn, latitude: clampedLat, longitude: clampedLon)
+            } else {
+                $0.location = SkyObservatoryLocation.custom(name: "", latitude: clampedLat, longitude: clampedLon)
+            }
         }
         syncCoordinateFields()
     }

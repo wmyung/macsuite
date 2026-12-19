@@ -1007,7 +1007,7 @@ final class SkyObservatoryService: ObservableObject {
 
     private func pushConfigToWallpaperWindows() {
         let language = L10n.shared.language
-        let clockOpts = config.clockRenderOptions(enabled: config.wallpaperShowClock)
+        let clockOpts = config.clockRenderOptions(enabled: config.wallpaperShowClock && !isScreenLocked)
         let cadence = RefreshCadence.from(fps: config.wallpaperFPS)
         let modeOverride = resolvedMeridianMode(for: config.wallpaperMeridianModeRaw)
         for surface in wallpaperSurfaces {
@@ -1768,7 +1768,8 @@ final class SkyObservatoryService: ObservableObject {
 
         if shouldUseMetalForLockScreen(config), !pairs.isEmpty {
             let lockMeridianOverride = resolvedMeridianMode(for: config.lockScreenMeridianModeRaw)
-            let lockClockOpts = config.clockRenderOptions(enabled: config.lockScreenShowClock)
+            // Always disable observatory clock on static/Lock Screen snapshots so macOS Lock Screen never shows two clocks.
+            let lockClockOpts = config.clockRenderOptions(enabled: false)
             // Render exact native-aspect Retina PNG per unique display dimension so ultrawide & auxiliary monitors NEVER stretch!
             var sizeKeyToURL: [String: URL] = [:]
             var displayURLs: [(screen: NSScreen, displayID: UInt32, url: URL)] = []
@@ -2048,18 +2049,8 @@ final class SkyObservatoryService: ObservableObject {
     }
 
     private func maybeCompositeClockOntoClassicSnapshot(_ pngData: Data) -> Data {
-        guard config.lockScreenShowClock else { return pngData }
-        let lang = L10n.shared.language
-        return MainActor.assumeIsolated {
-            MeridianMetalHub.compositeClock(
-                onto: pngData,
-                options: config.clockRenderOptions(enabled: true),
-                cityID: config.location.id,
-                cityName: config.location.displayName(language: lang),
-                lonDeg: config.location.longitude,
-                language: lang
-            ) ?? pngData
-        }
+        // Lock Screen / static desktop snapshots omit the observatory clock so macOS's native Lock Screen clock is never duplicated.
+        return pngData
     }
 
     private func finishApplyingPerDisplayStaticWallpapers(
@@ -2420,6 +2411,7 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.isScreenLocked = true
             self.stopScreenSaver()
+            self.pushConfigToWallpaperWindows()
             self.refreshWallpaperPauseState()
             let lockSyncInterval = self.config.lockScreenSyncIntervalSeconds()
             let lockClassicMode = self.config.lockScreenClassicMode ?? self.config.wallpaperMode
@@ -2437,6 +2429,7 @@ final class SkyObservatoryService: ObservableObject {
         dnc.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isScreenLocked = false
+            self.pushConfigToWallpaperWindows()
             self.refreshWallpaperPauseState()
             self.updateLockScreenSyncTimer()
             self.flushPendingLockScreenSyncIfNeeded()

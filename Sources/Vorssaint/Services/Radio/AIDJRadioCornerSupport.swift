@@ -26,7 +26,19 @@ struct AIDJWeatherCity: Identifiable, Codable, Equatable {
     )
     static let bundang = AIDJWeatherCity(
         id: "bundang", nameKo: "성남 분당", nameEn: "Bundang",
-        latitude: 37.3519, longitude: 127.1237, timeZoneIdentifier: "Asia/Seoul"
+        latitude: 37.3784, longitude: 127.1145, timeZoneIdentifier: "Asia/Seoul"
+    )
+    static let suji = AIDJWeatherCity(
+        id: "suji", nameKo: "용인 수지", nameEn: "Suji, Yongin",
+        latitude: 37.3221, longitude: 127.0978, timeZoneIdentifier: "Asia/Seoul"
+    )
+    static let suwon = AIDJWeatherCity(
+        id: "suwon", nameKo: "수원", nameEn: "Suwon",
+        latitude: 37.2636, longitude: 127.0286, timeZoneIdentifier: "Asia/Seoul"
+    )
+    static let goyang = AIDJWeatherCity(
+        id: "goyang", nameKo: "고양 일산", nameEn: "Ilsan, Goyang",
+        latitude: 37.6584, longitude: 126.7745, timeZoneIdentifier: "Asia/Seoul"
     )
     static let incheon = AIDJWeatherCity(
         id: "incheon", nameKo: "인천", nameEn: "Incheon",
@@ -66,14 +78,60 @@ struct AIDJWeatherCity: Identifiable, Codable, Equatable {
     )
 
     static let presets: [AIDJWeatherCity] = [
-        .seoul, .bundang, .incheon, .busan, .daegu, .daejeon, .gwangju, .jeju,
+        .seoul, .bundang, .suji, .suwon, .goyang, .incheon, .busan, .daegu, .daejeon, .gwangju, .jeju,
         .tokyo, .newYork, .london,
     ]
 
+    static func validatedTimeZoneIdentifier(_ raw: String?, latitude: Double, longitude: Double) -> String {
+        if let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           (raw.contains("/") || raw == "UTC"),
+           TimeZone(identifier: raw) != nil {
+            return raw
+        }
+        if MacSuiteLocationSupport.nearestKoreanDistrict(latitude: latitude, longitude: longitude) != nil {
+            return "Asia/Seoul"
+        }
+        return TimeZone.current.identifier
+    }
+
     static func resolved(id: String?) -> AIDJWeatherCity {
-        guard let id else { return .seoul }
-        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return presets.first(where: { $0.id == trimmed }) ?? .seoul
+        let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if trimmed == "detected",
+           let custom = MacSuiteResolvedLocation.decode(UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistCustomLocation)) {
+            return AIDJWeatherCity(
+                id: "detected",
+                nameKo: custom.nameKo,
+                nameEn: custom.nameEn,
+                latitude: custom.latitude,
+                longitude: custom.longitude,
+                timeZoneIdentifier: validatedTimeZoneIdentifier(
+                    custom.timeZoneIdentifier,
+                    latitude: custom.latitude,
+                    longitude: custom.longitude
+                )
+            )
+        }
+        if !trimmed.isEmpty, let match = presets.first(where: { $0.id == trimmed }) {
+            return match
+        }
+        // If user has previously detected an exact location and hasn't explicitly chosen another preset, honor it!
+        if trimmed.isEmpty,
+           let custom = MacSuiteResolvedLocation.decode(UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistCustomLocation)) {
+            return AIDJWeatherCity(
+                id: "detected",
+                nameKo: custom.nameKo,
+                nameEn: custom.nameEn,
+                latitude: custom.latitude,
+                longitude: custom.longitude,
+                timeZoneIdentifier: validatedTimeZoneIdentifier(
+                    custom.timeZoneIdentifier,
+                    latitude: custom.latitude,
+                    longitude: custom.longitude
+                )
+            )
+        }
+        return .seoul
     }
 }
 
@@ -254,16 +312,27 @@ enum AIDJRadioCornerSupport {
 
     // MARK: - Open-Meteo Weather URL & Parser
 
+    static func coarseCoordinate(_ value: Double, min minVal: Double, max maxVal: Double) -> Double {
+        let clamped = min(maxVal, max(minVal, value.isFinite ? value : 0))
+        return (clamped * 5.0).rounded() / 5.0
+    }
+
     static func openMeteoURL(for city: AIDJWeatherCity) -> URL? {
+        // Snap external weather queries to a coarse 0.2 deg (~20 km) grid matching Info.plist privacy disclosure.
+        let coarseLat = coarseCoordinate(city.latitude, min: -90, max: 90)
+        let coarseLon = coarseCoordinate(city.longitude, min: -180, max: 180)
+        let tzParam = (city.timeZoneIdentifier.contains("/") || city.timeZoneIdentifier == "UTC")
+            ? city.timeZoneIdentifier
+            : "auto"
         var comps = URLComponents()
         comps.scheme = "https"
         comps.host = allowedWeatherHost
         comps.path = "/v1/forecast"
         comps.queryItems = [
-            URLQueryItem(name: "latitude", value: String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), city.latitude)),
-            URLQueryItem(name: "longitude", value: String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), city.longitude)),
+            URLQueryItem(name: "latitude", value: String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), coarseLat)),
+            URLQueryItem(name: "longitude", value: String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), coarseLon)),
             URLQueryItem(name: "current", value: "temperature_2m,weather_code"),
-            URLQueryItem(name: "timezone", value: city.timeZoneIdentifier),
+            URLQueryItem(name: "timezone", value: tzParam),
         ]
         return comps.url
     }
@@ -1076,9 +1145,12 @@ final class AIDJWeatherFetcher {
     }
 
     func fetchSync(for city: AIDJWeatherCity, timeout: TimeInterval = 3.5) -> AIDJWeatherReading? {
+        let coarseLat = AIDJRadioCornerSupport.coarseCoordinate(city.latitude, min: -90, max: 90)
+        let coarseLon = AIDJRadioCornerSupport.coarseCoordinate(city.longitude, min: -180, max: 180)
+        let cacheKey = "\(city.id)@\(String(format: "%.1f,%.1f", locale: Locale(identifier: "en_US_POSIX"), coarseLat, coarseLon))"
         let now = Date()
         lock.lock()
-        if let entry = cache[city.id] {
+        if let entry = cache[cacheKey] {
             let ttl: TimeInterval = (entry.reading != nil) ? 1200 : 300
             if now.timeIntervalSince(entry.fetchedAt) < ttl {
                 lock.unlock()
@@ -1109,7 +1181,7 @@ final class AIDJWeatherFetcher {
         let parsed = delegate.waitForReading(timeout: timeout + 0.8)
 
         lock.lock()
-        cache[city.id] = (Date(), parsed)
+        cache[cacheKey] = (Date(), parsed)
         lock.unlock()
         return parsed
     }

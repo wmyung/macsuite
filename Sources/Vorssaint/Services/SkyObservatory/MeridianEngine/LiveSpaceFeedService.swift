@@ -167,6 +167,7 @@ public struct LiveCosmosBundle: Sendable {
     public var scoutCandidates: [ScoutCandidate] = []
     public var earthquakes: [EarthquakeEvent] = []
     public var naturalEvents: [NaturalEarthEvent] = []
+    public var globalTelemetry: GlobalEarthTelemetryBundle = .empty
     public var issVectors: [ISSStateVector] = []
     public var issHealth: FeedHealthStatus = .offline
     public var jplHealth: FeedHealthStatus = .offline
@@ -180,6 +181,7 @@ public struct LiveCosmosBundle: Sendable {
         scoutCandidates: [ScoutCandidate] = [],
         earthquakes: [EarthquakeEvent] = [],
         naturalEvents: [NaturalEarthEvent] = [],
+        globalTelemetry: GlobalEarthTelemetryBundle = .empty,
         issVectors: [ISSStateVector] = [],
         issHealth: FeedHealthStatus = .offline,
         jplHealth: FeedHealthStatus = .offline,
@@ -192,6 +194,7 @@ public struct LiveCosmosBundle: Sendable {
         self.scoutCandidates = scoutCandidates
         self.earthquakes = earthquakes
         self.naturalEvents = naturalEvents
+        self.globalTelemetry = globalTelemetry
         self.issVectors = issVectors
         self.issHealth = issHealth
         self.jplHealth = jplHealth

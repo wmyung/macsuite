@@ -244,6 +244,42 @@ public struct CameraState: Codable, Sendable, Equatable {
     }
 }
 
+public enum EarthSensorMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case natural
+    case nightVision
+    case thermalFLIR
+    case noir
+
+    public var id: String { rawValue }
+
+    public var labelKo: String {
+        switch self {
+        case .natural:     return "자연색 (실사)"
+        case .nightVision: return "야간 투시 (NVG)"
+        case .thermalFLIR: return "열화상 (FLIR)"
+        case .noir:        return "누아르 (전술 흑백)"
+        }
+    }
+
+    public var labelEn: String {
+        switch self {
+        case .natural:     return "Natural"
+        case .nightVision: return "Night Vision (NVG)"
+        case .thermalFLIR: return "Thermal (FLIR)"
+        case .noir:        return "Noir"
+        }
+    }
+
+    public var shaderCode: Float {
+        switch self {
+        case .natural:     return 0
+        case .nightVision: return 1
+        case .thermalFLIR: return 2
+        case .noir:        return 3
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class MeridianSettings {
@@ -263,6 +299,8 @@ public final class MeridianSettings {
         public var cityID: String = "seoul"
         public var customLatDeg: Double = 37.5665
         public var customLonDeg: Double = 126.9780
+        public var customNameKo: String = ""
+        public var customNameEn: String = ""
         public var useCustomCoords: Bool = false
 
         public var terrainStyle: HorizonTerrainStyle = .realDEM
@@ -289,6 +327,11 @@ public final class MeridianSettings {
         public var showDepthClock: Bool = true
         public var showEarthEvents: Bool = true
         public var showLiveClouds: Bool = true
+        public var showEarthAtmosphere: Bool = true
+        public var showEarthFlights: Bool = true
+        public var showEarthShips: Bool = true
+        public var showEarthConflicts: Bool = true
+        public var earthSensorMode: EarthSensorMode = .natural
         public var enableTimelapseMotion: Bool = true
         public var enableCosmicAlerts: Bool = false   // Genuine opt-in: never prompts notifications unasked
         public var zenDriftMode: Bool = false
@@ -334,6 +377,8 @@ public final class MeridianSettings {
             cityID = try c.decodeIfPresent(String.self, forKey: .cityID) ?? d.cityID
             customLatDeg = try c.decodeIfPresent(Double.self, forKey: .customLatDeg) ?? d.customLatDeg
             customLonDeg = try c.decodeIfPresent(Double.self, forKey: .customLonDeg) ?? d.customLonDeg
+            customNameKo = try c.decodeIfPresent(String.self, forKey: .customNameKo) ?? d.customNameKo
+            customNameEn = try c.decodeIfPresent(String.self, forKey: .customNameEn) ?? d.customNameEn
             useCustomCoords = try c.decodeIfPresent(Bool.self, forKey: .useCustomCoords) ?? d.useCustomCoords
             terrainStyle = try c.decodeIfPresent(HorizonTerrainStyle.self, forKey: .terrainStyle) ?? d.terrainStyle
             solarChannel = try c.decodeIfPresent(LiveSolarChannel.self, forKey: .solarChannel) ?? d.solarChannel
@@ -357,6 +402,11 @@ public final class MeridianSettings {
             showDepthClock = try c.decodeIfPresent(Bool.self, forKey: .showDepthClock) ?? d.showDepthClock
             showEarthEvents = try c.decodeIfPresent(Bool.self, forKey: .showEarthEvents) ?? d.showEarthEvents
             showLiveClouds = try c.decodeIfPresent(Bool.self, forKey: .showLiveClouds) ?? d.showLiveClouds
+            showEarthAtmosphere = try c.decodeIfPresent(Bool.self, forKey: .showEarthAtmosphere) ?? d.showEarthAtmosphere
+            showEarthFlights = try c.decodeIfPresent(Bool.self, forKey: .showEarthFlights) ?? d.showEarthFlights
+            showEarthShips = try c.decodeIfPresent(Bool.self, forKey: .showEarthShips) ?? d.showEarthShips
+            showEarthConflicts = try c.decodeIfPresent(Bool.self, forKey: .showEarthConflicts) ?? d.showEarthConflicts
+            earthSensorMode = try c.decodeIfPresent(EarthSensorMode.self, forKey: .earthSensorMode) ?? d.earthSensorMode
             enableTimelapseMotion = try c.decodeIfPresent(Bool.self, forKey: .enableTimelapseMotion) ?? d.enableTimelapseMotion
             enableCosmicAlerts = try c.decodeIfPresent(Bool.self, forKey: .enableCosmicAlerts) ?? d.enableCosmicAlerts
             zenDriftMode = try c.decodeIfPresent(Bool.self, forKey: .zenDriftMode) ?? d.zenDriftMode
@@ -403,11 +453,22 @@ public final class MeridianSettings {
 
     public var currentCity: CityEntry {
         if state.useCustomCoords {
+            let trimmedKo = state.customNameKo.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedEn = state.customNameEn.trimmingCharacters(in: .whitespacesAndNewlines)
+            let district = (trimmedKo.isEmpty || trimmedEn.isEmpty)
+                ? MacSuiteLocationSupport.nearestKoreanDistrict(latitude: state.customLatDeg, longitude: state.customLonDeg)
+                : nil
+            let ko = !trimmedKo.isEmpty
+                ? trimmedKo
+                : (district?.nameKo ?? String(format: "%.2f°, %.2f°", state.customLatDeg, state.customLonDeg))
+            let en = !trimmedEn.isEmpty
+                ? trimmedEn
+                : (district?.nameEn ?? String(format: "%.2f°, %.2f°", state.customLatDeg, state.customLonDeg))
             return CityEntry(
-                id: "custom",
-                en: String(format: "%.2f°, %.2f°", state.customLatDeg, state.customLonDeg),
-                ko: String(format: "사용자 위치 (%.2f°, %.2f°)", state.customLatDeg, state.customLonDeg),
-                country: "",
+                id: district?.id ?? "custom",
+                en: en,
+                ko: ko,
+                country: district != nil ? "KR" : "",
                 lat: state.customLatDeg,
                 lon: state.customLonDeg,
                 elev: 40

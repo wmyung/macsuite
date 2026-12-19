@@ -172,6 +172,8 @@ final class AIPlaylistService: ObservableObject {
     @Published private(set) var shuffleEnabled: Bool = false
     @Published private(set) var repeatAllEnabled: Bool = true
     @Published private(set) var savedPlaylists: [AIPlaylistSavedList] = []
+    @Published private(set) var favoriteTracks: [AIPlaylistTrack] = []
+    @Published private(set) var folders: [AIPlaylistFolder] = []
     @Published private(set) var needsYTDLPUpdate: Bool = false
     @Published private(set) var isUpdatingYTDLP: Bool = false
     @Published private(set) var loadingHint: String = ""
@@ -339,6 +341,12 @@ final class AIPlaylistService: ObservableObject {
         )
         self.savedPlaylists = AIPlaylistSupport.decodeSavedPlaylists(
             UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistSavedLists)
+        )
+        self.favoriteTracks = AIPlaylistSupport.decodeFavoriteTracks(
+            UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistFavoriteTracks)
+        )
+        self.folders = AIPlaylistSupport.decodeFolders(
+            UserDefaults.standard.data(forKey: DefaultsKey.aiPlaylistFolders)
         )
         MacSuiteAudioCoordinator.shared.register(owner: .aiPlaylist) { [weak self] in
             self?.stopPlaybackOnly()
@@ -2432,6 +2440,118 @@ final class AIPlaylistService: ObservableObject {
     func deleteSavedPlaylist(id: UUID) {
         savedPlaylists.removeAll { $0.id == id }
         persistSavedPlaylists()
+    }
+
+    // MARK: - Hearted Favorites & Classification Folders
+
+    func isFavorited(_ track: AIPlaylistTrack) -> Bool {
+        favoriteTracks.contains(where: { $0.id == track.id })
+    }
+
+    func toggleFavorite(_ track: AIPlaylistTrack) {
+        let result = AIPlaylistSupport.toggleFavorite(track: track, in: favoriteTracks)
+        favoriteTracks = result.tracks
+        persistFavoriteTracks()
+    }
+
+    func playFavoriteTracks(startingAt index: Int = 0, shuffle: Bool = false) {
+        guard !favoriteTracks.isEmpty else { return }
+        let isKo = L10n.shared.language == .ko
+        let list = shuffle ? favoriteTracks.shuffled() : favoriteTracks
+        let safeIdx = shuffle ? 0 : min(max(0, index), list.count - 1)
+        loadCustomTrackCollection(
+            title: isKo ? "하트 표시한 곡" : "Liked Songs",
+            keyword: isKo ? "하트 표시한 곡" : "Liked Songs",
+            engineLabel: isKo ? "하트 컬렉션" : "Liked",
+            tracks: list,
+            startingAt: safeIdx
+        )
+    }
+
+    @discardableResult
+    func createFolder(name: String) -> AIPlaylistFolder? {
+        let result = AIPlaylistSupport.createFolder(named: name, in: folders)
+        folders = result.folders
+        persistFolders()
+        return result.created
+    }
+
+    func renameFolder(id: UUID, newName: String) {
+        folders = AIPlaylistSupport.renameFolder(id: id, newName: newName, in: folders)
+        persistFolders()
+    }
+
+    func deleteFolder(id: UUID) {
+        folders = AIPlaylistSupport.deleteFolder(id: id, in: folders)
+        persistFolders()
+    }
+
+    func addTrack(_ track: AIPlaylistTrack, toFolder folderID: UUID) {
+        folders = AIPlaylistSupport.addTrack(track, toFolder: folderID, in: folders)
+        persistFolders()
+    }
+
+    func removeTrack(trackID: String, fromFolder folderID: UUID) {
+        folders = AIPlaylistSupport.removeTrack(trackID: trackID, fromFolder: folderID, in: folders)
+        persistFolders()
+    }
+
+    func folderIDs(containing trackID: String) -> Set<UUID> {
+        Set(folders.compactMap { folder in
+            folder.tracks.contains(where: { $0.id == trackID }) ? folder.id : nil
+        })
+    }
+
+    func playFolder(id: UUID, startingAt index: Int = 0, shuffle: Bool = false) {
+        guard let folder = folders.first(where: { $0.id == id }), !folder.tracks.isEmpty else { return }
+        let isKo = L10n.shared.language == .ko
+        let list = shuffle ? folder.tracks.shuffled() : folder.tracks
+        let safeIdx = shuffle ? 0 : min(max(0, index), list.count - 1)
+        loadCustomTrackCollection(
+            title: folder.name,
+            keyword: folder.name,
+            engineLabel: isKo ? "폴더" : "Folder",
+            tracks: list,
+            startingAt: safeIdx
+        )
+    }
+
+    private func loadCustomTrackCollection(
+        title: String,
+        keyword: String,
+        engineLabel: String,
+        tracks nextTracks: [AIPlaylistTrack],
+        startingAt index: Int
+    ) {
+        cancelGeneration()
+        shuffleEnabled = false
+        queuedShuffleNextIndex = nil
+        playlistTitle = title
+        lastKeyword = keyword
+        lastEngineDetail = engineLabel
+        tracks = nextTracks
+        consecutiveFailures = 0
+        tracksPlayedSinceLastDJTalk = 0
+        recentPlayedTracksSinceLastDJTalk = []
+        djTalkSlotIndex = 0
+        if !tracks.isEmpty {
+            playTrack(at: min(max(0, index), tracks.count - 1))
+        } else {
+            currentTrackIndex = nil
+            stopPlaybackOnly()
+        }
+    }
+
+    private func persistFavoriteTracks() {
+        if let data = AIPlaylistSupport.encodeFavoriteTracks(favoriteTracks) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.aiPlaylistFavoriteTracks)
+        }
+    }
+
+    private func persistFolders() {
+        if let data = AIPlaylistSupport.encodeFolders(folders) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.aiPlaylistFolders)
+        }
     }
 
     func sendTrackToDownloader(_ track: AIPlaylistTrack) {

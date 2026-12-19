@@ -9,6 +9,7 @@ struct AIPlaylistSettings: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var service = AIPlaylistService.shared
     @ObservedObject private var voice = AIDJVoiceService.shared
+    @ObservedObject private var locationService = MacSuiteLocationService.shared
 
     @AppStorage(DefaultsKey.aiPlaylistPreferredEngine) private var engineRaw = AIPlaylistEngineChoice.auto.rawValue
     @AppStorage(DefaultsKey.aiPlaylistOllamaModel) private var ollamaModel = ""
@@ -24,6 +25,14 @@ struct AIPlaylistSettings: View {
     @State private var postcardSong = ""
     @State private var isScrubbing = false
     @State private var scrubValue: Double = 0
+    @State private var newFolderName = ""
+    @State private var showFavoritesList = true
+    @State private var expandedFolderIDs: Set<UUID> = []
+    @State private var folderPromptTrack: AIPlaylistTrack?
+    @State private var quickNewFolderName = ""
+    @State private var showQuickNewFolderSheet = false
+    @State private var renamingFolder: AIPlaylistFolder?
+    @State private var renameFolderDraft = ""
 
     private var strings: AIPlaylistStrings { FeatureStrings.aiPlaylistDJ(l10n.language) }
     private var engineChoice: AIPlaylistEngineChoice { AIPlaylistEngineChoice.sanitized(engineRaw) }
@@ -58,6 +67,7 @@ struct AIPlaylistSettings: View {
                     postcardCard(isKo: isKo)
                 }
                 queueCard(isKo: isKo)
+                favoritesAndFoldersCard(isKo: isKo)
                 savedPlaylistsCard(isKo: isKo)
 
                 HStack(alignment: .top, spacing: 6) {
@@ -80,6 +90,59 @@ struct AIPlaylistSettings: View {
             if keyword.isEmpty && !service.lastKeyword.isEmpty {
                 keyword = service.lastKeyword
             }
+        }
+        .sheet(isPresented: $showQuickNewFolderSheet) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(isKo ? "새 분류 폴더 만들기" : "Create New Folder")
+                    .font(.headline)
+                if let pending = folderPromptTrack {
+                    Text(pending.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                TextField(isKo ? "예: 새벽 재즈, 드라이브, 집중용" : "e.g. Late Night Jazz, Focus, Drive", text: $quickNewFolderName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { commitQuickNewFolder() }
+                HStack {
+                    Spacer()
+                    Button(isKo ? "취소" : "Cancel") {
+                        showQuickNewFolderSheet = false
+                        quickNewFolderName = ""
+                        folderPromptTrack = nil
+                    }
+                    Button(isKo ? "만들고 추가" : "Create & Add") {
+                        commitQuickNewFolder()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(quickNewFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(18)
+            .frame(width: 340)
+        }
+        .sheet(item: $renamingFolder) { folder in
+            VStack(alignment: .leading, spacing: 12) {
+                Text(isKo ? "폴더 이름 변경" : "Rename Folder")
+                    .font(.headline)
+                TextField(isKo ? "새 폴더 이름" : "New folder name", text: $renameFolderDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { commitRenameFolder(folder) }
+                HStack {
+                    Spacer()
+                    Button(isKo ? "취소" : "Cancel") {
+                        renamingFolder = nil
+                        renameFolderDraft = ""
+                    }
+                    Button(isKo ? "저장" : "Save") {
+                        commitRenameFolder(folder)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(renameFolderDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(18)
+            .frame(width: 320)
         }
     }
 
@@ -544,6 +607,17 @@ struct AIPlaylistSettings: View {
 
                     HStack(spacing: 6) {
                         Button {
+                            service.toggleFavorite(track)
+                        } label: {
+                            Image(systemName: service.isFavorited(track) ? "heart.fill" : "heart")
+                                .foregroundStyle(service.isFavorited(track) ? Color.pink : Color.secondary)
+                        }
+                        .controlSize(.small)
+                        .help(isKo ? "하트 표시 (모아듣기에 추가/해제)" : "Like song (add/remove from Liked Songs)")
+
+                        folderAssignMenu(for: track, isKo: isKo, compact: false)
+
+                        Button {
                             if let url = URL(string: track.watchURLString) {
                                 NSWorkspace.shared.open(url)
                             }
@@ -867,14 +941,39 @@ struct AIPlaylistSettings: View {
                             symbol: "location.circle",
                             title: strings.voiceWeatherCityLabel
                         ) {
-                            Picker("", selection: $voice.castConfig.weatherCityID) {
-                                ForEach(AIDJWeatherCity.presets) { city in
-                                    Text(city.displayName(korean: isKo)).tag(city.id)
+                            HStack(spacing: 6) {
+                                Picker("", selection: Binding(
+                                    get: { voice.castConfig.weatherCityID },
+                                    set: { nextCityID in
+                                        locationService.cancelPendingDetection()
+                                        voice.castConfig.weatherCityID = nextCityID
+                                    }
+                                )) {
+                                    if let detected = locationService.lastResolved {
+                                        Text(isKo ? "감지됨: \(detected.nameKo)" : "Detected: \(detected.nameEn)")
+                                            .tag("detected")
+                                    }
+                                    ForEach(AIDJWeatherCity.presets) { city in
+                                        Text(city.displayName(korean: isKo)).tag(city.id)
+                                    }
                                 }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                .frame(width: 165)
+
+                                Button {
+                                    locationService.detectCurrentLocation(applyGlobally: true)
+                                } label: {
+                                    if locationService.isDetecting {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "location.fill")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(isKo ? "현재 위치 자동 감지" : "Detect current location")
                             }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                            .frame(width: 145)
                         }
                     }
                 }
@@ -1514,6 +1613,18 @@ struct AIPlaylistSettings: View {
                             .buttonStyle(.plain)
 
                             Button {
+                                service.toggleFavorite(track)
+                            } label: {
+                                Image(systemName: service.isFavorited(track) ? "heart.fill" : "heart")
+                                    .font(.caption)
+                                    .foregroundStyle(service.isFavorited(track) ? Color.pink : Color.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(isKo ? "하트 표시" : "Like")
+
+                            folderAssignMenu(for: track, isKo: isKo, compact: true)
+
+                            Button {
                                 if let url = URL(string: track.watchURLString) {
                                     NSWorkspace.shared.open(url)
                                 }
@@ -1544,6 +1655,311 @@ struct AIPlaylistSettings: View {
                 }
             }
         }
+    }
+
+    // MARK: - Liked Songs & Classification Folders Card
+
+    private func folderAssignMenu(for track: AIPlaylistTrack, isKo: Bool, compact: Bool) -> some View {
+        let memberIDs = service.folderIDs(containing: track.id)
+        return Menu {
+            if !service.folders.isEmpty {
+                ForEach(service.folders) { folder in
+                    let inFolder = memberIDs.contains(folder.id)
+                    Button {
+                        if inFolder {
+                            service.removeTrack(trackID: track.id, fromFolder: folder.id)
+                        } else {
+                            service.addTrack(track, toFolder: folder.id)
+                        }
+                    } label: {
+                        Label(folder.name, systemImage: inFolder ? "checkmark.circle.fill" : "folder")
+                    }
+                }
+                Divider()
+            }
+            Button {
+                folderPromptTrack = track
+                quickNewFolderName = ""
+                showQuickNewFolderSheet = true
+            } label: {
+                Label(isKo ? "새 폴더 만들어 넣기…" : "New Folder & Add…", systemImage: "folder.badge.plus")
+            }
+        } label: {
+            Image(systemName: memberIDs.isEmpty ? "folder.badge.plus" : "folder.fill")
+                .font(compact ? .caption : .body)
+                .foregroundStyle(memberIDs.isEmpty ? Color.secondary : Color.accentColor)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(isKo ? "분류 폴더에 넣기" : "Add to folder")
+    }
+
+    private func favoritesAndFoldersCard(isKo: Bool) -> some View {
+        SettingsCard(title: strings.favoritesFoldersSection) {
+            // 1. Hearted Favorites collection
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        showFavoritesList.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: showFavoritesList ? "chevron.down" : "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "heart.fill")
+                                .foregroundStyle(.pink)
+                            Text(isKo ? "하트 표시한 곡" : "Liked Songs")
+                                .font(.callout.weight(.semibold))
+                            Text(isKo ? "\(service.favoriteTracks.count)곡" : "\(service.favoriteTracks.count)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button(isKo ? "하트 모아듣기" : "Play Liked") {
+                        service.playFavoriteTracks(startingAt: 0, shuffle: false)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(service.favoriteTracks.isEmpty)
+
+                    Button {
+                        service.playFavoriteTracks(startingAt: 0, shuffle: true)
+                    } label: {
+                        Image(systemName: "shuffle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(service.favoriteTracks.isEmpty)
+                    .help(isKo ? "하트 곡 셔플 재생" : "Shuffle liked songs")
+                }
+
+                if service.favoriteTracks.isEmpty {
+                    Text(isKo ? "듣고 있는 노래나 재생 목록에서 ♥ 버튼을 누르면 여기에 모여 언제든 한 번에 들을 수 있습니다." : "Tap ♥ on any playing or queued track to collect it here for instant playback.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if showFavoritesList {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(service.favoriteTracks.enumerated()), id: \.element.id) { idx, track in
+                            HStack(spacing: 8) {
+                                Button {
+                                    service.playFavoriteTracks(startingAt: idx, shuffle: false)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Text("\(idx + 1)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 18)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(track.title)
+                                                .font(.caption.weight(.medium))
+                                                .lineLimit(1)
+                                            Text(track.artist.isEmpty ? track.channel : track.artist)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                folderAssignMenu(for: track, isKo: isKo, compact: true)
+
+                                Button {
+                                    service.toggleFavorite(track)
+                                } label: {
+                                    Image(systemName: "heart.slash")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(isKo ? "하트 해제" : "Remove like")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.pink.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            // 2. User Classification Folders
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(isKo ? "새 분류 폴더 이름 (예: 재즈, 운동, 집중)…" : "New folder name (e.g. Jazz, Focus, Drive)…", text: $newFolderName)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { createFolderFromField() }
+                    Button(isKo ? "폴더 추가" : "Add Folder") {
+                        createFolderFromField()
+                    }
+                    .controlSize(.small)
+                    .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if service.folders.isEmpty {
+                    Text(isKo ? "분류 폴더를 만들면 재생 중인 곡이나 하트 곡을 폴더별로 정리해 바로 재생할 수 있습니다." : "Create folders to organize tracks by mood or theme and play any folder anytime.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(service.folders) { folder in
+                        let isExpanded = expandedFolderIDs.contains(folder.id)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    if isExpanded {
+                                        expandedFolderIDs.remove(folder.id)
+                                    } else {
+                                        expandedFolderIDs.insert(folder.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        Image(systemName: "folder.fill")
+                                            .foregroundStyle(Color.accentColor)
+                                        Text(folder.name)
+                                            .font(.callout.weight(.medium))
+                                            .lineLimit(1)
+                                        Text(isKo ? "\(folder.tracks.count)곡" : "\(folder.tracks.count)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                Spacer()
+
+                                Button(isKo ? "재생" : "Play") {
+                                    service.playFolder(id: folder.id, startingAt: 0, shuffle: false)
+                                }
+                                .controlSize(.small)
+                                .disabled(folder.tracks.isEmpty)
+
+                                Button {
+                                    service.playFolder(id: folder.id, startingAt: 0, shuffle: true)
+                                } label: {
+                                    Image(systemName: "shuffle")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(folder.tracks.isEmpty)
+
+                                Button {
+                                    renamingFolder = folder
+                                    renameFolderDraft = folder.name
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .help(isKo ? "폴더 이름 변경" : "Rename folder")
+
+                                Button {
+                                    service.deleteFolder(id: folder.id)
+                                    expandedFolderIDs.remove(folder.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                            }
+
+                            if isExpanded {
+                                if folder.tracks.isEmpty {
+                                    Text(isKo ? "비어 있는 폴더입니다. 재생 중인 곡의 폴더 아이콘을 눌러 추가하세요." : "Folder is empty. Use the folder icon on any track to add songs.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.leading, 22)
+                                } else {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        ForEach(Array(folder.tracks.enumerated()), id: \.element.id) { tidx, track in
+                                            HStack(spacing: 8) {
+                                                Button {
+                                                    service.playFolder(id: folder.id, startingAt: tidx, shuffle: false)
+                                                } label: {
+                                                    HStack(spacing: 6) {
+                                                        Text("\(tidx + 1)")
+                                                            .font(.caption2.monospacedDigit())
+                                                            .foregroundStyle(.secondary)
+                                                            .frame(width: 18)
+                                                        VStack(alignment: .leading, spacing: 1) {
+                                                            Text(track.title)
+                                                                .font(.caption)
+                                                                .lineLimit(1)
+                                                            Text(track.artist.isEmpty ? track.channel : track.artist)
+                                                                .font(.caption2)
+                                                                .foregroundStyle(.secondary)
+                                                                .lineLimit(1)
+                                                        }
+                                                        Spacer()
+                                                    }
+                                                    .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+
+                                                Button {
+                                                    service.removeTrack(trackID: track.id, fromFolder: folder.id)
+                                                } label: {
+                                                    Image(systemName: "minus.circle")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                                .buttonStyle(.borderless)
+                                                .help(isKo ? "폴더에서 빼기" : "Remove from folder")
+                                            }
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        }
+                                    }
+                                    .padding(.leading, 18)
+                                }
+                            }
+                        }
+                        .padding(8)
+                        .background(Color.secondary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+            }
+        }
+    }
+
+    private func createFolderFromField() {
+        if let created = service.createFolder(name: newFolderName) {
+            expandedFolderIDs.insert(created.id)
+            newFolderName = ""
+        }
+    }
+
+    private func commitQuickNewFolder() {
+        if let created = service.createFolder(name: quickNewFolderName) {
+            if let track = folderPromptTrack {
+                service.addTrack(track, toFolder: created.id)
+            }
+            expandedFolderIDs.insert(created.id)
+        }
+        showQuickNewFolderSheet = false
+        quickNewFolderName = ""
+        folderPromptTrack = nil
+    }
+
+    private func commitRenameFolder(_ folder: AIPlaylistFolder) {
+        let trimmed = renameFolderDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            service.renameFolder(id: folder.id, newName: trimmed)
+        }
+        renamingFolder = nil
+        renameFolderDraft = ""
     }
 
     // MARK: - Saved Playlists Card

@@ -521,6 +521,8 @@ struct SkyObservatoryConfig: Codable, Equatable {
         }
         copy.clockScale = copy.clockScale.isFinite ? min(max(copy.clockScale, 0.6), 1.5) : 1.0
         copy.clockOpacity = copy.clockOpacity.isFinite ? min(max(copy.clockOpacity, 0.35), 1.0) : 0.92
+        // Never duplicate macOS's built-in Lock Screen clock on Lock Screen snapshots.
+        copy.lockScreenShowClock = false
         return copy
     }
 

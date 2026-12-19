@@ -25,12 +25,18 @@ public struct MetalFrameUniforms {
     public var mediaCropParams = SIMD4<Float>(0.435, 0.468, -0.008, 0.0)
     public var particleParams = SIMD4<Float>(0.25, 120.0, 0.2, 1.0)
     public var flagsC = SIMD4<Float>(1, 1, 0.55, 0)
+    public var earthFX = SIMD4<Float>(1, 0, 0, 0)
     public var planetPos: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (
         .zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero
     )
     public var planetColors: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (
         .zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero
     )
+}
+
+public struct MetalEarthMarker {
+    public var posAndIntensity: SIMD4<Float>
+    public var colorAndKind: SIMD4<Float>
 }
 
 public struct MetalStarVertex {
@@ -70,6 +76,7 @@ public final class MeridianMetalHub {
     public private(set) var asterismLineBuffer: MTLBuffer?
     public private(set) var asterismVertexCount: Int = 0
     public private(set) var terrainBuffer: MTLBuffer?
+    private static let maxEarthMarkers = 64
 
     public private(set) var earthDayTex: MTLTexture?
     public private(set) var earthNightTex: MTLTexture?
@@ -525,6 +532,14 @@ public final class MeridianMetalHub {
             earthCloudTex != nil ? 1 : 0
         )
 
+        let markerCount = Self.packEarthMarkers(settings: settings, liveBundle: liveBundle).count
+        u.earthFX = SIMD4<Float>(
+            settings.showEarthAtmosphere ? 1 : 0,
+            settings.earthSensorMode.shaderCode,
+            Float(min(markerCount, Self.maxEarthMarkers)),
+            0
+        )
+
         // Pack per-mode 9-slot vectors (Orrery planets in mode 3; Live USGS/EONET Earth pulse beacons in modes 1 & 2)
         if settings.mode == .solarSystem {
             let planets = EphemerisEngine.planetPositions(date: date, latDeg: city.lat, lonDeg: city.lon)
@@ -578,10 +593,89 @@ public final class MeridianMetalHub {
         return u
     }
 
+    /// Pure per-frame marker packer for Living Earth / Celestial Sphere GPU fragment inline bytes (2048 B <= 4096 B).
+    public static func packEarthMarkers(
+        settings: MeridianSettings.Snapshot,
+        liveBundle: LiveCosmosBundle
+    ) -> [MetalEarthMarker] {
+        guard settings.mode == .livingEarth || settings.mode == .celestialSphere else { return [] }
+        var packedMarkers: [MetalEarthMarker] = []
+        packedMarkers.reserveCapacity(Self.maxEarthMarkers)
+        func unitPos(_ latDeg: Double, _ lonDeg: Double, intensity: Float) -> SIMD4<Float> {
+            let la = latDeg * EphemerisEngine.deg2rad
+            let lo = lonDeg * EphemerisEngine.deg2rad
+            return SIMD4<Float>(Float(cos(la) * cos(lo)), Float(sin(la)), Float(-cos(la) * sin(lo)), intensity)
+        }
+        if settings.showEarthEvents {
+            for eq in liveBundle.earthquakes.prefix(8) {
+                let intensity = Float(max(0.35, min(1.4, (eq.magnitude - 1.5) / 4.2)))
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(eq.latDeg, eq.lonDeg, intensity: intensity),
+                    colorAndKind: SIMD4<Float>(1.0, 0.58, 0.24, 1.0)
+                ))
+            }
+            for d in liveBundle.globalTelemetry.disasters.prefix(10) where packedMarkers.count < Self.maxEarthMarkers {
+                let rgb: SIMD3<Float>
+                switch d.alertLevel.lowercased() {
+                case "red":    rgb = SIMD3<Float>(1.0, 0.22, 0.28)
+                case "orange": rgb = SIMD3<Float>(1.0, 0.58, 0.18)
+                default:       rgb = SIMD3<Float>(0.36, 0.88, 1.0)
+                }
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(d.latDeg, d.lonDeg, intensity: d.alertLevel.lowercased() == "red" ? 1.25 : 0.85),
+                    colorAndKind: SIMD4<Float>(rgb.x, rgb.y, rgb.z, d.kind == .earthquake ? 1.0 : 2.0)
+                ))
+            }
+            for ev in liveBundle.naturalEvents.prefix(6) where packedMarkers.count < Self.maxEarthMarkers {
+                let rgb: SIMD3<Float> = ev.categoryID == "severeStorms"
+                    ? SIMD3<Float>(0.36, 0.88, 1.0)
+                    : SIMD3<Float>(0.96, 0.36, 0.42)
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(ev.latDeg, ev.lonDeg, intensity: 0.85),
+                    colorAndKind: SIMD4<Float>(rgb.x, rgb.y, rgb.z, 2.0)
+                ))
+            }
+        }
+        if settings.showEarthConflicts {
+            for c in liveBundle.globalTelemetry.conflicts.prefix(10) where packedMarkers.count < Self.maxEarthMarkers {
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(c.latDeg, c.lonDeg, intensity: c.severity == .high ? 1.3 : 0.9),
+                    colorAndKind: SIMD4<Float>(1.0, 0.16, 0.24, 5.0)
+                ))
+            }
+        }
+        if settings.showEarthFlights {
+            for f in liveBundle.globalTelemetry.militaryFlights.prefix(8) where packedMarkers.count < Self.maxEarthMarkers {
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(f.latDeg, f.lonDeg, intensity: 1.0),
+                    colorAndKind: SIMD4<Float>(1.0, 0.82, 0.28, 3.0)
+                ))
+            }
+            for f in liveBundle.globalTelemetry.flights.prefix(12) where packedMarkers.count < Self.maxEarthMarkers {
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(f.latDeg, f.lonDeg, intensity: 0.8),
+                    colorAndKind: SIMD4<Float>(0.38, 0.90, 1.0, 3.0)
+                ))
+            }
+        }
+        if settings.showEarthShips {
+            let liveShips = liveBundle.globalTelemetry.vessels.filter { !$0.isChokepoint }.prefix(6)
+            let corridors = liveBundle.globalTelemetry.vessels.filter { $0.isChokepoint }.prefix(4)
+            for s in Array(liveShips) + Array(corridors) where packedMarkers.count < Self.maxEarthMarkers {
+                packedMarkers.append(MetalEarthMarker(
+                    posAndIntensity: unitPos(s.latDeg, s.lonDeg, intensity: s.isChokepoint ? 0.95 : 0.75),
+                    colorAndKind: SIMD4<Float>(0.22, 0.95, 0.74, 4.0)
+                ))
+            }
+        }
+        return packedMarkers
+    }
+
     public func encodeFrame(
         encoder: MTLRenderCommandEncoder,
         uniforms: inout MetalFrameUniforms,
-        settings: MeridianSettings.Snapshot
+        settings: MeridianSettings.Snapshot,
+        earthMarkers: [MetalEarthMarker] = []
     ) {
         let fallback = fallbackBlackTex
         let bgPipe: MTLRenderPipelineState?
@@ -600,10 +694,25 @@ public final class MeridianMetalHub {
         )
 
         if let bgPipe {
+            let activeMarkerCount = min(earthMarkers.count, Self.maxEarthMarkers)
+            uniforms.earthFX.z = Float(activeMarkerCount)
+            var inlineMarkers = [MetalEarthMarker](
+                repeating: MetalEarthMarker(posAndIntensity: .zero, colorAndKind: .zero),
+                count: Self.maxEarthMarkers
+            )
+            for i in 0..<activeMarkerCount {
+                inlineMarkers[i] = earthMarkers[i]
+            }
             encoder.setRenderPipelineState(bgPipe)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<MetalFrameUniforms>.stride, index: 0)
             if let terrainBuffer {
                 encoder.setFragmentBuffer(terrainBuffer, offset: 0, index: 1)
+            }
+            // Per-frame inline bytes (64 * 32 = 2048 bytes <= 4096-byte Metal limit) eliminates CPU/GPU shared-buffer races.
+            inlineMarkers.withUnsafeBytes { raw in
+                if let base = raw.baseAddress {
+                    encoder.setFragmentBytes(base, length: Self.maxEarthMarkers * MemoryLayout<MetalEarthMarker>.stride, index: 2)
+                }
             }
             encoder.setFragmentTexture(earthDayTex ?? fallback, index: 0)
             encoder.setFragmentTexture(earthNightTex ?? fallback, index: 1)
@@ -692,9 +801,10 @@ public final class MeridianMetalHub {
             issPosition: issPosition
         )
 
+        let earthMarkers = Self.packEarthMarkers(settings: settings, liveBundle: liveBundle)
         guard let cmdBuf = queue.makeCommandBuffer(),
               let encoder = cmdBuf.makeRenderCommandEncoder(descriptor: rpDesc) else { return nil }
-        encodeFrame(encoder: encoder, uniforms: &uniforms, settings: settings)
+        encodeFrame(encoder: encoder, uniforms: &uniforms, settings: settings, earthMarkers: earthMarkers)
         encoder.endEncoding()
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()

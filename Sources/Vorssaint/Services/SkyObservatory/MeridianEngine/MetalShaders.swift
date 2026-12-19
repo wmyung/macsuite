@@ -25,8 +25,14 @@ struct FrameUniforms {
     float4 mediaCropParams;      // x=maskInner, y=maskOuter, z=yShift, w=timelapseBlend
     float4 particleParams;       // x=protonFlux, y=electronFlux, z=flarePower, w=starBrightness
     float4 flagsC;               // x=showLiveClouds, y=showEarthEvents, z=meteorActivity, w=hasCloudTex
-    float4 planetPos[9];         // mode 3: orrery pos (Mercury..Pluto); mode 1/2: live USGS/EONET Earth pulse beacons
-    float4 planetColors[9];      // mode 3: rgb=color, a=radius; mode 1/2: rgb=beaconColor, a=kind (1=quake, 2=eonet)
+    float4 earthFX;              // x=showAtmosphere, y=sensorMode (0=natural,1=NVG,2=FLIR,3=noir), z=markerCount (0..64), w=reserved
+    float4 planetPos[9];         // mode 3: orrery pos (Mercury..Pluto); mode 1/2: legacy fallback beacons
+    float4 planetColors[9];      // mode 3: rgb=color, a=radius; mode 1/2: legacy fallback colors
+};
+
+struct EarthMarkerGPU {
+    float4 posAndIntensity;      // xyz=ECEF unit vector, w=intensity (0.2..1.5)
+    float4 colorAndKind;         // rgb=color, a=kind (1=quake, 2=disaster, 3=flight, 4=vessel, 5=conflict)
 };
 
 struct StarVertexIn {
@@ -462,6 +468,7 @@ fragment float4 horizonSkyFragment(
 fragment float4 livingEarthFragment(
     FullscreenOut in [[stage_in]],
     constant FrameUniforms &u [[buffer(0)]],
+    constant EarthMarkerGPU *markers [[buffer(2)]],
     texture2d<float> earthDayTex     [[texture(0)]],
     texture2d<float> earthNightTex   [[texture(1)]],
     texture2d<float> liveFeedTex     [[texture(2)]],
@@ -495,6 +502,9 @@ fragment float4 livingEarthFragment(
     float  showCld  = u.flagsC.x;
     float  showEvs  = u.flagsC.y;
     float  hasCld   = u.flagsC.w;
+    float  showAtm  = u.earthFX.x;
+    int    sensorMode = int(u.earthFX.y + 0.5);
+    int    markerCount = clamp(int(u.earthFX.z + 0.5), 0, 64);
 
     float2 ndc = float2(in.uv.x * 2.0 - 1.0, (1.0 - in.uv.y) * 2.0 - 1.0);
     float aspect = viewport.x / max(1.0, viewport.y);
@@ -535,7 +545,7 @@ fragment float4 livingEarthFragment(
     float b = dot(camPos, rayDir);
     float c = dot(camPos, camPos) - 1.0;
     float disc = b * b - c;
-    float cAtm = dot(camPos, camPos) - 1.10 * 1.10;
+    float cAtm = dot(camPos, camPos) - 1.145 * 1.145;
     float discAtm = b * b - cAtm;
 
     float sxEcef =  cg * sunEq.x + sg * sunEq.y;
@@ -565,32 +575,54 @@ fragment float4 livingEarthFragment(
         float spec = pow(max(0.0, dot(n, halfVec)), 48.0) * smoothstep(0.05, 0.45, ndl);
         float oceanMask = smoothstep(0.04, 0.14, dayTex.b - max(dayTex.r, dayTex.g) * 0.85);
 
-        // Live NASA VIIRS Infrared Global Cloud Layer + Cloud Drop Shadow
+        // Live NASA VIIRS Infrared Global Cloud Layer + Animated Trade-Wind Relief & Drop Shadow
         float cloudVal = 0.0;
         float cloudShadow = 0.0;
-        if (showCld > 0.5 && hasCld > 0.5) {
-            float windShift = time * 0.00028;
-            cloudVal = earthCloudTex.sample(linWrap, float2(uCoord + windShift, vCoord)).r;
-            cloudShadow = earthCloudTex.sample(linWrap, float2(uCoord + windShift - 0.0035, vCoord + 0.0025)).r;
+        if (showCld > 0.5) {
+            float windShift = time * 0.00032;
+            float2 cldUV = float2(uCoord + windShift, vCoord);
+            float procWarp = fbm(float2(lon * 2.6 + time * 0.006, lat * 3.2));
+            float procCld = smoothstep(0.46, 0.82, fbm(float2(lon * 3.4 + procWarp * 1.15 + time * 0.004, lat * 4.0))) * 0.72;
+            if (hasCld > 0.5) {
+                float texCld = earthCloudTex.sample(linWrap, cldUV).r;
+                float texShd = earthCloudTex.sample(linWrap, cldUV + float2(-0.0045, 0.0032)).r;
+                // Preserve crisp satellite clouds while gently lifting thin decks so Earth always shows rich cloud cover
+                cloudVal = clamp(max(texCld * 1.12, texCld * 0.75 + procCld * 0.35), 0.0, 1.0);
+                cloudShadow = clamp(max(texShd * 1.05, procCld * 0.45), 0.0, 1.0);
+            } else {
+                cloudVal = procCld;
+                cloudShadow = smoothstep(0.46, 0.82, fbm(float2((lon - 0.025) * 3.4 + procWarp * 1.15 + time * 0.004, (lat - 0.018) * 4.0))) * 0.65;
+            }
         }
 
-        float shadowAtten = 1.0 - cloudShadow * 0.36 * dayMix;
-        float3 litDay = dayTex * (0.14 + 1.08 * max(0.0, ndl)) * shadowAtten
-                      + float3(0.95, 0.92, 0.86) * spec * oceanMask * (1.0 - cloudVal * 0.85) * 0.38;
-        float3 cityLights = pow(nightTex, 1.28) * float3(1.22, 0.96, 0.64) * 1.55 * (1.0 - cloudVal * 0.52);
-        float3 litNight = dayTex * 0.042 + float3(0.010, 0.018, 0.036) + cityLights;
+        float shadowAtten = 1.0 - cloudShadow * 0.38 * dayMix;
+        float3 litDay = dayTex * (0.14 + 1.10 * max(0.0, ndl)) * shadowAtten
+                      + float3(0.95, 0.92, 0.86) * spec * oceanMask * (1.0 - cloudVal * 0.88) * 0.42;
+        float3 cityLights = pow(nightTex, 1.25) * float3(1.24, 0.96, 0.64) * 1.62 * (1.0 - cloudVal * 0.48);
+        float3 litNight = dayTex * 0.045 + float3(0.010, 0.018, 0.038) + cityLights;
         float3 earthCol = mix(litNight, litDay, dayMix);
 
-        // Composite illuminated 3D clouds (crisp sunlit white, warm rose-gold terminator, soft moonlit indigo at night)
+        // Composite volumetric illuminated 3D clouds (crisp sunlit white, warm rose-gold terminator, soft moonlit night clouds)
         if (cloudVal > 0.02) {
-            float3 cloudDayCol   = float3(0.96, 0.97, 0.99) * (0.24 + 0.92 * max(0.0, ndl));
-            float3 cloudNightCol = float3(0.06, 0.09, 0.16) + cityLights * 0.18;
+            float3 cloudDayCol   = float3(0.97, 0.98, 1.00) * (0.28 + 0.94 * max(0.0, ndl));
+            float3 cloudNightCol = float3(0.08, 0.12, 0.22) + cityLights * 0.20;
             float3 cloudCol = mix(cloudNightCol, cloudDayCol, smoothstep(-0.14, 0.18, ndl));
-            cloudCol += float3(0.95, 0.56, 0.34) * twilightBand * 0.42;
-            earthCol = mix(earthCol, cloudCol, clamp(cloudVal * 0.88, 0.0, 0.92));
+            cloudCol += float3(0.98, 0.58, 0.34) * twilightBand * 0.48;
+            earthCol = mix(earthCol, cloudCol, clamp(cloudVal * 0.92, 0.0, 0.95));
         }
 
-        earthCol += float3(0.86, 0.40, 0.20) * twilightBand * 0.15;
+        // Rich multi-layer Rayleigh & Mie Atmospheric Aerial Perspective on Earth's surface
+        if (showAtm > 0.5) {
+            earthCol += float3(0.92, 0.44, 0.22) * twilightBand * 0.22;
+            float ndv = max(0.0, dot(n, viewDir));
+            float aerialHaze = pow(1.0 - ndv, 2.2) * smoothstep(-0.18, 0.55, ndl);
+            float3 rayleighCol = mix(float3(0.24, 0.54, 0.98), float3(0.54, 0.84, 1.0), smoothstep(0.0, 0.65, ndl));
+            earthCol = mix(earthCol, rayleighCol, clamp(aerialHaze * 0.42, 0.0, 0.52));
+            float sharpLimb = pow(1.0 - ndv, 4.4);
+            float3 limbCol = mix(float3(0.16, 0.40, 0.82), float3(0.48, 0.82, 1.0), smoothstep(-0.25, 0.45, ndl));
+            earthCol += limbCol * sharpLimb * 1.15;
+            earthCol += float3(1.0, 0.56, 0.28) * pow(1.0 - ndv, 3.2) * twilightBand * 0.48;
+        }
 
         // Live NOAA OVATION Aurora Oval Texture
         if (showAu > 0.5) {
@@ -610,28 +642,67 @@ fragment float4 livingEarthFragment(
             earthCol += auGlow * smoothstep(0.06, 0.65, auVal) * (0.45 + 0.78 * nightWeight);
         }
 
-        // Live USGS Earthquake Seismic Ripples & NASA EONET Volcano/Storm Beacons
-        if (showEvs > 0.5) {
-            for (int i = 0; i < 9; i++) {
-                float kind = u.planetColors[i].a;
-                if (kind < 0.5) continue;
-                float3 evPos = normalize(u.planetPos[i].xyz);
-                float intensity = clamp(u.planetPos[i].w, 0.2, 1.5);
-                float evAng = acos(clamp(dot(n, evPos), -1.0, 1.0));
-                if (evAng < 0.14) {
-                    float3 evCol = u.planetColors[i].rgb;
+        // Apply optional tactical sensor look BEFORE drawing crisp luminous live markers!
+        if (sensorMode == 1) {
+            // Night Vision (NVG) phosphor green
+            float lum = dot(earthCol, float3(0.299, 0.587, 0.114));
+            float grain = (hash21(in.uv * viewport + fract(time * 7.3)) - 0.5) * 0.045;
+            earthCol = float3(0.06, 0.94, 0.34) * pow(clamp(lum * 1.45 + grain, 0.0, 1.0), 0.85);
+        } else if (sensorMode == 2) {
+            // Thermal (FLIR) ironbow palette
+            float heat = clamp(dot(earthCol, float3(0.35, 0.45, 0.20)) * 1.35 + cloudVal * 0.22 + length(cityLights) * 0.35, 0.0, 1.0);
+            float3 c0 = float3(0.04, 0.02, 0.16);
+            float3 c1 = float3(0.46, 0.08, 0.52);
+            float3 c2 = float3(0.92, 0.34, 0.10);
+            float3 c3 = float3(1.00, 0.95, 0.62);
+            if (heat < 0.33) earthCol = mix(c0, c1, heat / 0.33);
+            else if (heat < 0.66) earthCol = mix(c1, c2, (heat - 0.33) / 0.33);
+            else earthCol = mix(c2, c3, (heat - 0.66) / 0.34);
+        } else if (sensorMode == 3) {
+            // Noir tactical monochrome
+            float lum = dot(earthCol, float3(0.299, 0.587, 0.114));
+            float hi = smoothstep(0.04, 0.94, lum);
+            earthCol = float3(hi * 0.88, hi * 0.91, hi * 0.96);
+        }
+
+        // 64-slot Live Global Earth Telemetry Beacons (USGS Quakes, GDACS/EONET Disasters, ADS-B Flights, Maritime AIS, Global Conflicts)
+        for (int i = 0; i < markerCount; i++) {
+            float kind = markers[i].colorAndKind.a;
+            if (kind < 0.5) continue;
+            float3 evPos = normalize(markers[i].posAndIntensity.xyz);
+            float intensity = clamp(markers[i].posAndIntensity.w, 0.2, 1.5);
+            float evAng = acos(clamp(dot(n, evPos), -1.0, 1.0));
+            if (evAng < 0.12) {
+                float3 evCol = markers[i].colorAndKind.rgb;
+                if (kind < 1.5) {
+                    // 1: Expanding concentric USGS/GDACS seismic wave ring
+                    float coreDot = smoothstep(0.015, 0.006, evAng);
+                    float phase = fract(time * 0.38 + float(i) * 0.23);
+                    float ringR = 0.014 + phase * (0.062 * intensity);
+                    float ring = exp(-pow((evAng - ringR) / 0.0055, 2.0)) * (1.0 - phase);
+                    earthCol += evCol * (coreDot * 0.95 + ring * 0.88);
+                } else if (kind < 2.5) {
+                    // 2: NASA EONET / UN GDACS Wildfire, Volcano, Cyclone, Flood beacon
+                    float coreDot = smoothstep(0.015, 0.006, evAng);
+                    float halo = exp(-pow((evAng - 0.028) / 0.0085, 2.0)) * (0.55 + 0.45 * sin(time * 2.1 + float(i)));
+                    earthCol += evCol * (coreDot * 0.98 + halo * 0.72);
+                } else if (kind < 3.5) {
+                    // 3: Live Aircraft / Military ADS-B transponder ping
+                    float coreDot = smoothstep(0.011, 0.004, evAng);
+                    float glint = exp(-pow(evAng / 0.018, 2.0)) * 0.55;
+                    earthCol = mix(earthCol, evCol, clamp(coreDot * 0.95 + glint * 0.55, 0.0, 1.0));
+                } else if (kind < 4.5) {
+                    // 4: Live Maritime Vessel / Strategic Strait Hub
+                    float coreDot = smoothstep(0.011, 0.0045, evAng);
+                    float wake = exp(-pow((evAng - 0.020) / 0.006, 2.0)) * 0.42;
+                    earthCol = mix(earthCol, evCol, clamp(coreDot * 0.90 + wake * 0.50, 0.0, 1.0));
+                } else {
+                    // 5: Global Conflict / Crisis Radar Alert Beacon (crimson dual pulse)
                     float coreDot = smoothstep(0.016, 0.007, evAng);
-                    if (kind < 1.5) {
-                        // Expanding concentric USGS seismic wave ring
-                        float phase = fract(time * 0.38 + float(i) * 0.27);
-                        float ringR = 0.015 + phase * (0.065 * intensity);
-                        float ring = exp(-pow((evAng - ringR) / 0.006, 2.0)) * (1.0 - phase);
-                        earthCol += evCol * (coreDot * 0.95 + ring * 0.85);
-                    } else {
-                        // NASA EONET pulsing beacon (volcano / severe storm / wildfire)
-                        float halo = exp(-pow((evAng - 0.028) / 0.009, 2.0)) * (0.55 + 0.45 * sin(time * 2.0 + float(i)));
-                        earthCol += evCol * (coreDot * 0.95 + halo * 0.65);
-                    }
+                    float pulse = fract(time * 0.52 + float(i) * 0.31);
+                    float ring1 = exp(-pow((evAng - (0.016 + pulse * 0.055)) / 0.005, 2.0)) * (1.0 - pulse);
+                    float ring2 = exp(-pow((evAng - 0.024) / 0.006, 2.0)) * (0.6 + 0.4 * sin(time * 3.0 + float(i)));
+                    earthCol += evCol * (coreDot * 1.10 + ring1 * 0.95 + ring2 * 0.55);
                 }
             }
         }
@@ -651,13 +722,20 @@ fragment float4 livingEarthFragment(
             earthCol = mix(earthCol, float3(0.45, 0.94, 1.0), clamp(issDot + issHalo * 0.60, 0.0, 1.0));
         }
 
-        float fresnel = pow(1.0 - max(0.0, dot(n, viewDir)), 3.0);
-        float3 rimCol = mix(float3(0.14, 0.34, 0.68), float3(0.42, 0.76, 1.0), smoothstep(-0.22, 0.45, ndl));
-        earthCol += rimCol * fresnel * 0.86;
         col = earthCol;
-    } else if (discAtm > 0.0) {
+    } else if (discAtm > 0.0 && showAtm > 0.5) {
+        // Luminous outer Rayleigh atmosphere halo extending gracefully into space
         float closest = sqrt(max(0.0, dot(camPos, camPos) - b * b));
-        col += float3(0.28, 0.62, 1.0) * exp(-max(0.0, closest - 1.0) * 22.0) * 0.48;
+        float3 limbPos = normalize(camPos + rayDir * (-b));
+        float sunSide = smoothstep(-0.35, 0.55, dot(limbPos, sunDirYUp));
+        float alt = max(0.0, closest - 1.0);
+        float innerGlow = exp(-alt * 28.0) * (0.35 + 0.95 * sunSide);
+        float outerGlow = exp(-alt * 11.5) * (0.12 + 0.42 * sunSide);
+        float3 atmCol = mix(float3(0.18, 0.46, 0.92), float3(0.42, 0.78, 1.0), sunSide);
+        if (sensorMode == 1) atmCol = float3(0.12, 0.92, 0.40);
+        else if (sensorMode == 2) atmCol = float3(0.90, 0.36, 0.16);
+        else if (sensorMode == 3) atmCol = float3(0.75, 0.80, 0.88);
+        col += atmCol * (innerGlow * 0.68 + outerGlow * 0.38);
     }
 
     // Translucent Armillary Celestial Sphere Shell (Mode 2)

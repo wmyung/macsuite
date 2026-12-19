@@ -481,9 +481,14 @@ struct MetalSkyRepresentable: NSViewRepresentable {
                 issPosition: appCoordinator.issPosition
             )
 
+            let earthMarkers = MeridianMetalHub.packEarthMarkers(
+                settings: settingsSnap,
+                liveBundle: appCoordinator.liveBundle
+            )
+
             guard let cmdBuf = queue.makeCommandBuffer(),
                   let encoder = cmdBuf.makeRenderCommandEncoder(descriptor: rpDesc) else { return }
-            hub.encodeFrame(encoder: encoder, uniforms: &uniforms, settings: settingsSnap)
+            hub.encodeFrame(encoder: encoder, uniforms: &uniforms, settings: settingsSnap, earthMarkers: earthMarkers)
             encoder.endEncoding()
             cmdBuf.present(drawable)
             cmdBuf.commit()
@@ -788,8 +793,14 @@ struct MeridianObservatoryCompositeView: View {
                     Text(sw.kpValue.map { String(format: "Kp %.1f (%@)", $0, sw.geomagneticScale) } ?? "Kp —")
                     Text(sw.solarWindSpeedValue.map { String(format: "SW %d km/s", Int($0)) } ?? "SW —")
                     Text(sw.bzValue.map { String(format: "Bz %+.1f nT", $0) } ?? "Bz —")
-                    if activeMode == .livingEarth && s.showEarthEvents && !coordinator.liveBundle.earthquakes.isEmpty {
-                        Text("USGS \(coordinator.liveBundle.earthquakes.count) · EONET \(coordinator.liveBundle.naturalEvents.count)")
+                    if activeMode == .livingEarth {
+                        let gt = coordinator.liveBundle.globalTelemetry
+                        let disasterTotal = coordinator.liveBundle.naturalEvents.count + gt.totalDisastersCount
+                        let eqCount = coordinator.liveBundle.earthquakes.count
+                        let shipPart = gt.aisLiveOK
+                            ? "⚓ \(gt.liveAISVesselsCount) AIS"
+                            : (ko ? "⚓ \(gt.maritimeCorridorsCount) 항로" : "⚓ \(gt.maritimeCorridorsCount) lanes")
+                        Text("✈ \(gt.totalFlightsCount) · \(shipPart) · ⚠ \(gt.totalConflictsCount) · 🌋 \(disasterTotal) · M \(eqCount)")
                     } else if s.showISSTrack {
                         Text(String(format: "ISS %.1f°, %.1f°", coordinator.issPosition.latitudeDeg, coordinator.issPosition.longitudeDeg))
                     }

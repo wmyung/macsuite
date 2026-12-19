@@ -202,8 +202,17 @@ final class MeridianObservatoryCoordinator {
                 self.isRefreshingFeeds = false
                 self.activeRefreshTask = nil
             }
-            let fetched = await LiveSpaceFeedService.shared.refreshAll()
+            let city = self.settings.currentCity
+            async let spaceTask = LiveSpaceFeedService.shared.refreshAll()
+            async let globalTask = GlobalEarthTelemetryService.shared.fetchGlobalBundle(
+                observerLat: city.lat,
+                observerLon: city.lon,
+                includeRegionalFlights: self.settings.state.showEarthFlights
+            )
+            var fetched = await spaceTask
+            let globalTelemetry = await globalTask
             guard !Task.isCancelled else { return }
+            fetched.globalTelemetry = globalTelemetry
             self.liveBundle = fetched
             self.metalHub.updateAuroraGrid(fetched.spaceWeather.auroraGrid)
             CosmicSoundscapeEngine.shared.updateTelemetry(
@@ -211,6 +220,9 @@ final class MeridianObservatoryCoordinator {
                 kpIndex: fetched.spaceWeather.kpIndex
             )
             self.recomputeDerivedAstronomy()
+            if self.settings.state.mode == .livingEarth || self.settings.state.mode == .celestialSphere {
+                self.onVisualChange?()
+            }
         }
         activeRefreshTask = task
         await task.value
@@ -453,9 +465,18 @@ final class MeridianObservatoryCoordinator {
         Task { await refreshTerrainForCurrentCity() }
     }
 
-    func setCustomCoordinates(lat: Double, lon: Double) {
-        settings.state.customLatDeg = max(-89.9, min(89.9, lat))
-        settings.state.customLonDeg = max(-180.0, min(180.0, lon))
+    func setCustomCoordinates(lat: Double, lon: Double, nameKo: String? = nil, nameEn: String? = nil) {
+        let safeLat = max(-89.9, min(89.9, lat))
+        let safeLon = max(-180.0, min(180.0, lon))
+        let district = MacSuiteLocationSupport.nearestKoreanDistrict(latitude: safeLat, longitude: safeLon)
+        settings.state.customLatDeg = safeLat
+        settings.state.customLonDeg = safeLon
+        settings.state.customNameKo = nameKo?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? nameKo!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (district?.nameKo ?? "")
+        settings.state.customNameEn = nameEn?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? nameEn!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (district?.nameEn ?? "")
         settings.state.useCustomCoords = true
         recomputeDerivedAstronomy()
         onVisualChange?()

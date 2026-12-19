@@ -1040,14 +1040,48 @@ vec3 refr(vec3 d){
     P.scene.add(P.axis);
 
     // Real-time 3D Earth (Blue Marble + Black Marble night lights + atmospheric Fresnel rim)
-    P.earthMat = litMaterial(TEX.earth, { amb: 0.08, rim: 0.95, rimCol: 0x62a4ff, night: TEX.night, gain: 1.15 });
+    P.earthMat = litMaterial(TEX.earth, { amb: 0.08, rim: 1.08, rimCol: 0x6cb4ff, night: TEX.night, gain: 1.16 });
     P.earth = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 64), P.earthMat);
     P.scene.add(P.earth);
 
-    P.atm = new THREE.Mesh(new THREE.SphereGeometry(1.058, 64, 32), new THREE.ShaderMaterial({
+    // Volumetric rotating 3D Cloud Deck around Earth (day/sunset/night illumination)
+    P.cloudMat = new THREE.ShaderMaterial({
+      uniforms: { uSun: P.earthMat.uniforms.uSun, uTime: { value: 0 } },
+      vertexShader: 'varying vec3 vN; varying vec3 vLocal; void main(){ vLocal = normalize(position); vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `
+        uniform vec3 uSun;
+        uniform float uTime;
+        varying vec3 vN;
+        varying vec3 vLocal;
+        float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i), h21(i+vec2(1.,0.)), f.x), mix(h21(i+vec2(0.,1.)), h21(i+vec2(1.,1.)), f.x), f.y); }
+        float fbm(vec2 p){ float v=0., a=0.5; mat2 m = mat2(0.8,-0.6,0.6,0.8); for(int i=0;i<5;i++){ v += a*n2(p); p = m*p*2.02 + vec2(17.1, 31.7); a *= 0.5; } return v; }
+        void main(){
+          float lat = asin(clamp(vLocal.y, -1.0, 1.0));
+          float lon = atan(-vLocal.z, vLocal.x);
+          float w = fbm(vec2(lon * 2.4 + uTime * 0.004, lat * 3.0));
+          float c = smoothstep(0.45, 0.80, fbm(vec2(lon * 3.3 + w * 1.15 + uTime * 0.003, lat * 3.8)));
+          if (c < 0.03) discard;
+          float ndl = dot(normalize(vN), normalize(uSun));
+          float dayMix = smoothstep(-0.14, 0.20, ndl);
+          float twi = exp(-pow((ndl - 0.015) / 0.06, 2.0));
+          vec3 dayCol = vec3(0.96, 0.98, 1.0) * (0.28 + 0.92 * max(0.0, ndl));
+          vec3 nightCol = vec3(0.07, 0.11, 0.20);
+          vec3 col = mix(nightCol, dayCol, dayMix) + vec3(0.98, 0.56, 0.34) * twi * 0.45;
+          gl_FragColor = vec4(col, c * 0.78);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+    });
+    P.clouds = new THREE.Mesh(new THREE.SphereGeometry(1.014, 96, 48), P.cloudMat);
+    P.earth.add(P.clouds);
+
+    // Rich multi-layer Rayleigh Atmospheric Scattering Halo
+    P.atm = new THREE.Mesh(new THREE.SphereGeometry(1.088, 64, 32), new THREE.ShaderMaterial({
       uniforms: { uSun: P.earthMat.uniforms.uSun },
       vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position,1.0); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: 'uniform vec3 uSun; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.35); float l = 0.28 + 0.72 * smoothstep(-0.3, 0.5, dot(normalize(vN), normalize(uSun))); gl_FragColor = vec4(vec3(0.35, 0.62, 1.0) * f * l * 0.95, 1.0); }',
+      fragmentShader: 'uniform vec3 uSun; varying vec3 vN; varying vec3 vV; void main(){ vec3 n = normalize(vN); vec3 v = normalize(vV); float f = pow(1.0 - abs(dot(n, v)), 2.2); float ndl = dot(n, normalize(uSun)); float l = 0.26 + 0.82 * smoothstep(-0.32, 0.52, ndl); float twi = exp(-pow((ndl - 0.02) / 0.10, 2.0)); vec3 col = mix(vec3(0.24, 0.56, 1.0), vec3(0.50, 0.82, 1.0), smoothstep(0.0, 0.6, ndl)) + vec3(0.95, 0.52, 0.26) * twi * 0.32; gl_FragColor = vec4(col * f * l * 1.15, 1.0); }',
       side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
@@ -1346,6 +1380,10 @@ vec3 refr(vec3 d){
     setMat(P.date, SM);
 
     P.earth.rotation.y = st.gmst * D2R;
+    if (P.cloudMat) {
+      P.cloudMat.uniforms.uTime.value = now / 1000;
+      P.clouds.rotation.y = (now / 1000) * 0.0028;
+    }
     const lat = CFG.lat * D2R, lon = CFG.lon * D2R;
     const nrm = new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon));
     P.obs.position.copy(nrm);

@@ -164,6 +164,20 @@ struct AIPlaylistSavedList: Identifiable, Codable, Equatable {
     let tracks: [AIPlaylistTrack]
 }
 
+struct AIPlaylistFolder: Identifiable, Codable, Equatable {
+    let id: UUID
+    var name: String
+    let createdAt: Date
+    var tracks: [AIPlaylistTrack]
+
+    init(id: UUID = UUID(), name: String, createdAt: Date = Date(), tracks: [AIPlaylistTrack] = []) {
+        self.id = id
+        self.name = name
+        self.createdAt = createdAt
+        self.tracks = tracks
+    }
+}
+
 struct YouTubeSearchCandidate: Equatable {
     let videoID: String
     let title: String
@@ -1960,5 +1974,98 @@ enum AIPlaylistSupport {
             idx = text.index(after: idx)
         }
         return nil
+    }
+
+    // MARK: - Hearted Favorites & Classification Folders
+
+    static let maxFavoriteTracks = 1000
+    static let maxFolders = 60
+    static let maxTracksPerFolder = 500
+
+    static func sanitizedFolderName(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(40))
+    }
+
+    static func toggleFavorite(track: AIPlaylistTrack, in list: [AIPlaylistTrack]) -> (tracks: [AIPlaylistTrack], isNowFavorited: Bool) {
+        if let idx = list.firstIndex(where: { $0.id == track.id }) {
+            var next = list
+            next.remove(at: idx)
+            return (next, false)
+        } else {
+            // Preserve existing favorites instead of silently evicting older tracks when at capacity.
+            guard list.count < maxFavoriteTracks else {
+                return (list, false)
+            }
+            var next = list
+            next.insert(track, at: 0)
+            return (next, true)
+        }
+    }
+
+    static func addTrack(_ track: AIPlaylistTrack, toFolder folderID: UUID, in folders: [AIPlaylistFolder]) -> [AIPlaylistFolder] {
+        var next = folders
+        guard let idx = next.firstIndex(where: { $0.id == folderID }) else { return next }
+        if !next[idx].tracks.contains(where: { $0.id == track.id }) {
+            // Preserve existing tracks in the folder instead of silently evicting older items when at capacity.
+            guard next[idx].tracks.count < maxTracksPerFolder else {
+                return next
+            }
+            next[idx].tracks.insert(track, at: 0)
+        }
+        return next
+    }
+
+    static func removeTrack(trackID: String, fromFolder folderID: UUID, in folders: [AIPlaylistFolder]) -> [AIPlaylistFolder] {
+        var next = folders
+        guard let idx = next.firstIndex(where: { $0.id == folderID }) else { return next }
+        next[idx].tracks.removeAll { $0.id == trackID }
+        return next
+    }
+
+    static func createFolder(named rawName: String, in folders: [AIPlaylistFolder]) -> (folders: [AIPlaylistFolder], created: AIPlaylistFolder?) {
+        guard let clean = sanitizedFolderName(rawName) else { return (folders, nil) }
+        if let existing = folders.first(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
+            return (folders, existing)
+        }
+        guard folders.count < maxFolders else { return (folders, nil) }
+        let folder = AIPlaylistFolder(name: clean)
+        var next = folders
+        next.insert(folder, at: 0)
+        return (next, folder)
+    }
+
+    static func renameFolder(id: UUID, newName rawName: String, in folders: [AIPlaylistFolder]) -> [AIPlaylistFolder] {
+        guard let clean = sanitizedFolderName(rawName) else { return folders }
+        var next = folders
+        guard let idx = next.firstIndex(where: { $0.id == id }) else { return folders }
+        if next.enumerated().contains(where: { $0.offset != idx && $0.element.name.caseInsensitiveCompare(clean) == .orderedSame }) {
+            return folders
+        }
+        next[idx].name = clean
+        return next
+    }
+
+    static func deleteFolder(id: UUID, in folders: [AIPlaylistFolder]) -> [AIPlaylistFolder] {
+        folders.filter { $0.id != id }
+    }
+
+    static func encodeFavoriteTracks(_ tracks: [AIPlaylistTrack]) -> Data? {
+        try? JSONEncoder().encode(tracks)
+    }
+
+    static func decodeFavoriteTracks(_ data: Data?) -> [AIPlaylistTrack] {
+        guard let data, let decoded = try? JSONDecoder().decode([AIPlaylistTrack].self, from: data) else { return [] }
+        return Array(decoded.prefix(maxFavoriteTracks))
+    }
+
+    static func encodeFolders(_ folders: [AIPlaylistFolder]) -> Data? {
+        try? JSONEncoder().encode(folders)
+    }
+
+    static func decodeFolders(_ data: Data?) -> [AIPlaylistFolder] {
+        guard let data, let decoded = try? JSONDecoder().decode([AIPlaylistFolder].self, from: data) else { return [] }
+        return Array(decoded.prefix(maxFolders))
     }
 }
