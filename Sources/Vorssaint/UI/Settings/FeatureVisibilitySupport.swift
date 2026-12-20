@@ -8,7 +8,7 @@ import Foundation
 /// below and the unit tests can reason about pages without pulling UI in.
 enum SettingsPage: Hashable {
     case general, features, energy, monitor
-    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, cloudDriveMount, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer, skyObservatory, voiceDictation, presentationTools, appLock, deskHub, notch, notchMascot
+    case mouse, switcher, dock, keyDebounce, superKey, tailIME, keyboardMapper, cutPaste, autoQuit, quitProtection, cleaner, uninstaller, urlCleaner, homebrew, appUpdates, media, clipboard, windowLayout, shelf, quickTools, textSnippets, screenshot, radialMenu, commandBar, killProcess, portManager, menuBarOrganizer, displayMode, bluetoothAudio, tailscaleQuick, tailscaleFileShare, cloudDriveMount, qrCodeGenerator, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer, skyObservatory, voiceDictation, presentationTools, appLock, deskHub, wifiOptimizer, notch, notchMascot
     case shortcuts, advanced, about, releaseNotes
 }
 
@@ -433,6 +433,7 @@ extension AppFeature {
         case .presentationTools: return FeatureSettingsDestination(.presentationTools)
         case .appLock: return FeatureSettingsDestination(.appLock)
         case .deskHub: return FeatureSettingsDestination(.deskHub)
+        case .wifiOptimizer: return FeatureSettingsDestination(.wifiOptimizer)
         case .homebrew: return FeatureSettingsDestination(.homebrew)
         case .appUpdates: return FeatureSettingsDestination(.appUpdates)
         case .screenshot:
@@ -520,6 +521,7 @@ enum FeatureVisibilitySupport {
         case .presentationTools: return [.presentationTools]
         case .appLock: return [.appLock]
         case .deskHub: return [.deskHub]
+        case .wifiOptimizer: return [.wifiOptimizer]
         case .keyDebounce: return [.keyboardDebounce]
         case .superKey: return [.superKey]
         case .tailIME: return [.tailIME]

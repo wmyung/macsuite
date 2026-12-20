@@ -748,6 +748,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/DeskHub/DeskHubSupport.swift
         Sources/Vorssaint/Services/DeskHub/DeskHubWebUI.swift
         Sources/Vorssaint/Core/DeskHubStrings.swift
+        Sources/Vorssaint/Services/Network/WiFiOptimizerSupport.swift
+        Sources/Vorssaint/Core/WiFiOptimizerStrings.swift
         Sources/Vorssaint/Services/Location/MacSuiteLocationSupport.swift
         Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/FeedHealthState.swift
         Sources/Vorssaint/Services/SkyObservatory/MeridianEngine/GlobalEarthTelemetryService.swift

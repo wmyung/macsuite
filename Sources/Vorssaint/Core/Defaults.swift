@@ -1241,6 +1241,10 @@ enum DefaultsKey {
     static let deskHubEnabled = "deskHubEnabled"
     static let deskHubConfig = "deskHubConfig"
 
+    // Wi-Fi Optimizer & Signal Guard
+    static let wifiOptimizerEnabled = "wifiOptimizerEnabled"
+    static let wifiOptimizerConfig = "wifiOptimizerConfig"
+
     // Universal Mouse & Bluetooth Controller Profiles + Continuous Thumb-Wheel Zoom
     static let mouseControlRules = "mouseControlRules"
     static let mouseThumbWheelZoomSettings = "mouseThumbWheelZoomSettings"
@@ -1775,6 +1779,7 @@ enum Defaults {
         DefaultsKey.appLockEnabled: false,
         DefaultsKey.appLockNowShortcut: GlobalShortcut.appLockNowDefault.storageValue,
         DefaultsKey.deskHubEnabled: false,
+        DefaultsKey.wifiOptimizerEnabled: false,
         DefaultsKey.notchAgentsEnabled: false,
         DefaultsKey.notchAgentsClaude: true,
         DefaultsKey.notchAgentsClaudeProfile: "",

@@ -562,6 +562,19 @@ enum CommandBarCatalog {
                     DeskHubService.shared.updateConfig { $0.enabled.toggle() }
                 }))
         }
+        if AppFeature.wifiOptimizer.isAvailable {
+            let wo = FeatureStrings.wifiOptimizer(language)
+            entries.append(CommandBarEntry(
+                id: "action.optimizeWiFi",
+                title: wo.commandOptimizeWiFi,
+                subtitle: area(.wifiOptimizer, under: wo.pageTitle),
+                keywords: [wo.pageTitle, wo.commandOptimizeWiFi, "wifi", "wi-fi", "roaming", "dns", "captive", "와이파이", "최적화", "로밍", "연결 복구"].joined(separator: " "),
+                icon: .symbol("wifi.router"),
+                isActive: WiFiOptimizerService.shared.config.enabled,
+                run: { _ in
+                    WiFiOptimizerService.shared.runOptimizeAndHeal(triggeredAutomatically: false)
+                }))
+        }
         if AppFeature.cleaner.isAvailable {
             let dc = FeatureStrings.devCache(language)
             entries.append(CommandBarEntry(

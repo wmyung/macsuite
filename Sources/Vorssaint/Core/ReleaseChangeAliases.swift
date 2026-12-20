@@ -148,6 +148,7 @@ enum ReleaseChangeAliases {
         case .presentationTools: return ["presentation tools", "screen annotation", "cursor spotlight", "window focus dim"]
         case .appLock: return ["app lock", "touch id", "biometric lock", "privacy shield", "password lock", "app locker"]
         case .deskHub: return ["desk hub", "web companion", "browser remote", "qr pairing", "clipboard sync", "file drop", "remote trackpad"]
+        case .wifiOptimizer: return ["wifi optimizer", "wi-fi optimizer", "auto roam", "captive portal", "dns benchmark", "channel congestion", "signal guard"]
         case .killProcess: return ["kill process", "force kill", "process tree"]
         case .portManager: return ["port manager"]
         case .menuBarOrganizer: return ["menu bar organizer", "enhanced mode", "hidden menu bar icons", "floating menu bar"]

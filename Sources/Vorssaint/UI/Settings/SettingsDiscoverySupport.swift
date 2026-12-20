@@ -124,6 +124,12 @@ enum FeatureDiscoverySupport {
                 "클립보드 동기화", "파일 드롭", "원격 트랙패드", "원격 키보드", "미디어 리모컨",
                 "QR 페어링", "PIN", "desk hub", "web companion", "remote trackpad", "file drop",
             ]
+        case .wifiOptimizer:
+            return [
+                "와이파이", "Wi-Fi", "WiFi", "연결 최적화", "신호 세기", "약신호 로밍", "자동 로밍",
+                "캡티브 포털", "공용 와이파이", "DNS", "채널 혼잡도", "연결 복구", "인터넷 끊김",
+                "wifi optimizer", "roaming", "captive portal", "dns benchmark", "channel scan",
+            ]
         case .youtubeDownloader:
             return [
                 "유튜브", "YouTube", "다운로드", "다운로더", "영상 저장", "음성 추출", "음원 추출",

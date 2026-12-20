@@ -747,6 +747,7 @@ struct SettingsView: View {
         case .presentationTools: PresentationToolsSettings()
         case .appLock: AppLockSettings()
         case .deskHub: DeskHubSettings()
+        case .wifiOptimizer: WiFiOptimizerSettings()
         case .urlCleaner: URLCleanerSettings()
         case .cleaner: CleanerSettings()
         case .homebrew: HomebrewSettings()

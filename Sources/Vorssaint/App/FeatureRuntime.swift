@@ -374,6 +374,7 @@ final class FeatureRuntime: ObservableObject {
         .presentationTools: { PresentationToolsService.shared.syncWithPreferences() },
         .appLock: { AppLockService.shared.syncWithPreferences() },
         .deskHub: { DeskHubService.shared.syncWithPreferences() },
+        .wifiOptimizer: { WiFiOptimizerService.shared.syncWithPreferences() },
         .radialMenu: { RadialMenuService.shared.syncWithPreferences() },
         .notch: { NotchService.shared.syncWithPreferences() },
         .notchGestures: {

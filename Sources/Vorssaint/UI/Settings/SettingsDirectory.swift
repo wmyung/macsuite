@@ -292,6 +292,7 @@ enum SettingsDirectory {
         let presentationTools = FeatureStrings.presentationTools(language)
         let appLock = FeatureStrings.appLock(language)
         let deskHub = FeatureStrings.deskHub(language)
+        let wifiOptimizer = FeatureStrings.wifiOptimizer(language)
         let devCache = FeatureStrings.devCache(language)
         let keyboardMapper = FeatureStrings.keyboardMapper(language)
         let brightness = FeatureStrings.brightness(language)
@@ -1023,6 +1024,23 @@ enum SettingsDirectory {
                                                  "File Drop", "Remote Trackpad", "Remote Keyboard", "Media Remote", "PWA",
                                                  "데스크 허브", "무설치 웹", "스마트폰 연결", "폰 연결", "클립보드 공유",
                                                  "파일 드롭", "원격 트랙패드", "원격 키보드", "미디어 리모컨", "화면 잠금"]),
+                SettingsDirectoryItem(page: .wifiOptimizer,
+                                      title: wifiOptimizer.pageTitle,
+                                      icon: "wifi.router",
+                                      keywords: [wifiOptimizer.statusSection,
+                                                 wifiOptimizer.guardSection,
+                                                 wifiOptimizer.dnsSection,
+                                                 wifiOptimizer.scannerSection,
+                                                 wifiOptimizer.enableGuardToggle,
+                                                 wifiOptimizer.autoRoamToggle,
+                                                 wifiOptimizer.preferHigherBandToggle,
+                                                 wifiOptimizer.captiveHelperToggle,
+                                                 wifiOptimizer.autoHealToggle,
+                                                 wifiOptimizer.optimizeNowButton,
+                                                 wifiOptimizer.benchmarkDNSButton,
+                                                 wifiOptimizer.scanNetworksButton,
+                                                 "Wi-Fi", "WiFi", "Optimizer", "Roaming", "Captive Portal", "DNS", "Channel",
+                                                 "와이파이", "연결 최적화", "약신호 로밍", "캡티브 포털", "DNS 속도", "채널 스캔", "연결 복구"]),
                 SettingsDirectoryItem(page: .keyboardMapper,
                                       title: keyboardMapper.pageTitle,
                                       icon: "keyboard.badge.ellipsis",

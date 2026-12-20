@@ -1145,5 +1145,88 @@ enum AIPlaylistTests {
             suite.expect(folders.isEmpty,
                          "deleteFolder removes the folder cleanly")
         }
+
+        // MARK: Single-Video Multi-Track Chapter & Description Timestamp Splitting (v1.22.0)
+
+        let albumJSON = Data("""
+        {
+          "id": "_SaFNAHnycg",
+          "title": "브로콜리 너마저 (Broccoli, You Too?) - 보편적인 노래 (2008) Full Album",
+          "uploader": "Indie Archive",
+          "duration": 2886,
+          "chapters": [
+            {"start_time": 0, "end_time": 240, "title": "1. 춤"},
+            {"start_time": 240, "end_time": 450, "title": "2. 이웃에 방해가 되지 않는 선에서"},
+            {"start_time": 450, "end_time": 702, "title": "3. 봄이 오면"}
+          ]
+        }
+        """.utf8)
+        let splitAlbum = AIPlaylistSupport.parseYTDLPChapterTracks(albumJSON)
+        suite.expect(splitAlbum.tracks.count == 3
+                     && splitAlbum.tracks[0].title == "춤"
+                     && splitAlbum.tracks[0].artist == "브로콜리 너마저"
+                     && splitAlbum.tracks[0].effectiveVideoID == "_SaFNAHnycg"
+                     && splitAlbum.tracks[0].isChapterTrack
+                     && splitAlbum.tracks[1].clipStartSeconds == 240
+                     && splitAlbum.tracks[1].clipEndSeconds == 450
+                     && splitAlbum.tracks[1].watchURLString == "https://www.youtube.com/watch?v=_SaFNAHnycg&t=240s",
+                     "parseYTDLPChapterTracks splits full-album YouTube videos into individual DJ-compatible chapter tracks sharing one cached video ID")
+
+        let descFallbackJSON = Data("""
+        {
+          "id": "dQw4w9WgXcQ",
+          "title": "Late Night Cafe Jazz Playlist",
+          "uploader": "Jazz Channel",
+          "duration": 1200,
+          "description": "00:00 Chet Baker - Almost Blue\\n04:20 Bill Evans - Waltz for Debby\\n09:10 Miles Davis - Blue in Green\\nhttps://example.com"
+        }
+        """.utf8)
+        let splitDesc = AIPlaylistSupport.parseYTDLPChapterTracks(descFallbackJSON)
+        suite.expect(splitDesc.tracks.count == 3
+                     && splitDesc.tracks[0].artist == "Chet Baker"
+                     && splitDesc.tracks[0].title == "Almost Blue"
+                     && splitDesc.tracks[2].artist == "Miles Davis"
+                     && splitDesc.tracks[2].clipStartSeconds == 550
+                     && splitDesc.tracks[2].clipEndSeconds == 1200,
+                     "parseYTDLPChapterTracks falls back to description tracklist timestamps for multi-artist compilations")
+
+        let singleSongStructuralJSON = Data("""
+        {
+          "id": "abcDEF12345",
+          "title": "Artist - Short Single",
+          "uploader": "Artist - Topic",
+          "duration": 210,
+          "chapters": [
+            {"start_time": 0, "end_time": 40, "title": "Intro"},
+            {"start_time": 40, "end_time": 120, "title": "Verse 1"},
+            {"start_time": 120, "end_time": 210, "title": "Chorus"}
+          ]
+        }
+        """.utf8)
+        suite.expect(AIPlaylistSupport.parseYTDLPChapterTracks(singleSongStructuralJSON).tracks.isEmpty,
+                     "parseYTDLPChapterTracks never falsely splits ordinary single songs with structural Intro/Verse/Chorus chapters")
+
+        let longMinuteTS = AIPlaylistSupport.parseDescriptionTimestamps(
+            "00:00 Track One\n65:12 Track Two\n",
+            totalDuration: 4200
+        )
+        suite.expect(longMinuteTS.count == 2 && longMinuteTS[1].start == 65 * 60 + 12,
+                     "parseDescriptionTimestamps supports MM:SS timestamps beyond 60 minutes (e.g. 65:12)")
+
+        let lectureJSON = Data("""
+        {
+          "id": "lec12345678",
+          "title": "Swift Concurrency Deep Dive Lecture",
+          "uploader": "CS Dept",
+          "categories": ["Education"],
+          "duration": 2400,
+          "chapters": [
+            {"start_time": 0, "end_time": 1200, "title": "Part 1 Actors"},
+            {"start_time": 1200, "end_time": 2400, "title": "Part 2 Sendable"}
+          ]
+        }
+        """.utf8)
+        suite.expect(AIPlaylistSupport.parseYTDLPChapterTracks(lectureJSON).tracks.isEmpty,
+                     "parseYTDLPChapterTracks skips non-music short-chapter Education lectures")
     }
 }

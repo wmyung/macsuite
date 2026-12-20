@@ -871,6 +871,7 @@ final class AIPlaylistService: ObservableObject {
 
             let resolvedTitle: String?
             let candidates: [YouTubeSearchCandidate]
+            var chapterTracks: [AIPlaylistTrack] = []
 
             if fetchPlaylist, let playlistID = target.playlistID {
                 // Prefer yt-dlp --flat-playlist for user-supplied playlist URLs because it follows
@@ -920,12 +921,15 @@ final class AIPlaylistService: ObservableObject {
                 resolvedTitle = mergedTitle
                 candidates = mergedCandidates
             } else if let videoID = target.videoID {
-                let ytdlpResult = Self.fetchYTDLPURLMetadata(
+                let ytdlpResult = Self.fetchYTDLPURLMetadataWithChapters(
                     ytdlpPath: ytdlpPath,
-                    url: "https://www.youtube.com/watch?v=\(videoID)",
-                    playlistMode: false
+                    url: "https://www.youtube.com/watch?v=\(videoID)"
                 )
-                if !ytdlpResult.candidates.isEmpty {
+                if ytdlpResult.chapterTracks.count >= 2 {
+                    resolvedTitle = ytdlpResult.albumTitle
+                    chapterTracks = ytdlpResult.chapterTracks
+                    candidates = []
+                } else if !ytdlpResult.candidates.isEmpty {
                     resolvedTitle = nil
                     candidates = ytdlpResult.candidates
                 } else if let oembed = Self.fetchYouTubeOEmbed(videoID: videoID) {
@@ -950,18 +954,21 @@ final class AIPlaylistService: ObservableObject {
 
             if isURLStale() { return }
 
-            let builtTracks: [AIPlaylistTrack] = candidates.map { cand in
-                let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: cand.title, uploader: cand.uploader)
-                return AIPlaylistTrack(
-                    id: cand.videoID,
-                    title: meta.title,
-                    artist: meta.artist,
-                    channel: cand.uploader,
-                    durationSeconds: cand.durationSeconds,
-                    thumbnailURL: cand.thumbnailURL,
-                    reason: nil
-                )
-            }
+            let isChapterSplit = (chapterTracks.count >= 2)
+            let builtTracks: [AIPlaylistTrack] = isChapterSplit
+                ? chapterTracks
+                : candidates.map { cand in
+                    let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: cand.title, uploader: cand.uploader)
+                    return AIPlaylistTrack(
+                        id: cand.videoID,
+                        title: meta.title,
+                        artist: meta.artist,
+                        channel: cand.uploader,
+                        durationSeconds: cand.durationSeconds,
+                        thumbnailURL: cand.thumbnailURL,
+                        reason: nil
+                    )
+                }
 
             DispatchQueue.main.async {
                 guard !isURLStale() else { return }
@@ -976,23 +983,29 @@ final class AIPlaylistService: ObservableObject {
 
                 switch mode {
                 case .playNow:
-                    if fetchPlaylist {
+                    if fetchPlaylist || isChapterSplit {
                         self.cancelGeneration()
                         self.stopPlaybackOnly()
+                        self.shuffleEnabled = false
+                        self.queuedShuffleNextIndex = nil
                         self.tracks = builtTracks
                         self.playlistTitle = resolvedTitle ?? (isKo ? "YouTube 재생목록" : "YouTube Playlist")
-                        self.lastEngineDetail = "YouTube URL"
+                        self.lastEngineDetail = isChapterSplit ? (isKo ? "YouTube 챕터 분할" : "YouTube Chapters") : "YouTube URL"
                         self.tracksPlayedSinceLastDJTalk = 0
                         self.recentPlayedTracksSinceLastDJTalk = []
                         let startIdx: Int = {
-                            if let vid = target.videoID, let idx = builtTracks.firstIndex(where: { $0.id == vid }) {
+                            if !isChapterSplit, let vid = target.videoID, let idx = builtTracks.firstIndex(where: { $0.id == vid }) {
                                 return idx
                             }
                             return 0
                         }()
-                        self.djNotice = isKo
-                            ? "YouTube 재생목록 \(builtTracks.count)곡을 불러와 백그라운드 재생을 시작합니다."
-                            : "Loaded \(builtTracks.count) tracks from YouTube playlist."
+                        self.djNotice = isChapterSplit
+                            ? (isKo
+                                ? "한 영상의 \(builtTracks.count)곡을 챕터별로 자동 분할했습니다. 곡 사이 DJ 멘트가 정상 재생됩니다."
+                                : "Split \(builtTracks.count) songs from video chapters so DJ commentary plays between tracks.")
+                            : (isKo
+                                ? "YouTube 재생목록 \(builtTracks.count)곡을 불러와 백그라운드 재생을 시작합니다."
+                                : "Loaded \(builtTracks.count) tracks from YouTube playlist.")
                         self.playTrack(at: startIdx)
                     } else if let track = builtTracks.first {
                         // Play directly in background even when no playlist exists!
@@ -1037,9 +1050,15 @@ final class AIPlaylistService: ObservableObject {
                         self.lastEngineDetail = "YouTube URL"
                     }
                     if addedCount > 0 {
-                        self.djNotice = fetchPlaylist
-                            ? (isKo ? "주소의 재생목록에서 \(addedCount)곡을 목록에 추가했습니다." : "Added \(addedCount) tracks from the playlist URL.")
-                            : (isKo ? "‘\(builtTracks[0].title)’ 곡을 재생목록에 추가했습니다." : "Added ‘\(builtTracks[0].title)’ to the playlist.")
+                        if isChapterSplit {
+                            self.djNotice = isKo
+                                ? "영상의 \(addedCount)곡 챕터를 재생목록에 추가했습니다."
+                                : "Added \(addedCount) chapter tracks from the video."
+                        } else {
+                            self.djNotice = fetchPlaylist
+                                ? (isKo ? "주소의 재생목록에서 \(addedCount)곡을 목록에 추가했습니다." : "Added \(addedCount) tracks from the playlist URL.")
+                                : (isKo ? "‘\(builtTracks[0].title)’ 곡을 재생목록에 추가했습니다." : "Added ‘\(builtTracks[0].title)’ to the playlist.")
+                        }
                     } else {
                         self.djNotice = isKo
                             ? "이미 재생목록에 들어 있는 곡입니다."
@@ -1142,6 +1161,36 @@ final class AIPlaylistService: ObservableObject {
         )
         guard !res.timedOut, !res.output.isEmpty else { return (nil, []) }
         return AIPlaylistSupport.parseYTDLPURLMetadata(res.output, maxSongs: AIPlaylistSupport.maxDirectPlaylistTracks)
+    }
+
+    private static func fetchYTDLPURLMetadataWithChapters(
+        ytdlpPath: String,
+        url: String
+    ) -> (albumTitle: String?, chapterTracks: [AIPlaylistTrack], candidates: [YouTubeSearchCandidate]) {
+        let args = [
+            "--no-warnings",
+            "--ignore-errors",
+            "--skip-download",
+            "--no-playlist",
+            "-J",
+            "--",
+            url,
+        ]
+        let env = ytdlpEnvironment()
+        let res = BoundedProcessRunner.runInNewSession(
+            ytdlpPath,
+            args,
+            timeout: 15,
+            maxOutputBytes: 8 * 1024 * 1024,
+            environment: env
+        )
+        guard !res.timedOut, !res.output.isEmpty else { return (nil, [], []) }
+        let chapterRes = AIPlaylistSupport.parseYTDLPChapterTracks(res.output)
+        if chapterRes.tracks.count >= 2 {
+            return (chapterRes.albumTitle, chapterRes.tracks, [])
+        }
+        let plain = AIPlaylistSupport.parseYTDLPURLMetadata(res.output, maxSongs: 1)
+        return (plain.title, [], plain.candidates)
     }
 
     // MARK: - Continue Set ("이어서 더 고르기")
@@ -1716,15 +1765,16 @@ final class AIPlaylistService: ObservableObject {
         var prevActiveCancel: AIPlaylistProcessCancellation?
         var unrelatedPrefetchCancel: AIPlaylistProcessCancellation?
 
+        let mediaVideoID = track.effectiveVideoID
         stateLock.lock()
         playbackToken &+= 1
         let token = playbackToken
         prevActiveCancel = activeDownloadCancellation
-        if prefetchVideoID == track.id, let existingGroup = prefetchGroup, let existingCancel = prefetchCancellation {
+        if prefetchVideoID == mediaVideoID, let existingGroup = prefetchGroup, let existingCancel = prefetchCancellation {
             adoptedPrefetchGroup = existingGroup
             downloadCancel = existingCancel
             activeDownloadCancellation = existingCancel
-            activeDownloadVideoID = track.id
+            activeDownloadVideoID = mediaVideoID
             prefetchCancellation = nil
             prefetchVideoID = nil
             prefetchGroup = nil
@@ -1735,7 +1785,7 @@ final class AIPlaylistService: ObservableObject {
             prefetchGroup = nil
             downloadCancel = nextDownloadCancel
             activeDownloadCancellation = nextDownloadCancel
-            activeDownloadVideoID = track.id
+            activeDownloadVideoID = mediaVideoID
         }
         stateLock.unlock()
 
@@ -1750,7 +1800,8 @@ final class AIPlaylistService: ObservableObject {
             guard !preStale, !downloadCancel.isCancelled else { return }
 
             if let group = adoptedPrefetchGroup {
-                let waitResult = group.wait(timeout: .now() + 45)
+                let waitBudget: TimeInterval = track.isChapterTrack ? 120 : 45
+                let waitResult = group.wait(timeout: .now() + waitBudget)
                 if waitResult == .timedOut {
                     downloadCancel.cancel()
                     _ = group.wait(timeout: .now() + 2)
@@ -1796,7 +1847,7 @@ final class AIPlaylistService: ObservableObject {
                     self.needsYTDLPUpdate = false
                     self.lastErrorKind = .none
                     self.recordRecentTrack(track)
-                    self.startAVPlayer(with: localFileURL, fallbackDuration: Double(track.durationSeconds ?? 0), token: token)
+                    self.startAVPlayer(with: localFileURL, track: track, token: token)
                 case let .failure(kind):
                     self.loadingHint = ""
                     self.lastErrorKind = kind
@@ -2163,10 +2214,17 @@ final class AIPlaylistService: ObservableObject {
 
     func seek(to seconds: Double) {
         guard !isDJSpeaking else { return }
-        let clamped = max(0, seconds)
-        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        let clampedRelative = max(0, seconds)
+        let targetAbs: Double
+        if let cur = currentTrack, cur.isChapterTrack, let start = cur.clipStartSeconds, let end = cur.clipEndSeconds {
+            let maxRel = max(0, (end - start) - 0.5)
+            targetAbs = start + min(clampedRelative, maxRel)
+        } else {
+            targetAbs = clampedRelative
+        }
+        let target = CMTime(seconds: targetAbs, preferredTimescale: 600)
         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        currentTimeSeconds = clamped
+        currentTimeSeconds = clampedRelative
         publishToDynamicIsland()
     }
 
@@ -2925,12 +2983,27 @@ final class AIPlaylistService: ObservableObject {
 
     // MARK: - AVPlayer & yt-dlp Helpers
 
-    private func startAVPlayer(with streamURL: URL, fallbackDuration: Double, token: UInt64) {
+    private func startAVPlayer(with streamURL: URL, track: AIPlaylistTrack, token: UInt64) {
         let item = AVPlayerItem(url: streamURL)
         let av = AVPlayer(playerItem: item)
         av.volume = volume
         av.automaticallyWaitsToMinimizeStalling = true
         self.player = av
+
+        let isChapter = track.isChapterTrack
+        let clipStart: Double = isChapter ? max(0, track.clipStartSeconds ?? 0) : 0
+        var clipEnd: Double = isChapter ? (track.clipEndSeconds ?? 0) : 0
+        let fallbackDuration = Double(track.durationSeconds ?? 0)
+        if isChapter && clipEnd > clipStart {
+            // Enforce sample-accurate AVFoundation end boundary so playback never bleeds into the next chapter.
+            item.forwardPlaybackEndTime = CMTime(seconds: clipEnd, preferredTimescale: 600)
+            self.durationSeconds = clipEnd - clipStart
+            self.currentTimeSeconds = 0
+        }
+
+        var didFinishChapter = false
+        var didStartChapterSeek = false
+        let needsInitialSeek = (isChapter && clipStart > 0.1)
 
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             DispatchQueue.main.async {
@@ -2944,15 +3017,39 @@ final class AIPlaylistService: ObservableObject {
                 case .readyToPlay:
                     self.consecutiveFailures = 0
                     let itemDur = CMTimeGetSeconds(observed.duration)
-                    if itemDur.isFinite && itemDur > 0 {
+                    if isChapter {
+                        if itemDur.isFinite && itemDur > clipStart + 1.0 {
+                            clipEnd = min(clipEnd, itemDur)
+                            observed.forwardPlaybackEndTime = CMTime(seconds: clipEnd, preferredTimescale: 600)
+                        }
+                        self.durationSeconds = max(1, clipEnd - clipStart)
+                    } else if itemDur.isFinite && itemDur > 0 {
                         self.durationSeconds = itemDur
                     } else if fallbackDuration > 0 {
                         self.durationSeconds = fallbackDuration
                     }
-                    self.playbackState = .playing
-                    self.publishToDynamicIsland()
-                    self.scheduleNextTrackPrefetch()
-                    self.scheduleNextDJTransitionPreSynthesis()
+                    if needsInitialSeek && !didStartChapterSeek {
+                        didStartChapterSeek = true
+                        av.seek(to: CMTime(seconds: clipStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                            DispatchQueue.main.async {
+                                guard let self else { return }
+                                self.stateLock.lock()
+                                let seekStale = (self.playbackToken != token)
+                                self.stateLock.unlock()
+                                guard !seekStale else { return }
+                                av.play()
+                                self.playbackState = .playing
+                                self.publishToDynamicIsland()
+                                self.scheduleNextTrackPrefetch()
+                                self.scheduleNextDJTransitionPreSynthesis()
+                            }
+                        }
+                    } else {
+                        self.playbackState = .playing
+                        self.publishToDynamicIsland()
+                        self.scheduleNextTrackPrefetch()
+                        self.scheduleNextDJTransitionPreSynthesis()
+                    }
                 case .failed:
                     self.handleTrackLoadFailure()
                 case .unknown:
@@ -2972,22 +3069,40 @@ final class AIPlaylistService: ObservableObject {
             self.stateLock.lock()
             let stale = (self.playbackToken != token)
             self.stateLock.unlock()
-            guard !stale else { return }
+            guard !stale, !didFinishChapter else { return }
+            didFinishChapter = true
             self.nextTrack(allowDJTransition: true)
         }
 
         timeObserver = av.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
             guard let self else { return }
+            self.stateLock.lock()
+            let stale = (self.playbackToken != token)
+            self.stateLock.unlock()
+            guard !stale else { return }
             let sec = CMTimeGetSeconds(time)
-            if sec.isFinite && sec >= 0 {
+            guard sec.isFinite && sec >= 0 else { return }
+            if isChapter {
+                let rel = max(0, sec - clipStart)
+                self.currentTimeSeconds = min(rel, max(0, clipEnd - clipStart))
+                // Primary end boundary is sample-accurate `AVPlayerItem.forwardPlaybackEndTime` (firing AVPlayerItemDidPlayToEndTime);
+                // keep only a +0.5s safety net in case a stream skips the notification.
+                if !didFinishChapter && clipEnd > clipStart + 1.0 && sec >= clipEnd + 0.5 {
+                    didFinishChapter = true
+                    av.pause()
+                    self.nextTrack(allowDJTransition: true)
+                }
+            } else {
                 self.currentTimeSeconds = sec
             }
         }
 
-        av.play()
+        if !needsInitialSeek {
+            av.play()
+        }
     }
 
     private func handleTrackLoadFailure() {
@@ -3155,7 +3270,7 @@ final class AIPlaylistService: ObservableObject {
         }
         guard let nextIndex else { return }
         let nextTrack = tracks[nextIndex]
-        let nextVideoID = nextTrack.id
+        let nextVideoID = nextTrack.effectiveVideoID
         guard Self.existingCachedAudioURL(for: nextVideoID) == nil else { return }
 
         let ffmpegPath = resolveFFmpegBinary()
@@ -3205,11 +3320,13 @@ final class AIPlaylistService: ObservableObject {
         cancellation: AIPlaylistProcessCancellation
     ) -> AudioPrepareResult {
         var lastFailure: AIPlaylistSupport.YTDLPAudioErrorKind = .unavailable
+        let downloadTimeout: TimeInterval = track.isChapterTrack ? 120 : 45
         for candidateID in track.candidateVideoIDs {
             let res = prepareCachedAudioFile(
                 ytdlpPath: ytdlpPath,
                 ffmpegPath: ffmpegPath,
                 videoID: candidateID,
+                timeout: downloadTimeout,
                 cancellation: cancellation
             )
             switch res {
@@ -3232,6 +3349,7 @@ final class AIPlaylistService: ObservableObject {
         ytdlpPath: String,
         ffmpegPath: String?,
         videoID: String,
+        timeout: TimeInterval = 45,
         cancellation: AIPlaylistProcessCancellation
     ) -> AudioPrepareResult {
         guard AIPlaylistSupport.isValidYouTubeVideoID(videoID) else { return .failure(.unavailable) }
@@ -3277,7 +3395,7 @@ final class AIPlaylistService: ObservableObject {
         let res = Self.runCancellableSessionProcess(
             ytdlpPath,
             args,
-            timeout: 45,
+            timeout: timeout,
             maxOutputBytes: 64 * 1024,
             environment: env,
             cancellation: cancellation

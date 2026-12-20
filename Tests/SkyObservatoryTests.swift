@@ -817,5 +817,16 @@ enum SkyObservatoryTests {
                      && AllowlistedHTTPSClient.allowedHosts.contains("www.gdacs.org")
                      && AllowlistedHTTPSClient.allowedHosts.contains("feeds.bbci.co.uk"),
                      "AllowlistedHTTPSClient strictly allowlists verified keyless global Earth telemetry hosts")
+
+        // MARK: v1.22.0 Airtight Lock Screen Clock Suppression & Legacy Snapshot Migration
+        suite.expect(svcSrc.contains("sky-lock-noclock-")
+                     && svcSrc.contains("needsClockFreeLockScreenMigration()")
+                     && svcSrc.contains("isDesktopHiddenForLock")
+                     && svcSrc.contains("updateWallpaperWindowLockVisibility()")
+                     && svcSrc.contains("sessionDidResignActiveNotification"),
+                     "SkyObservatoryService orders out desktop wallpaper windows during lock/sleep/session-resign and auto-migrates legacy clock-baked snapshots")
+        suite.expect(jsSrc.contains("CFG.surface !== 'snapshot'")
+                     && jsSrc.contains("hudClock.style.display = allowHUD"),
+                     "observatory.js strictly hides #hudClock on snapshot surfaces")
     }
 }

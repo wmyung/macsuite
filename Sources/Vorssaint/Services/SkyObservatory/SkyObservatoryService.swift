@@ -155,13 +155,75 @@ final class SkyObservatoryService: ObservableObject {
     private var cursorHidden = false
 
     private var isScreenLocked = false
+    private var isSessionInactive = false
     private var isDisplayAsleep = false
     private var observersInstalled = false
     private var languageObserver: AnyCancellable?
 
+    /// True whenever macOS is locked, sleeping, or switched away from the user's active console session.
+    /// While true, desktop wallpaper windows (and their live clock overlays) MUST stay ordered out so
+    /// macOS's native Lock Screen clock is never duplicated.
+    private var isDesktopHiddenForLock: Bool {
+        isScreenLocked || isSessionInactive || isDisplayAsleep
+    }
+
+    /// Filename prefix for guaranteed clock-free Lock Screen / static wallpaper PNGs.
+    static let clockFreeLockSnapshotPrefix = "sky-lock-noclock-"
+
+    private static func isManagedSnapshotFilename(_ name: String) -> Bool {
+        name.hasPrefix(clockFreeLockSnapshotPrefix) || name.hasPrefix("sky-wallpaper-")
+    }
+
+    private func updateWallpaperWindowLockVisibility() {
+        if isDesktopHiddenForLock {
+            for surface in wallpaperSurfaces {
+                surface.window.orderOut(nil)
+            }
+        } else if config.wallpaperEnabled && isAvailable {
+            for surface in wallpaperSurfaces {
+                surface.window.orderFrontRegardless()
+            }
+        }
+    }
+
+    /// Detects whether any display currently uses a legacy pre-v1.21.0 `sky-wallpaper-*` PNG
+    /// (which may have an observatory clock baked into the image) so we immediately replace it
+    /// with a guaranteed clock-free `sky-lock-noclock-*` PNG.
+    private func needsClockFreeLockScreenMigration() -> Bool {
+        guard let folder = snapshotDirectory()?.standardizedFileURL else { return false }
+        for screen in NSScreen.screens {
+            if let current = NSWorkspace.shared.desktopImageURL(for: screen)?.standardizedFileURL,
+               current.deletingLastPathComponent() == folder,
+               current.lastPathComponent.hasPrefix("sky-wallpaper-") {
+                return true
+            }
+        }
+        if let existing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            let hasLegacy = existing.contains { $0.lastPathComponent.hasPrefix("sky-wallpaper-") }
+            let hasClean = existing.contains { $0.lastPathComponent.hasPrefix(Self.clockFreeLockSnapshotPrefix) }
+            if hasLegacy && !hasClean {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Queries macOS WindowServer session dictionary so cold-launching while locked/off-console
+    /// starts with `isScreenLocked` / `isSessionInactive` accurately set before any window is created.
+    private func syncInitialConsoleLockState() {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return }
+        if let locked = dict["CGSSessionScreenIsLocked"] as? Bool {
+            isScreenLocked = locked
+        }
+        if let onConsole = dict[kCGSessionOnConsoleKey as String] as? Bool {
+            isSessionInactive = !onConsole
+        }
+    }
+
     private init() {
         let saved = UserDefaults.standard.data(forKey: DefaultsKey.skyObservatoryConfig)
         self.config = SkyObservatoryConfig.decode(saved)
+        syncInitialConsoleLockState()
     }
 
     var isAvailable: Bool {
@@ -303,6 +365,7 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
 
+        syncInitialConsoleLockState()
         ensureObserversInstalled()
         let initialPairs = activeScreenPairs()
         connectedDisplayCount = initialPairs.count
@@ -328,7 +391,7 @@ final class SkyObservatoryService: ObservableObject {
         updateIdleTimer()
         updateNASARotationTimer()
         updateSurfaceCycleTimers()
-        if config.lockScreenEnabled && resolvedLastLockScreenSyncDate() == nil {
+        if config.lockScreenEnabled && (resolvedLastLockScreenSyncDate() == nil || needsClockFreeLockScreenMigration()) {
             scheduleLockScreenSync(delay: 0.5)
             updateLockScreenSyncTimer(forceReschedule: true)
         } else {
@@ -386,6 +449,7 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
 
+        syncInitialConsoleLockState()
         ensureObserversInstalled()
 
         let wallpaperRendererKindChanged = old.wallpaperEngine != next.wallpaperEngine
@@ -796,7 +860,7 @@ final class SkyObservatoryService: ObservableObject {
                 pauseCtrl.isScreenSaver = false
                 pauseCtrl.overrideMode = resolvedMeridianMode(for: config.wallpaperMeridianModeRaw)
                 pauseCtrl.overrideCadence = RefreshCadence.from(fps: config.wallpaperFPS)
-                pauseCtrl.clockOptions = config.clockRenderOptions(enabled: config.wallpaperShowClock)
+                pauseCtrl.clockOptions = config.clockRenderOptions(enabled: config.wallpaperShowClock && !isDesktopHiddenForLock)
                 let view = MeridianManagedSurfaceView(coordinator: coord, pauseController: pauseCtrl)
                 let host = NSHostingView(rootView: view)
                 host.frame = localRect
@@ -804,7 +868,11 @@ final class SkyObservatoryService: ObservableObject {
                 return (host, pauseCtrl)
             }
             window.contentView = hosting
-            window.orderFrontRegardless()
+            if isDesktopHiddenForLock {
+                window.orderOut(nil)
+            } else {
+                window.orderFrontRegardless()
+            }
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
@@ -823,10 +891,14 @@ final class SkyObservatoryService: ObservableObject {
             if let img = currentNASAImage, let photo = currentNASAPhoto {
                 photoView.display(image: img, photo: photo, animated: false)
             }
-            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.wallpaperShowClock, language: language)
+            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.wallpaperShowClock && !isDesktopHiddenForLock, language: language)
             photoView.addSubview(clkView)
             window.contentView = photoView
-            window.orderFrontRegardless()
+            if isDesktopHiddenForLock {
+                window.orderOut(nil)
+            } else {
+                window.orderFrontRegardless()
+            }
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
@@ -847,10 +919,14 @@ final class SkyObservatoryService: ObservableObject {
             host.webView.frame = localRect
             host.webView.autoresizingMask = [.width, .height]
             container.addSubview(host.webView)
-            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.wallpaperShowClock, language: language)
+            let (clkView, clkCtrl) = makeClassicClockOverlay(frame: localRect, enabled: config.wallpaperShowClock && !isDesktopHiddenForLock, language: language)
             container.addSubview(clkView)
             window.contentView = container
-            window.orderFrontRegardless()
+            if isDesktopHiddenForLock {
+                window.orderOut(nil)
+            } else {
+                window.orderFrontRegardless()
+            }
             if !SkyObservatoryDisplayReconciler.framesRoughlyEqual(window.frame, screen.frame) {
                 window.setFrame(screen.frame, display: true)
             }
@@ -917,10 +993,8 @@ final class SkyObservatoryService: ObservableObject {
         let currentEntries = wallpaperSurfaces.map { (displayID: $0.displayID, frame: $0.window.frame) }
         let diff = SkyObservatoryDisplayReconciler.diff(current: currentEntries, targets: pairs.map(\.spec))
         guard diff.hasChanges else {
-            // Re-affirm ordering & visibility on every active display (e.g. after Space/wake rebuild).
-            for surface in wallpaperSurfaces {
-                surface.window.orderFrontRegardless()
-            }
+            // Re-affirm ordering & visibility on every active display ONLY when unlocked and awake.
+            updateWallpaperWindowLockVisibility()
             refreshWallpaperPauseState()
             return
         }
@@ -951,7 +1025,11 @@ final class SkyObservatoryService: ObservableObject {
                 if let newFrame = updateByID[id] {
                     wallpaperSurfaces[idx].frame = newFrame
                     wallpaperSurfaces[idx].window.setFrame(newFrame, display: true)
-                    wallpaperSurfaces[idx].window.orderFrontRegardless()
+                    if isDesktopHiddenForLock {
+                        wallpaperSurfaces[idx].window.orderOut(nil)
+                    } else {
+                        wallpaperSurfaces[idx].window.orderFrontRegardless()
+                    }
                 }
             }
         }
@@ -1007,7 +1085,7 @@ final class SkyObservatoryService: ObservableObject {
 
     private func pushConfigToWallpaperWindows() {
         let language = L10n.shared.language
-        let clockOpts = config.clockRenderOptions(enabled: config.wallpaperShowClock && !isScreenLocked)
+        let clockOpts = config.clockRenderOptions(enabled: config.wallpaperShowClock && !isDesktopHiddenForLock)
         let cadence = RefreshCadence.from(fps: config.wallpaperFPS)
         let modeOverride = resolvedMeridianMode(for: config.wallpaperMeridianModeRaw)
         for surface in wallpaperSurfaces {
@@ -1243,6 +1321,7 @@ final class SkyObservatoryService: ObservableObject {
         connectedDisplayCount = pairs.count
         guard !pairs.isEmpty else { return }
 
+        syncInitialConsoleLockState()
         ensureObserversInstalled()
         let useMetal = shouldUseMetalForScreenSaver(config)
         let useNASA = !useMetal && config.screenSaverMode.isNASAPhotoMode
@@ -2040,7 +2119,7 @@ final class SkyObservatoryService: ObservableObject {
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             let timestamp = Int(Date().timeIntervalSince1970)
-            let fileURL = folder.appendingPathComponent("sky-wallpaper-\(timestamp)-\(UUID().uuidString.prefix(6)).png")
+            let fileURL = folder.appendingPathComponent("\(Self.clockFreeLockSnapshotPrefix)\(timestamp)-\(UUID().uuidString.prefix(6)).png")
             try data.write(to: fileURL, options: .atomic)
             return fileURL
         } catch {
@@ -2145,7 +2224,7 @@ final class SkyObservatoryService: ObservableObject {
                 protected.insert(active.standardizedFileURL)
             }
         }
-        for url in existing where url.lastPathComponent.hasPrefix("sky-wallpaper-") && !protected.contains(url.standardizedFileURL) {
+        for url in existing where Self.isManagedSnapshotFilename(url.lastPathComponent) && !protected.contains(url.standardizedFileURL) {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -2158,7 +2237,7 @@ final class SkyObservatoryService: ObservableObject {
             return
         }
         let files: [SkyObservatoryNASACatalog.CachedFileInfo] = urls.compactMap { url in
-            guard url.lastPathComponent.hasPrefix("sky-wallpaper-"),
+            guard Self.isManagedSnapshotFilename(url.lastPathComponent),
                   let values = try? url.resourceValues(forKeys: keys) else { return nil }
             return SkyObservatoryNASACatalog.CachedFileInfo(
                 url: url,
@@ -2284,7 +2363,7 @@ final class SkyObservatoryService: ObservableObject {
                 for screen in screens {
                     if let current = NSWorkspace.shared.desktopImageURL(for: screen)?.standardizedFileURL,
                        current.deletingLastPathComponent() == folder,
-                       current.lastPathComponent.hasPrefix("sky-wallpaper-"),
+                       current.lastPathComponent.hasPrefix(Self.clockFreeLockSnapshotPrefix),
                        FileManager.default.fileExists(atPath: current.path) {
                         return current
                     }
@@ -2370,37 +2449,63 @@ final class SkyObservatoryService: ObservableObject {
             guard let self else { return }
             self.isDisplayAsleep = true
             self.stopScreenSaver()
+            self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
         }
         wsnc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isDisplayAsleep = false
+            self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
-            self.scheduleDisplayReconcile(includeImmediate: false)
-            self.updateLockScreenSyncTimer()
-            self.flushPendingLockScreenSyncIfNeeded()
+            if !self.isScreenLocked && !self.isSessionInactive {
+                self.scheduleDisplayReconcile(includeImmediate: false)
+                self.updateLockScreenSyncTimer()
+                self.flushPendingLockScreenSyncIfNeeded()
+            }
         }
         wsnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isDisplayAsleep = true
             self.stopScreenSaver()
+            self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
         }
         wsnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isDisplayAsleep = false
+            self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
-            self.scheduleDisplayReconcile(includeImmediate: false)
-            self.updateLockScreenSyncTimer()
-            self.flushPendingLockScreenSyncIfNeeded()
+            if !self.isScreenLocked && !self.isSessionInactive {
+                self.scheduleDisplayReconcile(includeImmediate: false)
+                self.updateLockScreenSyncTimer()
+                self.flushPendingLockScreenSyncIfNeeded()
+            }
+        }
+        wsnc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.isSessionInactive = true
+            self.stopScreenSaver()
+            self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
+            self.refreshWallpaperPauseState()
+        }
+        wsnc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.isSessionInactive = false
+            self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
+            self.refreshWallpaperPauseState()
+            if !self.isScreenLocked && !self.isDisplayAsleep {
+                self.scheduleDisplayReconcile(includeImmediate: false)
+            }
         }
         wsnc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            if self.config.wallpaperEnabled && self.isAvailable {
-                for surface in self.wallpaperSurfaces {
-                    surface.window.orderFrontRegardless()
-                }
-            }
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
         }
         wsnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -2412,15 +2517,17 @@ final class SkyObservatoryService: ObservableObject {
             self.isScreenLocked = true
             self.stopScreenSaver()
             self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
             let lockSyncInterval = self.config.lockScreenSyncIntervalSeconds()
             let lockClassicMode = self.config.lockScreenClassicMode ?? self.config.wallpaperMode
-            if self.isAvailable && self.config.lockScreenEnabled && lockSyncInterval > 0
+            if self.isAvailable && self.config.lockScreenEnabled
+                && (self.needsClockFreeLockScreenMigration() || lockSyncInterval > 0)
                 && (self.shouldUseMetalForLockScreen(self.config) || lockClassicMode != .nasaPhoto) {
-                let staleThreshold = min(300.0, lockSyncInterval)
-                let isStale = self.resolvedLastLockScreenSyncDate().map {
+                let staleThreshold = lockSyncInterval > 0 ? min(300.0, lockSyncInterval) : 0
+                let isStale = self.needsClockFreeLockScreenMigration() || (self.resolvedLastLockScreenSyncDate().map {
                     Date().timeIntervalSince($0) >= staleThreshold
-                } ?? true
+                } ?? true)
                 if isStale {
                     self.applyCurrentSkyAsStaticWallpaper(mode: lockClassicMode, silent: true)
                 }
@@ -2429,8 +2536,11 @@ final class SkyObservatoryService: ObservableObject {
         dnc.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isScreenLocked = false
+            self.isSessionInactive = false
             self.pushConfigToWallpaperWindows()
+            self.updateWallpaperWindowLockVisibility()
             self.refreshWallpaperPauseState()
+            self.scheduleDisplayReconcile(includeImmediate: false)
             self.updateLockScreenSyncTimer()
             self.flushPendingLockScreenSyncIfNeeded()
         }

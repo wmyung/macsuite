@@ -94,7 +94,7 @@ struct AIPlaylistCurationPlan: Equatable {
 }
 
 struct AIPlaylistTrack: Identifiable, Codable, Equatable {
-    let id: String // Primary YouTube video ID
+    let id: String // Primary YouTube video ID (or "<videoID>#ch<n>" for split chapter tracks)
     let title: String
     let artist: String
     let channel: String
@@ -105,6 +105,9 @@ struct AIPlaylistTrack: Identifiable, Codable, Equatable {
     let titleSpoken: String?
     let year: String?
     let fallbackVideoIDs: [String]?
+    let sourceVideoID: String?
+    let clipStartSeconds: Double?
+    let clipEndSeconds: Double?
 
     init(
         id: String,
@@ -117,7 +120,10 @@ struct AIPlaylistTrack: Identifiable, Codable, Equatable {
         artistSpoken: String? = nil,
         titleSpoken: String? = nil,
         year: String? = nil,
-        fallbackVideoIDs: [String]? = nil
+        fallbackVideoIDs: [String]? = nil,
+        sourceVideoID: String? = nil,
+        clipStartSeconds: Double? = nil,
+        clipEndSeconds: Double? = nil
     ) {
         self.id = id
         self.title = title
@@ -130,10 +136,30 @@ struct AIPlaylistTrack: Identifiable, Codable, Equatable {
         self.titleSpoken = titleSpoken
         self.year = year
         self.fallbackVideoIDs = fallbackVideoIDs
+        self.sourceVideoID = sourceVideoID
+        self.clipStartSeconds = clipStartSeconds
+        self.clipEndSeconds = clipEndSeconds
+    }
+
+    /// Underlying 11-char YouTube video ID (shared by all chapter tracks from the same album/compilation video).
+    var effectiveVideoID: String {
+        if let src = sourceVideoID, AIPlaylistSupport.isValidYouTubeVideoID(src) {
+            return src
+        }
+        return id
+    }
+
+    var isChapterTrack: Bool {
+        guard let start = clipStartSeconds, let end = clipEndSeconds else { return false }
+        return start.isFinite && end.isFinite && start >= 0 && end > start + 1.0
     }
 
     var watchURLString: String {
-        "https://www.youtube.com/watch?v=\(id)"
+        let base = "https://www.youtube.com/watch?v=\(effectiveVideoID)"
+        if let start = clipStartSeconds, start.isFinite, start >= 1.0 {
+            return "\(base)&t=\(Int(start.rounded(.down)))s"
+        }
+        return base
     }
 
     var formattedDuration: String? {
@@ -145,7 +171,7 @@ struct AIPlaylistTrack: Identifiable, Codable, Equatable {
 
     /// All candidate video IDs to try in order when preparing audio (primary first, then fallbacks).
     var candidateVideoIDs: [String] {
-        var ids = [id]
+        var ids = [effectiveVideoID]
         if let fallbacks = fallbackVideoIDs {
             for fb in fallbacks where !ids.contains(fb) && AIPlaylistSupport.isValidYouTubeVideoID(fb) {
                 ids.append(fb)
@@ -867,6 +893,216 @@ enum AIPlaylistSupport {
             ))
         }
         return (playlistTitle, result)
+    }
+
+    /// Splits a single multi-song YouTube video (e.g. Full Album or Playlist compilation) into
+    /// individual chapter `AIPlaylistTrack` items using official YouTube `chapters` or description timestamps,
+    /// so AI DJ commentary plays naturally between songs while downloading the album audio only once.
+    static func parseYTDLPChapterTracks(
+        _ data: Data,
+        maxChapters: Int = 50
+    ) -> (albumTitle: String?, tracks: [AIPlaylistTrack]) {
+        guard !data.isEmpty,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["entries"] == nil,
+              let videoID = root["id"] as? String,
+              isValidYouTubeVideoID(videoID) else {
+            return (nil, [])
+        }
+        let rawTitle = sanitizeField((root["title"] as? String) ?? "", maxLength: 140)
+        let uploader = sanitizeField((root["uploader"] as? String) ?? (root["channel"] as? String) ?? "", maxLength: 80)
+        let totalDuration: Double? = {
+            if let d = root["duration"] as? Double, d.isFinite, d > 0 { return d }
+            if let i = root["duration"] as? Int, i > 0 { return Double(i) }
+            return nil
+        }()
+        var thumb = root["thumbnail"] as? String
+        if thumb == nil, let thumbs = root["thumbnails"] as? [[String: Any]] {
+            thumb = thumbs.last?["url"] as? String
+        }
+        if thumb == nil || thumb?.hasPrefix("https://") == false {
+            thumb = "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"
+        }
+
+        // 1. Official YouTube chapters array
+        var rawSegments: [(title: String, start: Double, end: Double)] = []
+        if let chapters = root["chapters"] as? [[String: Any]], chapters.count >= 2 {
+            for ch in chapters {
+                let startVal = (ch["start_time"] as? NSNumber)?.doubleValue
+                let endVal = (ch["end_time"] as? NSNumber)?.doubleValue
+                let chTitle = sanitizeField((ch["title"] as? String) ?? "", maxLength: 120)
+                guard let start = startVal, let end = endVal,
+                      start.isFinite, end.isFinite, start >= 0, end > start + 25.0,
+                      !chTitle.isEmpty else { continue }
+                rawSegments.append((title: chTitle, start: start, end: end))
+            }
+        }
+
+        // 2. Fallback: parse description tracklist timestamps (`00:00 Title` or `1. Title 00:00`)
+        if rawSegments.count < 2, let description = root["description"] as? String, !description.isEmpty {
+            rawSegments = parseDescriptionTimestamps(description, totalDuration: totalDuration)
+        }
+
+        guard rawSegments.count >= 2 else { return (nil, []) }
+
+        // Guard against splitting a normal single song whose chapters are just structural markers (Intro/Verse/Chorus).
+        let structuralOnly: Set<String> = [
+            "intro", "outro", "verse", "verse 1", "verse 2", "chorus", "pre-chorus", "bridge", "solo", "ending", "hook"
+        ]
+        let filtered = rawSegments.filter { !structuralOnly.contains($0.title.lowercased()) }
+        guard filtered.count >= 2 else { return (nil, []) }
+
+        let durations = filtered.map { $0.end - $0.start }.sorted()
+        let medianDuration = durations[durations.count / 2]
+        let isLongCompilation = (totalDuration ?? filtered.last?.end ?? 0) >= 600.0
+        guard isLongCompilation || (filtered.count >= 3 && medianDuration >= 120.0) else {
+            return (nil, [])
+        }
+
+        // Avoid splitting non-music talks/lectures/tutorials that only have 2-3 topical chapters unless title looks musical.
+        let lowerTitle = rawTitle.lowercased()
+        let looksMusicalTitle = ["album", "playlist", "full", "ost", "mix", "bgm", "lofi", "lo-fi", "jazz", "piano", "cafe",
+                                 "앨범", "플레이리스트", "모음", "연속", "노래", "곡", "음악", "라이브", "콘서트"]
+            .contains { lowerTitle.contains($0) }
+        if let cats = root["categories"] as? [String], !looksMusicalTitle, filtered.count < 4 {
+            let nonMusicCats: Set<String> = ["education", "news & politics", "science & technology", "howto & style", "gaming"]
+            if cats.allSatisfy({ nonMusicCats.contains($0.lowercased()) }) {
+                return (nil, [])
+            }
+        }
+
+        let defaultArtist = inferAlbumArtist(videoTitle: rawTitle, uploader: uploader)
+        let capped = Array(filtered.prefix(maxChapters))
+        var tracks: [AIPlaylistTrack] = []
+        tracks.reserveCapacity(capped.count)
+        for (idx, seg) in capped.enumerated() {
+            let parsed = splitChapterArtistAndTitle(seg.title, fallbackArtist: defaultArtist)
+            let durSec = max(1, Int((seg.end - seg.start).rounded()))
+            tracks.append(AIPlaylistTrack(
+                id: "\(videoID)#ch\(idx + 1)",
+                title: parsed.title,
+                artist: parsed.artist,
+                channel: uploader,
+                durationSeconds: durSec,
+                thumbnailURL: thumb,
+                reason: nil,
+                sourceVideoID: videoID,
+                clipStartSeconds: seg.start,
+                clipEndSeconds: seg.end
+            ))
+        }
+        return (rawTitle.isEmpty ? nil : rawTitle, tracks)
+    }
+
+    static func parseDescriptionTimestamps(
+        _ description: String,
+        totalDuration: Double?
+    ) -> [(title: String, start: Double, end: Double)] {
+        let pattern = #"(?:^|[\s\[\(\|\-])(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:$|[\s\]\)\|\-])"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var entries: [(title: String, start: Double)] = []
+        for rawLine in description.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, line.count <= 200 else { continue }
+            let lower = line.lowercased()
+            if lower.contains("http://") || lower.contains("https://") { continue }
+            let nsLine = line as NSString
+            let range = NSRange(location: 0, length: nsLine.length)
+            guard let match = regex.firstMatch(in: line, range: range) else { continue }
+            let hasHours = (match.range(at: 1).location != NSNotFound)
+            let hours: Int = hasHours ? (Int(nsLine.substring(with: match.range(at: 1))) ?? 0) : 0
+            let mins = Int(nsLine.substring(with: match.range(at: 2))) ?? 0
+            let secs = Int(nsLine.substring(with: match.range(at: 3))) ?? 0
+            guard secs < 60, (hasHours ? mins < 60 : mins < 1000) else { continue }
+            let startSeconds = Double(hours * 3600 + mins * 60 + secs)
+            if let totalDuration, totalDuration > 0, startSeconds >= totalDuration - 15.0 { continue }
+
+            // Strip the matched timestamp token from the line to recover the song title.
+            let before = nsLine.substring(to: match.range.location)
+            let after = nsLine.substring(from: match.range.location + match.range.length)
+            let combined = (before + " " + after)
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—|:•·[]()")))
+            let cleanedTitle = sanitizeField(combined, maxLength: 120)
+            guard !cleanedTitle.isEmpty else { continue }
+            entries.append((title: cleanedTitle, start: startSeconds))
+        }
+
+        // Keep strictly increasing timestamps
+        let sorted = entries.sorted { $0.start < $1.start }
+        var unique: [(title: String, start: Double)] = []
+        for item in sorted {
+            if let last = unique.last, item.start - last.start < 20.0 { continue }
+            unique.append(item)
+        }
+        guard unique.count >= 2 else { return [] }
+
+        var segments: [(title: String, start: Double, end: Double)] = []
+        for i in 0..<unique.count {
+            let start = unique[i].start
+            let end: Double
+            if i + 1 < unique.count {
+                end = unique[i + 1].start
+            } else if let totalDuration, totalDuration > start + 25.0 {
+                end = totalDuration
+            } else {
+                // Estimate final track duration from median of preceding chapters when totalDuration is unknown.
+                let prevDurs = (0..<i).map { unique[$0 + 1].start - unique[$0].start }.sorted()
+                let fallbackDur = prevDurs.isEmpty ? 210.0 : max(60.0, min(480.0, prevDurs[prevDurs.count / 2]))
+                end = start + fallbackDur
+            }
+            if end > start + 25.0 {
+                segments.append((title: unique[i].title, start: start, end: end))
+            }
+        }
+        return segments
+    }
+
+    private static func inferAlbumArtist(videoTitle: String, uploader: String) -> String {
+        for sep in [" - ", " – ", " — ", " | "] {
+            if let range = videoTitle.range(of: sep) {
+                var head = String(videoTitle[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                // Remove trailing English parenthetical like "브로콜리 너마저 (Broccoli, You Too?)"
+                if let open = head.firstIndex(of: "("), open > head.startIndex {
+                    head = String(head[..<open]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if !head.isEmpty && head.count <= 48 {
+                    let lower = head.lowercased()
+                    if !lower.contains("playlist") && !lower.contains("플레이리스트") && !lower.contains("모음") {
+                        return head
+                    }
+                }
+            }
+        }
+        let cleanedUploader = uploader
+            .replacingOccurrences(of: " - Topic", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "VEVO", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleanedUploader
+    }
+
+    private static func splitChapterArtistAndTitle(
+        _ rawChapterTitle: String,
+        fallbackArtist: String
+    ) -> (artist: String, title: String) {
+        // Strip leading track index like "1. ", "01) ", "1 - ", "#01 "
+        var stripped = rawChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rx = try? NSRegularExpression(pattern: #"^(?:#?\d{1,2}\s*[\.\)\]\-:]\s*)"#) {
+            let ns = stripped as NSString
+            if let m = rx.firstMatch(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+                let rest = ns.substring(from: m.range.length).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty { stripped = rest }
+            }
+        }
+        for sep in [" - ", " – ", " — "] {
+            if let range = stripped.range(of: sep) {
+                let left = String(stripped[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let right = String(stripped[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !left.isEmpty && !right.isEmpty {
+                    return (artist: left, title: right)
+                }
+            }
+        }
+        return (artist: fallbackArtist, title: stripped)
     }
 
     /// Extracts playlist IDs from an InnerTube `/youtubei/v1/search` (`EgIQAw%3D%3D`) response.

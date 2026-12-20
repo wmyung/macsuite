@@ -1978,8 +1978,10 @@ vec3 refr(vec3 d){
   // ---------------- HUD (Screen Saver optional clock/location/sky digest) ----------------
   let lastHudSec = -1;
   function updateHUD() {
-    hudEl.classList.toggle('show', !!CFG.showHUD);
-    if (!CFG.showHUD) return;
+    const allowHUD = !!CFG.showHUD && CFG.surface !== 'snapshot';
+    hudEl.classList.toggle('show', allowHUD);
+    if (hudClock) hudClock.style.display = allowHUD ? '' : 'none';
+    if (!allowHUD) return;
     const now = new Date(currentSimMs());
     const sec = Math.floor(now.getTime() / 1000);
     if (sec === lastHudSec) return;

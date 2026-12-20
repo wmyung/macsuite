@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.22.0:
+  - **AI Playlist DJ — Single-Video Multi-Track Chapter & Timestamp Splitting (`AIPlaylistSupport` / `AIPlaylistService`)**:
+    - Automatically splits single long YouTube album or compilation videos (via official YouTube `chapters` or description tracklist timestamps like `00:00` / `1. 춤 00:00`) into individual queue tracks while downloading the underlying audio file only once.
+    - Plays full AI DJ commentary (recaps, song intros, Date/Weather, Star News) seamlessly between chapters, and supports hearting (`♥`) or filing individual chapters into custom classification folders.
+  - **Wi-Fi Optimizer & Signal Guard (`WiFiOptimizerSupport` / `WiFiOptimizerService` / `WiFiOptimizerSettings` / `WiFiOptimizerStrings`)**:
+    - Live native `CoreWLAN` signal quality dashboard (0–100 score, RSSI, Noise, SNR, 2.4/5/6 GHz band, channel/width, gateway ping latency, and Apple Captive Portal detection).
+    - Opt-in Background Wi-Fi Guard with anti-flap weak-signal auto-roaming (switches to a stronger same-SSID mesh/enterprise AP or stronger known network with configurable RSSI threshold and dB hysteresis), 5/6 GHz preference, captive portal helper, and stalled-link auto-heal.
+    - 1-click DNS latency benchmark & switcher (`Automatic/DHCP`, `Cloudflare`, `Google`, `Quad9`, `Cloudflare Malware Block`), DNS cache flush (`dscacheutil -flushcache`), nearby channel congestion scanner, and 1-click Connection Doctor (`Optimize & Heal Now`) using strictly native macOS APIs with zero kernel extensions.
+  - **Sky Observatory — Airtight Lock Screen Single-Clock Fix (`SkyObservatoryService` / `observatory.js`)**:
+    - Orders out live desktop wallpaper windows completely during screen lock, display sleep, system sleep, and console session resign (never re-ordering them on wake before unlock), hides `#hudClock` on Classic snapshots, tags clock-free Lock Screen snapshots as `sky-lock-noclock-*`, and automatically replaces legacy pre-v1.21.0 clock-baked Lock Screen wallpapers on launch.
 - MacSuite v1.21.0:
   - **AI Playlist DJ — Liked Songs (`♥`) & Custom Classification Folders (`AIPlaylistSupport` / `AIPlaylistService` / `AIPlaylistSettings`)**:
     - Added 1-click Heart (`♥`) buttons on the Now Playing card and every queue row so liked tracks are saved persistently and playable anytime via **Play Liked** or **Shuffle Liked**.

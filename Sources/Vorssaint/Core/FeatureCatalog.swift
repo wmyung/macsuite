@@ -28,7 +28,7 @@ enum AppFeature: String, CaseIterable {
     // Tools
     case quickLauncher, quickToggles, quitApps, colorPicker, screenOCR, cleaningMode, mediaTools,
          cleaner, uninstaller, homebrew, appUpdates, screenshot, cameraPreview, radialMenu, scratchpad,
-         commandBar, screenRecorder, wallpaper, skyObservatory, voiceDictation, presentationTools, appLock, deskHub, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer
+         commandBar, screenRecorder, wallpaper, skyObservatory, voiceDictation, presentationTools, appLock, deskHub, wifiOptimizer, killProcess, portManager, menuBarOrganizer, tailscaleQuick, youtubeDownloader, pdfFileTools, aiTokenBar, worldRadio, aiPlaylistDJ, winampPlayer
     // Notch Bar, then its extensions
     case notch, notchCalendar, notchNotifications, notchGestures, notchTimer, notchAccessories, notchLyrics,
          notchQueue, notchLiveEqualizer, notchDownloads, notchAgents, notchWatch, notchMascot
@@ -82,7 +82,7 @@ extension AppFeature {
                     ).isEmpty)
         // Watch asks when an area is chosen and checks on every reading. The
         // companion uses no permission at all.
-        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .notchWatch,
+        case .screenOCR, .cleaningMode, .screenshot, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .wifiOptimizer, .notchWatch,
              .notchMascot:
             return false
         default:
@@ -115,7 +115,7 @@ extension AppFeature {
             return .energyDisplay
         case .quickLauncher, .quickToggles, .quitApps, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .killProcess, .portManager, .menuBarOrganizer,
+             .scratchpad, .commandBar, .screenRecorder, .wallpaper, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .wifiOptimizer, .killProcess, .portManager, .menuBarOrganizer,
              .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer:
             return .tools
         case .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
@@ -200,6 +200,7 @@ extension AppFeature {
         case .presentationTools: return "pencil.tip.crop.circle"
         case .appLock: return "lock.shield.fill"
         case .deskHub: return "macbook.and.iphone"
+        case .wifiOptimizer: return "wifi.router"
         case .notchGestures: return "hand.draw"
         case .notchTimer: return "timer"
         case .notchAccessories: return "battery.25percent"
@@ -318,6 +319,7 @@ extension AppFeature {
         case .presentationTools: return [DefaultsKey.presentationToolsEnabled]
         case .appLock: return [DefaultsKey.appLockEnabled]
         case .deskHub: return [DefaultsKey.deskHubEnabled]
+        case .wifiOptimizer: return [DefaultsKey.wifiOptimizerEnabled]
         case .brightness: return [DefaultsKey.brightnessControlEnabled]
         case .extraBrightness: return [DefaultsKey.extraBrightnessEnabled]
         case .bluetoothSleep: return [DefaultsKey.bluetoothSleepEnabled]
@@ -340,7 +342,7 @@ extension AppFeature {
         switch self {
         case .windowLayout: return [DefaultsKey.windowLayoutShortcutsEnabled]
         case .audioPriority: return enabledKeys
-        case .notchLiveEqualizer, .deskHub: return []
+        case .notchLiveEqualizer, .deskHub, .wifiOptimizer: return []
         default: return enabledKeys.first.map { [$0] } ?? []
         }
     }
@@ -411,6 +413,7 @@ extension AppFeature {
         case .presentationTools: return []
         case .appLock: return []
         case .deskHub: return []
+        case .wifiOptimizer: return []
         case .keepAwake: return [.accessibility]
         case .brightness: return [.accessibility]
         case .cleaner: return [.fullDiskAccess, .filesAndFolders, .notifications]
@@ -441,7 +444,7 @@ extension AppFeature {
         switch self {
         case .keepAwake, .brightness, .radialMenu, .quickToggles, .cleaner,
              .uninstaller, .homebrew, .appUpdates, .mixer, .cameraPreview,
-             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub:
+             .micMute, .musicBlock, .bluetoothAudio, .notchWatch, .batteryLimit, .displayMode, .menuBarOrganizer, .tailIME, .keyboardMapper, .mouseButtonShortcuts, .tailscaleQuick, .tailscaleFileShare, .cloudDriveMount, .qrCodeGenerator, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .wifiOptimizer:
             return []
         default:
             return permissions.filter { $0 == .accessibility || $0 == .screenRecording }
@@ -521,7 +524,7 @@ extension AppFeature {
              .keepAwake, .batteryLimit, .brightness, .extraBrightness, .displayMode, .bluetoothSleep,
              .quickLauncher, .quickToggles, .colorPicker, .screenOCR, .cleaningMode, .mediaTools,
              .cleaner, .uninstaller, .homebrew, .appUpdates, .screenshot, .cameraPreview, .radialMenu,
-             .scratchpad, .commandBar, .screenRecorder, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer,
+             .scratchpad, .commandBar, .screenRecorder, .skyObservatory, .voiceDictation, .presentationTools, .appLock, .deskHub, .wifiOptimizer, .menuBarOrganizer, .tailscaleQuick, .youtubeDownloader, .pdfFileTools, .aiTokenBar, .worldRadio, .aiPlaylistDJ, .winampPlayer,
              .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer, .notchAccessories,
              .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
              .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,

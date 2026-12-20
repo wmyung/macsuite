@@ -1439,6 +1439,7 @@ extension AppFeature {
         case .presentationTools: return FeatureStrings.presentationTools(language).pageTitle
         case .appLock: return FeatureStrings.appLock(language).pageTitle
         case .deskHub: return FeatureStrings.deskHub(language).pageTitle
+        case .wifiOptimizer: return FeatureStrings.wifiOptimizer(language).pageTitle
         case .keyboardMapper: return FeatureStrings.keyboardMapper(language).pageTitle
         case .homebrew: return s.homebrewName
         case .appUpdates: return FeatureStrings.appUpdates(language).pageTitle
@@ -1553,6 +1554,7 @@ extension AppFeature {
         case .presentationTools: return FeatureStrings.presentationTools(L10n.shared.language).hubDescription
         case .appLock: return FeatureStrings.appLock(L10n.shared.language).hubDescription
         case .deskHub: return FeatureStrings.deskHub(L10n.shared.language).hubDescription
+        case .wifiOptimizer: return FeatureStrings.wifiOptimizer(L10n.shared.language).hubDescription
         case .keyboardMapper: return FeatureStrings.keyboardMapper(L10n.shared.language).hubDescription
         case .homebrew: return hub.descHomebrew
         case .appUpdates: return FeatureStrings.appUpdates(L10n.shared.language).hubDescription
