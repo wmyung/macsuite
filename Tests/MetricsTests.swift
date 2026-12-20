@@ -270,6 +270,7 @@ struct MetricsTests {
             ("pdf-visual-editor", { PDFVisualEditorTests.run(suite) }),
             ("pdf-chapter-split", { PDFChapterSplitTests.run(suite) }),
             ("tailscale-file-share", { TailscaleFileShareTests.run(suite) }),
+            ("telegram-storage", { TelegramStorageTests.run(suite) }),
             ("ai-token-bar", { AITokenBarTests.run(suite) }),
             ("world-radio", { WorldRadioTests.run(suite) }),
             ("keyboard-mapper", { KeyboardMapperTests.run(suite) }),

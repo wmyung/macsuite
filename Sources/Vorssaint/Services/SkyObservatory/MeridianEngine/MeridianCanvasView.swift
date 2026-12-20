@@ -72,7 +72,9 @@ final class ClassicClockOverlayController {
     var clockOptions: SkyObservatoryClockRenderOptions = .disabled
     var cityID: String = "seoul"
     var cityName: String = "서울"
+    var cityLatDeg: Double = 37.5665
     var cityLonDeg: Double = 126.9780
+    var timeZoneIdentifier: String? = nil
     var language: AppLanguage = .ko
 }
 
@@ -286,7 +288,12 @@ struct SkyObservatoryClassicClockHostView: View {
     let controller: ClassicClockOverlayController
 
     var body: some View {
-        let tz = MeridianMetalHub.timeZone(forCityID: controller.cityID, lonDeg: controller.cityLonDeg)
+        let tz = MeridianMetalHub.timeZone(
+            forCityID: controller.cityID,
+            latDeg: controller.cityLatDeg,
+            lonDeg: controller.cityLonDeg,
+            timeZoneIdentifier: controller.timeZoneIdentifier
+        )
         SkyObservatoryVectorClockOverlay(
             options: controller.clockOptions,
             cityName: controller.cityName,
@@ -600,7 +607,12 @@ struct MeridianObservatoryCompositeView: View {
                         lonDeg: city.lon
                     ).horizontal.altDeg
                     let useDepthTerrain = (activeMode == .horizon && baseSettings.terrainStyle != .none && clockOptions.style == .depth)
-                    let tz = MeridianMetalHub.timeZone(forCityID: city.id, lonDeg: city.lon)
+                    let tz = MeridianMetalHub.timeZone(
+                        forCityID: city.id,
+                        latDeg: city.lat,
+                        lonDeg: city.lon,
+                        timeZoneIdentifier: baseSettings.useCustomCoords ? baseSettings.customTimeZoneID : nil
+                    )
                     SkyObservatoryVectorClockOverlay(
                         options: clockOptions,
                         cityName: baseSettings.preferKorean ? city.ko : city.en,

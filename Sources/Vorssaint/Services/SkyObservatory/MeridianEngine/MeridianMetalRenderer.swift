@@ -320,38 +320,22 @@ public final class MeridianMetalHub {
         auroraTex = tex
     }
 
-    static func timeZone(forCityID cityID: String, lonDeg: Double) -> TimeZone {
-        let map: [String: String] = [
-            "seoul": "Asia/Seoul", "bundang": "Asia/Seoul", "busan": "Asia/Seoul", "jeju": "Asia/Seoul",
-            "daejeon": "Asia/Seoul", "daegu": "Asia/Seoul",
-            "tokyo": "Asia/Tokyo", "kyoto": "Asia/Tokyo", "osaka": "Asia/Tokyo",
-            "taipei": "Asia/Taipei", "hongkong": "Asia/Hong_Kong", "shanghai": "Asia/Shanghai", "beijing": "Asia/Shanghai",
-            "singapore": "Asia/Singapore", "bangkok": "Asia/Bangkok", "mumbai": "Asia/Kolkata", "delhi": "Asia/Kolkata",
-            "dubai": "Asia/Dubai", "istanbul": "Europe/Istanbul", "athens": "Europe/Athens", "cairo": "Africa/Cairo",
-            "london": "Europe/London", "paris": "Europe/Paris", "berlin": "Europe/Berlin", "zurich": "Europe/Zurich",
-            "rome": "Europe/Rome", "madrid": "Europe/Madrid", "reykjavik": "Atlantic/Reykjavik", "tromso": "Europe/Oslo",
-            "newyork": "America/New_York", "new_york": "America/New_York", "boston": "America/New_York",
-            "toronto": "America/Toronto", "chicago": "America/Chicago", "denver": "America/Denver",
-            "losangeles": "America/Los_Angeles", "sanfrancisco": "America/Los_Angeles",
-            "seattle": "America/Los_Angeles", "vancouver": "America/Vancouver", "fairbanks": "America/Anchorage",
-            "honolulu": "Pacific/Honolulu", "maunakea": "Pacific/Honolulu", "atacama": "America/Santiago",
-            "santiago": "America/Santiago", "saopaulo": "America/Sao_Paulo", "buenosaires": "America/Argentina/Buenos_Aires",
-            "sydney": "Australia/Sydney", "auckland": "Pacific/Auckland", "capetown": "Africa/Johannesburg",
-        ]
-        if let id = map[cityID.lowercased()], let tz = TimeZone(identifier: id) {
-            return tz
-        }
-        let approxOffset = Int((lonDeg / 15.0).rounded()) * 3600
-        let localOffset = TimeZone.current.secondsFromGMT()
-        // If custom coordinates fall in the user's own UTC offset band, keep system TimeZone (preserving DST).
-        if abs(approxOffset - localOffset) <= 1800 {
-            return .current
-        }
-        return TimeZone(secondsFromGMT: approxOffset) ?? .current
+    static func timeZone(
+        forCityID cityID: String,
+        latDeg: Double? = nil,
+        lonDeg: Double,
+        timeZoneIdentifier: String? = nil
+    ) -> TimeZone {
+        SkyObservatoryTimeZoneResolver.resolve(
+            cityID: cityID,
+            latDeg: latDeg,
+            lonDeg: lonDeg,
+            timeZoneIdentifier: timeZoneIdentifier
+        )
     }
 
     private static func timeZone(for city: CityEntry) -> TimeZone {
-        timeZone(forCityID: city.id, lonDeg: city.lon)
+        timeZone(forCityID: city.id, latDeg: city.lat, lonDeg: city.lon)
     }
 
     /// Generates and caches an Apple Lock-Screen-style Horological Depth-Effect Clock RGBA texture
@@ -848,7 +832,9 @@ public final class MeridianMetalHub {
                 date: Date(),
                 cityID: city.id,
                 cityName: settings.preferKorean ? city.ko : city.en,
+                latDeg: city.lat,
                 lonDeg: city.lon,
+                timeZoneIdentifier: settings.useCustomCoords ? settings.customTimeZoneID : nil,
                 languageCode: settings.language.resolved.rawValue,
                 isKorean: settings.preferKorean,
                 options: clk,
@@ -1033,7 +1019,9 @@ public final class MeridianMetalHub {
         date: Date,
         cityID: String,
         cityName: String,
+        latDeg: Double? = nil,
         lonDeg: Double,
+        timeZoneIdentifier: String? = nil,
         languageCode: String,
         isKorean: Bool,
         options: SkyObservatoryClockRenderOptions,
@@ -1041,7 +1029,7 @@ public final class MeridianMetalHub {
         depthCamera: CameraState? = nil,
         depthFovDeg: Double = 68.0
     ) {
-        let tz = Self.timeZone(forCityID: cityID, lonDeg: lonDeg)
+        let tz = Self.timeZone(forCityID: cityID, latDeg: latDeg, lonDeg: lonDeg, timeZoneIdentifier: timeZoneIdentifier)
         let tf = DateFormatter()
         tf.timeZone = tz
         tf.dateFormat = options.use24Hour

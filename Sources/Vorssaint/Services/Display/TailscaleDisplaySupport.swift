@@ -6,11 +6,16 @@ import Darwin
 import Foundation
 import Security
 
-/// Device-tailored resolution presets for the Tailscale Extended Secondary Monitor.
+/// Device-tailored resolution presets for the Wireless & USB Extended Secondary Monitor.
 enum TailscaleDisplayPreset: String, CaseIterable, Identifiable, Codable {
     case ipadPro13
     case ipadPro11
     case ipadMini
+    case androidTab16x10Ultra
+    case androidTab16x10QHD
+    case androidTab16x10Balanced
+    case androidTab16x10FHD
+    case androidTab16x10Eco
     case iphoneLandscape
     case macBook16x10
     case windowsFHD
@@ -24,6 +29,11 @@ enum TailscaleDisplayPreset: String, CaseIterable, Identifiable, Codable {
         case .ipadPro13: return 1366
         case .ipadPro11: return 1194
         case .ipadMini: return 1134
+        case .androidTab16x10Ultra: return 2944
+        case .androidTab16x10QHD: return 2560
+        case .androidTab16x10Balanced: return 2208
+        case .androidTab16x10FHD: return 1920
+        case .androidTab16x10Eco: return 1472
         case .iphoneLandscape: return 932
         case .macBook16x10: return 1728
         case .windowsFHD: return 1920
@@ -37,6 +47,11 @@ enum TailscaleDisplayPreset: String, CaseIterable, Identifiable, Codable {
         case .ipadPro13: return 1024
         case .ipadPro11: return 834
         case .ipadMini: return 744
+        case .androidTab16x10Ultra: return 1840
+        case .androidTab16x10QHD: return 1600
+        case .androidTab16x10Balanced: return 1380
+        case .androidTab16x10FHD: return 1200
+        case .androidTab16x10Eco: return 920
         case .iphoneLandscape: return 430
         case .macBook16x10: return 1117
         case .windowsFHD: return 1080
@@ -53,6 +68,16 @@ enum TailscaleDisplayPreset: String, CaseIterable, Identifiable, Codable {
             return korean ? "iPad Pro 11\" / Air (1194×834)" : "iPad Pro 11\" / Air (1194×834)"
         case .ipadMini:
             return korean ? "iPad mini (1134×744)" : "iPad mini (1134×744)"
+        case .androidTab16x10Ultra:
+            return korean ? "Android 태블릿 16:10 초고해상도 (2944×1840)" : "Android Tablet 16:10 Ultra (2944×1840)"
+        case .androidTab16x10QHD:
+            return korean ? "Android 태블릿 16:10 QHD (2560×1600)" : "Android Tablet 16:10 QHD (2560×1600)"
+        case .androidTab16x10Balanced:
+            return korean ? "Android 태블릿 16:10 선명 (2208×1380)" : "Android Tablet 16:10 Crisp (2208×1380)"
+        case .androidTab16x10FHD:
+            return korean ? "Android 태블릿 16:10 표준 (1920×1200)" : "Android Tablet 16:10 FHD (1920×1200)"
+        case .androidTab16x10Eco:
+            return korean ? "Android 태블릿 16:10 저발열·절약 (1472×920)" : "Android Tablet 16:10 Eco (1472×920)"
         case .iphoneLandscape:
             return korean ? "iPhone 가로 (932×430)" : "iPhone Landscape (932×430)"
         case .macBook16x10:
@@ -66,8 +91,174 @@ enum TailscaleDisplayPreset: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    func dimensions(orientation: TailscaleDisplayOrientation) -> (width: Int, height: Int) {
+        switch orientation {
+        case .landscape: return (width, height)
+        case .portrait: return (height, width)
+        }
+    }
+
     static func sanitized(_ raw: String?) -> TailscaleDisplayPreset {
         raw.flatMap(Self.init(rawValue:)) ?? .ipadPro13
+    }
+}
+
+/// Transport mode for connecting a secondary monitor or Android/iPad tablet.
+enum TailscaleDisplayConnectionMode: String, CaseIterable, Identifiable, Codable {
+    case tailscaleOnly
+    case localWiFi
+    case usbAndroid
+
+    var id: String { rawValue }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .tailscaleOnly:
+            return korean ? "Tailscale 전용" : "Tailscale Only"
+        case .localWiFi:
+            return korean ? "같은 Wi-Fi (LAN)" : "Same Wi-Fi (LAN)"
+        case .usbAndroid:
+            return korean ? "USB 케이블 직결 (Android)" : "USB Direct (Android ADB)"
+        }
+    }
+
+    static func sanitized(_ raw: String?) -> TailscaleDisplayConnectionMode {
+        raw.flatMap(Self.init(rawValue:)) ?? .tailscaleOnly
+    }
+}
+
+/// Whether the secondary tablet/device shows an independent extended desktop or mirrors the primary Mac screen.
+enum TailscaleDisplayMode: String, CaseIterable, Identifiable, Codable {
+    case extend
+    case mirror
+
+    var id: String { rawValue }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .extend: return korean ? "확장 화면 (창 옮기기)" : "Extend Desktop"
+        case .mirror: return korean ? "주 화면 복제 (미러링)" : "Mirror Main Display"
+        }
+    }
+
+    static func sanitized(_ raw: String?) -> TailscaleDisplayMode {
+        raw.flatMap(Self.init(rawValue:)) ?? .extend
+    }
+}
+
+/// Landscape or Portrait orientation for secondary virtual displays (especially useful on tablets).
+enum TailscaleDisplayOrientation: String, CaseIterable, Identifiable, Codable {
+    case landscape
+    case portrait
+
+    var id: String { rawValue }
+
+    var toggled: TailscaleDisplayOrientation {
+        self == .landscape ? .portrait : .landscape
+    }
+
+    func label(korean: Bool) -> String {
+        switch self {
+        case .landscape: return korean ? "가로" : "Landscape"
+        case .portrait: return korean ? "세로" : "Portrait"
+        }
+    }
+
+    static func sanitized(_ raw: String?) -> TailscaleDisplayOrientation {
+        raw.flatMap(Self.init(rawValue:)) ?? .landscape
+    }
+}
+
+/// Parsed Android USB device reported by `adb devices -l`.
+struct TailscaleDisplayUSBDevice: Identifiable, Equatable, Hashable {
+    let serial: String
+    let state: String
+    let model: String?
+    let product: String?
+
+    var id: String { serial }
+    var isAuthorized: Bool { state == "device" }
+    var isUnauthorized: Bool { state == "unauthorized" }
+
+    var displayName: String {
+        if let model, !model.isEmpty {
+            return model.replacingOccurrences(of: "_", with: " ")
+        }
+        if let product, !product.isEmpty {
+            return product.replacingOccurrences(of: "_", with: " ")
+        }
+        return serial
+    }
+}
+
+/// Pure helpers for Android USB ADB device discovery, port forwarding, and zero-APK browser launching.
+enum TailscaleDisplayADBSupport {
+    static func isValidSerial(_ serial: String) -> Bool {
+        let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 128 else { return false }
+        return trimmed.unicodeScalars.allSatisfy { s in
+            (s >= "a" && s <= "z") || (s >= "A" && s <= "Z")
+                || (s >= "0" && s <= "9") || s == "-" || s == "_" || s == "." || s == ":"
+        }
+    }
+
+    static func parseDevicesOutput(_ output: String) -> [TailscaleDisplayUSBDevice] {
+        var devices: [TailscaleDisplayUSBDevice] = []
+        var seen = Set<String>()
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("List of devices") || line.hasPrefix("*") { continue }
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard parts.count >= 2 else { continue }
+            let serial = parts[0]
+            let state = parts[1]
+            guard isValidSerial(serial), !seen.contains(serial) else { continue }
+            seen.insert(serial)
+            var model: String?
+            var product: String?
+            for token in parts.dropFirst(2) {
+                if token.hasPrefix("model:") {
+                    model = String(token.dropFirst("model:".count))
+                } else if token.hasPrefix("product:") {
+                    product = String(token.dropFirst("product:".count))
+                }
+            }
+            devices.append(TailscaleDisplayUSBDevice(
+                serial: serial,
+                state: state,
+                model: model,
+                product: product
+            ))
+        }
+        return devices
+    }
+
+    static func reverseArguments(serial: String, port: UInt16) -> [String]? {
+        guard isValidSerial(serial), port > 0 else { return nil }
+        return ["-s", serial, "reverse", "tcp:\(port)", "tcp:\(port)"]
+    }
+
+    static func removeReverseArguments(serial: String, port: UInt16) -> [String]? {
+        guard isValidSerial(serial), port > 0 else { return nil }
+        return ["-s", serial, "reverse", "--remove", "tcp:\(port)"]
+    }
+
+    static func launchBrowserArguments(serial: String, urlString: String) -> [String]? {
+        guard isValidSerial(serial),
+              let url = URL(string: urlString),
+              url.scheme == "http",
+              url.host == "127.0.0.1",
+              let port = url.port,
+              port > 0,
+              !urlString.contains("'"),
+              !urlString.contains("\""),
+              !urlString.contains(" "),
+              !urlString.contains(";"),
+              !urlString.contains("&"),
+              !urlString.contains("|") else {
+            return nil
+        }
+        return ["-s", serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", urlString]
     }
 }
 
@@ -170,18 +361,20 @@ enum TailscaleDisplayGeometry {
         }
     }
 
-    /// Normalizes a client browser viewport `(vw, vh)` into an even-width macOS virtual display resolution.
+    /// Normalizes a client browser viewport `(vw, vh)` into an even-width macOS virtual display resolution,
+    /// supporting both landscape and portrait tablet viewports.
     static func normalizedViewportResolution(
         viewportWidth: Int,
         viewportHeight: Int
     ) -> (width: Int, height: Int)? {
         guard viewportWidth >= 320, viewportHeight >= 320 else { return nil }
-        var w = max(VirtualDisplayCustomResolution.minWidth, min(3840, viewportWidth))
-        var h = max(VirtualDisplayCustomResolution.minHeight, min(2160, viewportHeight))
+        let minW = viewportHeight > viewportWidth ? 430 : VirtualDisplayCustomResolution.minWidth
+        let minH = viewportHeight > viewportWidth ? VirtualDisplayCustomResolution.minWidth : VirtualDisplayCustomResolution.minHeight
+        var w = max(minW, min(3840, viewportWidth))
+        var h = max(minH, min(3840, viewportHeight))
         if w % 2 != 0 { w -= 1 }
         if h % 2 != 0 { h -= 1 }
-        guard w >= VirtualDisplayCustomResolution.minWidth,
-              h >= VirtualDisplayCustomResolution.minHeight else { return nil }
+        guard w >= minW, h >= minH else { return nil }
         return (w, h)
     }
 
@@ -248,6 +441,14 @@ enum TailscaleDisplaySecurity {
     /// Returns `true` strictly for Tailscale CGNAT IPv4 (`100.64.0.0/10`),
     /// Tailscale IPv6 ULA (`fd7a:115c:a1e0::/48`), or local loopback (`127.0.0.0/8`, `::1`).
     static func isAllowedTailscalePeer(address rawAddress: String) -> Bool {
+        isAllowedPeer(address: rawAddress, mode: .tailscaleOnly)
+    }
+
+    /// Validates peer IP address strictly according to the selected transport mode:
+    /// - `.tailscaleOnly`: Tailscale CGNAT (`100.64.0.0/10`), Tailscale ULA (`fd7a:115c:a1e0::/48`), or loopback
+    /// - `.localWiFi`: RFC 1918 private LAN (`10/8`, `172.16/12`, `192.168/16`), link-local, Tailscale, or loopback
+    /// - `.usbAndroid`: strictly loopback (`127.0.0.0/8`, `::1`) via USB `adb reverse`
+    static func isAllowedPeer(address rawAddress: String, mode: TailscaleDisplayConnectionMode) -> Bool {
         var cleaned = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.hasPrefix("[") && cleaned.hasSuffix("]") {
             cleaned = String(cleaned.dropFirst().dropLast())
@@ -258,30 +459,51 @@ enum TailscaleDisplaySecurity {
         let lower = cleaned.lowercased()
         if lower.hasPrefix("::ffff:") {
             let mapped = String(lower.dropFirst("::ffff:".count))
-            return isAllowedIPv4(mapped)
+            return isAllowedIPv4(mapped, mode: mode)
         }
         if lower.contains(":") {
-            return isAllowedIPv6(lower)
+            return isAllowedIPv6(lower, mode: mode)
         }
-        return isAllowedIPv4(lower)
+        return isAllowedIPv4(lower, mode: mode)
     }
 
-    private static func isAllowedIPv4(_ addr: String) -> Bool {
+    static func isPrivateLANIPv4(_ addr: String) -> Bool {
         var inAddr = in_addr()
         guard inet_pton(AF_INET, addr, &inAddr) == 1 else { return false }
         let hostOrder = UInt32(bigEndian: inAddr.s_addr)
-        // Tailscale CGNAT: 100.64.0.0/10 -> top 10 bits == 01100100_01 (0x64400000 / 0xFFC00000)
+        // 10.0.0.0/8
+        if (hostOrder & 0xFF00_0000) == 0x0A00_0000 { return true }
+        // 172.16.0.0/12
+        if (hostOrder & 0xFFF0_0000) == 0xAC10_0000 { return true }
+        // 192.168.0.0/16
+        if (hostOrder & 0xFFFF_0000) == 0xC0A8_0000 { return true }
+        // Link-local 169.254.0.0/16
+        if (hostOrder & 0xFFFF_0000) == 0xA9FE_0000 { return true }
+        return false
+    }
+
+    private static func isAllowedIPv4(_ addr: String, mode: TailscaleDisplayConnectionMode) -> Bool {
+        var inAddr = in_addr()
+        guard inet_pton(AF_INET, addr, &inAddr) == 1 else { return false }
+        let hostOrder = UInt32(bigEndian: inAddr.s_addr)
+        // Loopback: 127.0.0.0/8 (allowed in all modes; ONLY address allowed in .usbAndroid)
+        if (hostOrder & 0xFF00_0000) == 0x7F00_0000 {
+            return true
+        }
+        if mode == .usbAndroid {
+            return false
+        }
+        // Tailscale CGNAT: 100.64.0.0/10
         if (hostOrder & 0xFFC0_0000) == 0x6440_0000 {
             return true
         }
-        // Loopback: 127.0.0.0/8
-        if (hostOrder & 0xFF00_0000) == 0x7F00_0000 {
-            return true
+        if mode == .localWiFi {
+            return isPrivateLANIPv4(addr)
         }
         return false
     }
 
-    private static func isAllowedIPv6(_ addr: String) -> Bool {
+    private static func isAllowedIPv6(_ addr: String, mode: TailscaleDisplayConnectionMode) -> Bool {
         var in6Addr = in6_addr()
         guard inet_pton(AF_INET6, addr, &in6Addr) == 1 else { return false }
         let bytes: [UInt8] = withUnsafeBytes(of: &in6Addr) { Array($0) }
@@ -290,11 +512,19 @@ enum TailscaleDisplaySecurity {
         if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 {
             return true
         }
+        if mode == .usbAndroid {
+            return false
+        }
         // Tailscale IPv6 ULA: fd7a:115c:a1e0::/48
         if bytes[0] == 0xFD && bytes[1] == 0x7A
             && bytes[2] == 0x11 && bytes[3] == 0x5C
             && bytes[4] == 0xA1 && bytes[5] == 0xE0 {
             return true
+        }
+        if mode == .localWiFi {
+            // Link-local fe80::/10 or RFC 4193 ULA fc00::/7
+            if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }
+            if (bytes[0] & 0xFE) == 0xFC { return true }
         }
         return false
     }
@@ -521,6 +751,8 @@ enum TailscaleDisplayWebClient {
           <span id="status">연결 중…</span>
           <span id="stats" style="opacity:.7">\(displayWidth)×\(displayHeight)</span>
           <button class="btn" id="fitBtn" type="button">화면 맞춤</button>
+          <button class="btn" id="rotBtn" type="button">회전</button>
+          <button class="btn" id="qualBtn" type="button">화질</button>
           <button class="btn" id="inputBtn" type="button">보기 전용</button>
           <button class="btn" id="fsBtn" type="button">전체화면</button>
         </div>
@@ -540,6 +772,8 @@ enum TailscaleDisplayWebClient {
         const statusEl=document.getElementById('status');
         const statsEl=document.getElementById('stats');
         const fitBtn=document.getElementById('fitBtn');
+        const rotBtn=document.getElementById('rotBtn');
+        const qualBtn=document.getElementById('qualBtn');
         const inputBtn=document.getElementById('inputBtn');
         const fsBtn=document.getElementById('fsBtn');
         const banner=document.getElementById('banner');
@@ -547,6 +781,16 @@ enum TailscaleDisplayWebClient {
         const bSub=document.getElementById('bSub');
         const retryBtn=document.getElementById('retryBtn');
         const revealZone=document.getElementById('revealZone');
+
+        let wakeLock=null;
+        async function requestWakeLock(){
+          try{
+            if('wakeLock' in navigator && !wakeLock){
+              wakeLock=await navigator.wakeLock.request('screen');
+              wakeLock.addEventListener('release',()=>{wakeLock=null;});
+            }
+          }catch(_){}
+        }
 
         let token='';
         if(location.hash&&location.hash.startsWith('#t=')){
@@ -600,6 +844,20 @@ enum TailscaleDisplayWebClient {
           showHud();
           if(ws&&ws.readyState===1&&authed){
             ws.send(JSON.stringify({type:'fit',vw:Math.round(window.innerWidth),vh:Math.round(window.innerHeight),dpr:window.devicePixelRatio||1}));
+          }
+        });
+
+        rotBtn.addEventListener('click',()=>{
+          showHud();
+          if(ws&&ws.readyState===1&&authed){
+            ws.send(JSON.stringify({type:'rotate'}));
+          }
+        });
+
+        qualBtn.addEventListener('click',()=>{
+          showHud();
+          if(ws&&ws.readyState===1&&authed){
+            ws.send(JSON.stringify({type:'cycleQuality'}));
           }
         });
 
@@ -696,7 +954,7 @@ enum TailscaleDisplayWebClient {
           sendPointer('down',e,activeButton,false);
         });
         cv.addEventListener('pointermove',e=>{
-          if(!activePointer&&e.pointerType==='touch')return;
+          if(!activePointer&&(e.pointerType==='touch'||e.pointerType==='pen'))return;
           const now=performance.now();if(now-lastMoveTs<16)return;lastMoveTs=now;
           sendPointer(activePointer?'drag':'move',e,activePointer?activeButton:0,activePointer);
         });
@@ -751,13 +1009,16 @@ enum TailscaleDisplayWebClient {
               if(msg.type==='welcome'){
                 authed=true;backoff=600;
                 allowHostInput=!!msg.allowInput;
+                if(msg.qualityLabel)qualBtn.textContent=msg.qualityLabel;
                 updateInputBtn();
+                requestWakeLock();
                 dot.className='ok';
                 statusEl.textContent='연결됨 · \(safeHost)';
                 banner.classList.add('hidden');
                 showHud();
               }else if(msg.type==='config'){
-                allowHostInput=!!msg.allowInput;
+                if(typeof msg.allowInput==='boolean')allowHostInput=msg.allowInput;
+                if(msg.qualityLabel)qualBtn.textContent=msg.qualityLabel;
                 updateInputBtn();
               }else if(msg.type==='error'){
                 dot.className='err';
@@ -782,7 +1043,10 @@ enum TailscaleDisplayWebClient {
         }
 
         document.addEventListener('visibilitychange',()=>{
-          if(!document.hidden&&(!ws||ws.readyState!==1)){backoff=500;connect();}
+          if(!document.hidden){
+            requestWakeLock();
+            if(!ws||ws.readyState!==1){backoff=500;connect();}
+          }
         });
 
         resizeCanvasLayout();

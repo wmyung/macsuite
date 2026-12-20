@@ -1107,6 +1107,11 @@ enum DefaultsKey {
     static let tailscaleDisplayPreset = "tailscaleDisplayPreset"
     static let tailscaleDisplayPlacement = "tailscaleDisplayPlacement"
     static let tailscaleDisplayQuality = "tailscaleDisplayQuality"
+    static let tailscaleDisplayConnectionMode = "tailscaleDisplayConnectionMode"
+    static let tailscaleDisplayMode = "tailscaleDisplayMode"
+    static let tailscaleDisplayOrientation = "tailscaleDisplayOrientation"
+    static let tailscaleDisplayUSBAutoConnect = "tailscaleDisplayUSBAutoConnect"
+    static let tailscaleDisplayUSBTargetSerial = "tailscaleDisplayUSBTargetSerial"
 
     // Bluetooth Audio Quick Connect & Mic Lock
     static let bluetoothAudioMicLock = "bluetoothAudioMicLock"
@@ -1122,6 +1127,11 @@ enum DefaultsKey {
     static let resumableDownloadDirectory = "resumableDownloadDirectory"
     static let resumableDownloadConcurrency = "resumableDownloadConcurrency"
     static let tailscaleShareActiveMount = "tailscaleShareActiveMount"
+    static let telegramStorageChatID = "telegramStorageChatID"
+    static let telegramStorageChunkMB = "telegramStorageChunkMB"
+    static let telegramStorageEncryptByDefault = "telegramStorageEncryptByDefault"
+    static let telegramStorageBotUsername = "telegramStorageBotUsername"
+    static let telegramStorageChatTitle = "telegramStorageChatTitle"
 
     // YouTube Downloader
     static let youtubeDownloadDirectory = "youtubeDownloadDirectory"
@@ -1220,6 +1230,7 @@ enum DefaultsKey {
     static let voiceDictationEnabled = "voiceDictationEnabled"
     static let voiceDictationShortcut = "voiceDictationShortcut"
     static let voiceDictationConfig = "voiceDictationConfig"
+    static let voiceDictationStats = "voiceDictationStats"
 
     // Presentation & Focus Overlay Tools (Live Annotation, Cursor Spotlight, Window Focus Dim)
     static let presentationToolsEnabled = "presentationToolsEnabled"
@@ -2365,6 +2376,16 @@ enum Defaults {
         DefaultsKey.tailscaleDisplayPreset: "ipadPro13",
         DefaultsKey.tailscaleDisplayPlacement: "right",
         DefaultsKey.tailscaleDisplayQuality: "balanced",
+        DefaultsKey.tailscaleDisplayConnectionMode: "tailscaleOnly",
+        DefaultsKey.tailscaleDisplayMode: "extend",
+        DefaultsKey.tailscaleDisplayOrientation: "landscape",
+        DefaultsKey.tailscaleDisplayUSBAutoConnect: false,
+        DefaultsKey.tailscaleDisplayUSBTargetSerial: "",
+        DefaultsKey.telegramStorageChatID: "",
+        DefaultsKey.telegramStorageChunkMB: 18,
+        DefaultsKey.telegramStorageEncryptByDefault: false,
+        DefaultsKey.telegramStorageBotUsername: "",
+        DefaultsKey.telegramStorageChatTitle: "",
         DefaultsKey.bluetoothAudioMicLock: true,
         DefaultsKey.bluetoothAudioSwitchOutput: true,
         DefaultsKey.bluetoothAudioPreferredMicUID: "",

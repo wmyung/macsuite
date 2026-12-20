@@ -618,6 +618,55 @@ enum AIDJVoiceSupport {
 
     /// Strips markdown, URLs, hashtags, timestamps, emojis, and YouTube upload clutter,
     /// and expands common music acronyms for smooth Korean/English TTS speech.
+    /// True when `text` contains Latin letters and no Hangul (e.g. "Coldplay", "Viva La Vida"),
+    /// allowing bilingual TTS to pronounce it in native English without Korean particles glued on.
+    static func isPrimarilyEnglish(_ text: String) -> Bool {
+        var latin = 0
+        var hangul = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) {
+                latin += 1
+            } else if (v >= 0xAC00 && v <= 0xD7A3) || (v >= 0x3131 && v <= 0x318E) {
+                hangul += 1
+            }
+        }
+        return latin >= 2 && hangul == 0
+    }
+
+    /// Formats a spoken Korean track announcement so English artists/titles stand as clean
+    /// native-English clauses (zero Korean particles glued onto Latin words), while pure Korean
+    /// tracks keep natural 받침-aware Korean grammar.
+    static func formatKoreanSpokenSongClause(
+        artist: String,
+        title: String,
+        leadPrefix: String,
+        past: Bool = false
+    ) -> String {
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let aEn = !a.isEmpty && isPrimarilyEnglish(a)
+        let tEn = !t.isEmpty && isPrimarilyEnglish(t)
+
+        if !aEn && !tEn {
+            let body = a.isEmpty ? koreanCopula(t, past: past) : "\(a)의 \(koreanCopula(t, past: past))"
+            return "\(leadPrefix) \(body)."
+        }
+        if aEn && tEn {
+            let lead = past ? "방금 들으신 곡입니다." : "\(leadPrefix) 바로 이 곡입니다."
+            return "\(lead) \(a), \(t)."
+        }
+        if !a.isEmpty && !aEn && tEn {
+            let lead = past ? "방금 들으신 \(a)의 곡입니다." : "\(leadPrefix) \(a)의 노래입니다."
+            return "\(lead) \(t)."
+        }
+        if aEn && !t.isEmpty && !tEn {
+            return "\(leadPrefix) \(a). \(koreanCopula(t, past: past))."
+        }
+        let solo = t.isEmpty ? a : t
+        return "\(leadPrefix) \(solo)."
+    }
+
     static func sanitizeForTTS(_ raw: String, korean: Bool) -> String {
         var s = AIPlaylistSupport.stripYouTubeMetaClutter(raw)
         // Strip YouTube promo boilerplate phrases that confuse TTS narration
@@ -635,6 +684,22 @@ enum AIDJVoiceSupport {
         let forbidden: Set<Character> = ["*", "`", "#", "_", "~", "|", "<", ">"]
         s = String(s.filter { !forbidden.contains($0) })
         s = s.replacingOccurrences(of: "\u{2014}", with: ", ")
+
+        // Expand common English music abbreviations cleanly for both bilingual Korean & English TTS
+        let englishMusicReplacements: [(pattern: String, to: String)] = [
+            (#"\b(?:feat|ft)\.?\s+"#, "featuring "),
+            (#"\bvs\.?\s+"#, "versus "),
+            (#"\bw/\s*"#, "with "),
+            (#"\bPt\.?\s*([0-9]+|I{1,3}|IV|V)\b"#, "Part $1"),
+            (#"\bVol\.?\s*([0-9]+|I{1,3}|IV|V)\b"#, "Volume $1"),
+            (#"\bNo\.?\s*([0-9]+)\b"#, "Number $1"),
+        ]
+        for item in englishMusicReplacements {
+            if let re = try? NSRegularExpression(pattern: item.pattern, options: [.caseInsensitive]) {
+                let range = NSRange(s.startIndex..<s.endIndex, in: s)
+                s = re.stringByReplacingMatches(in: s, range: range, withTemplate: item.to)
+            }
+        }
 
         if korean {
             let replacements: [(pattern: String, to: String)] = [
@@ -896,9 +961,9 @@ enum AIDJVoiceSupport {
             if korean {
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
                 let songDisplay = displayArtist.isEmpty ? koreanCopula(displayTitle) : "\(displayArtist)의 \(koreanCopula(displayTitle))"
-                let songSpoken = artistSpoken.isEmpty ? koreanCopula(titleSpoken) : "\(artistSpoken)의 \(koreanCopula(titleSpoken))"
+                let spokenLead = formatKoreanSpokenSongClause(artist: artistSpoken, title: titleSpoken, leadPrefix: "첫 곡은")
                 line2Display = "반가워요, \(host2)입니다. 첫 곡은 \(songDisplay).\(tail)"
-                line2Spoken = sanitizeForTTS("반가워요, \(host2)입니다. 첫 곡은 \(songSpoken).\(tail)", korean: true)
+                line2Spoken = sanitizeForTTS("반가워요, \(host2)입니다. \(spokenLead)\(tail)", korean: true)
             } else {
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
                 let songDisplay = displayArtist.isEmpty ? displayTitle : "\(displayTitle) by \(displayArtist)"
@@ -918,9 +983,9 @@ enum AIDJVoiceSupport {
                 let openPart = cleanIntro.isEmpty ? "\(greeting) \(cleanPlanTitle) 플레이리스트로 함께합니다." : cleanIntro
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
                 let songDisplay = displayArtist.isEmpty ? koreanCopula(displayTitle) : "\(displayArtist)의 \(koreanCopula(displayTitle))"
-                let songSpoken = artistSpoken.isEmpty ? koreanCopula(titleSpoken) : "\(artistSpoken)의 \(koreanCopula(titleSpoken))"
+                let spokenLead = formatKoreanSpokenSongClause(artist: artistSpoken, title: titleSpoken, leadPrefix: "첫 곡은")
                 display = "안녕하세요, \(host1)입니다. \(openPart) 첫 곡은 \(songDisplay).\(tail)"
-                spoken = sanitizeForTTS("안녕하세요, \(host1)입니다. \(openPart) 첫 곡은 \(songSpoken).\(tail)", korean: true)
+                spoken = sanitizeForTTS("안녕하세요, \(host1)입니다. \(openPart) \(spokenLead)\(tail)", korean: true)
             } else {
                 let openPart = cleanIntro.isEmpty ? "\(greeting) Here is your \(cleanPlanTitle) set." : cleanIntro
                 let tail = firstReason.isEmpty ? "" : " \(firstReason)"
@@ -998,8 +1063,8 @@ enum AIDJVoiceSupport {
                 let st = spokenTitle(for: prev, korean: korean)
                 if korean {
                     let dispSong = da.isEmpty ? koreanCopula(dt, past: true) : "\(da)의 \(koreanCopula(dt, past: true))"
-                    let spkSong = sa.isEmpty ? koreanCopula(st, past: true) : "\(sa)의 \(koreanCopula(st, past: true))"
-                    return ("방금 들으신 곡은 \(dispSong).\(timeNote)", "방금 들으신 곡은 \(spkSong).\(timeNote)")
+                    let spkClause = formatKoreanSpokenSongClause(artist: sa, title: st, leadPrefix: "방금 들으신 곡은", past: true)
+                    return ("방금 들으신 곡은 \(dispSong).\(timeNote)", "\(spkClause)\(timeNote)")
                 } else {
                     let dispSong = da.isEmpty ? dt : "\(dt) by \(da)"
                     let spkSong = sa.isEmpty ? st : "\(st) by \(sa)"
@@ -1015,17 +1080,31 @@ enum AIDJVoiceSupport {
                     let dt = cleanDisplayTitle(for: tr)
                     return da.isEmpty ? dt : "\(da)의 \(dt)"
                 }
+                var hasEnglishSpoken = false
                 let spkItems = highlighted.map { tr -> String in
                     let sa = spokenArtist(for: tr, korean: true)
                     let st = spokenTitle(for: tr, korean: true)
-                    return sa.isEmpty ? st : "\(sa)의 \(st)"
+                    let itemHasEnglish = isPrimarilyEnglish(sa) || isPrimarilyEnglish(st)
+                    if itemHasEnglish { hasEnglishSpoken = true }
+                    if sa.isEmpty { return st }
+                    if itemHasEnglish {
+                        return "\(sa), \(st)"
+                    }
+                    return "\(sa)의 \(st)"
                 }
                 let dispList = joinNaturalKoreanList(dispItems)
-                let spkList = joinNaturalKoreanList(spkItems)
                 let prefix = totalCount > highlighted.count ? "지금까지 \(totalCount)곡 가운데 " : "방금 전 "
+                let spkRecap: String
+                if hasEnglishSpoken {
+                    let cleanList = spkItems.joined(separator: ". ")
+                    spkRecap = "\(prefix)들려드린 곡들입니다. \(cleanList). 이렇게 연달아 들어보셨어요.\(timeNote)"
+                } else {
+                    let spkList = joinNaturalKoreanList(spkItems)
+                    spkRecap = "\(prefix)\(spkList)까지 연달아 들어보셨어요.\(timeNote)"
+                }
                 return (
                     "\(prefix)\(dispList)까지 연달아 들어보셨어요.\(timeNote)",
-                    "\(prefix)\(spkList)까지 연달아 들어보셨어요.\(timeNote)"
+                    spkRecap
                 )
             } else {
                 let dispItems = highlighted.map { tr -> String in
@@ -1120,9 +1199,13 @@ enum AIDJVoiceSupport {
                 let yearPrefix = nextTrack.year.map { "\($0)년 발표된 " } ?? ""
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
                 let dispSong = nextDispArtist.isEmpty ? koreanCopula(nextDispTitle) : "\(nextDispArtist)의 \(koreanCopula(nextDispTitle))"
-                let spkSong = nextSpkArtist.isEmpty ? koreanCopula(nextSpkTitle) : "\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle))"
+                let spkClause = formatKoreanSpokenSongClause(
+                    artist: nextSpkArtist,
+                    title: nextSpkTitle,
+                    leadPrefix: "이어서 들려드릴 곡은 \(yearPrefix)".trimmingCharacters(in: .whitespaces)
+                )
                 introDisplay = "이어서 들려드릴 곡은 \(yearPrefix)\(dispSong).\(reasonTail)"
-                introSpoken = sanitizeForTTS("이어서 들려드릴 곡은 \(yearPrefix)\(spkSong).\(reasonTail)", korean: true)
+                introSpoken = sanitizeForTTS("\(spkClause)\(reasonTail)", korean: true)
             } else {
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
                 let dispSong = nextDispArtist.isEmpty ? nextDispTitle : "\(nextDispTitle) by \(nextDispArtist)"
@@ -1150,9 +1233,13 @@ enum AIDJVoiceSupport {
                     let yearPrefix = nextTrack.year.map { "\($0)년 발표된 " } ?? ""
                     let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
                     let dispSong = nextDispArtist.isEmpty ? koreanCopula(nextDispTitle) : "\(nextDispArtist)의 \(koreanCopula(nextDispTitle))"
-                    let spkSong = nextSpkArtist.isEmpty ? koreanCopula(nextSpkTitle) : "\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle))"
+                    let spkClause = formatKoreanSpokenSongClause(
+                        artist: nextSpkArtist,
+                        title: nextSpkTitle,
+                        leadPrefix: "이어서 들려드릴 곡은 \(yearPrefix)".trimmingCharacters(in: .whitespaces)
+                    )
                     introDisplay = "이어서 들려드릴 곡은 \(yearPrefix)\(dispSong).\(reasonTail)"
-                    introSpoken = sanitizeForTTS("이어서 들려드릴 곡은 \(yearPrefix)\(spkSong).\(reasonTail)", korean: true)
+                    introSpoken = sanitizeForTTS("\(spkClause)\(reasonTail)", korean: true)
                 } else {
                     let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
                     let dispSong = nextDispArtist.isEmpty ? nextDispTitle : "\(nextDispTitle) by \(nextDispArtist)"
@@ -1172,9 +1259,13 @@ enum AIDJVoiceSupport {
                 let yearPrefix = nextTrack.year.map { "\($0)년 발표된 " } ?? ""
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
                 let dispSong = nextDispArtist.isEmpty ? koreanCopula(nextDispTitle) : "\(nextDispArtist)의 \(koreanCopula(nextDispTitle))"
-                let spkSong = nextSpkArtist.isEmpty ? koreanCopula(nextSpkTitle) : "\(nextSpkArtist)의 \(koreanCopula(nextSpkTitle))"
+                let spkClause = formatKoreanSpokenSongClause(
+                    artist: nextSpkArtist,
+                    title: nextSpkTitle,
+                    leadPrefix: "이어서 \(yearPrefix)".trimmingCharacters(in: .whitespaces)
+                )
                 display = "\(recap.display) 이어서 \(yearPrefix)\(dispSong).\(reasonTail)"
-                spoken = sanitizeForTTS("\(recap.spoken) 이어서 \(yearPrefix)\(spkSong).\(reasonTail)", korean: true)
+                spoken = sanitizeForTTS("\(recap.spoken) \(spkClause)\(reasonTail)", korean: true)
             } else {
                 let reasonTail = nextReason.isEmpty ? "" : " \(nextReason)"
                 let dispSong = nextDispArtist.isEmpty ? nextDispTitle : "\(nextDispTitle) by \(nextDispArtist)"
@@ -1347,9 +1438,10 @@ enum AIDJVoiceSupport {
 
         let langRule: String
         if korean {
+            let englishPronunciationRule = "For `artist_spoken` and `title_spoken`, keep genuine English artist names and English song titles in clean, natural English spelling (e.g. \"Coldplay\", \"Viva La Vida\", \"Billie Eilish\") so the bilingual voice engine speaks English natively — do NOT transliterate English names into Korean Konglish Hangul (expand only stylized symbols or Korean-read acronyms like \"BTS\" -> \"비티에스\", \"IU\" -> \"아이유\")."
             langRule = cleanHostPrompt.isEmpty
-                ? "Respond in warm, natural Korean radio DJ prose (polite 해요체, no markdown/emojis). Provide Hangul phonetic `artist_spoken` and `title_spoken`."
-                : "Respond in natural Korean radio DJ prose following `<dj_hosting_style>` (polite 해요체 by default unless `<dj_hosting_style>` asks for a different speech register, no markdown/emojis). Provide Hangul phonetic `artist_spoken` and `title_spoken`."
+                ? "Respond in warm, natural Korean radio DJ prose (polite 해요체, no markdown/emojis). \(englishPronunciationRule)"
+                : "Respond in natural Korean radio DJ prose following `<dj_hosting_style>` (polite 해요체 by default unless `<dj_hosting_style>` asks for a different speech register, no markdown/emojis). \(englishPronunciationRule)"
         } else {
             langRule = cleanHostPrompt.isEmpty
                 ? "Respond in warm, natural English radio DJ prose (no markdown/emojis)."
@@ -1526,9 +1618,13 @@ enum AIDJVoiceSupport {
             let spoken: String
             if korean {
                 let dispSong = dispArtist.isEmpty ? koreanCopula(dispTitle) : "\(dispArtist)의 \(koreanCopula(dispTitle))"
-                let spkSong = spkArtist.isEmpty ? koreanCopula(spkTitle) : "\(spkArtist)의 \(koreanCopula(spkTitle))"
+                let spkClause = formatKoreanSpokenSongClause(
+                    artist: spkArtist,
+                    title: spkTitle,
+                    leadPrefix: "이 사연과 함께 들려드릴 곡은"
+                )
                 display = "이 사연과 함께 들려드릴 곡은 \(dispSong).\(tail)"
-                spoken = sanitizeForTTS("이 사연과 함께 들려드릴 곡은 \(spkSong).\(tail)", korean: true)
+                spoken = sanitizeForTTS("\(spkClause)\(tail)", korean: true)
             } else {
                 let dispSong = dispArtist.isEmpty ? dispTitle : "\(dispTitle) by \(dispArtist)"
                 let spkSong = spkArtist.isEmpty ? spkTitle : "\(spkTitle) by \(spkArtist)"

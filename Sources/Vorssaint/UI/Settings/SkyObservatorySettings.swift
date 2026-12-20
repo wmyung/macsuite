@@ -1508,11 +1508,19 @@ struct SkyObservatorySettings: View {
             lat: clampedLat,
             lon: clampedLon,
             nameKo: district?.nameKo,
-            nameEn: district?.nameEn
+            nameEn: district?.nameEn,
+            timeZoneIdentifier: district != nil ? "Asia/Seoul" : nil
         )
         service.updateConfig {
             if let d = district {
-                $0.location = SkyObservatoryLocation(id: d.id, nameKo: d.nameKo, nameEn: d.nameEn, latitude: clampedLat, longitude: clampedLon)
+                $0.location = SkyObservatoryLocation(
+                    id: d.id,
+                    nameKo: d.nameKo,
+                    nameEn: d.nameEn,
+                    latitude: clampedLat,
+                    longitude: clampedLon,
+                    timeZoneIdentifier: "Asia/Seoul"
+                )
             } else {
                 $0.location = SkyObservatoryLocation.custom(name: "", latitude: clampedLat, longitude: clampedLon)
             }

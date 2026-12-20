@@ -30,12 +30,17 @@ public enum TonightBriefingEngine {
         city: CityEntry,
         spaceWeather: SpaceWeatherSnapshot?,
         issPasses: [ISSPassPrediction],
-        closeApproaches: [CloseApproachEvent]
+        closeApproaches: [CloseApproachEvent],
+        timeZoneIdentifier: String? = nil
     ) -> TonightBriefingReport {
-        // Compute local 21:00 observation window
-        let tzOffsetSec = (city.lon / 15.0).rounded() * 3600.0
+        // Compute local 21:00 observation window using accurate civil IANA timezone
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: Int(tzOffsetSec)) ?? .current
+        cal.timeZone = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: city.id,
+            latDeg: city.lat,
+            lonDeg: city.lon,
+            timeZoneIdentifier: timeZoneIdentifier
+        )
         var comps = cal.dateComponents([.year, .month, .day], from: date)
         comps.hour = 21
         comps.minute = 0

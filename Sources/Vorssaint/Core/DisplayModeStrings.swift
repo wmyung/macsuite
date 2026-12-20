@@ -26,10 +26,14 @@ struct DisplayModeStrings {
     let virtualSleepProtectLabel: String
     let virtualHiDPIMirrorLabel: String
     let tailscaleDisplaySectionTitle: String
+    let tailscaleDisplayConnectionModeLabel: String
+    let tailscaleDisplayModeLabel: String
+    let tailscaleDisplayOrientationLabel: String
     let tailscaleDisplayPresetLabel: String
     let tailscaleDisplayPlacementLabel: String
     let tailscaleDisplayQualityLabel: String
     let tailscaleDisplayRemoteInputLabel: String
+    let tailscaleDisplayUSBAutoConnectLabel: String
 
     init(
         pageTitle: String,
@@ -53,11 +57,15 @@ struct DisplayModeStrings {
         virtualRefreshRateLabel: String = "Virtual Refresh Rate",
         virtualSleepProtectLabel: String = "Disconnect on Sleep & Reconnect on Wake",
         virtualHiDPIMirrorLabel: String = "Crisp HiDPI Mirroring",
-        tailscaleDisplaySectionTitle: String = "Tailscale Secondary Monitor",
+        tailscaleDisplaySectionTitle: String = "Tablet & Secondary Monitor (USB · Wi-Fi · Tailscale)",
+        tailscaleDisplayConnectionModeLabel: String = "Connection Transport",
+        tailscaleDisplayModeLabel: String = "Display Mode",
+        tailscaleDisplayOrientationLabel: String = "Orientation",
         tailscaleDisplayPresetLabel: String = "Device / Resolution Preset",
         tailscaleDisplayPlacementLabel: String = "Monitor Position",
         tailscaleDisplayQualityLabel: String = "Stream Quality",
-        tailscaleDisplayRemoteInputLabel: String = "Remote Touch & Mouse Input"
+        tailscaleDisplayRemoteInputLabel: String = "Remote Touch & Stylus Input",
+        tailscaleDisplayUSBAutoConnectLabel: String = "Auto-Connect Android Tablet over USB"
     ) {
         self.pageTitle = pageTitle
         self.hubDescription = hubDescription
@@ -81,10 +89,14 @@ struct DisplayModeStrings {
         self.virtualSleepProtectLabel = virtualSleepProtectLabel
         self.virtualHiDPIMirrorLabel = virtualHiDPIMirrorLabel
         self.tailscaleDisplaySectionTitle = tailscaleDisplaySectionTitle
+        self.tailscaleDisplayConnectionModeLabel = tailscaleDisplayConnectionModeLabel
+        self.tailscaleDisplayModeLabel = tailscaleDisplayModeLabel
+        self.tailscaleDisplayOrientationLabel = tailscaleDisplayOrientationLabel
         self.tailscaleDisplayPresetLabel = tailscaleDisplayPresetLabel
         self.tailscaleDisplayPlacementLabel = tailscaleDisplayPlacementLabel
         self.tailscaleDisplayQualityLabel = tailscaleDisplayQualityLabel
         self.tailscaleDisplayRemoteInputLabel = tailscaleDisplayRemoteInputLabel
+        self.tailscaleDisplayUSBAutoConnectLabel = tailscaleDisplayUSBAutoConnectLabel
     }
 }
 
@@ -114,11 +126,15 @@ extension FeatureStrings {
                 virtualRefreshRateLabel: "가상 디스플레이 주사율",
                 virtualSleepProtectLabel: "잠자기 시 자동 분리 · 깨어나면 재연결",
                 virtualHiDPIMirrorLabel: "선명한 HiDPI 미러링",
-                tailscaleDisplaySectionTitle: "Tailscale 보조 모니터 (iPad · iPhone · Mac · Windows)",
+                tailscaleDisplaySectionTitle: "태블릿 · 보조 모니터 (Android USB · Wi-Fi · Tailscale)",
+                tailscaleDisplayConnectionModeLabel: "연결 방식",
+                tailscaleDisplayModeLabel: "화면 모드",
+                tailscaleDisplayOrientationLabel: "화면 방향",
                 tailscaleDisplayPresetLabel: "기기 · 해상도 프리셋",
                 tailscaleDisplayPlacementLabel: "보조 모니터 배치 위치",
                 tailscaleDisplayQualityLabel: "전송 화질 · 프레임",
-                tailscaleDisplayRemoteInputLabel: "원격 터치 · 마우스 입력 허용"
+                tailscaleDisplayRemoteInputLabel: "원격 터치 · 펜 · 마우스 입력 허용",
+                tailscaleDisplayUSBAutoConnectLabel: "USB 태블릿 연결 시 자동 시작"
             )
         case .ja:
             return DisplayModeStrings(

@@ -206,6 +206,23 @@ struct SkyObservatoryLocation: Codable, Equatable, Identifiable {
     var nameEn: String
     var latitude: Double
     var longitude: Double
+    var timeZoneIdentifier: String?
+
+    init(
+        id: String,
+        nameKo: String,
+        nameEn: String,
+        latitude: Double,
+        longitude: Double,
+        timeZoneIdentifier: String? = nil
+    ) {
+        self.id = id
+        self.nameKo = nameKo
+        self.nameEn = nameEn
+        self.latitude = latitude
+        self.longitude = longitude
+        self.timeZoneIdentifier = timeZoneIdentifier
+    }
 
     func displayName(language: AppLanguage) -> String {
         let primary = language == .ko ? nameKo : nameEn
@@ -225,7 +242,12 @@ struct SkyObservatoryLocation: Codable, Equatable, Identifiable {
         return min(max(value, -180.0), 180.0)
     }
 
-    static func custom(name: String, latitude: Double, longitude: Double) -> SkyObservatoryLocation {
+    static func custom(
+        name: String,
+        latitude: Double,
+        longitude: Double,
+        timeZoneIdentifier: String? = nil
+    ) -> SkyObservatoryLocation {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let safeLat = clampedLatitude(latitude)
         let safeLon = clampedLongitude(longitude)
@@ -237,27 +259,111 @@ struct SkyObservatoryLocation: Codable, Equatable, Identifiable {
             nameKo: label,
             nameEn: label,
             latitude: safeLat,
-            longitude: safeLon
+            longitude: safeLon,
+            timeZoneIdentifier: timeZoneIdentifier
         )
     }
 
-    static let seoul = SkyObservatoryLocation(id: "seoul", nameKo: "서울", nameEn: "Seoul", latitude: 37.5665, longitude: 126.9780)
-    static let bundang = SkyObservatoryLocation(id: "bundang", nameKo: "성남 분당", nameEn: "Bundang, Seongnam", latitude: 37.3519, longitude: 127.1237)
-    static let busan = SkyObservatoryLocation(id: "busan", nameKo: "부산", nameEn: "Busan", latitude: 35.1796, longitude: 129.0756)
-    static let jeju = SkyObservatoryLocation(id: "jeju", nameKo: "제주", nameEn: "Jeju", latitude: 33.4996, longitude: 126.5312)
-    static let daejeon = SkyObservatoryLocation(id: "daejeon", nameKo: "대전", nameEn: "Daejeon", latitude: 36.3504, longitude: 127.3845)
-    static let daegu = SkyObservatoryLocation(id: "daegu", nameKo: "대구", nameEn: "Daegu", latitude: 35.8714, longitude: 128.6014)
-    static let tokyo = SkyObservatoryLocation(id: "tokyo", nameKo: "도쿄", nameEn: "Tokyo", latitude: 35.6762, longitude: 139.6503)
-    static let newYork = SkyObservatoryLocation(id: "new_york", nameKo: "뉴욕", nameEn: "New York", latitude: 40.7128, longitude: -74.0060)
-    static let london = SkyObservatoryLocation(id: "london", nameKo: "런던", nameEn: "London", latitude: 51.5072, longitude: -0.1276)
-    static let paris = SkyObservatoryLocation(id: "paris", nameKo: "파리", nameEn: "Paris", latitude: 48.8566, longitude: 2.3522)
-    static let sydney = SkyObservatoryLocation(id: "sydney", nameKo: "시드니", nameEn: "Sydney", latitude: -33.8688, longitude: 151.2093)
-    static let reykjavik = SkyObservatoryLocation(id: "reykjavik", nameKo: "레이캬비크", nameEn: "Reykjavik", latitude: 64.1466, longitude: -21.9426)
+    static let seoul = SkyObservatoryLocation(id: "seoul", nameKo: "서울", nameEn: "Seoul", latitude: 37.5665, longitude: 126.9780, timeZoneIdentifier: "Asia/Seoul")
+    static let bundang = SkyObservatoryLocation(id: "bundang", nameKo: "성남 분당", nameEn: "Bundang, Seongnam", latitude: 37.3519, longitude: 127.1237, timeZoneIdentifier: "Asia/Seoul")
+    static let busan = SkyObservatoryLocation(id: "busan", nameKo: "부산", nameEn: "Busan", latitude: 35.1796, longitude: 129.0756, timeZoneIdentifier: "Asia/Seoul")
+    static let jeju = SkyObservatoryLocation(id: "jeju", nameKo: "제주", nameEn: "Jeju", latitude: 33.4996, longitude: 126.5312, timeZoneIdentifier: "Asia/Seoul")
+    static let daejeon = SkyObservatoryLocation(id: "daejeon", nameKo: "대전", nameEn: "Daejeon", latitude: 36.3504, longitude: 127.3845, timeZoneIdentifier: "Asia/Seoul")
+    static let daegu = SkyObservatoryLocation(id: "daegu", nameKo: "대구", nameEn: "Daegu", latitude: 35.8714, longitude: 128.6014, timeZoneIdentifier: "Asia/Seoul")
+    static let tokyo = SkyObservatoryLocation(id: "tokyo", nameKo: "도쿄", nameEn: "Tokyo", latitude: 35.6762, longitude: 139.6503, timeZoneIdentifier: "Asia/Tokyo")
+    static let newYork = SkyObservatoryLocation(id: "new_york", nameKo: "뉴욕", nameEn: "New York", latitude: 40.7128, longitude: -74.0060, timeZoneIdentifier: "America/New_York")
+    static let london = SkyObservatoryLocation(id: "london", nameKo: "런던", nameEn: "London", latitude: 51.5072, longitude: -0.1276, timeZoneIdentifier: "Europe/London")
+    static let paris = SkyObservatoryLocation(id: "paris", nameKo: "파리", nameEn: "Paris", latitude: 48.8566, longitude: 2.3522, timeZoneIdentifier: "Europe/Paris")
+    static let sydney = SkyObservatoryLocation(id: "sydney", nameKo: "시드니", nameEn: "Sydney", latitude: -33.8688, longitude: 151.2093, timeZoneIdentifier: "Australia/Sydney")
+    static let reykjavik = SkyObservatoryLocation(id: "reykjavik", nameKo: "레이캬비크", nameEn: "Reykjavik", latitude: 64.1466, longitude: -21.9426, timeZoneIdentifier: "Atlantic/Reykjavik")
 
     static let presets: [SkyObservatoryLocation] = [
         .seoul, .bundang, .busan, .jeju, .daejeon, .daegu,
         .tokyo, .newYork, .london, .paris, .sydney, .reykjavik,
     ]
+}
+
+/// Resolves the accurate civil IANA `TimeZone` for desktop wallpaper & observatory clocks so political
+/// timezones (such as South Korea UTC+9 at 126.5°–130°E, France/Spain UTC+1/+2, and DST zones) never
+/// drift 1 hour behind due to naive solar-longitude `round(lon / 15)` approximation.
+enum SkyObservatoryTimeZoneResolver {
+    static let cityTimeZoneIDs: [String: String] = [
+        // South Korea (all districts & catalog cities use Asia/Seoul UTC+9)
+        "seoul": "Asia/Seoul", "seongnam": "Asia/Seoul", "bundang": "Asia/Seoul",
+        "suji": "Asia/Seoul", "yongin": "Asia/Seoul", "suwon": "Asia/Seoul",
+        "dongtan": "Asia/Seoul", "anyang": "Asia/Seoul", "gwacheon": "Asia/Seoul",
+        "hanam": "Asia/Seoul", "goyang": "Asia/Seoul", "bucheon": "Asia/Seoul",
+        "songdo": "Asia/Seoul", "incheon": "Asia/Seoul", "gangnam": "Asia/Seoul",
+        "songpa": "Asia/Seoul", "seocho": "Asia/Seoul", "mapo": "Asia/Seoul",
+        "busan": "Asia/Seoul", "jeju": "Asia/Seoul", "daejeon": "Asia/Seoul",
+        "daegu": "Asia/Seoul", "gwangju": "Asia/Seoul", "gangneung": "Asia/Seoul",
+        // East & Southeast Asia
+        "tokyo": "Asia/Tokyo", "kyoto": "Asia/Tokyo", "osaka": "Asia/Tokyo", "sapporo": "Asia/Tokyo",
+        "taipei": "Asia/Taipei", "hongkong": "Asia/Hong_Kong",
+        "shanghai": "Asia/Shanghai", "beijing": "Asia/Shanghai",
+        "singapore": "Asia/Singapore", "bangkok": "Asia/Bangkok",
+        "mumbai": "Asia/Kolkata", "delhi": "Asia/Kolkata",
+        // Middle East, Europe & Africa
+        "dubai": "Asia/Dubai", "istanbul": "Europe/Istanbul", "athens": "Europe/Athens", "cairo": "Africa/Cairo",
+        "london": "Europe/London", "paris": "Europe/Paris", "amsterdam": "Europe/Amsterdam",
+        "berlin": "Europe/Berlin", "munich": "Europe/Berlin",
+        "zurich": "Europe/Zurich", "zermatt": "Europe/Zurich",
+        "rome": "Europe/Rome", "madrid": "Europe/Madrid", "lapalma": "Atlantic/Canary",
+        "reykjavik": "Atlantic/Reykjavik", "tromso": "Europe/Oslo",
+        "capetown": "Africa/Johannesburg",
+        // Americas
+        "newyork": "America/New_York", "new_york": "America/New_York", "boston": "America/New_York",
+        "toronto": "America/Toronto", "chicago": "America/Chicago", "denver": "America/Denver",
+        "flagstaff": "America/Phoenix", "yellowknife": "America/Yellowknife",
+        "losangeles": "America/Los_Angeles", "sanfrancisco": "America/Los_Angeles",
+        "seattle": "America/Los_Angeles", "vancouver": "America/Vancouver",
+        "fairbanks": "America/Anchorage",
+        "honolulu": "Pacific/Honolulu", "maunakea": "Pacific/Honolulu",
+        "atacama": "America/Santiago", "paranal": "America/Santiago",
+        "cerropachon": "America/Santiago", "santiago": "America/Santiago",
+        "saopaulo": "America/Sao_Paulo", "buenosaires": "America/Argentina/Buenos_Aires",
+        // Oceania
+        "sydney": "Australia/Sydney", "melbourne": "Australia/Melbourne",
+        "auckland": "Pacific/Auckland", "tekapo": "Pacific/Auckland",
+    ]
+
+    static func resolve(
+        cityID: String,
+        latDeg: Double? = nil,
+        lonDeg: Double,
+        timeZoneIdentifier: String? = nil,
+        localTimeZone: TimeZone = .current
+    ) -> TimeZone {
+        if let rawTZ = timeZoneIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTZ.isEmpty,
+           let explicit = TimeZone(identifier: rawTZ) {
+            return explicit
+        }
+
+        let normalizedID = cityID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let mappedID = cityTimeZoneIDs[normalizedID], let tz = TimeZone(identifier: mappedID) {
+            return tz
+        }
+
+        // All of South Korea observes Asia/Seoul (UTC+9), even though longitudes 124.5°–127.5°E sit west of 127.5°E.
+        if let lat = latDeg, lat >= 33.0 && lat <= 38.9 && lonDeg >= 124.5 && lonDeg <= 132.0,
+           let kst = TimeZone(identifier: "Asia/Seoul") {
+            return kst
+        }
+
+        // Auto-detected Mac location always matches the user's system timezone when no explicit placemark TZ was stored.
+        if normalizedID == "detected" {
+            return localTimeZone
+        }
+
+        // If custom coordinates outside South Korea fall in the host's own rounded UTC offset band, keep system TimeZone (preserving DST).
+        let approxOffset = Int((lonDeg / 15.0).rounded()) * 3600
+        let localOffset = localTimeZone.secondsFromGMT()
+        if abs(approxOffset - localOffset) <= 1800 {
+            return localTimeZone
+        }
+        return TimeZone(secondsFromGMT: approxOffset) ?? localTimeZone
+    }
 }
 
 enum SkyObservatorySurface {

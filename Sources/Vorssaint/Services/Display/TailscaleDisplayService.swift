@@ -27,6 +27,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     @Published private(set) var isStarting: Bool = false
     @Published private(set) var extendedDisplayID: CGDirectDisplayID?
     @Published private(set) var tailscaleIPv4: String?
+    @Published private(set) var localLANIPv4: String?
+    @Published private(set) var activeBindIPv4: String?
     @Published private(set) var httpPort: UInt16 = 0
     @Published private(set) var wsPort: UInt16 = 0
     @Published private(set) var connectionURL: String?
@@ -41,9 +43,19 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var statusNote: String?
 
+    @Published private(set) var adbPath: String?
+    @Published private(set) var usbDevices: [TailscaleDisplayUSBDevice] = []
+    @Published private(set) var activeUSBForwardSerial: String?
+    @Published private(set) var isOpeningUSBViewer: Bool = false
+
+    @Published var connectionMode: TailscaleDisplayConnectionMode = .tailscaleOnly
+    @Published var displayMode: TailscaleDisplayMode = .extend
+    @Published var orientation: TailscaleDisplayOrientation = .landscape
     @Published var selectedPreset: TailscaleDisplayPreset = .ipadPro13
     @Published var placement: TailscaleDisplayPlacement = .right
     @Published var quality: TailscaleDisplayQuality = .balanced
+    @Published var usbAutoConnectEnabled: Bool = false
+    @Published var usbTargetSerial: String = ""
     /// Default OFF: host user must explicitly opt in to allow remote touch/mouse clicks on the secondary monitor.
     @Published var allowRemoteInput: Bool = false
 
@@ -61,7 +73,11 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     private var httpListener: NWListener?
     private var wsListener: NWListener?
     private var statsTimer: Timer?
+    private var usbWatchTimer: Timer?
     private var screenObserver: NSObjectProtocol?
+    private let usbQueue = DispatchQueue(label: "com.wmyung.macsuite.ts-display.usb", qos: .utility)
+    private var lastAutoLaunchedUSBSerial: String?
+    private var forwardedUSBPorts: (serial: String, httpPort: UInt16, wsPort: UInt16)?
 
     // Capture & cross-queue mirror state (guarded strictly by streamLock — never cross-queue sync)
     private let streamLock = NSLock()
@@ -89,6 +105,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     private var activeClientPeerIP: String?
     private var rateLimiter = TailscaleDisplayRateLimiter()
     private var expectedHostIP: String = ""
+    private var expectedConnectionMode: TailscaleDisplayConnectionMode = .tailscaleOnly
     private var expectedHTTPPort: UInt16 = 0
     private var expectedWSPort: UInt16 = 0
     private var cachedHostName: String = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
@@ -104,19 +121,32 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     private func loadPreferences() {
         let d = UserDefaults.standard
+        connectionMode = TailscaleDisplayConnectionMode.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayConnectionMode))
+        displayMode = TailscaleDisplayMode.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayMode))
+        orientation = TailscaleDisplayOrientation.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayOrientation))
         selectedPreset = TailscaleDisplayPreset.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayPreset))
         placement = TailscaleDisplayPlacement.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayPlacement))
         quality = TailscaleDisplayQuality.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayQuality))
-        activeWidth = selectedPreset.width
-        activeHeight = selectedPreset.height
+        usbAutoConnectEnabled = d.bool(forKey: DefaultsKey.tailscaleDisplayUSBAutoConnect)
+        usbTargetSerial = d.string(forKey: DefaultsKey.tailscaleDisplayUSBTargetSerial) ?? ""
+        let dims = selectedPreset.dimensions(orientation: orientation)
+        activeWidth = dims.width
+        activeHeight = dims.height
         streamLock.withLock {
             currentQualityProfile = quality
+        }
+        adbPath = Self.resolveADBPath()
+        if usbAutoConnectEnabled {
+            startUSBWatchTimer()
         }
     }
 
     func refreshEnvironment() {
         hasScreenRecordingPermission = CGPreflightScreenCaptureAccess()
         hasAccessibilityPermission = CGPreflightPostEventAccess()
+        localLANIPv4 = Self.resolveActivePrivateLANIPv4()
+        adbPath = Self.resolveADBPath()
+        refreshUSBDevices()
         if let quickIP = Self.cachedAuthoritativeTailscaleIPv4() {
             tailscaleIPv4 = quickIP
             return
@@ -125,6 +155,38 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             let detected = Self.resolveAuthoritativeTailscaleIPv4()
             DispatchQueue.main.async {
                 self?.tailscaleIPv4 = detected
+            }
+        }
+    }
+
+    func refreshUSBDevices() {
+        let resolvedADB = Self.resolveADBPath()
+        DispatchQueue.main.async {
+            self.adbPath = resolvedADB
+        }
+        guard let adb = resolvedADB else {
+            DispatchQueue.main.async {
+                self.usbDevices = []
+            }
+            return
+        }
+        usbQueue.async { [weak self] in
+            let result = BoundedProcessRunner.run(
+                adb,
+                ["devices", "-l"],
+                timeout: 3.0,
+                maxOutputBytes: 64 * 1024
+            )
+            let parsed = result.status == 0
+                ? TailscaleDisplayADBSupport.parseDevicesOutput(String(decoding: result.output, as: UTF8.self))
+                : []
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.usbDevices = parsed
+                if self.usbTargetSerial.isEmpty, let firstAuth = parsed.first(where: \.isAuthorized) {
+                    self.usbTargetSerial = firstAuth.serial
+                    UserDefaults.standard.set(firstAuth.serial, forKey: DefaultsKey.tailscaleDisplayUSBTargetSerial)
+                }
             }
         }
     }
@@ -162,20 +224,76 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
     }
 
+    func setConnectionMode(_ mode: TailscaleDisplayConnectionMode) {
+        guard connectionMode != mode else { return }
+        let wasRunning = isRunning
+        connectionMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.tailscaleDisplayConnectionMode)
+        if wasRunning {
+            stopOnMain()
+            startOnMain()
+        }
+    }
+
+    func setDisplayMode(_ mode: TailscaleDisplayMode) {
+        guard displayMode != mode else { return }
+        let wasRunning = isRunning
+        displayMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.tailscaleDisplayMode)
+        if wasRunning {
+            stopOnMain()
+            startOnMain()
+        }
+    }
+
+    func setOrientation(_ newOrientation: TailscaleDisplayOrientation) {
+        guard orientation != newOrientation else { return }
+        orientation = newOrientation
+        UserDefaults.standard.set(newOrientation.rawValue, forKey: DefaultsKey.tailscaleDisplayOrientation)
+        let dims = selectedPreset.dimensions(orientation: newOrientation)
+        activeWidth = dims.width
+        activeHeight = dims.height
+        if isRunning && displayMode == .extend {
+            applyResolutionOnMain(width: dims.width, height: dims.height)
+        }
+    }
+
+    func toggleOrientation() {
+        setOrientation(orientation.toggled)
+    }
+
+    func setUSBAutoConnect(_ enabled: Bool) {
+        usbAutoConnectEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.tailscaleDisplayUSBAutoConnect)
+        if enabled {
+            startUSBWatchTimer()
+        } else {
+            usbWatchTimer?.invalidate()
+            usbWatchTimer = nil
+            lastAutoLaunchedUSBSerial = nil
+        }
+    }
+
+    func setUSBTargetSerial(_ serial: String) {
+        usbTargetSerial = serial
+        UserDefaults.standard.set(serial, forKey: DefaultsKey.tailscaleDisplayUSBTargetSerial)
+    }
+
     func setPreset(_ preset: TailscaleDisplayPreset) {
         selectedPreset = preset
         UserDefaults.standard.set(preset.rawValue, forKey: DefaultsKey.tailscaleDisplayPreset)
-        activeWidth = preset.width
-        activeHeight = preset.height
-        if isRunning {
-            applyResolutionOnMain(width: preset.width, height: preset.height)
+        let dims = preset.dimensions(orientation: orientation)
+        activeWidth = dims.width
+        activeHeight = dims.height
+        if isRunning && displayMode == .extend {
+            applyResolutionOnMain(width: dims.width, height: dims.height)
         }
     }
 
     func setPlacement(_ newPlacement: TailscaleDisplayPlacement) {
         placement = newPlacement
         UserDefaults.standard.set(newPlacement.rawValue, forKey: DefaultsKey.tailscaleDisplayPlacement)
-        if isRunning, let extID = extendedDisplayID {
+        if isRunning, displayMode == .extend, let extID = extendedDisplayID {
             applyExtendedPlacement(displayID: extID, placement: newPlacement)
         }
     }
@@ -188,6 +306,89 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
         if isRunning {
             updateCaptureStreamConfiguration()
+            broadcastConfigToActiveClient(allowInput: allowRemoteInput, quality: newQuality)
+        }
+    }
+
+    func cycleQualityFromClient() {
+        let all = TailscaleDisplayQuality.allCases
+        let idx = all.firstIndex(of: quality) ?? 0
+        let next = all[(idx + 1) % all.count]
+        setQuality(next)
+    }
+
+    /// Sets up USB `adb reverse` port forwarding and opens the MacSuite display viewer directly
+    /// in the connected Android tablet's browser (zero Android APK installation required).
+    func openOnUSBTablet(serial explicitSerial: String? = nil) {
+        let isKo = L10n.shared.language == .ko
+        guard isRunning, httpPort > 0, wsPort > 0, !sessionToken.isEmpty else {
+            lastError = isKo
+                ? "먼저 보조 모니터 세션을 시작해 주세요."
+                : "Start the secondary monitor session first."
+            return
+        }
+        guard let adb = Self.resolveADBPath() else {
+            lastError = isKo
+                ? "adb 도구를 찾지 못했습니다. Homebrew로 `brew install android-platform-tools`를 설치해 주세요."
+                : "adb tool not found. Install it via `brew install android-platform-tools`."
+            return
+        }
+        let targetSerial = explicitSerial
+            ?? (usbTargetSerial.isEmpty ? nil : usbTargetSerial)
+            ?? usbDevices.first(where: \.isAuthorized)?.serial
+        guard let serial = targetSerial, TailscaleDisplayADBSupport.isValidSerial(serial) else {
+            lastError = isKo
+                ? "연결·승인된 Android 태블릿이 없습니다. USB 케이블 연결 후 태블릿에서 [USB 디버깅 허용]을 눌러 주세요."
+                : "No authorized Android USB device found. Connect via USB and accept USB Debugging."
+            return
+        }
+
+        let hPort = httpPort
+        let wPort = wsPort
+        let urlString = TailscaleDisplaySecurity.connectionURLString(
+            tailscaleIP: "127.0.0.1",
+            httpPort: hPort,
+            token: sessionToken
+        )
+        guard let revHTTP = TailscaleDisplayADBSupport.reverseArguments(serial: serial, port: hPort),
+              let revWS = TailscaleDisplayADBSupport.reverseArguments(serial: serial, port: wPort),
+              let launchArgs = TailscaleDisplayADBSupport.launchBrowserArguments(serial: serial, urlString: urlString) else {
+            return
+        }
+
+        isOpeningUSBViewer = true
+        lastError = nil
+        usbQueue.async { [weak self] in
+            let r1 = BoundedProcessRunner.run(adb, revHTTP, timeout: 4.0, maxOutputBytes: 16 * 1024)
+            let r2 = BoundedProcessRunner.run(adb, revWS, timeout: 4.0, maxOutputBytes: 16 * 1024)
+            guard r1.status == 0 && r2.status == 0 else {
+                let errText = (String(decoding: r1.output, as: UTF8.self) + " " + String(decoding: r2.output, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isOpeningUSBViewer = false
+                    self.lastError = isKo
+                        ? "USB 포트 포워딩(adb reverse)에 실패했습니다. 태블릿 잠금을 풀고 USB 디버깅 허용을 확인해 주세요. \(errText)"
+                        : "USB adb reverse failed. Unlock tablet and confirm USB Debugging. \(errText)"
+                }
+                return
+            }
+
+            let launchRes = BoundedProcessRunner.run(adb, launchArgs, timeout: 5.0, maxOutputBytes: 16 * 1024)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isOpeningUSBViewer = false
+                self.activeUSBForwardSerial = serial
+                self.forwardedUSBPorts = (serial, hPort, wPort)
+                if launchRes.status == 0 {
+                    self.statusNote = isKo
+                        ? "Android 태블릿 브라우저에 USB 직결 화면을 열었습니다. 상단 ‘전체화면’을 눌러 보세요."
+                        : "Opened USB secondary monitor directly in Android tablet browser. Tap Fullscreen for best results."
+                } else {
+                    self.statusNote = isKo
+                        ? "USB 터널이 준비되었습니다. 태블릿 Chrome에서 \(urlString) 주소를 열어 주세요."
+                        : "USB tunnel ready. Open \(urlString) in Chrome on your tablet."
+                }
+            }
         }
     }
 
@@ -238,10 +439,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         lastError = nil
         statusNote = nil
 
-        guard isSupported else {
+        guard isSupported || displayMode == .mirror else {
             lastError = isKo
-                ? "이 macOS 버전에서는 가상 보조 모니터 API를 사용할 수 없습니다."
-                : "Virtual display API is unavailable on this macOS version."
+                ? "이 macOS 버전에서는 가상 보조 모니터 API를 사용할 수 없습니다. 주 화면 복제 모드를 사용해 주세요."
+                : "Virtual display API is unavailable on this macOS version. Try Mirror Main Display mode."
             return
         }
 
@@ -253,6 +454,9 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             requestScreenRecordingPermission()
             return
         }
+
+        let requestedConnMode = connectionMode
+        let requestedDisplayMode = displayMode
 
         isStarting = true
         sessionGeneration &+= 1
@@ -268,29 +472,67 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             lockedClientViewport = nil
         }
 
-        // Resolve authoritative Tailscale daemon IPv4 (verified on an active utun* interface) off main thread.
+        // Resolve bind IP according to selected transport mode off main thread.
         netQueue.async { [weak self] in
             guard let self else { return }
-            let resolvedIP = Self.resolveAuthoritativeTailscaleIPv4()
+            let resolvedIP: String?
+            switch requestedConnMode {
+            case .tailscaleOnly:
+                resolvedIP = Self.resolveAuthoritativeTailscaleIPv4()
+            case .localWiFi:
+                resolvedIP = Self.resolveActivePrivateLANIPv4()
+            case .usbAndroid:
+                resolvedIP = "127.0.0.1"
+            }
+
             DispatchQueue.main.async {
                 guard self.sessionGeneration == gen else { return }
-                guard let tsIP = resolvedIP else {
-                    self.tailscaleIPv4 = nil
+                guard let bindIP = resolvedIP else {
                     self.isStarting = false
-                    self.lastError = isKo
-                        ? "활성 Tailscale 인터페이스(utun · 100.64.0.0/10)를 확인하지 못했습니다. Tailscale이 실행·로그인되어 있는지 확인해 주세요."
-                        : "Could not verify an active Tailscale utun interface (100.64.0.0/10). Ensure Tailscale is connected."
+                    switch requestedConnMode {
+                    case .tailscaleOnly:
+                        self.tailscaleIPv4 = nil
+                        self.lastError = isKo
+                            ? "활성 Tailscale 인터페이스(utun · 100.64.0.0/10)를 확인하지 못했습니다. Tailscale이 실행·로그인되어 있거나 ‘같은 Wi-Fi’ / ‘USB 직결’ 모드를 선택해 주세요."
+                            : "Could not verify an active Tailscale utun interface. Connect Tailscale or switch to Same Wi-Fi / USB Direct."
+                    case .localWiFi:
+                        self.localLANIPv4 = nil
+                        self.lastError = isKo
+                            ? "활성 로컬 Wi-Fi/이더넷 사설 IP(192.168/10/172.16)를 찾지 못했습니다. Wi-Fi 연결을 확인해 주세요."
+                            : "No active local Wi-Fi/Ethernet private IPv4 address found."
+                    case .usbAndroid:
+                        self.lastError = isKo ? "로컬 루프백 바인딩에 실패했습니다." : "Loopback bind failed."
+                    }
                     return
                 }
-                self.tailscaleIPv4 = tsIP
-                self.continueStartWithVerifiedTailscaleIP(tsIP, token: token, generation: gen, isKo: isKo)
+                if requestedConnMode == .tailscaleOnly {
+                    self.tailscaleIPv4 = bindIP
+                } else if requestedConnMode == .localWiFi {
+                    self.localLANIPv4 = bindIP
+                }
+                self.activeBindIPv4 = bindIP
+                self.continueStartWithVerifiedIP(
+                    bindIP,
+                    connectionMode: requestedConnMode,
+                    displayMode: requestedDisplayMode,
+                    token: token,
+                    generation: gen,
+                    isKo: isKo
+                )
             }
         }
     }
 
-    private func continueStartWithVerifiedTailscaleIP(_ tsIP: String, token: String, generation gen: UInt64, isKo: Bool) {
-        // 1. Start Tailscale-only WebSocket & HTTP listeners first so we know exact ephemeral ports.
-        startNetworkListeners(tailscaleIP: tsIP, generation: gen) { [weak self] result in
+    private func continueStartWithVerifiedIP(
+        _ bindIP: String,
+        connectionMode activeConnMode: TailscaleDisplayConnectionMode,
+        displayMode activeDispMode: TailscaleDisplayMode,
+        token: String,
+        generation gen: UInt64,
+        isKo: Bool
+    ) {
+        // 1. Start HTTP & WebSocket listeners bound strictly to the chosen interface IP.
+        startNetworkListeners(bindIP: bindIP, connectionMode: activeConnMode, generation: gen) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.sessionGeneration == gen else { return }
                 switch result {
@@ -301,21 +543,43 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 case .success(let ports):
                     self.httpPort = ports.httpPort
                     self.wsPort = ports.wsPort
-                    // 2. Create the dedicated secondary CGVirtualDisplay (0x5645 / 0x4D53_0002).
-                    guard let extID = self.createExtendedVirtualDisplay(
-                        targetWidth: self.activeWidth,
-                        targetHeight: self.activeHeight
-                    ) else {
-                        self.isStarting = false
-                        self.stopNetworkListeners()
-                        self.lastError = isKo
-                            ? "확장 가상 모니터를 생성하지 못했습니다."
-                            : "Could not create the secondary virtual display."
-                        return
+
+                    let targetDisplayID: CGDirectDisplayID
+                    if activeDispMode == .mirror {
+                        let mainID = CGMainDisplayID()
+                        guard mainID != 0 else {
+                            self.isStarting = false
+                            self.stopNetworkListeners()
+                            self.lastError = isKo ? "주 디스플레이를 찾지 못했습니다." : "Could not locate primary display."
+                            return
+                        }
+                        targetDisplayID = mainID
+                        let b = CGDisplayBounds(mainID)
+                        if b.width > 0 && b.height > 0 {
+                            self.activeWidth = Int(b.width.rounded())
+                            self.activeHeight = Int(b.height.rounded())
+                        }
+                    } else {
+                        let dims = self.selectedPreset.dimensions(orientation: self.orientation)
+                        self.activeWidth = dims.width
+                        self.activeHeight = dims.height
+                        guard let extID = self.createExtendedVirtualDisplay(
+                            targetWidth: self.activeWidth,
+                            targetHeight: self.activeHeight
+                        ) else {
+                            self.isStarting = false
+                            self.stopNetworkListeners()
+                            self.lastError = isKo
+                                ? "확장 가상 모니터를 생성하지 못했습니다."
+                                : "Could not create the secondary virtual display."
+                            return
+                        }
+                        targetDisplayID = extID
                     }
-                    self.extendedDisplayID = extID
+
+                    self.extendedDisplayID = targetDisplayID
                     self.streamLock.withLock {
-                        self.currentExtendedDisplayID = extID
+                        self.currentExtendedDisplayID = targetDisplayID
                         self.currentQualityProfile = self.quality
                         self.currentAllowInput = self.allowRemoteInput
                         self.lockedIsRunning = true
@@ -324,35 +588,59 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                     }
 
                     let urlStr = TailscaleDisplaySecurity.connectionURLString(
-                        tailscaleIP: tsIP,
+                        tailscaleIP: bindIP,
                         httpPort: ports.httpPort,
                         token: token
                     )
                     self.connectionURL = urlStr
-                    self.qrCodeImage = QRCodeGeneratorSupport.renderNSImage(
-                        payload: urlStr,
-                        correctionLevel: .medium,
-                        pixelSize: 480
-                    )
+                    self.qrCodeImage = activeConnMode == .usbAndroid
+                        ? nil
+                        : QRCodeGeneratorSupport.renderNSImage(
+                            payload: urlStr,
+                            correctionLevel: .medium,
+                            pixelSize: 480
+                        )
                     self.isStarting = false
                     self.isRunning = true
-                    self.statusNote = isKo
-                        ? "QR 코드를 스캔하거나 연결 주소를 열면 바로 보조 모니터가 표시됩니다."
-                        : "Scan the QR code or open the URL on any Tailscale device."
+                    switch activeConnMode {
+                    case .tailscaleOnly:
+                        self.statusNote = isKo
+                            ? "QR 코드를 스캔하거나 연결 주소를 열면 바로 보조 모니터가 표시됩니다."
+                            : "Scan the QR code or open the URL on any Tailscale device."
+                    case .localWiFi:
+                        self.statusNote = isKo
+                            ? "같은 Wi-Fi의 태블릿(Android/iPad)·PC에서 QR을 스캔하거나 주소를 여세요."
+                            : "Scan the QR code or open the URL on any tablet/PC on the same Wi-Fi."
+                    case .usbAndroid:
+                        self.statusNote = isKo
+                            ? "USB 직결 준비 완료. 아래 ‘태블릿에서 바로 열기 (USB)’를 누르면 자동 연결됩니다."
+                            : "USB Direct ready. Click Open on Tablet (USB) below to tunnel and launch automatically."
+                    }
 
                     self.installScreenObserver()
                     self.startStatsTimer()
 
+                    // If USB Direct mode has an authorized tablet connected right now, auto-setup adb reverse & launch!
+                    if activeConnMode == .usbAndroid,
+                       let autoSerial = (self.usbTargetSerial.isEmpty ? nil : self.usbTargetSerial)
+                        ?? self.usbDevices.first(where: \.isAuthorized)?.serial,
+                       self.usbDevices.contains(where: { $0.serial == autoSerial && $0.isAuthorized }) {
+                        self.openOnUSBTablet(serial: autoSerial)
+                    }
+
                     // Allow WindowServer a short settle window before positioning + starting SCStream.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    let settleDelay: TimeInterval = (activeDispMode == .extend) ? 0.35 : 0.1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self] in
                         guard let self, self.sessionGeneration == gen, self.isRunning else { return }
-                        self.applyExtendedModeAndPlacement(
-                            displayID: extID,
-                            width: self.activeWidth,
-                            height: self.activeHeight,
-                            placement: self.placement
-                        )
-                        self.startCaptureStream(displayID: extID, generation: gen)
+                        if activeDispMode == .extend {
+                            self.applyExtendedModeAndPlacement(
+                                displayID: targetDisplayID,
+                                width: self.activeWidth,
+                                height: self.activeHeight,
+                                placement: self.placement
+                            )
+                        }
+                        self.startCaptureStream(displayID: targetDisplayID, generation: gen)
                     }
                 }
             }
@@ -398,8 +686,9 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             _ = sem.wait(timeout: .now() + 1.0)
         }
 
-        // Step 2: Close WebSocket & HTTP listeners.
+        // Step 2: Close WebSocket & HTTP listeners and remove any USB adb reverse rules.
         stopNetworkListeners()
+        cleanupUSBPortForwards()
 
         // Step 3: Destroy the secondary CGVirtualDisplay handle.
         activeVirtualToken &+= 1
@@ -409,6 +698,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
 
         extendedDisplayID = nil
+        activeBindIPv4 = nil
+        activeUSBForwardSerial = nil
         httpPort = 0
         wsPort = 0
         sessionToken = ""
@@ -427,15 +718,17 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         var seen = Set<String>()
         var specs: [MacSuiteVirtualDisplayModeSpec] = []
         func add(_ w: Int, _ h: Int) {
-            guard w >= 800, w <= 3840, h >= 430, h <= 2160 else { return }
+            guard w >= 430, w <= 3840, h >= 430, h <= 3840 else { return }
             let evenW = (w % 2 == 0) ? w : (w - 1)
-            let key = "\(evenW)x\(h)"
+            let evenH = (h % 2 == 0) ? h : (h - 1)
+            let key = "\(evenW)x\(evenH)"
             if seen.insert(key).inserted {
-                specs.append(MacSuiteVirtualDisplayModeSpec(width: UInt32(evenW), height: UInt32(h), refresh_rate: 60.0))
+                specs.append(MacSuiteVirtualDisplayModeSpec(width: UInt32(evenW), height: UInt32(evenH), refresh_rate: 60.0))
             }
         }
         for preset in TailscaleDisplayPreset.allCases {
             add(preset.width, preset.height)
+            add(preset.height, preset.width) // Portrait tablet orientation modes
         }
         if let ew = extraWidth, let eh = extraHeight {
             add(ew, eh)
@@ -449,7 +742,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         let specs = buildExtendedModeSpecs(extraWidth: targetWidth, extraHeight: targetHeight)
         guard !specs.isEmpty else { return nil }
 
-        let tiers: [(UInt32, UInt32)] = [(3840, 2160), (2560, 1440)]
+        let tiers: [(UInt32, UInt32)] = [(3840, 3840), (3840, 2160), (2560, 1440)]
         for (maxW, maxH) in tiers {
             let filtered = specs.filter { $0.width <= maxW && $0.height <= maxH }
             guard !filtered.isEmpty else { continue }
@@ -691,23 +984,25 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         stream.updateConfiguration(cfg) { _ in }
     }
 
-    // MARK: - Tailscale-Only HTTP & WebSocket Servers (NWListener)
+    // MARK: - Transport-Scoped HTTP & WebSocket Servers (NWListener)
 
     private func startNetworkListeners(
-        tailscaleIP: String,
+        bindIP: String,
+        connectionMode: TailscaleDisplayConnectionMode,
         generation: UInt64,
         completion: @escaping (Result<(httpPort: UInt16, wsPort: UInt16), Error>) -> Void
     ) {
         netQueue.async { [weak self] in
             guard let self else { return }
-            guard let ipv4 = IPv4Address(tailscaleIP) else {
+            guard let ipv4 = IPv4Address(bindIP) else {
                 completion(.failure(NSError(domain: "TailscaleDisplay", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "Invalid Tailscale IPv4 address."
+                    NSLocalizedDescriptionKey: "Invalid bind IPv4 address."
                 ])))
                 return
             }
 
-            self.expectedHostIP = tailscaleIP
+            self.expectedHostIP = bindIP
+            self.expectedConnectionMode = connectionMode
             self.rateLimiter = TailscaleDisplayRateLimiter()
 
             // 1. WebSocket Listener (native Apple NWProtocolWebSocket)
@@ -821,7 +1116,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     private func handleNewHTTPConnection(_ conn: NWConnection) {
         let peerIP = Self.peerIPAddress(from: conn.endpoint)
-        guard let peerIP, TailscaleDisplaySecurity.isAllowedTailscalePeer(address: peerIP) else {
+        guard let peerIP, TailscaleDisplaySecurity.isAllowedPeer(address: peerIP, mode: expectedConnectionMode) else {
             conn.cancel()
             return
         }
@@ -960,7 +1255,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     private func handleNewWebSocketConnection(_ conn: NWConnection, generation: UInt64) {
         guard let peerIP = Self.peerIPAddress(from: conn.endpoint),
-              TailscaleDisplaySecurity.isAllowedTailscalePeer(address: peerIP) else {
+              TailscaleDisplaySecurity.isAllowedPeer(address: peerIP, mode: expectedConnectionMode) else {
             conn.cancel()
             return
         }
@@ -1094,16 +1389,16 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             let dpr = (obj["dpr"] as? Double) ?? 1.0
             let ua = (obj["ua"] as? String) ?? ""
 
-            let allowIn = streamLock.withLock { () -> Bool in
+            let (allowIn, qual) = streamLock.withLock { () -> (Bool, TailscaleDisplayQuality) in
                 lockedHasAuthenticatedClient = true
                 if vw > 0 && vh > 0 {
                     lockedClientViewport = (vw, vh, dpr)
                 }
                 frameSequence = 0
                 lastAckedSequence = 0
-                return currentAllowInput
+                return (currentAllowInput, currentQualityProfile)
             }
-            sendWSText(["type": "welcome", "allowInput": allowIn], on: conn)
+            sendWSText(["type": "welcome", "allowInput": allowIn, "qualityLabel": Self.shortQualityBadge(qual)], on: conn)
 
             let deviceLabel = Self.friendlyClientLabel(userAgent: ua, peerIP: peerIP)
             DispatchQueue.main.async {
@@ -1146,8 +1441,20 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             if let norm = TailscaleDisplayGeometry.normalizedViewportResolution(viewportWidth: vw, viewportHeight: vh) {
                 DispatchQueue.main.async {
                     self.clientViewportSize = CGSize(width: vw, height: vh)
-                    self.applyResolutionOnMain(width: norm.width, height: norm.height)
+                    if self.displayMode == .extend {
+                        self.applyResolutionOnMain(width: norm.width, height: norm.height)
+                    }
                 }
+            }
+        case "rotate":
+            DispatchQueue.main.async {
+                if self.displayMode == .extend {
+                    self.toggleOrientation()
+                }
+            }
+        case "cycleQuality":
+            DispatchQueue.main.async {
+                self.cycleQualityFromClient()
             }
         case "ptr":
             handleRemotePointer(obj)
@@ -1241,11 +1548,126 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
     }
 
-    private func broadcastConfigToActiveClient(allowInput: Bool) {
+    private func broadcastConfigToActiveClient(allowInput: Bool, quality: TailscaleDisplayQuality? = nil) {
+        let qual = quality ?? self.quality
+        let badge = Self.shortQualityBadge(qual)
         netQueue.async { [weak self] in
             guard let self, let conn = self.activeClientConnection else { return }
-            self.sendWSText(["type": "config", "allowInput": allowInput], on: conn)
+            self.sendWSText(["type": "config", "allowInput": allowInput, "qualityLabel": badge], on: conn)
         }
+    }
+
+    private static func shortQualityBadge(_ q: TailscaleDisplayQuality) -> String {
+        switch q {
+        case .balanced: return "균형 30"
+        case .sharp: return "선명"
+        case .smooth: return "60fps"
+        case .lowBandwidth: return "절약"
+        }
+    }
+
+    // MARK: - USB Auto-Connect & ADB Helpers
+
+    static func resolveADBPath() -> String? {
+        let home = NSHomeDirectory()
+        let candidates = [
+            "/opt/homebrew/bin/adb",
+            "/usr/local/bin/adb",
+            "\(home)/Library/Android/sdk/platform-tools/adb",
+            "\(home)/.local/bin/adb",
+        ]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    private func cleanupUSBPortForwards() {
+        guard let fwd = forwardedUSBPorts else { return }
+        forwardedUSBPorts = nil
+        guard let adb = Self.resolveADBPath() else { return }
+        let r1 = TailscaleDisplayADBSupport.removeReverseArguments(serial: fwd.serial, port: fwd.httpPort)
+        let r2 = TailscaleDisplayADBSupport.removeReverseArguments(serial: fwd.serial, port: fwd.wsPort)
+        usbQueue.async {
+            if let r1 {
+                _ = BoundedProcessRunner.run(adb, r1, timeout: 2.0, maxOutputBytes: 4096)
+            }
+            if let r2 {
+                _ = BoundedProcessRunner.run(adb, r2, timeout: 2.0, maxOutputBytes: 4096)
+            }
+        }
+    }
+
+    private func startUSBWatchTimer() {
+        usbWatchTimer?.invalidate()
+        let timer = Timer(timeInterval: 4.0, repeats: true) { [weak self] _ in
+            self?.pollUSBAutoConnect()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        usbWatchTimer = timer
+    }
+
+    private func pollUSBAutoConnect() {
+        guard usbAutoConnectEnabled, let adb = Self.resolveADBPath() else { return }
+        usbQueue.async { [weak self] in
+            let res = BoundedProcessRunner.run(adb, ["devices", "-l"], timeout: 2.5, maxOutputBytes: 32 * 1024)
+            guard res.status == 0 else { return }
+            let devices = TailscaleDisplayADBSupport.parseDevicesOutput(String(decoding: res.output, as: UTF8.self))
+            DispatchQueue.main.async {
+                guard let self, self.usbAutoConnectEnabled else { return }
+                self.usbDevices = devices
+                let preferred = self.usbTargetSerial.isEmpty
+                    ? devices.first(where: \.isAuthorized)
+                    : devices.first(where: { $0.serial == self.usbTargetSerial && $0.isAuthorized })
+                guard let target = preferred else {
+                    // Device disconnected; allow auto-connect again on next plug-in.
+                    self.lastAutoLaunchedUSBSerial = nil
+                    return
+                }
+                guard self.lastAutoLaunchedUSBSerial != target.serial else { return }
+                self.lastAutoLaunchedUSBSerial = target.serial
+                if !self.isRunning && !self.isStarting {
+                    self.connectionMode = .usbAndroid
+                    UserDefaults.standard.set(TailscaleDisplayConnectionMode.usbAndroid.rawValue, forKey: DefaultsKey.tailscaleDisplayConnectionMode)
+                    self.startOnMain()
+                } else if self.isRunning && self.connectionMode == .usbAndroid && self.connectedClientInfo == nil {
+                    self.openOnUSBTablet(serial: target.serial)
+                }
+            }
+        }
+    }
+
+    /// Resolves the Mac's primary active local Wi-Fi / Ethernet RFC 1918 private IPv4 address (never `utun*` or loopback).
+    static func resolveActivePrivateLANIPv4() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+
+        var preferredEn0: String?
+        var otherEn: String?
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = cursor {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && !isLoopback,
+               let sa = current.pointee.ifa_addr,
+               sa.pointee.sa_family == UInt8(AF_INET) {
+                let name = String(cString: current.pointee.ifa_name)
+                if name.hasPrefix("en") {
+                    var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &hostBuf, socklen_t(hostBuf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let ip = String(cString: hostBuf)
+                        if TailscaleDisplaySecurity.isPrivateLANIPv4(ip) && !ip.hasPrefix("169.254.") {
+                            if name == "en0" {
+                                preferredEn0 = ip
+                            } else if otherEn == nil {
+                                otherEn = ip
+                            }
+                        }
+                    }
+                }
+            }
+            cursor = current.pointee.ifa_next
+        }
+        return preferredEn0 ?? otherEn
     }
 
     private func sendWSText(_ payload: [String: Any], on conn: NWConnection, completion: (() -> Void)? = nil) {

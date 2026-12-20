@@ -708,6 +708,7 @@ if (( TEST )); then
         Sources/Vorssaint/Core/TailscaleQuickStrings.swift
         Sources/Vorssaint/Services/Network/TailscaleFileShareSupport.swift
         Sources/Vorssaint/Services/Network/ResumableDownloadSupport.swift
+        Sources/Vorssaint/Services/Network/TelegramStorageSupport.swift
         Sources/Vorssaint/Core/TailscaleFileShareStrings.swift
         Sources/Vorssaint/Services/CloudDrive/CloudDriveMountSupport.swift
         Sources/Vorssaint/Core/CloudDriveMountStrings.swift

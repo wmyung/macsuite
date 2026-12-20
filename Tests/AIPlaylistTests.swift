@@ -1228,5 +1228,138 @@ enum AIPlaylistTests {
         """.utf8)
         suite.expect(AIPlaylistSupport.parseYTDLPChapterTracks(lectureJSON).tracks.isEmpty,
                      "parseYTDLPChapterTracks skips non-music short-chapter Education lectures")
+
+        // MARK: v1.23.0 Bilingual Native English DJ Pronunciation
+        suite.expect(AIDJVoiceSupport.isPrimarilyEnglish("Coldplay")
+                     && AIDJVoiceSupport.isPrimarilyEnglish("Viva La Vida")
+                     && !AIDJVoiceSupport.isPrimarilyEnglish("브로콜리 너마저")
+                     && !AIDJVoiceSupport.isPrimarilyEnglish("아이유 IU"),
+                     "isPrimarilyEnglish accurately separates pure English artist/titles from Korean ones")
+
+        let enClause = AIDJVoiceSupport.formatKoreanSpokenSongClause(
+            artist: "Coldplay",
+            title: "Viva La Vida",
+            leadPrefix: "첫 곡은"
+        )
+        suite.expect(enClause == "첫 곡은 바로 이 곡입니다. Coldplay, Viva La Vida."
+                     && !enClause.contains("Coldplay의")
+                     && !enClause.contains("Vida예요"),
+                     "English artist/title announcement avoids gluing Korean particles onto English words")
+
+        let mixedClause = AIDJVoiceSupport.formatKoreanSpokenSongClause(
+            artist: "아이유",
+            title: "Love wins all",
+            leadPrefix: "이어서 들려드릴 곡은"
+        )
+        suite.expect(mixedClause == "이어서 들려드릴 곡은 아이유의 노래입니다. Love wins all.",
+                     "Korean artist + English title isolates English title cleanly for native en TTS")
+
+        let koClause = AIDJVoiceSupport.formatKoreanSpokenSongClause(
+            artist: "브로콜리 너마저",
+            title: "유자차",
+            leadPrefix: "첫 곡은"
+        )
+        suite.expect(koClause == "첫 곡은 브로콜리 너마저의 유자차예요.",
+                     "Pure Korean artist/title keeps natural Korean particle grammar")
+
+        let expandedEn = AIDJVoiceSupport.sanitizeForTTS("Coldplay ft. Beyonce Pt. 2 Vol. 1 No. 3", korean: true)
+        suite.expect(expandedEn.contains("featuring")
+                     && expandedEn.contains("Part 2")
+                     && expandedEn.contains("Volume 1")
+                     && expandedEn.contains("Number 3"),
+                     "sanitizeForTTS expands English music abbreviations cleanly for DJ speech")
+
+        let enTrack1 = AIPlaylistTrack(
+            id: "dvgZkm1xWPE",
+            title: "Viva La Vida",
+            artist: "Coldplay",
+            channel: "Coldplay",
+            durationSeconds: 242,
+            thumbnailURL: nil,
+            reason: "따뜻한 현악 선율이 마음을 열어줘요.",
+            year: "2008"
+        )
+        let enTrack2 = AIPlaylistTrack(
+            id: "XFkzRNyygfk",
+            title: "Creep",
+            artist: "Radiohead",
+            channel: "Radiohead",
+            durationSeconds: 238,
+            thumbnailURL: nil,
+            reason: "담담하게 스며드는 기타 사운드가 매력적이에요.",
+            year: "1992"
+        )
+        let djCast = AIDJVoiceCastConfig.default
+        let multiRecap = AIDJVoiceSupport.buildTransitionClips(
+            recentTracks: [enTrack1, enTrack2],
+            nextTrack: enTrack2,
+            trackNumber: 3,
+            cast: djCast,
+            korean: true,
+            hour: 21
+        )
+        let multiRecapSpoken = multiRecap.map(\.spokenText).joined(separator: " ")
+        suite.expect(multiRecapSpoken.contains("Coldplay, Viva La Vida")
+                     && !multiRecapSpoken.contains("Coldplay의")
+                     && !multiRecapSpoken.contains("Creep까지"),
+                     "multi-track Korean DJ recap keeps English artist/title clauses clean without glued Korean particles")
+
+        let mixedKpop1 = AIPlaylistTrack(
+            id: "11cta61wi0g",
+            title: "Hype Boy",
+            artist: "뉴진스",
+            channel: "HYBE LABELS",
+            durationSeconds: 179,
+            thumbnailURL: nil,
+            reason: "경쾌한 신스 리듬이 기분을 끌어올려요.",
+            year: "2022"
+        )
+        let mixedKpop2 = AIPlaylistTrack(
+            id: "D1PvIWdJ8xo",
+            title: "Love poem",
+            artist: "아이유",
+            channel: "이지금",
+            durationSeconds: 258,
+            thumbnailURL: nil,
+            reason: "잔잔하게 마음을 감싸주는 발라드예요.",
+            year: "2019"
+        )
+        let mixedRecap = AIDJVoiceSupport.buildTransitionClips(
+            recentTracks: [mixedKpop1, mixedKpop2],
+            nextTrack: enTrack1,
+            trackNumber: 3,
+            cast: djCast,
+            korean: true,
+            hour: 21
+        )
+        let mixedRecapSpoken = mixedRecap.map(\.spokenText).joined(separator: " ")
+        suite.expect(!mixedRecapSpoken.contains("Love poem까지")
+                     && !mixedRecapSpoken.contains("Hype Boy까지")
+                     && mixedRecapSpoken.contains("아이유, Love poem"),
+                     "mixed Korean-artist + English-title multi-track recap avoids gluing particles onto English titles")
+
+        let letterClips = AIDJVoiceSupport.buildLetterPlaybackClips(
+            nickname: "별빛",
+            story: "퇴근길에 듣기 좋은 노래 부탁드려요.",
+            plan: nil,
+            resolvedTrack: enTrack1,
+            cast: djCast,
+            korean: true
+        )
+        let letterSpoken = letterClips.map(\.spokenText).joined(separator: " ")
+        suite.expect(letterSpoken.contains("Coldplay, Viva La Vida")
+                     && !letterSpoken.contains("Coldplay의")
+                     && !letterSpoken.contains("Vida예요"),
+                     "listener postcard handoff keeps English artist/title clean without glued Korean particles")
+
+        let letterPromptKo = AIDJVoiceSupport.buildLetterPrompt(
+            nickname: "별빛",
+            story: "퇴근길에 듣기 좋은 노래 부탁드려요.",
+            requestedSong: "Coldplay - Yellow",
+            cast: djCast,
+            korean: true
+        )
+        suite.expect(letterPromptKo.contains("do NOT transliterate English names into Korean Konglish Hangul"),
+                     "Korean listener-story prompt preserves native English artist/song spelling for bilingual TTS")
     }
 }

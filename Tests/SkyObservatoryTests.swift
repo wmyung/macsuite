@@ -828,5 +828,77 @@ enum SkyObservatoryTests {
         suite.expect(jsSrc.contains("CFG.surface !== 'snapshot'")
                      && jsSrc.contains("hudClock.style.display = allowHUD"),
                      "observatory.js strictly hides #hudClock on snapshot surfaces")
+
+        // MARK: v1.23.0 Desktop Wallpaper Clock TimeZone Resolver (no 1-hour drift in Korea / Bundang / custom coords)
+        let kst = TimeZone(identifier: "Asia/Seoul")!
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let bundangPresetTZ = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: "seongnam",
+            latDeg: 37.3827,
+            lonDeg: 127.1189,
+            localTimeZone: utc
+        )
+        suite.expect(bundangPresetTZ.secondsFromGMT() == 9 * 3600,
+                     "Bundang/Seongnam preset resolves to Asia/Seoul (UTC+9), never UTC+8 solar-longitude drift")
+
+        let bundangCustomTZ = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: "custom",
+            latDeg: 37.3827,
+            lonDeg: 127.1189,
+            localTimeZone: utc
+        )
+        suite.expect(bundangCustomTZ.secondsFromGMT() == 9 * 3600,
+                     "Custom coordinates in Bundang (127.12°E) resolve to Asia/Seoul (UTC+9) even from non-KST host")
+
+        let taipeiCustomFromKST = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: "custom",
+            latDeg: 25.0330,
+            lonDeg: 121.5654,
+            localTimeZone: kst
+        )
+        suite.expect(taipeiCustomFromKST.secondsFromGMT() == 8 * 3600,
+                     "Custom foreign coordinates (e.g. Taipei 121.57°E) are not pulled into host KST")
+
+        let detectedTZ = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: "detected",
+            latDeg: 37.3827,
+            lonDeg: 127.1189,
+            timeZoneIdentifier: nil,
+            localTimeZone: kst
+        )
+        suite.expect(detectedTZ.secondsFromGMT() == 9 * 3600,
+                     "Auto-detected location uses accurate civil KST timezone")
+
+        let explicitTZ = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: "custom",
+            latDeg: 35.6762,
+            lonDeg: 139.6503,
+            timeZoneIdentifier: "America/New_York",
+            localTimeZone: kst
+        )
+        suite.expect(explicitTZ.identifier == "America/New_York",
+                     "Explicit IANA timeZoneIdentifier takes priority when supplied")
+
+        let nyTZ = SkyObservatoryTimeZoneResolver.resolve(
+            cityID: "newyork",
+            latDeg: 40.7128,
+            lonDeg: -74.0060,
+            localTimeZone: kst
+        )
+        suite.expect(nyTZ.identifier == "America/New_York",
+                     "World catalog cities resolve to exact IANA timezone")
+
+        // Verify every city in Resources/MeridianSky/Data/cities.json is explicitly mapped in cityTimeZoneIDs
+        let citiesURL = URL(fileURLWithPath: "Resources/MeridianSky/Data/cities.json")
+        if let citiesData = try? Data(contentsOf: citiesURL),
+           let rawCities = try? JSONSerialization.jsonObject(with: citiesData) as? [[String: Any]] {
+            suite.expect(rawCities.count >= 35, "bundled MeridianSky cities.json loads all catalog cities")
+            for entry in rawCities {
+                if let cid = entry["id"] as? String {
+                    suite.expect(SkyObservatoryTimeZoneResolver.cityTimeZoneIDs[cid.lowercased()] != nil,
+                                 "cities.json entry '\(cid)' has explicit IANA timezone mapping")
+                }
+            }
+        }
     }
 }

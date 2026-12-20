@@ -431,6 +431,8 @@ class SupertonicBackend:
         return self.style_cache[key]
 
     def synthesize(self, req: dict) -> float:
+        import numpy as np
+
         text = str(req.get("text") or "").strip()
         if not text:
             raise ValueError("Empty text")
@@ -451,36 +453,203 @@ class SupertonicBackend:
             req.get("style_recipe"),
             str(req.get("materialize_path") or ""),
         )
-        wav, duration = self.tts.synthesize(
-            text=text,
-            voice_style=style,
-            lang=lang,
-            speed=speed,
-            total_steps=steps,
-            verbose=False,
-        )
-        # Prefer Supertonic's native save_audio via atomic temp file when available.
-        out_dir = os.path.dirname(os.path.abspath(out_path))
-        os.makedirs(out_dir, exist_ok=True)
-        tmp_path = f"{out_path}.tmp.{os.getpid()}.{time.time_ns()}.wav"
-        try:
-            self.tts.save_audio(wav, tmp_path)
-            os.replace(tmp_path, out_path)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-        try:
-            import numpy as np
 
-            arr = np.asarray(duration, dtype=np.float64).reshape(-1)
-            if arr.size > 0 and float(arr[0]) > 0:
-                return float(arr[0])
-        except Exception:
-            pass
-        return 0.0
+        segments = split_bilingual_segments(text, default_lang=lang)
+        if not segments:
+            raise ValueError("Empty text")
+
+        # Single-language fast path (pure Korean or pure English)
+        if len(segments) == 1:
+            seg_text, seg_lang = segments[0]
+            seg_speed = speed
+            seg_steps = steps
+            if seg_lang == "en":
+                seg_text = normalize_english_tts_text(seg_text)
+                seg_steps = max(steps, 10)
+                seg_speed = max(0.82, min(1.12, speed * 0.96))
+            wav, duration = self.tts.synthesize(
+                text=seg_text,
+                voice_style=style,
+                lang=seg_lang,
+                speed=seg_speed,
+                total_steps=seg_steps,
+                verbose=False,
+            )
+            out_dir = os.path.dirname(os.path.abspath(out_path))
+            os.makedirs(out_dir, exist_ok=True)
+            tmp_path = f"{out_path}.tmp.{os.getpid()}.{time.time_ns()}.wav"
+            try:
+                self.tts.save_audio(wav, tmp_path)
+                os.replace(tmp_path, out_path)
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+            try:
+                arr = np.asarray(duration, dtype=np.float64).reshape(-1)
+                if arr.size > 0 and float(arr[0]) > 0:
+                    return float(arr[0])
+            except Exception:
+                pass
+            return 0.0
+
+        # Bilingual code-switched path: synthesize each Korean/English segment in its native
+        # language mode using the exact same voice style, trim dead air, and stitch smoothly.
+        rendered = []
+        sr = self.sample_rate
+        prev_ended_sentence = False
+        for seg_idx, (seg_text, seg_lang) in enumerate(segments):
+            cleaned_seg = normalize_english_tts_text(seg_text) if seg_lang == "en" else seg_text
+            if not cleaned_seg:
+                continue
+            seg_steps = max(steps, 10) if seg_lang == "en" else steps
+            seg_speed = max(0.82, min(1.12, speed * 0.96)) if seg_lang == "en" else speed
+            wav, _ = self.tts.synthesize(
+                text=cleaned_seg,
+                voice_style=style,
+                lang=seg_lang,
+                speed=seg_speed,
+                total_steps=seg_steps,
+                verbose=False,
+            )
+            arr = trim_and_fade_audio(wav, sr, lead_ms=22, trail_ms=38, fade_ms=10)
+            if arr.size > 0:
+                if seg_idx > 0 and rendered:
+                    gap_s = 0.12 if prev_ended_sentence else 0.055
+                    rendered.append(np.zeros(int(sr * gap_s), dtype=np.float32))
+                rendered.append(arr)
+                prev_ended_sentence = bool(re.search(r"[.!?。]\s*$", cleaned_seg))
+
+        if not rendered:
+            raise RuntimeError("Supertonic generated no audio chunks")
+        combined = np.concatenate(rendered)
+        return write_pcm16_wav(combined, sr, out_path)
+
+
+_EN_PHRASE_RE = re.compile(
+    r"(?<![A-Za-z가-힣])"
+    r"([A-Za-z][A-Za-z0-9'’-]*(?:(?:\s+|,\s*|\s*&\s*|\s*-\s*)[A-Za-z0-9][A-Za-z0-9'’.-]*)*)"
+    r"(?![A-Za-z])"
+)
+_HANGUL_RE = re.compile(r"[가-힣]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
+
+
+def normalize_english_tts_text(text: str) -> str:
+    """Normalizes common English music abbreviations and symbols for crisp English TTS."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    replacements = [
+        (r"\b(?:feat|ft)\.?\s+", "featuring "),
+        (r"\bvs\.?\s+", "versus "),
+        (r"\bw/\s*", "with "),
+        (r"\bPt\.?\s*([0-9]+|I{1,3}|IV|V)\b", r"Part \1"),
+        (r"\bVol\.?\s*([0-9]+|I{1,3}|IV|V)\b", r"Volume \1"),
+        (r"\bNo\.?\s*([0-9]+)\b", r"Number \1"),
+        (r"\s*&\s*", " and "),
+        (r"\bPart\s+II\b", "Part Two"),
+        (r"\bPart\s+III\b", "Part Three"),
+        (r"\bPart\s+IV\b", "Part Four"),
+        (r"\bVolume\s+II\b", "Volume Two"),
+        (r"\bVolume\s+III\b", "Volume Three"),
+    ]
+    for pat, repl in replacements:
+        s = re.sub(pat, repl, s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _is_primarily_english(text: str) -> bool:
+    latin = len(_LATIN_RE.findall(text))
+    hangul = len(_HANGUL_RE.findall(text))
+    return latin >= 2 and hangul == 0
+
+
+def split_bilingual_segments(text: str, default_lang: str = "ko") -> list[tuple[str, str]]:
+    """Splits mixed Korean+English DJ scripts into clean (segment, lang) pairs so English
+    artist names, song titles, and phrases are synthesized in native `en` mode using the
+    exact same voice style / speaker embedding.
+    """
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+    base = "en" if str(default_lang or "ko").lower().startswith("en") else str(default_lang or "ko").lower()
+    if base != "ko":
+        return [(cleaned, base)]
+    if not _LATIN_RE.search(cleaned):
+        return [(cleaned, "ko")]
+    if _is_primarily_english(cleaned):
+        return [(cleaned, "en")]
+
+    # First split on sentence boundaries so pure English sentences (e.g. "Coldplay, Viva La Vida.")
+    # stay intact as single high-fluency English segments.
+    raw_sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?。])\s+", cleaned)
+        if s and s.strip()
+    ]
+    if not raw_sentences:
+        raw_sentences = [cleaned]
+
+    segments: list[tuple[str, str]] = []
+    for sent in raw_sentences:
+        if _is_primarily_english(sent):
+            segments.append((sent, "en"))
+            continue
+        if not _LATIN_RE.search(sent):
+            segments.append((sent, "ko"))
+            continue
+
+        # Inside a mixed Korean+English sentence, isolate every English word/phrase
+        # (>= 3 Latin letters or multi-word English phrase) so English names/titles are ALWAYS
+        # synthesized in native English mode, even when followed by a Korean particle (e.g. "Coldplay의", "Radiohead는").
+        cursor = 0
+        sent_parts: list[tuple[str, str]] = []
+        for match in _EN_PHRASE_RE.finditer(sent):
+            start, end = match.span(1)
+            phrase = match.group(1).strip(" ,.-")
+            latin_count = len(_LATIN_RE.findall(phrase))
+            # Skip single-letter initials or 2-letter short codes unless multi-word
+            if latin_count < 3 and " " not in phrase:
+                continue
+
+            before = sent[cursor:start].strip()
+            if before:
+                if _HANGUL_RE.search(before) or len(_LATIN_RE.findall(before)) < 2:
+                    sent_parts.append((before, "ko"))
+                else:
+                    sent_parts.append((before, "en"))
+            sent_parts.append((phrase, "en"))
+            cursor = end
+
+        tail = sent[cursor:].strip()
+        if tail:
+            # Attach trailing bare punctuation to previous segment instead of synthesizing "." alone
+            if not _HANGUL_RE.search(tail) and not _LATIN_RE.search(tail) and sent_parts:
+                prev_t, prev_l = sent_parts[-1]
+                sent_parts[-1] = (prev_t + tail, prev_l)
+            else:
+                sent_parts.append((tail, "en" if _is_primarily_english(tail) else "ko"))
+
+        if not sent_parts:
+            segments.append((sent, "ko"))
+        else:
+            segments.extend(sent_parts)
+
+    # Coalesce adjacent segments with identical language
+    merged: list[tuple[str, str]] = []
+    for seg_text, seg_lang in segments:
+        seg_clean = seg_text.strip()
+        if not seg_clean:
+            continue
+        if merged and merged[-1][1] == seg_lang:
+            merged[-1] = (f"{merged[-1][0]} {seg_clean}", seg_lang)
+        else:
+            merged.append((seg_clean, seg_lang))
+    return merged
 
 
 def _omnivoice_char_weight(ch: str) -> float:
@@ -768,33 +937,44 @@ class OmniVoiceBackend:
                 raise FileNotFoundError(f"Reference audio sample not found: {os.path.basename(ref_audio)}")
             ref_tokens, ref_duration_s = self._ref_tokens(ref_audio, ref_text)
 
-        text_chunks = split_omnivoice_chunks(text, lang_code=lang_code)
-        if not text_chunks:
+        bilingual_segments = split_bilingual_segments(text, default_lang=lang_code)
+        chunk_specs: list[tuple[str, str]] = []
+        for seg_text, seg_lang in bilingual_segments:
+            norm_seg = normalize_english_tts_text(seg_text) if seg_lang == "en" else seg_text
+            for sub in split_omnivoice_chunks(norm_seg, lang_code=seg_lang):
+                if sub:
+                    chunk_specs.append((sub, seg_lang))
+        if not chunk_specs:
             raise ValueError("Empty text")
 
         rendered_segments = []
         sr = self.sample_rate
-        for idx, chunk in enumerate(text_chunks):
+        prev_lang = None
+        for idx, (chunk, chunk_lang) in enumerate(chunk_specs):
+            chunk_speed = max(0.78, min(1.12, speed * 0.96)) if chunk_lang == "en" else speed
+            chunk_steps = max(steps, 30) if chunk_lang == "en" else steps
             est_dur = estimate_omnivoice_duration_s(
                 chunk,
-                lang_code=lang_code,
-                speed=speed,
+                lang_code=chunk_lang,
+                speed=chunk_speed,
                 ref_text=ref_text,
                 ref_duration_s=ref_duration_s,
             )
             seg_audio, sr = self._generate_chunk(
                 chunk_text=chunk,
-                lang_code=lang_code,
-                steps=steps,
+                lang_code=chunk_lang,
+                steps=chunk_steps,
                 duration_s=est_dur,
                 ref_tokens=ref_tokens,
                 ref_text=ref_text,
             )
             if seg_audio.size > 0:
                 if idx > 0 and rendered_segments:
-                    pause = np.zeros(int(sr * 0.14), dtype=np.float32)
+                    pause_s = 0.075 if (prev_lang is not None and prev_lang != chunk_lang) else 0.14
+                    pause = np.zeros(int(sr * pause_s), dtype=np.float32)
                     rendered_segments.append(pause)
                 rendered_segments.append(seg_audio)
+                prev_lang = chunk_lang
 
         if not rendered_segments:
             raise RuntimeError("OmniVoice generated no audio chunks")

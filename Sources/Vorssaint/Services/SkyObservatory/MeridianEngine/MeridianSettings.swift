@@ -301,6 +301,7 @@ public final class MeridianSettings {
         public var customLonDeg: Double = 126.9780
         public var customNameKo: String = ""
         public var customNameEn: String = ""
+        public var customTimeZoneID: String = ""
         public var useCustomCoords: Bool = false
 
         public var terrainStyle: HorizonTerrainStyle = .realDEM
@@ -379,6 +380,7 @@ public final class MeridianSettings {
             customLonDeg = try c.decodeIfPresent(Double.self, forKey: .customLonDeg) ?? d.customLonDeg
             customNameKo = try c.decodeIfPresent(String.self, forKey: .customNameKo) ?? d.customNameKo
             customNameEn = try c.decodeIfPresent(String.self, forKey: .customNameEn) ?? d.customNameEn
+            customTimeZoneID = try c.decodeIfPresent(String.self, forKey: .customTimeZoneID) ?? d.customTimeZoneID
             useCustomCoords = try c.decodeIfPresent(Bool.self, forKey: .useCustomCoords) ?? d.useCustomCoords
             terrainStyle = try c.decodeIfPresent(HorizonTerrainStyle.self, forKey: .terrainStyle) ?? d.terrainStyle
             solarChannel = try c.decodeIfPresent(LiveSolarChannel.self, forKey: .solarChannel) ?? d.solarChannel
@@ -455,9 +457,7 @@ public final class MeridianSettings {
         if state.useCustomCoords {
             let trimmedKo = state.customNameKo.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedEn = state.customNameEn.trimmingCharacters(in: .whitespacesAndNewlines)
-            let district = (trimmedKo.isEmpty || trimmedEn.isEmpty)
-                ? MacSuiteLocationSupport.nearestKoreanDistrict(latitude: state.customLatDeg, longitude: state.customLonDeg)
-                : nil
+            let district = MacSuiteLocationSupport.nearestKoreanDistrict(latitude: state.customLatDeg, longitude: state.customLonDeg)
             let ko = !trimmedKo.isEmpty
                 ? trimmedKo
                 : (district?.nameKo ?? String(format: "%.2f°, %.2f°", state.customLatDeg, state.customLonDeg))

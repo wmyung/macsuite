@@ -37,6 +37,8 @@ struct TailscaleFileShareSettings: View {
 
                 ResumableShareDownloaderCardView(strings: strings)
 
+                TelegramStorageCardView()
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: "info.circle")
@@ -132,6 +134,14 @@ struct TailscaleFileShareCardView: View {
                         fileShare.clearStagedShare()
                     }
                     .controlSize(.small)
+                    if staged.count == 1 && TelegramStorageService.shared.isConfigured && !TelegramStorageService.shared.encryptByDefault {
+                        Button(isKo ? "텔레그램에 저장" : "Save to Telegram") {
+                            TelegramStorageService.shared.uploadFile(url: staged[0], passphrase: nil)
+                            fileShare.clearStagedShare()
+                        }
+                        .controlSize(.small)
+                        .disabled(TelegramStorageService.shared.activeTransfer != nil)
+                    }
                     Button(isKo ? "공유 링크 만들기" : "Create Share Link") {
                         fileShare.shareFiles(
                             urls: staged,

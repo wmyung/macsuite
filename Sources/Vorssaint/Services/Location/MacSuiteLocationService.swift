@@ -282,7 +282,8 @@ final class MacSuiteLocationService: NSObject, ObservableObject, CLLocationManag
             nameKo: resolved.nameKo,
             nameEn: resolved.nameEn,
             latitude: resolved.latitude,
-            longitude: resolved.longitude
+            longitude: resolved.longitude,
+            timeZoneIdentifier: resolved.timeZoneIdentifier
         )
         SkyObservatoryService.shared.updateConfig { cfg in
             cfg.location = skyLoc
@@ -294,7 +295,8 @@ final class MacSuiteLocationService: NSObject, ObservableObject, CLLocationManag
                 lat: resolved.latitude,
                 lon: resolved.longitude,
                 nameKo: resolved.nameKo,
-                nameEn: resolved.nameEn
+                nameEn: resolved.nameEn,
+                timeZoneIdentifier: resolved.timeZoneIdentifier
             )
         }
 

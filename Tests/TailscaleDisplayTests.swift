@@ -118,6 +118,44 @@ enum TailscaleDisplayTests {
         suite.expect(limiter.isLockedOut(ip: "100.70.1.1", now: t0.addingTimeInterval(30)), "locked out during cooldown")
         suite.expect(!limiter.isLockedOut(ip: "100.70.1.1", now: t0.addingTimeInterval(65)), "unlocks after cooldown")
 
+        // 8. Android 16:10 presets, portrait orientation, multi-transport allowlist & ADB USB support
+        let ultraLand = TailscaleDisplayPreset.androidTab16x10Ultra.dimensions(orientation: .landscape)
+        let ultraPort = TailscaleDisplayPreset.androidTab16x10Ultra.dimensions(orientation: .portrait)
+        suite.expect(ultraLand.width == 2944 && ultraLand.height == 1840
+                        && ultraPort.width == 1840 && ultraPort.height == 2944,
+                     "Android 16:10 tablet preset supports both landscape and portrait dimensions")
+        suite.expect(TailscaleDisplaySecurity.isAllowedPeer(address: "192.168.1.55", mode: .localWiFi)
+                        && TailscaleDisplaySecurity.isAllowedPeer(address: "10.0.1.8", mode: .localWiFi)
+                        && !TailscaleDisplaySecurity.isAllowedPeer(address: "8.8.8.8", mode: .localWiFi),
+                     "localWiFi mode permits RFC1918 private LAN peers and rejects public internet IPs")
+        suite.expect(TailscaleDisplaySecurity.isAllowedPeer(address: "127.0.0.1", mode: .usbAndroid)
+                        && !TailscaleDisplaySecurity.isAllowedPeer(address: "192.168.1.55", mode: .usbAndroid)
+                        && !TailscaleDisplaySecurity.isAllowedPeer(address: "100.64.0.10", mode: .usbAndroid),
+                     "usbAndroid mode strictly allows loopback only")
+
+        let adbSample = """
+        List of devices attached
+        R52W901ABCD            device usb:1-1 product:gts9p model:SM_X810 transport_id:2
+        FA79A1A00123           unauthorized usb:1-2 transport_id:3
+        """
+        let parsedUSB = TailscaleDisplayADBSupport.parseDevicesOutput(adbSample)
+        suite.expect(parsedUSB.count == 2
+                        && parsedUSB[0].serial == "R52W901ABCD"
+                        && parsedUSB[0].isAuthorized
+                        && parsedUSB[0].displayName == "SM X810"
+                        && parsedUSB[1].isUnauthorized,
+                     "ADB devices -l output parses authorized and unauthorized Android tablets cleanly")
+        suite.expect(TailscaleDisplayADBSupport.reverseArguments(serial: "R52W901ABCD", port: 54321) == ["-s", "R52W901ABCD", "reverse", "tcp:54321", "tcp:54321"],
+                     "ADB reverse arguments generated safely without shell interpolation")
+        suite.expect(TailscaleDisplayADBSupport.reverseArguments(serial: "bad;rm -rf /", port: 54321) == nil,
+                     "ADB serial validator rejects shell metacharacters")
+        suite.expect(TailscaleDisplayADBSupport.launchBrowserArguments(serial: "R52W901ABCD", urlString: "http://127.0.0.1:54321/#t=abc123") != nil
+                        && TailscaleDisplayADBSupport.launchBrowserArguments(serial: "R52W901ABCD", urlString: "https://evil.example/#t=abc") == nil,
+                     "ADB viewer launch strictly restricts URL to local 127.0.0.1 HTTP")
+        let viewerHTML = String(decoding: TailscaleDisplayWebClient.indexHTML(wsPort: 54322, hostName: "Mac", displayWidth: 1920, displayHeight: 1200), as: UTF8.self)
+        suite.expect(viewerHTML.contains("wakeLock") && viewerHTML.contains("cycleQuality") && viewerHTML.contains("rotBtn"),
+                     "Embedded tablet web viewer includes WakeLock, orientation rotate, and quick quality controls")
+
         // 8. Global CG coordinate clamping strictly inside extended display bounds
         let extBounds = CGRect(x: 2560, y: 208, width: 1366, height: 1024)
         let clampedMin = TailscaleDisplayInputMapper.clampedGlobalPoint(normalizedX: -0.5, normalizedY: -0.5, displayBounds: extBounds)

@@ -807,7 +807,9 @@ final class SkyObservatoryService: ObservableObject {
             ctrl.clockOptions = config.clockRenderOptions(enabled: enabled)
             ctrl.cityID = config.location.id
             ctrl.cityName = config.location.displayName(language: language)
+            ctrl.cityLatDeg = config.location.latitude
             ctrl.cityLonDeg = config.location.longitude
+            ctrl.timeZoneIdentifier = config.location.timeZoneIdentifier
             ctrl.language = language
             let host = NSHostingView(rootView: SkyObservatoryClassicClockHostView(controller: ctrl))
             host.frame = frame
@@ -1104,7 +1106,9 @@ final class SkyObservatoryService: ObservableObject {
                     clk.clockOptions = clockOpts
                     clk.cityID = config.location.id
                     clk.cityName = config.location.displayName(language: language)
+                    clk.cityLatDeg = config.location.latitude
                     clk.cityLonDeg = config.location.longitude
+                    clk.timeZoneIdentifier = config.location.timeZoneIdentifier
                     clk.language = language
                 }
             case .nasa(let view, _, let clk):
@@ -1118,7 +1122,9 @@ final class SkyObservatoryService: ObservableObject {
                     clk.clockOptions = clockOpts
                     clk.cityID = config.location.id
                     clk.cityName = config.location.displayName(language: language)
+                    clk.cityLatDeg = config.location.latitude
                     clk.cityLonDeg = config.location.longitude
+                    clk.timeZoneIdentifier = config.location.timeZoneIdentifier
                     clk.language = language
                 }
             }
@@ -1510,7 +1516,9 @@ final class SkyObservatoryService: ObservableObject {
                     clk.clockOptions = clockOpts
                     clk.cityID = config.location.id
                     clk.cityName = config.location.displayName(language: language)
+                    clk.cityLatDeg = config.location.latitude
                     clk.cityLonDeg = config.location.longitude
+                    clk.timeZoneIdentifier = config.location.timeZoneIdentifier
                     clk.language = language
                 }
             case .nasa(let view, _, let clk):
@@ -1524,7 +1532,9 @@ final class SkyObservatoryService: ObservableObject {
                     clk.clockOptions = clockOpts
                     clk.cityID = config.location.id
                     clk.cityName = config.location.displayName(language: language)
+                    clk.cityLatDeg = config.location.latitude
                     clk.cityLonDeg = config.location.longitude
+                    clk.timeZoneIdentifier = config.location.timeZoneIdentifier
                     clk.language = language
                 }
             }

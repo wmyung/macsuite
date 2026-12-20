@@ -11,6 +11,9 @@ struct VoiceDictationSettings: View {
     @AppStorage(DefaultsKey.voiceDictationShortcut)
     private var shortcutStorage = GlobalShortcut.voiceDictationDefault.storageValue
 
+    @State private var editingHistoryID: UUID?
+    @State private var editingHistoryDraft: String = ""
+
     private var strings: VoiceDictationStrings {
         FeatureStrings.voiceDictation(l10n.language)
     }
@@ -31,6 +34,9 @@ struct VoiceDictationSettings: View {
                 }
 
                 controlCard
+                if service.stats.totalDictations > 0 {
+                    statsCard
+                }
                 recognitionCard
                 polishCard
                 permissionsAndAICard
@@ -53,6 +59,24 @@ struct VoiceDictationSettings: View {
                     service.syncWithPreferences()
                 }
             Text(strings.enableCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            HStack {
+                Text(strings.pushToTalkLabel)
+                Spacer()
+                Picker("", selection: $service.config.pushToTalkKey) {
+                    ForEach(VoiceDictationPushToTalkKey.allCases) { key in
+                        Text(strings.pushToTalkName(key, uiLanguage: l10n.language)).tag(key)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 280)
+            }
+            Text(strings.pushToTalkCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -141,6 +165,50 @@ struct VoiceDictationSettings: View {
         }
     }
 
+    private var statsCard: some View {
+        let isKo = l10n.language == .ko
+        let savedMins = Int((service.stats.estimatedTimeSavedSeconds / 60.0).rounded())
+        return SettingsCard(title: strings.statsSection) {
+            HStack(spacing: 16) {
+                statTile(
+                    value: "\(service.stats.totalDictations)",
+                    label: isKo ? "누적 받아쓰기" : "Dictations"
+                )
+                statTile(
+                    value: "\(service.stats.totalWords)",
+                    label: isKo ? "입력 어절/단어" : "Words"
+                )
+                statTile(
+                    value: service.stats.averageWPM > 0 ? "\(service.stats.averageWPM) WPM" : "-",
+                    label: isKo ? "평균 속도" : "Avg Speed"
+                )
+                statTile(
+                    value: savedMins > 0 ? (isKo ? "약 \(savedMins)분" : "~\(savedMins)m") : (isKo ? "\(Int(service.stats.estimatedTimeSavedSeconds))초" : "\(Int(service.stats.estimatedTimeSavedSeconds))s"),
+                    label: isKo ? "절약한 시간" : "Time Saved"
+                )
+                Spacer()
+                Button(isKo ? "초기화" : "Reset") {
+                    service.resetStats()
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func statTile(value: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.headline.monospacedDigit())
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var recognitionCard: some View {
         SettingsCard(title: strings.recognitionSection) {
             HStack {
@@ -152,11 +220,33 @@ struct VoiceDictationSettings: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 220)
+                .frame(width: 240)
             }
+
+            HStack {
+                Text(strings.speechEngineLabel)
+                Spacer()
+                Picker("", selection: $service.config.speechEngine) {
+                    ForEach(VoiceDictationSpeechEngine.allCases) { engine in
+                        Text(strings.speechEngineName(engine, uiLanguage: l10n.language)).tag(engine)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 280)
+            }
+            Text(strings.speechEngineCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Toggle(strings.onDeviceOnlyToggle, isOn: $service.config.requireOnDeviceOnly)
             Text(strings.onDeviceOnlyCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(strings.autoDuckMediaToggle, isOn: $service.config.autoDuckMediaWhileListening)
+            Text(strings.autoDuckMediaCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -186,7 +276,7 @@ struct VoiceDictationSettings: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: 320)
             }
 
             HStack {
@@ -198,9 +288,28 @@ struct VoiceDictationSettings: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: 320)
             }
 
+            Toggle(strings.speakToEditToggle, isOn: $service.config.enableSpeakToEdit)
+            Text(strings.speakToEditCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(strings.surroundingContextToggle, isOn: $service.config.enableSurroundingContext)
+            Text(strings.surroundingContextCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(strings.voiceDraftCommandsToggle, isOn: $service.config.enableVoiceDraftCommands)
+            Text(strings.voiceDraftCommandsCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(strings.autoFormatListsToggle, isOn: $service.config.autoFormatLists)
             Toggle(strings.floatingHUDToggle, isOn: $service.config.showFloatingHUD)
             Toggle(strings.soundFeedbackToggle, isOn: $service.config.playFeedbackSounds)
 
@@ -212,6 +321,24 @@ struct VoiceDictationSettings: View {
                 TextField(strings.vocabularyPlaceholder, text: $service.config.customVocabulary)
                     .textFieldStyle(.roundedBorder)
                 Text(strings.vocabularyCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(strings.snippetsLabel)
+                    .font(.callout.weight(.medium))
+                TextEditor(text: $service.config.voiceSnippets)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(height: 58)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+                    )
+                Text(strings.snippetsCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -256,6 +383,22 @@ struct VoiceDictationSettings: View {
                         .multilineTextAlignment(.trailing)
                 }
             }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(strings.preferredModelLabel)
+                    .font(.caption.weight(.medium))
+                TextField(strings.preferredModelPlaceholder, text: $service.config.preferredLocalAIModel)
+                    .textFieldStyle(.roundedBorder)
+
+                Text(strings.customEndpointLabel)
+                    .font(.caption.weight(.medium))
+                    .padding(.top, 4)
+                TextField(strings.customEndpointPlaceholder, text: $service.config.customLocalOpenAIURL)
+                    .textFieldStyle(.roundedBorder)
+                Text(strings.customEndpointCaption)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -286,7 +429,8 @@ struct VoiceDictationSettings: View {
     }
 
     private var historyCard: some View {
-        SettingsCard(title: strings.historySection) {
+        let isKo = l10n.language == .ko
+        return SettingsCard(title: strings.historySection) {
             if service.history.isEmpty {
                 Text(strings.historyEmpty)
                     .font(.caption)
@@ -303,26 +447,53 @@ struct VoiceDictationSettings: View {
 
                 VStack(spacing: 8) {
                     ForEach(service.history.prefix(8)) { item in
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.finalText)
-                                    .font(.callout)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            if editingHistoryID == item.id {
+                                TextField("", text: $editingHistoryDraft)
+                                    .textFieldStyle(.roundedBorder)
                                 HStack(spacing: 6) {
-                                    Text(item.timestamp, style: .time)
-                                    Text("·")
-                                    Text(strings.polishModeName(item.polishMode, uiLanguage: l10n.language))
+                                    Spacer()
+                                    Button(strings.cancelButton) {
+                                        editingHistoryID = nil
+                                    }
+                                    .controlSize(.mini)
+                                    Button(isKo ? "저장 및 사전 학습" : "Save & Learn") {
+                                        service.learnCorrection(for: item.id, editedText: editingHistoryDraft)
+                                        editingHistoryID = nil
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.mini)
                                 }
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
+                            } else {
+                                HStack(alignment: .top, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.finalText)
+                                            .font(.callout)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        HStack(spacing: 6) {
+                                            Text(item.timestamp, style: .time)
+                                            Text("·")
+                                            Text(strings.polishModeName(item.polishMode, uiLanguage: l10n.language))
+                                        }
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button(strings.learnCorrectionButton) {
+                                        editingHistoryID = item.id
+                                        editingHistoryDraft = item.finalText
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+
+                                    Button(strings.copyButton) {
+                                        service.copyHistoryItem(item)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
                             }
-                            Spacer(minLength: 8)
-                            Button(strings.copyButton) {
-                                service.copyHistoryItem(item)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
                         }
                         .padding(10)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))

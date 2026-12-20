@@ -23,6 +23,8 @@ struct TailscaleFileShareStrings {
     let downloadURLLabel: String
     let downloadFolderLabel: String
     let downloadConcurrencyLabel: String
+    let telegramSectionTitle: String
+    let telegramEncryptToggle: String
 }
 
 extension FeatureStrings {
@@ -56,7 +58,9 @@ extension TailscaleFileShareStrings {
         downloadSectionTitle: "Receive File (Chunked · Resumable Download)",
         downloadURLLabel: "Share / Download URL",
         downloadFolderLabel: "Save folder",
-        downloadConcurrencyLabel: "Parallel streams"
+        downloadConcurrencyLabel: "Parallel streams",
+        telegramSectionTitle: "Telegram Cloud Storage (Chunked · Optional E2EE)",
+        telegramEncryptToggle: "Encrypt uploads with AES-256-GCM"
     )
 
     static let ko = TailscaleFileShareStrings(
@@ -77,7 +81,9 @@ extension TailscaleFileShareStrings {
         downloadSectionTitle: "공유 링크 받기 (대용량 분할 · 이어받기)",
         downloadURLLabel: "공유 · 다운로드 주소",
         downloadFolderLabel: "저장 폴더",
-        downloadConcurrencyLabel: "병렬 분할 수"
+        downloadConcurrencyLabel: "병렬 분할 수",
+        telegramSectionTitle: "텔레그램 클라우드 저장소 (대용량 분할 · AES-256 암호화)",
+        telegramEncryptToggle: "업로드 시 AES-256-GCM 암호화 사용"
     )
 
     static let ja = TailscaleFileShareStrings(
@@ -98,7 +104,9 @@ extension TailscaleFileShareStrings {
         downloadSectionTitle: "リンクから受信 (分割・レジューム)",
         downloadURLLabel: "共有 / ダウンロード URL",
         downloadFolderLabel: "保存先フォルダ",
-        downloadConcurrencyLabel: "並列ストリーム数"
+        downloadConcurrencyLabel: "並列ストリーム数",
+        telegramSectionTitle: "Telegram クラウドストレージ (分割・AES-256 暗号化)",
+        telegramEncryptToggle: "アップロード時に AES-256-GCM 暗号化を使用"
     )
 
     static let zhHans = TailscaleFileShareStrings(
@@ -119,7 +127,9 @@ extension TailscaleFileShareStrings {
         downloadSectionTitle: "接收文件 (分块 · 断点续传)",
         downloadURLLabel: "分享 / 下载链接",
         downloadFolderLabel: "保存文件夹",
-        downloadConcurrencyLabel: "并行分段数"
+        downloadConcurrencyLabel: "并行分段数",
+        telegramSectionTitle: "Telegram 云存储 (分块 · 可选 AES-256 加密)",
+        telegramEncryptToggle: "上传时启用 AES-256-GCM 加密"
     )
 
     static let zhTW = TailscaleFileShareStrings(
@@ -140,6 +150,8 @@ extension TailscaleFileShareStrings {
         downloadSectionTitle: "接收檔案 (分塊 · 斷點續傳)",
         downloadURLLabel: "分享 / 下載連結",
         downloadFolderLabel: "儲存資料夾",
-        downloadConcurrencyLabel: "並行分段數"
+        downloadConcurrencyLabel: "並行分段數",
+        telegramSectionTitle: "Telegram 雲端儲存 (分塊 · 選用 AES-256 加密)",
+        telegramEncryptToggle: "上傳時啟用 AES-256-GCM 加密"
     )
 }

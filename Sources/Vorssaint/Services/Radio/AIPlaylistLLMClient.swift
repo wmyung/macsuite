@@ -456,25 +456,91 @@ enum AIPlaylistLLMClient {
         return true
     }
 
-    static func probeLocalTextEngine(completion: @escaping (String?) -> Void) {
+    static func probeLocalTextEngine(
+        preferredOllamaModel: String? = nil,
+        customOpenAIEndpoint: URL? = nil,
+        completion: @escaping (String?) -> Void
+    ) {
         DispatchQueue.global(qos: .utility).async {
+            if let preferred = preferredOllamaModel?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !preferred.isEmpty {
+                let running = fetchLocalOllamaModelInfoSync(path: "/api/ps", isLoaded: true, timeout: 0.8)
+                let installed = fetchLocalOllamaModelInfoSync(path: "/api/tags", isLoaded: false, timeout: 1.0)
+                if let match = VoiceDictationLocalModelSelector.selectBest(
+                    running: running,
+                    installed: installed,
+                    preferred: preferred,
+                    allowTinyFallback: true
+                ) {
+                    let suffix = match.isLoadedInMemory ? " · VRAM" : ""
+                    DispatchQueue.main.async { completion("Ollama (\(match.name)\(suffix))") }
+                    return
+                }
+            }
+
+            if let customEndpoint = customOpenAIEndpoint,
+               let validated = VoiceDictationConfig.validatedLoopbackEndpointURL(customEndpoint.absoluteString),
+               let model = probeLoopbackOpenAIModelSync(baseURL: validated, timeout: 0.7) {
+                DispatchQueue.main.async { completion("Local API (\(model))") }
+                return
+            }
+
+            let running = fetchLocalOllamaModelInfoSync(path: "/api/ps", isLoaded: true, timeout: 0.7)
+            let installed = fetchLocalOllamaModelInfoSync(path: "/api/tags", isLoaded: false, timeout: 1.0)
+            if let bestOllama = VoiceDictationLocalModelSelector.selectBest(
+                running: running,
+                installed: installed,
+                preferred: nil,
+                allowTinyFallback: false
+            ) {
+                let suffix = bestOllama.isLoadedInMemory ? " · VRAM" : ""
+                DispatchQueue.main.async { completion("Ollama (\(bestOllama.name)\(suffix))") }
+                return
+            }
+
             if isAppleOnDeviceAvailable() {
                 DispatchQueue.main.async { completion("Apple Intelligence") }
                 return
             }
-            let models = fetchLocalOllamaModelsSync(timeout: 1.2)
-            let label = models.first.map { "Ollama (\($0))" }
-            DispatchQueue.main.async { completion(label) }
+
+            for candidate in wellKnownLoopbackOpenAIEndpoints {
+                if let model = probeLoopbackOpenAIModelSync(baseURL: candidate, timeout: 0.5) {
+                    DispatchQueue.main.async { completion("Local API (\(model))") }
+                    return
+                }
+            }
+
+            if let fallbackOllama = VoiceDictationLocalModelSelector.selectBest(
+                running: running,
+                installed: installed,
+                preferred: nil,
+                allowTinyFallback: true
+            ) {
+                DispatchQueue.main.async { completion("Ollama (\(fallbackOllama.name))") }
+                return
+            }
+
+            DispatchQueue.main.async { completion(nil) }
         }
     }
 
-    private static func fetchLocalOllamaModelsSync(timeout: TimeInterval) -> [String] {
-        guard let url = URL(string: "http://127.0.0.1:11434/api/tags") else { return [] }
+    private static let wellKnownLoopbackOpenAIEndpoints: [URL] = [
+        URL(string: "http://127.0.0.1:1234/v1")!,
+        URL(string: "http://127.0.0.1:8080/v1")!,
+        URL(string: "http://127.0.0.1:18089/v1")!,
+    ]
+
+    private static func fetchLocalOllamaModelInfoSync(
+        path: String,
+        isLoaded: Bool,
+        timeout: TimeInterval
+    ) -> [VoiceDictationLocalModelInfo] {
+        guard let url = URL(string: "http://127.0.0.1:11434\(path)") else { return [] }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "GET"
 
         let sem = DispatchSemaphore(value: 0)
-        let box = LockedResultBox<[String]>()
+        let box = LockedResultBox<[VoiceDictationLocalModelInfo]>()
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = timeout
@@ -490,42 +556,172 @@ enum AIPlaylistLLMClient {
                   let models = root["models"] as? [[String: Any]] else {
                 return
             }
-            let names = models.compactMap { entry -> String? in
+            let infos = models.compactMap { entry -> VoiceDictationLocalModelInfo? in
                 guard let name = entry["name"] as? String else { return nil }
-                // Skip entries declaring a remote_host or cloud tag.
                 if let remoteHost = entry["remote_host"] as? String, !remoteHost.isEmpty { return nil }
-                return isStrictlyLocalOllamaModel(name) ? name : nil
+                guard isStrictlyLocalOllamaModel(name),
+                      VoiceDictationLocalModelSelector.isEligibleDictationModel(name) else {
+                    return nil
+                }
+                let details = entry["details"] as? [String: Any]
+                let paramStr = details?["parameter_size"] as? String
+                let paramBillions = VoiceDictationLocalModelInfo.parseParameterBillions(paramStr)
+                let sizeBytes = (entry["size"] as? NSNumber)?.int64Value
+                return VoiceDictationLocalModelInfo(
+                    name: name,
+                    parameterBillions: paramBillions,
+                    sizeBytes: sizeBytes,
+                    isLoadedInMemory: isLoaded
+                )
             }
-            box.set(names)
+            box.set(infos)
         }.resume()
-        _ = sem.wait(timeout: .now() + timeout + 0.5)
+        _ = sem.wait(timeout: .now() + timeout + 0.4)
         return box.get() ?? []
     }
 
-    /// Runs plain-text polishing strictly on-device (Apple FoundationModels -> Local Ollama).
-    /// Never invokes external cloud APIs or external CLI tools.
+    private static func openAIChatEndpoint(from baseURL: URL) -> URL? {
+        guard let validated = VoiceDictationConfig.validatedLoopbackEndpointURL(baseURL.absoluteString) else {
+            return nil
+        }
+        let path = validated.path.lowercased()
+        if path.hasSuffix("/chat/completions") {
+            return validated
+        }
+        if path.hasSuffix("/v1") || path.hasSuffix("/v1/") {
+            return validated.appendingPathComponent("chat/completions")
+        }
+        return validated.appendingPathComponent("v1/chat/completions")
+    }
+
+    private static func openAIModelsEndpoint(from baseURL: URL) -> URL? {
+        guard let validated = VoiceDictationConfig.validatedLoopbackEndpointURL(baseURL.absoluteString) else {
+            return nil
+        }
+        let path = validated.path.lowercased()
+        if path.hasSuffix("/chat/completions") {
+            let trimmed = validated.deletingLastPathComponent().deletingLastPathComponent()
+            return trimmed.appendingPathComponent("models")
+        }
+        if path.hasSuffix("/v1") || path.hasSuffix("/v1/") {
+            return validated.appendingPathComponent("models")
+        }
+        return validated.appendingPathComponent("v1/models")
+    }
+
+    private static func probeLoopbackOpenAIModelSync(baseURL: URL, timeout: TimeInterval) -> String? {
+        guard let url = openAIModelsEndpoint(from: baseURL) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "GET"
+
+        let sem = DispatchSemaphore(value: 0)
+        let box = LockedResultBox<String>()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout
+        let redirectBlocker = LocalOnlyRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        session.dataTask(with: req) { data, resp, _ in
+            defer { sem.signal() }
+            guard let data,
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = root["data"] as? [[String: Any]],
+                  let firstID = list.compactMap({ $0["id"] as? String }).first(where: { !$0.isEmpty }) else {
+                return
+            }
+            box.set(firstID)
+        }.resume()
+        _ = sem.wait(timeout: .now() + timeout + 0.3)
+        return box.get()
+    }
+
+    /// Runs plain-text polishing strictly on-device / loopback:
+    /// 1. User-specified preferred Ollama model or custom loopback OpenAI-compatible server
+    /// 2. Hot-loaded Ollama model (>=2B in `/api/ps`) or best installed local Ollama model (`/api/tags`)
+    /// 3. Apple Intelligence (`FoundationModels` on macOS 26+)
+    /// 4. Well-known local loopback OpenAI-compatible servers (LM Studio / llama.cpp / local MLX)
     static func polishTextLocally(
         prompt: String,
         instructions: String,
-        timeoutSeconds: TimeInterval = 20,
+        preferredOllamaModel: String? = nil,
+        customOpenAIEndpoint: URL? = nil,
+        timeoutSeconds: TimeInterval = 18,
         completion: @escaping (Result<(text: String, engineLabel: String), Error>) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
+            var lastError: Error = ClientError.engineUnavailable("No local AI engine available.")
+
+            let trimmedPref = preferredOllamaModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if trimmedPref.isEmpty,
+               let customEndpoint = customOpenAIEndpoint,
+               let validated = VoiceDictationConfig.validatedLoopbackEndpointURL(customEndpoint.absoluteString) {
+                do {
+                    let (text, model) = try runLoopbackOpenAIChat(
+                        baseURL: validated,
+                        prompt: prompt,
+                        instructions: instructions,
+                        timeout: timeoutSeconds
+                    )
+                    DispatchQueue.main.async { completion(.success((text, "Local API (\(model))"))) }
+                    return
+                } catch {
+                    lastError = error
+                }
+            }
+
+            let running = fetchLocalOllamaModelInfoSync(path: "/api/ps", isLoaded: true, timeout: 0.7)
+            let installed = fetchLocalOllamaModelInfoSync(path: "/api/tags", isLoaded: false, timeout: 1.0)
+            if let chosen = VoiceDictationLocalModelSelector.selectBest(
+                running: running,
+                installed: installed,
+                preferred: trimmedPref.isEmpty ? nil : trimmedPref,
+                allowTinyFallback: !isAppleOnDeviceAvailable()
+            ) {
+                do {
+                    let text = try runOllamaChat(
+                        model: chosen.name,
+                        prompt: prompt,
+                        instructions: instructions,
+                        timeout: timeoutSeconds
+                    )
+                    DispatchQueue.main.async { completion(.success((text, "Ollama (\(chosen.name))"))) }
+                    return
+                } catch {
+                    lastError = error
+                }
+            }
+
             if isAppleOnDeviceAvailable() {
                 do {
                     let text = try runAppleOnDeviceText(prompt: prompt, instructions: instructions, timeout: timeoutSeconds)
                     DispatchQueue.main.async { completion(.success((text, "Apple Intelligence"))) }
                     return
                 } catch {
-                    // Fall through to local Ollama if available.
+                    lastError = error
                 }
             }
-            do {
-                let (text, model) = try runOllamaPlainText(prompt: prompt, timeout: timeoutSeconds)
-                DispatchQueue.main.async { completion(.success((text, "Ollama (\(model))"))) }
-            } catch {
-                DispatchQueue.main.async { completion(.failure(error)) }
+
+            for candidate in wellKnownLoopbackOpenAIEndpoints {
+                if probeLoopbackOpenAIModelSync(baseURL: candidate, timeout: 0.4) != nil {
+                    do {
+                        let (text, model) = try runLoopbackOpenAIChat(
+                            baseURL: candidate,
+                            prompt: prompt,
+                            instructions: instructions,
+                            timeout: min(timeoutSeconds, 12)
+                        )
+                        DispatchQueue.main.async { completion(.success((text, "Local API (\(model))"))) }
+                        return
+                    } catch {
+                        lastError = error
+                    }
+                }
             }
+
+            DispatchQueue.main.async { completion(.failure(lastError)) }
         }
     }
 
@@ -561,18 +757,28 @@ enum AIPlaylistLLMClient {
         throw ClientError.engineUnavailable("Apple On-Device AI requires macOS 26+.")
     }
 
-    private static func runOllamaPlainText(prompt: String, timeout: TimeInterval) throws -> (String, String) {
-        let models = fetchLocalOllamaModelsSync(timeout: 1.5)
-        guard let chosenModel = models.first else {
-            throw ClientError.engineUnavailable("No strictly local Ollama models running.")
-        }
-        guard let url = URL(string: "http://127.0.0.1:11434/api/generate") else {
+    private static func runOllamaChat(
+        model: String,
+        prompt: String,
+        instructions: String,
+        timeout: TimeInterval
+    ) throws -> String {
+        guard let url = URL(string: "http://127.0.0.1:11434/api/chat") else {
             throw ClientError.engineUnavailable("Invalid local Ollama URL.")
         }
         let payload: [String: Any] = [
-            "model": chosenModel,
-            "prompt": prompt,
+            "model": model,
+            "messages": [
+                ["role": "system", "content": instructions],
+                ["role": "user", "content": prompt],
+            ],
             "stream": false,
+            "think": false,
+            "keep_alive": "10m",
+            "options": [
+                "temperature": 0.1,
+                "num_predict": 1024,
+            ],
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
         var req = URLRequest(url: url, timeoutInterval: timeout)
@@ -598,8 +804,9 @@ enum AIPlaylistLLMClient {
             guard let data,
                   (resp as? HTTPURLResponse)?.statusCode == 200,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let text = root["response"] as? String else {
-                box.set(.failure(ClientError.generationFailed("Could not parse Ollama response.")))
+                  let message = root["message"] as? [String: Any],
+                  let text = message["content"] as? String else {
+                box.set(.failure(ClientError.generationFailed("Could not parse Ollama chat response.")))
                 return
             }
             box.set(.success(text))
@@ -609,9 +816,75 @@ enum AIPlaylistLLMClient {
             throw ClientError.generationFailed("Ollama timed out.")
         }
         switch box.get() {
-        case .success(let text): return (text, chosenModel)
+        case .success(let text): return text
         case .failure(let err): throw err
         case nil: throw ClientError.generationFailed("Empty Ollama response.")
+        }
+    }
+
+    private static func runLoopbackOpenAIChat(
+        baseURL: URL,
+        prompt: String,
+        instructions: String,
+        timeout: TimeInterval
+    ) throws -> (String, String) {
+        guard let chatURL = openAIChatEndpoint(from: baseURL) else {
+            throw ClientError.engineUnavailable("Invalid loopback OpenAI endpoint URL.")
+        }
+        let modelID = probeLoopbackOpenAIModelSync(baseURL: baseURL, timeout: 0.7) ?? "local-model"
+        let payload: [String: Any] = [
+            "model": modelID,
+            "messages": [
+                ["role": "system", "content": instructions],
+                ["role": "user", "content": prompt],
+            ],
+            "temperature": 0.1,
+            "max_tokens": 1024,
+            "stream": false,
+            "chat_template_kwargs": [
+                "enable_thinking": false,
+            ],
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        var req = URLRequest(url: chatURL, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+
+        let sem = DispatchSemaphore(value: 0)
+        let box = LockedResultBox<Result<String, Error>>()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout + 2
+        let redirectBlocker = LocalOnlyRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        session.dataTask(with: req) { data, resp, err in
+            defer { sem.signal() }
+            if let err {
+                box.set(.failure(err))
+                return
+            }
+            guard let data,
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = root["choices"] as? [[String: Any]],
+                  let message = choices.first?["message"] as? [String: Any],
+                  let text = message["content"] as? String else {
+                box.set(.failure(ClientError.generationFailed("Could not parse local OpenAI API response.")))
+                return
+            }
+            box.set(.success(text))
+        }.resume()
+
+        if sem.wait(timeout: .now() + timeout + 3) == .timedOut {
+            throw ClientError.generationFailed("Local OpenAI API timed out.")
+        }
+        switch box.get() {
+        case .success(let text): return (text, modelID)
+        case .failure(let err): throw err
+        case nil: throw ClientError.generationFailed("Empty local OpenAI API response.")
         }
     }
 }

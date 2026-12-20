@@ -62,12 +62,16 @@ final class MeridianObservatoryCoordinator {
         let initTerrain = TerrainHorizonProfile.procedural(latDeg: city.lat, lonDeg: city.lon)
         self.currentTerrain = initTerrain
         self.issPosition = ISSOrbitPropagator.position(at: now, vectors: [], observerLatDeg: city.lat, observerLonDeg: city.lon)
+        let initCustomTZ = MeridianSettings.shared.state.useCustomCoords
+            ? MeridianSettings.shared.state.customTimeZoneID
+            : nil
         self.tonightBriefing = TonightBriefingEngine.build(
             date: now,
             city: city,
             spaceWeather: nil,
             issPasses: [],
-            closeApproaches: []
+            closeApproaches: [],
+            timeZoneIdentifier: initCustomTZ
         )
         self.liveWorldMoments = LiveCosmosBundle().buildLiveWorldMoments(city: city, issPos: self.issPosition, nextPass: nil)
         metalHub.updateTerrainProfile(initTerrain)
@@ -265,7 +269,8 @@ final class MeridianObservatoryCoordinator {
             city: city,
             spaceWeather: liveBundle.spaceWeather,
             issPasses: issPasses,
-            closeApproaches: liveBundle.closeApproaches
+            closeApproaches: liveBundle.closeApproaches,
+            timeZoneIdentifier: settings.state.useCustomCoords ? settings.state.customTimeZoneID : nil
         )
         liveWorldMoments = liveBundle.buildLiveWorldMoments(
             city: city,
@@ -465,7 +470,13 @@ final class MeridianObservatoryCoordinator {
         Task { await refreshTerrainForCurrentCity() }
     }
 
-    func setCustomCoordinates(lat: Double, lon: Double, nameKo: String? = nil, nameEn: String? = nil) {
+    func setCustomCoordinates(
+        lat: Double,
+        lon: Double,
+        nameKo: String? = nil,
+        nameEn: String? = nil,
+        timeZoneIdentifier: String? = nil
+    ) {
         let safeLat = max(-89.9, min(89.9, lat))
         let safeLon = max(-180.0, min(180.0, lon))
         let district = MacSuiteLocationSupport.nearestKoreanDistrict(latitude: safeLat, longitude: safeLon)
@@ -477,6 +488,8 @@ final class MeridianObservatoryCoordinator {
         settings.state.customNameEn = nameEn?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? nameEn!.trimmingCharacters(in: .whitespacesAndNewlines)
             : (district?.nameEn ?? "")
+        settings.state.customTimeZoneID = timeZoneIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? (district != nil ? "Asia/Seoul" : "")
         settings.state.useCustomCoords = true
         recomputeDerivedAstronomy()
         onVisualChange?()
