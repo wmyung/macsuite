@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MacSuite v1.24.0:
+  - **AI Playlist DJ — Live Listen-Together URL Sharing over Cloudflare Quick Tunnel (`AIDJListenTogetherSupport` / `AIDJListenTogetherService` / `AIDJListenTogetherCardView`)**:
+    - Added 1-click **Live Listen Together (함께 듣기 · 라이브 URL 공유)** directly inside AI Playlist DJ: issues a temporary unguessable `https://<random>.trycloudflare.com/r/<token>` URL + QR code via MacSuite's SHA-256-verified `cloudflared` Quick Tunnel (with automatic QUIC → HTTP/2 fallback and Same Wi-Fi LAN option).
+    - Friends open the link in any mobile or desktop browser (zero app install, zero login) to hear both **music tracks** (including YouTube chapter segments) and **AI DJ voice commentary** in real-time sub-second sync via RFC 7233 HTTP `206 Partial Content` streaming, live clock-offset drift correction, per-response CSP script nonces, unspoofable LAN peer-IP + room-wide rate limiting, live DJ subtitles, Up Next queue, live emoji reactions, and optional friend postcard/song requests forwarded into the host's AI DJ queue.
+  - **AI Playlist DJ — Non-English Foreign Word & Multilingual Pronunciation Upgrade (`dj-voice-worker.py` / `AIDJVoiceSupport` / `AIPlaylistSupport` / `AIDJRadioCornerSupport`)**:
+    - Fixed accented European words (`Édith Piaf`, `Gymnopédie`, `Für Elise`, `Bésame Mucho`, `Con Te Partirò`, `João Gilberto`, `Dvořák`) being shattered at diacritic boundaries or forced into English TTS.
+    - Added full multilingual segmentation and native language routing across **Supertonic-3** (31 languages, signature- and character-validated) and **OmniVoice 0.6B** (`fr`, `es`, `pt`, `it`, `de`, `ja`, `zh`, `ru`, `el`, `en`, `ko`), curated Korean FM-radio phonetic forms for classical composers, Japanese Romaji names, and European music loanwords, generalized `isPrimarilyForeignScript` particle protection, updated LLM spoken-pronunciation prompts, and breath spacing for long Greek/Arabic constellation loanwords in Star News `spokenText`.
+  - **AI Playlist DJ — Star News ("별그대소식") Tail Gibberish Fix (`dj-voice-worker.py` / `AIDJRadioCornerSupport` / `AIDJVoiceService`)**:
+    - Fixed trailing gibberish/babbling at the end of Star News broadcasts across both **OmniVoice 0.6B** and **Supertonic-3**:
+      - Switched Star News next-track handoff to `formatKoreanSpokenSongClause`, spaced `"별그대 소식"` for cleaner Korean prosody, and split solo Star News into 3 concise clips.
+      - Eliminated standalone 1–2 syllable orphan Korean particles (`"의"`, `"예요."`) between/after English names that previously hit OmniVoice's `1.2s` minimum duration floor and caused trailing hallucination.
+      - Tightened OmniVoice Korean duration calibration (`Hangul weight 1.68`, `15.6 wps`, speaker floor `14.0 wps`, proportional `0.65s` short floor, hard reference-token duration cap, `52`-char Korean chunks, and post-generation `>= 450ms` dead-silence tail hallucination trimmer) and lowered Supertonic-3 Korean `max_chunk_length` from `120` to `65` chars.
+      - Bumped voice clip cache version (`ov3` / `st2`) so previously cached garbled Star News WAVs are regenerated immediately.
 - MacSuite v1.23.0:
   - **Tablet & Secondary Monitor — Android USB Direct (ADB), Same Wi-Fi LAN, Mirror Mode & Portrait Orientation (`TailscaleDisplaySupport` / `TailscaleDisplayService` / `TailscaleDisplayCardView`)**:
     - Added 3 transport modes: **Tailscale Only**, **Same Wi-Fi (Local LAN)** (zero Tailscale required), and **USB Direct (Android ADB)** (`127.0.0.1` + automatic `adb reverse` port forwarding with zero Android APK installation, device list with unauthorized guidance, 1-click **Open on Tablet (USB)**, and optional USB auto-connect watcher).

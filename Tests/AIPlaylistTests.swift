@@ -1043,10 +1043,33 @@ enum AIPlaylistTests {
             korean: true,
             nextTrack: track3
         )
-        suite.expect(soloStarClips.count == 2
+        suite.expect(soloStarClips.count == 3
                      && soloStarClips.allSatisfy { $0.hostSlot == .primary }
-                     && soloStarClips[0].text.contains("별그대소식"),
-                     "buildStarNewsClips creates a concise 2-clip solo segment when duo mode is off")
+                     && soloStarClips[0].text.contains("별그대소식")
+                     && soloStarClips[0].spokenText.contains("별그대 소식"),
+                     "buildStarNewsClips creates a concise 3-clip solo segment with TTS-friendly spacing when duo mode is off")
+
+        let enNextTrack = AIPlaylistTrack(
+            id: "dvgZkm1xWPE",
+            title: "Viva La Vida",
+            artist: "Coldplay",
+            channel: "Coldplay",
+            durationSeconds: 242,
+            thumbnailURL: nil,
+            reason: "",
+            year: "2008"
+        )
+        let starWithEnNext = AIDJRadioCornerSupport.buildStarNewsClips(
+            fact: decSky,
+            cast: soloCornerCast,
+            korean: true,
+            nextTrack: enNextTrack
+        )
+        let lastStarSpoken = starWithEnNext.last?.spokenText ?? ""
+        suite.expect(lastStarSpoken.contains("Coldplay, Viva La Vida")
+                     && !lastStarSpoken.contains("Coldplay의")
+                     && !lastStarSpoken.contains("Vida예요"),
+                     "Star News next-track handoff keeps English artist/title clean without glued Korean particles")
 
         // Once-per-day 7-song Star News gating & Date/Weather cadence
         let dec12DayKey = AIDJRadioCornerSupport.dayKey(for: dec12, timeZone: duoCornerCast.resolvedWeatherCity.timeZone)
@@ -1361,5 +1384,99 @@ enum AIPlaylistTests {
         )
         suite.expect(letterPromptKo.contains("do NOT transliterate English names into Korean Konglish Hangul"),
                      "Korean listener-story prompt preserves native English artist/song spelling for bilingual TTS")
+
+        // MARK: v1.24.0 Live Listen-Together (Cloudflare Quick Tunnel + Range HTTP Sync)
+        let tokA = AIDJListenTogetherSupport.generateRoomToken()
+        let tokB = AIDJListenTogetherSupport.generateRoomToken()
+        suite.expect(tokA.count >= 20 && tokA != tokB
+                     && AIDJListenTogetherSupport.constantTimeEquals(tokA, tokA)
+                     && !AIDJListenTogetherSupport.constantTimeEquals(tokA, tokB),
+                     "Listen-Together generates unique high-entropy room tokens with constant-time comparison")
+
+        suite.expect(AIDJListenTogetherSupport.parseRoute(method: "GET", target: "/r/\(tokA)", expectedToken: tokA) == .playerPage
+                     && AIDJListenTogetherSupport.parseRoute(method: "GET", target: "/r/\(tokA)/state?cid=client_1234", expectedToken: tokA) == .state(clientID: "client_1234")
+                     && AIDJListenTogetherSupport.parseRoute(method: "GET", target: "/r/\(tokA)/media/7", expectedToken: tokA) == .media(revision: 7)
+                     && AIDJListenTogetherSupport.parseRoute(method: "POST", target: "/r/\(tokA)/react", expectedToken: tokA) == .react
+                     && AIDJListenTogetherSupport.parseRoute(method: "POST", target: "/r/\(tokA)/request", expectedToken: tokA) == .request
+                     && AIDJListenTogetherSupport.parseRoute(method: "GET", target: "/r/wrong-token/state", expectedToken: tokA) == .unauthorized
+                     && AIDJListenTogetherSupport.parseRoute(method: "GET", target: "/etc/passwd", expectedToken: tokA) == .notFound,
+                     "Listen-Together route parser enforces secret room token and strict route allowlist")
+
+        suite.expect(AIDJListenTogetherSupport.parseByteRangeHeader("bytes=0-1023", totalSize: 4096) == .init(start: 0, end: 1023)
+                     && AIDJListenTogetherSupport.parseByteRangeHeader("bytes=1000-", totalSize: 4096) == .init(start: 1000, end: 4095)
+                     && AIDJListenTogetherSupport.parseByteRangeHeader("bytes=-512", totalSize: 4096) == .init(start: 3584, end: 4095)
+                     && AIDJListenTogetherSupport.parseByteRangeHeader("bytes=5000-6000", totalSize: 4096) == nil
+                     && AIDJListenTogetherSupport.parseByteRangeHeader("bytes=100-50", totalSize: 4096) == nil
+                     && AIDJListenTogetherSupport.parseByteRangeHeader("bytes=0-10,20-30", totalSize: 4096) == nil,
+                     "RFC 7233 ByteRange parser handles valid single ranges and rejects out-of-bounds or multi-range headers")
+
+        suite.expect(AIDJListenTogetherSupport.mimeType(forFileExtension: "m4a") == "audio/mp4"
+                     && AIDJListenTogetherSupport.mimeType(forFileExtension: "wav") == "audio/wav"
+                     && AIDJListenTogetherSupport.mimeType(forFileExtension: "mp3") == "audio/mpeg",
+                     "MIME type resolver maps audio cache extensions cleanly")
+
+        suite.expect(AIDJListenTogetherSupport.sanitizedThumbnailURL("https://i.ytimg.com/vi/abc/hqdefault.jpg") == "https://i.ytimg.com/vi/abc/hqdefault.jpg"
+                     && AIDJListenTogetherSupport.sanitizedThumbnailURL("https://evil.example.com/x.png").isEmpty
+                     && AIDJListenTogetherSupport.sanitizedThumbnailURL("javascript:alert(1)").isEmpty,
+                     "Thumbnail URL sanitizer strictly allowlists official YouTube thumbnail HTTPS hosts")
+
+        let goodReact = AIDJListenTogetherSupport.parseReactionBody(Data(#"{"emoji":"🔥","sender":"민수"}"#.utf8))
+        let badReact = AIDJListenTogetherSupport.parseReactionBody(Data(#"{"emoji":"<script>","sender":"x"}"#.utf8))
+        suite.expect(goodReact?.emoji == "🔥" && goodReact?.sender == "민수" && badReact == nil,
+                     "Reaction parser allowlists safe emojis only")
+
+        let goodReq = AIDJListenTogetherSupport.parseFriendRequestBody(Data(#"{"nickname":"지훈","story":"비 오는 밤에 잘 어울리는 곡 부탁해요","song":"Coldplay - Yellow"}"#.utf8))
+        let emptyReq = AIDJListenTogetherSupport.parseFriendRequestBody(Data(#"{"nickname":"지훈","story":"   ","song":""}"#.utf8))
+        suite.expect(goodReq?.nickname == "지훈" && goodReq?.song == "Coldplay - Yellow" && emptyReq == nil,
+                     "Friend postcard request parser validates non-empty payload and sanitizes fields")
+
+        var limiter = AIDJListenTogetherSupport.SlidingRateLimiter(maxEvents: 2, windowSeconds: 60)
+        let rlNow = Date()
+        suite.expect(limiter.allow(key: "ip1", now: rlNow)
+                     && limiter.allow(key: "ip1", now: rlNow.addingTimeInterval(1))
+                     && !limiter.allow(key: "ip1", now: rlNow.addingTimeInterval(2))
+                     && limiter.allow(key: "ip1", now: rlNow.addingTimeInterval(65)),
+                     "SlidingRateLimiter enforces per-client window cap and recovers after window expires")
+
+        let nonce = AIDJListenTogetherSupport.generateCSPNonce()
+        let html = AIDJListenTogetherSupport.renderPlayerHTML(roomToken: tokA, korean: true, scriptNonce: nonce)
+        suite.expect(nonce.count >= 16
+                     && html.contains("/r/")
+                     && html.contains(tokA)
+                     && html.contains("<script nonce=\"\(nonce)\">")
+                     && html.contains("endedRev")
+                     && html.contains("textContent")
+                     && !html.contains("innerHTML"),
+                     "Embedded Listen-Together HTML player enforces CSP script nonce, ended-clip replay guard, and XSS-safe textContent")
+
+        // Non-English foreign script detection & spoken song clause formatting (zero glued Korean particles)
+        suite.expect(AIDJVoiceSupport.isPrimarilyForeignScript("Édith Piaf")
+                     && AIDJVoiceSupport.isPrimarilyForeignScript("Für Elise")
+                     && AIDJVoiceSupport.isPrimarilyForeignScript("死ぬのがいいわ")
+                     && AIDJVoiceSupport.isPrimarilyForeignScript("米津玄師")
+                     && AIDJVoiceSupport.isPrimarilyForeignScript("Чайковский")
+                     && !AIDJVoiceSupport.isPrimarilyForeignScript("아이유")
+                     && !AIDJVoiceSupport.isPrimarilyForeignScript("클로드 드뷔시"),
+                     "isPrimarilyForeignScript detects accented European, Japanese, CJK, and Cyrillic scripts without matching Hangul")
+
+        let jpClause = AIDJVoiceSupport.formatKoreanSpokenSongClause(
+            artist: "米津玄師",
+            title: "死ぬのがいいわ",
+            leadPrefix: "이어서 들려드릴 곡은"
+        )
+        suite.expect(jpClause.contains("米津玄師, 死ぬのがいいわ.")
+                     && !jpClause.contains("米津玄師의")
+                     && !jpClause.contains("死ぬのがいいわ예요"),
+                     "formatKoreanSpokenSongClause keeps non-English foreign scripts free of glued Korean particles")
+
+        let frClause = AIDJVoiceSupport.formatKoreanSpokenSongClause(
+            artist: "Édith Piaf",
+            title: "La Vie en Rose",
+            leadPrefix: "이어서 들려드릴 곡은"
+        )
+        suite.expect(frClause.contains("Édith Piaf, La Vie en Rose.")
+                     && !frClause.contains("Édith Piaf의")
+                     && !frClause.contains("Rose예요"),
+                     "formatKoreanSpokenSongClause keeps accented European titles free of glued Korean particles")
     }
 }

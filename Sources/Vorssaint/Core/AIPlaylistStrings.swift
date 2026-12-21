@@ -63,6 +63,13 @@ struct AIPlaylistStrings {
     var voiceWeatherCityLabel: String = "Weather & night-sky city"
     var playStarNewsNowButton: String = "Play Star News now"
     var favoritesFoldersSection: String = "Liked Songs & Folders"
+    var listenTogetherSection: String = "Listen Together (Live URL Share)"
+    var listenTogetherTransportLabel: String = "Live link transport"
+    var listenTogetherAllowRequestsLabel: String = "Allow friend postcards & song requests"
+    var listenTogetherStartButton: String = "Start Live Link"
+    var listenTogetherStopButton: String = "End Live"
+    var listenTogetherCopyURLButton: String = "Copy Live URL"
+    var listenTogetherRotateButton: String = "New Link"
 }
 
 extension FeatureStrings {
@@ -172,6 +179,13 @@ private extension AIPlaylistStrings {
         voiceStarNewsLabel: "별그대소식 (오늘의 밤하늘 별자리)",
         voiceWeatherCityLabel: "날씨·밤하늘 기준 도시",
         playStarNewsNowButton: "별그대소식 지금 듣기",
-        favoritesFoldersSection: "하트 표시한 곡 · 분류 폴더"
+        favoritesFoldersSection: "하트 표시한 곡 · 분류 폴더",
+        listenTogetherSection: "함께 듣기 (라이브 URL 공유)",
+        listenTogetherTransportLabel: "공유 링크 방식",
+        listenTogetherAllowRequestsLabel: "친구 사연 · 신청곡 받기",
+        listenTogetherStartButton: "라이브 링크 만들기",
+        listenTogetherStopButton: "방송 종료",
+        listenTogetherCopyURLButton: "링크 복사",
+        listenTogetherRotateButton: "새 링크 발급"
     )
 }

@@ -1104,7 +1104,7 @@ final class AIDJVoiceService: ObservableObject {
         let stylePath = (engine == .supertonic3 && useConsentStyle) ? (customStyleURL?.path ?? "") : ""
         let styleHash = (engine == .supertonic3 && useConsentStyle) ? assets.customStyleHash(for: clip.hostSlot) : ""
 
-        let engineCacheVersion = (engine == .omnivoice) ? "ov2" : "st1"
+        let engineCacheVersion = (engine == .omnivoice) ? "ov3" : "st2"
         let cacheKeyRaw = [
             engine.rawValue,
             engineCacheVersion,

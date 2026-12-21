@@ -41,7 +41,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.23.0</string>
+	<string>1.24.0</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>MacOSX</string>
@@ -58,52 +58,52 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>61</string>
+	<string>62</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSSupportsAutomaticTermination</key>
-	<false/>
-	<key>NSSupportsSuddenTermination</key>
-	<false/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>MacSuite uses Automation to move files, send items to the Trash, open requested commands and control playback in your media apps.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>MacSuite uses each app's audio to adjust its volume in the mixer, to move Notch Bar's music bars and to include the Mac's sound in the screen recordings you start. Nothing leaves your Mac.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>MacSuite uses Bluetooth only to read the battery level of connected peripherals. Nothing leaves your Mac.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>MacSuite records your microphone only when you start Voice Dictation or enable microphone capture in a screen recording. On-device recognition is enforced by default so audio stays on your Mac unless you explicitly disable on-device-only mode.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>MacSuite uses Apple Speech Recognition (on-device by default) to transcribe your Voice Dictation.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Show your upcoming appointments in the notch. Calendar events stay on this Mac.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>MacSuite shows your camera only in the preview window you open, so you can check how you look before a call. Nothing is recorded or leaves your Mac.</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>MacSuite checks local metadata in Downloads to review, organize or trash only confirmed WhatsApp files you choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 MacSuite (based on Vorssaint, GPL-3.0-or-later)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>MacSuite uses the local network and Tailscale virtual interfaces to synchronize Korean/English input state across your paired devices.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>MacSuite uses your Mac's location for local sky rendering, district naming, and optional coarse-coordinate (~20 km rounded) weather and regional flight overlays.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>MacSuite uses your Mac's location for local sky rendering, district naming, and optional coarse-coordinate (~20 km rounded) weather and regional flight overlays.</string>
-	<key>NSDownloadsFolderUsageDescription</key>
-	<string>MacSuite checks local metadata in Downloads to review, organize or trash only confirmed WhatsApp files you choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
-	<key>NSDesktopFolderUsageDescription</key>
-	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
-	<key>NSDocumentsFolderUsageDescription</key>
-	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MacSuite records your microphone only when you start Voice Dictation or enable microphone capture in a screen recording. On-device recognition is enforced by default so audio stays on your Mac unless you explicitly disable on-device-only mode.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
-	<key>NSRemovableVolumesUsageDescription</key>
-	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
-	<key>NSCameraUseContinuityCameraDeviceType</key>
-	<true/>
-	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 MacSuite (based on Vorssaint, GPL-3.0-or-later)</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>MacSuite organizes confirmed WhatsApp downloads in a destination folder you explicitly choose. The Cleaner also looks for forgotten screenshots when you save screenshots here.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>MacSuite uses Apple Speech Recognition (on-device by default) to transcribe your Voice Dictation.</string>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
 </dict>
 </plist>

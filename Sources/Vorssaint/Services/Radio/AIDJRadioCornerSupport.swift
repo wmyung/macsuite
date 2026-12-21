@@ -847,9 +847,12 @@ enum AIDJRadioCornerSupport {
             let st = AIDJVoiceSupport.spokenTitle(for: nextTrack, korean: korean)
             if korean {
                 let dispSong = da.isEmpty ? AIDJVoiceSupport.koreanCopula(dt) : "\(da)의 \(AIDJVoiceSupport.koreanCopula(dt))"
-                let spkSong = sa.isEmpty ? AIDJVoiceSupport.koreanCopula(st) : "\(sa)의 \(AIDJVoiceSupport.koreanCopula(st))"
                 nextTrackLeadDisplay = "별빛과 잘 어울리는 다음 곡은 \(dispSong)."
-                nextTrackLeadSpoken = "별빛과 잘 어울리는 다음 곡은 \(spkSong)."
+                nextTrackLeadSpoken = AIDJVoiceSupport.formatKoreanSpokenSongClause(
+                    artist: sa,
+                    title: st,
+                    leadPrefix: "별빛과 잘 어울리는 다음 곡은"
+                )
             } else {
                 let dispSong = da.isEmpty ? dt : "\(dt) by \(da)"
                 let spkSong = sa.isEmpty ? st : "\(st) by \(sa)"
@@ -889,19 +892,45 @@ enum AIDJRadioCornerSupport {
                 skyExtraLine = "\(star.brightestStarKo) 빛이 참 고운 밤이에요. 오늘은 \(koreanParticle(fact.moonPhaseKo, consonant: "과", vowel: "와")) 함께 밤하늘이 차분하게 열려 있어요."
             }
 
+            func starSpoken(_ text: String) -> String {
+                // Add subtle natural spaces for compound titles and long Greek/Latin constellation
+                // loanwords (spokenText only, preserving standard Korean orthography in display text)
+                // so neural/ONNX G2P pronounces every foreign syllable crisply without slurring.
+                var spaced = text.replacingOccurrences(of: "별그대소식", with: "별그대 소식")
+                let constellationSpacing: [(String, String)] = [
+                    ("카시오페이아자리", "카시오페이아 자리"),
+                    ("안드로메다자리", "안드로메다 자리"),
+                    ("페르세우스자리", "페르세우스 자리"),
+                    ("페가수스자리", "페가수스 자리"),
+                    ("오리온자리", "오리온 자리"),
+                    ("베텔게우스", "베텔 게우스"),
+                    ("플레이아데스", "플레이 아데스"),
+                    ("알데바란", "알데 바란"),
+                    ("아크투루스", "아크 투루스"),
+                ]
+                for (from, to) in constellationSpacing {
+                    spaced = spaced.replacingOccurrences(of: from, with: to)
+                }
+                return AIDJVoiceSupport.sanitizeForTTS(spaced, korean: true)
+            }
+
             if cast.duoMode {
                 let turn1 = "지금부터는 하루 한 번 찾아오는 별그대소식, 오늘의 밤하늘 시간이에요. \(host2) 씨, 오늘 밤에는 어떤 별자리를 먼저 찾아보면 좋을까요?"
                 let turn2 = sceneLine
                 let turn3 = "와, \(star.brightestStarKo) 이야기만 들어도 오늘 밤 하늘이 궁금해지네요. 달 모양이나 다른 볼거리도 함께 보일까요?"
                 let turn4 = "네, \(skyExtraLine)"
-                let turn5Display = "하늘이 맑다면 잠깐 고개를 들어 보시면 참 좋겠어요. \(nextTrackLeadDisplay)"
-                let turn5Spoken = "하늘이 맑다면 잠깐 고개를 들어 보시면 참 좋겠어요. \(nextTrackLeadSpoken)"
+                let turn5Display = nextTrack != nil
+                    ? "하늘이 맑다면 잠깐 고개를 들어 보시면 참 좋겠어요. \(nextTrackLeadDisplay)"
+                    : nextTrackLeadDisplay
+                let turn5Spoken = nextTrack != nil
+                    ? "하늘이 맑다면 잠깐 고개를 들어 보시면 참 좋겠어요. \(nextTrackLeadSpoken)"
+                    : nextTrackLeadSpoken
                 return [
                     AIDJSpeechClip(
                         hostSlot: .primary,
                         hostName: host1,
                         text: turn1,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn1, korean: true),
+                        spokenText: starSpoken(turn1),
                         lang: lang,
                         isStarNews: true
                     ),
@@ -909,7 +938,7 @@ enum AIDJRadioCornerSupport {
                         hostSlot: .secondary,
                         hostName: host2,
                         text: turn2,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn2, korean: true),
+                        spokenText: starSpoken(turn2),
                         lang: lang,
                         isStarNews: true
                     ),
@@ -917,7 +946,7 @@ enum AIDJRadioCornerSupport {
                         hostSlot: .primary,
                         hostName: host1,
                         text: turn3,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn3, korean: true),
+                        spokenText: starSpoken(turn3),
                         lang: lang,
                         isStarNews: true
                     ),
@@ -925,7 +954,7 @@ enum AIDJRadioCornerSupport {
                         hostSlot: .secondary,
                         hostName: host2,
                         text: turn4,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn4, korean: true),
+                        spokenText: starSpoken(turn4),
                         lang: lang,
                         isStarNews: true
                     ),
@@ -933,30 +962,44 @@ enum AIDJRadioCornerSupport {
                         hostSlot: .primary,
                         hostName: host1,
                         text: turn5Display,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(turn5Spoken, korean: true),
+                        spokenText: starSpoken(turn5Spoken),
                         lang: lang,
                         isStarNews: true
                     ),
                 ]
             } else {
-                let cornerTitle = "\(host1)의 별그대소식, 오늘의 밤하늘 코너입니다."
-                let line1 = "\(cornerTitle) \(sceneLine)"
-                let line2 = "\(skyExtraLine) \(nextTrackLeadDisplay)"
-                let line2Spoken = "\(skyExtraLine) \(nextTrackLeadSpoken)"
+                // Split solo Star News into 3 concise clips (each ~45-65 Korean chars) so neither
+                // Supertonic-3 nor OmniVoice 0.6B drifts or babbles at the end of long astronomy passages.
+                let introLine = "\(host1)의 별그대소식, 오늘의 밤하늘 코너입니다. 오늘 밤 아홉 시쯤 \(star.directionKo)을 올려다보시면 \(koreanParticle(star.nameKo, consonant: "이", vowel: "가")) 환하게 빛나고 있어요."
+                let middleLine = "\(star.storyKo) \(skyExtraLine)"
+                let outroDisplay = nextTrack != nil
+                    ? "하늘이 맑다면 잠깐 고개를 들어 보세요. \(nextTrackLeadDisplay)"
+                    : nextTrackLeadDisplay
+                let outroSpoken = nextTrack != nil
+                    ? "하늘이 맑다면 잠깐 고개를 들어 보세요. \(nextTrackLeadSpoken)"
+                    : nextTrackLeadSpoken
                 return [
                     AIDJSpeechClip(
                         hostSlot: .primary,
                         hostName: host1,
-                        text: line1,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(line1, korean: true),
+                        text: introLine,
+                        spokenText: starSpoken(introLine),
                         lang: lang,
                         isStarNews: true
                     ),
                     AIDJSpeechClip(
                         hostSlot: .primary,
                         hostName: host1,
-                        text: line2,
-                        spokenText: AIDJVoiceSupport.sanitizeForTTS(line2Spoken, korean: true),
+                        text: middleLine,
+                        spokenText: starSpoken(middleLine),
+                        lang: lang,
+                        isStarNews: true
+                    ),
+                    AIDJSpeechClip(
+                        hostSlot: .primary,
+                        hostName: host1,
+                        text: outroDisplay,
+                        spokenText: starSpoken(outroSpoken),
                         lang: lang,
                         isStarNews: true
                     ),

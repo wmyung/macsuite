@@ -1199,6 +1199,8 @@ enum DefaultsKey {
     static let aiPlaylistDJLastStarNewsDay = "aiPlaylistDJLastStarNewsDay"
     static let aiPlaylistDJDailyTrackCount = "aiPlaylistDJDailyTrackCount"
     static let aiPlaylistDJDailyTrackCountDay = "aiPlaylistDJDailyTrackCountDay"
+    static let aiPlaylistListenTogetherTransport = "aiPlaylistListenTogetherTransport"
+    static let aiPlaylistListenTogetherAllowRequests = "aiPlaylistListenTogetherAllowRequests"
     static let skyObservatoryLastNASARotationEpoch = "skyObservatoryLastNASARotationEpoch"
     static let skyObservatoryLastLockScreenSyncEpoch = "skyObservatoryLastLockScreenSyncEpoch"
 

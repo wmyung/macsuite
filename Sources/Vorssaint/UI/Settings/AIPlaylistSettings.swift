@@ -62,6 +62,8 @@ struct AIPlaylistSettings: View {
                     nowPlayingCard(isKo: isKo)
                 }
 
+                AIDJListenTogetherCardView(strings: strings)
+
                 if service.djModeEnabled {
                     voiceDJCard(isKo: isKo)
                     postcardCard(isKo: isKo)

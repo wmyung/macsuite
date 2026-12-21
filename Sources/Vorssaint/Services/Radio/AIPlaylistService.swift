@@ -296,6 +296,9 @@ final class AIPlaylistService: ObservableObject {
     private var prefetchGroup: DispatchGroup?
 
     private var player: AVPlayer?
+    private var activeMusicFileURL: URL?
+    private var activeMusicFileOffsetSeconds: Double = 0
+    private var lockedActiveMusicVideoID: String?
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
@@ -305,6 +308,7 @@ final class AIPlaylistService: ObservableObject {
 
     // DJ speech orchestration (main-thread owned except preparedTransition lock)
     private var djAudioPlayer: AVAudioPlayer?
+    private var activeDJWavURL: URL?
     private var djAudioDelegate: AIDJAudioPlayerDelegate?
     private var activeDJGain: Float = 1.0
     private var activeDJCompletion: (() -> Void)?
@@ -403,6 +407,7 @@ final class AIPlaylistService: ObservableObject {
         if wasWaiting && playbackState == .loading {
             playbackState = .stopped
             loadingHint = ""
+            AIDJListenTogetherService.shared.markIdle()
         }
     }
 
@@ -413,6 +418,7 @@ final class AIPlaylistService: ObservableObject {
 
     func stopAndClearCache() {
         stop()
+        AIDJListenTogetherService.shared.stopHostingSync()
         AIDJVoiceService.stopWorkerSyncIfLoaded()
         Self.cleanupStaleAudioCacheOnLaunch()
     }
@@ -450,6 +456,7 @@ final class AIPlaylistService: ObservableObject {
         durationSeconds = 0
         MacSuiteAudioCoordinator.shared.releasePlayback(for: .aiPlaylist)
         NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+        AIDJListenTogetherService.shared.markIdle()
     }
 
     // MARK: - Generate & Stream Playlist from Keyword (2-Stage Parallel Curation + InnerTube)
@@ -1360,7 +1367,8 @@ final class AIPlaylistService: ObservableObject {
         requestedSong rawSong: String,
         playImmediately: Bool,
         engine: AIPlaylistEngineChoice,
-        preferredOllamaModel: String?
+        preferredOllamaModel: String?,
+        allowCrisisInterrupt: Bool = true
     ) {
         let story = rawStory.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !story.isEmpty else { return }
@@ -1371,7 +1379,11 @@ final class AIPlaylistService: ObservableObject {
         // 1. SAFETY FIRST (runs even if another normal postcard is currently preparing):
         // crisis / self-harm signal immediately halts current music/generation/queued banter
         // and bypasses LLM banter & song recommendations completely.
+        // Remote listen-together postcards pass `allowCrisisInterrupt: false` so an untrusted
+        // room guest cannot hijack or halt the host's active radio session (they receive a direct
+        // helpline response from the HTTP server instead).
         if AIDJVoiceSupport.containsCrisisSignal(story) || AIDJVoiceSupport.containsCrisisSignal(rawSong) {
+            guard allowCrisisInterrupt else { return }
             cancelGeneration()
             stopPlaybackOnly()
             activeCrisisBanner = true
@@ -1413,6 +1425,7 @@ final class AIPlaylistService: ObservableObject {
                         self.playDJSpeechSequence(clips: prepared, token: myPlaybackTok) {
                             self.playbackState = .stopped
                             NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+                            AIDJListenTogetherService.shared.markIdle()
                         }
                     }
                 }
@@ -1924,6 +1937,7 @@ final class AIPlaylistService: ObservableObject {
                     } else {
                         self.playbackState = .stopped
                         NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+                        AIDJListenTogetherService.shared.markIdle()
                     }
                     return
                 }
@@ -1934,6 +1948,7 @@ final class AIPlaylistService: ObservableObject {
                     } else {
                         self.playbackState = .stopped
                         NotchMusicService.shared.clearInternalPlayback(ownerID: MacSuiteAudioCoordinator.Owner.aiPlaylist.rawValue)
+                        AIDJListenTogetherService.shared.markIdle()
                     }
                 }
             }
@@ -1951,6 +1966,10 @@ final class AIPlaylistService: ObservableObject {
                 playbackState = .playing
             }
             publishToDynamicIsland()
+            AIDJListenTogetherService.shared.updatePlayPauseOrSeek(
+                isPlaying: playbackState == .playing,
+                positionSeconds: dj.currentTime
+            )
             return
         }
         switch playbackState {
@@ -1958,11 +1977,13 @@ final class AIPlaylistService: ObservableObject {
             player?.pause()
             playbackState = .paused
             publishToDynamicIsland()
+            AIDJListenTogetherService.shared.updatePlayPauseOrSeek(isPlaying: false, positionSeconds: currentTimeSeconds)
         case .paused:
             MacSuiteAudioCoordinator.shared.claimPlayback(for: .aiPlaylist)
             player?.play()
             playbackState = .playing
             publishToDynamicIsland()
+            AIDJListenTogetherService.shared.updatePlayPauseOrSeek(isPlaying: true, positionSeconds: currentTimeSeconds)
         case .stopped, .failed:
             if let idx = currentTrackIndex, idx < tracks.count {
                 playTrack(at: idx)
@@ -2226,6 +2247,10 @@ final class AIPlaylistService: ObservableObject {
         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         currentTimeSeconds = clampedRelative
         publishToDynamicIsland()
+        AIDJListenTogetherService.shared.updatePlayPauseOrSeek(
+            isPlaying: playbackState == .playing,
+            positionSeconds: clampedRelative
+        )
     }
 
     func toggleShuffle() {
@@ -2306,6 +2331,7 @@ final class AIPlaylistService: ObservableObject {
             }
             audioPlayer.delegate = delegate
             djAudioPlayer = audioPlayer
+            activeDJWavURL = item.wavURL
             djAudioDelegate = delegate
             isDJSpeaking = true
             activeDJSpeakerName = item.clip.hostName
@@ -2313,6 +2339,16 @@ final class AIPlaylistService: ObservableObject {
             playbackState = .playing
             publishToDynamicIsland()
             if audioPlayer.play() {
+                AIDJListenTogetherService.shared.updateDJSpeech(
+                    wavURL: item.wavURL,
+                    speaker: item.clip.hostName,
+                    subtitle: item.clip.text,
+                    playlistTitle: playlistTitle,
+                    isPlaying: true,
+                    positionSeconds: 0,
+                    durationSeconds: audioPlayer.duration,
+                    upNext: upcomingTracksForBroadcast()
+                )
                 onClipStarted?(item.clip)
             } else {
                 playDJClipAt(index: index + 1, in: clips, token: token, onClipStarted: onClipStarted)
@@ -2323,13 +2359,18 @@ final class AIPlaylistService: ObservableObject {
     }
 
     private func stopDJSpeechOnly(invokeCompletion: Bool) {
+        let wasSpeaking = isDJSpeaking || djAudioPlayer != nil || activeDJWavURL != nil
         djAudioDelegate?.onFinish = nil
         djAudioDelegate = nil
         djAudioPlayer?.stop()
         djAudioPlayer = nil
+        activeDJWavURL = nil
         isDJSpeaking = false
         activeDJSpeakerName = ""
         activeDJSubtitle = ""
+        if wasSpeaking && player == nil {
+            AIDJListenTogetherService.shared.markIdle()
+        }
         let completion = activeDJCompletion
         activeDJCompletion = nil
         if invokeCompletion {
@@ -2983,12 +3024,58 @@ final class AIPlaylistService: ObservableObject {
 
     // MARK: - AVPlayer & yt-dlp Helpers
 
+    /// Re-publishes whatever track or DJ clip is currently active into `AIDJListenTogetherService`
+    /// (called immediately when the user turns on Live Listen Together mid-song).
+    func syncCurrentPlaybackToListenTogether() {
+        if isDJSpeaking, let wavURL = activeDJWavURL, let dj = djAudioPlayer {
+            AIDJListenTogetherService.shared.updateDJSpeech(
+                wavURL: wavURL,
+                speaker: activeDJSpeakerName,
+                subtitle: activeDJSubtitle,
+                playlistTitle: playlistTitle,
+                isPlaying: playbackState == .playing,
+                positionSeconds: dj.currentTime,
+                durationSeconds: dj.duration,
+                upNext: upcomingTracksForBroadcast()
+            )
+            return
+        }
+        if let fileURL = activeMusicFileURL, let track = currentTrack,
+           (playbackState == .playing || playbackState == .paused) {
+            AIDJListenTogetherService.shared.updateMusicPlayback(
+                audioFileURL: fileURL,
+                track: track,
+                playlistTitle: playlistTitle,
+                isPlaying: playbackState == .playing,
+                positionSeconds: currentTimeSeconds,
+                fileOffsetSeconds: activeMusicFileOffsetSeconds,
+                durationSeconds: durationSeconds,
+                upNext: upcomingTracksForBroadcast(),
+                bumpRevision: false
+            )
+        } else {
+            AIDJListenTogetherService.shared.markIdle()
+        }
+    }
+
+    private func upcomingTracksForBroadcast() -> [AIPlaylistTrack] {
+        guard !tracks.isEmpty else { return [] }
+        let start = (currentTrackIndex ?? -1) + 1
+        guard start >= 0 && start < tracks.count else { return [] }
+        return Array(tracks[start..<min(tracks.count, start + 3)])
+    }
+
     private func startAVPlayer(with streamURL: URL, track: AIPlaylistTrack, token: UInt64) {
         let item = AVPlayerItem(url: streamURL)
         let av = AVPlayer(playerItem: item)
         av.volume = volume
         av.automaticallyWaitsToMinimizeStalling = true
         self.player = av
+        self.activeMusicFileURL = streamURL
+        self.activeMusicFileOffsetSeconds = track.isChapterTrack ? max(0, track.clipStartSeconds ?? 0) : 0
+        stateLock.lock()
+        self.lockedActiveMusicVideoID = track.effectiveVideoID
+        stateLock.unlock()
 
         let isChapter = track.isChapterTrack
         let clipStart: Double = isChapter ? max(0, track.clipStartSeconds ?? 0) : 0
@@ -3040,6 +3127,17 @@ final class AIPlaylistService: ObservableObject {
                                 av.play()
                                 self.playbackState = .playing
                                 self.publishToDynamicIsland()
+                                AIDJListenTogetherService.shared.updateMusicPlayback(
+                                    audioFileURL: streamURL,
+                                    track: track,
+                                    playlistTitle: self.playlistTitle,
+                                    isPlaying: true,
+                                    positionSeconds: 0,
+                                    fileOffsetSeconds: clipStart,
+                                    durationSeconds: self.durationSeconds,
+                                    upNext: self.upcomingTracksForBroadcast(),
+                                    bumpRevision: true
+                                )
                                 self.scheduleNextTrackPrefetch()
                                 self.scheduleNextDJTransitionPreSynthesis()
                             }
@@ -3047,6 +3145,17 @@ final class AIPlaylistService: ObservableObject {
                     } else {
                         self.playbackState = .playing
                         self.publishToDynamicIsland()
+                        AIDJListenTogetherService.shared.updateMusicPlayback(
+                            audioFileURL: streamURL,
+                            track: track,
+                            playlistTitle: self.playlistTitle,
+                            isPlaying: true,
+                            positionSeconds: 0,
+                            fileOffsetSeconds: 0,
+                            durationSeconds: self.durationSeconds,
+                            upNext: self.upcomingTracksForBroadcast(),
+                            bumpRevision: true
+                        )
                         self.scheduleNextTrackPrefetch()
                         self.scheduleNextDJTransitionPreSynthesis()
                     }
@@ -3245,6 +3354,14 @@ final class AIPlaylistService: ObservableObject {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+        activeMusicFileURL = nil
+        activeMusicFileOffsetSeconds = 0
+        stateLock.lock()
+        lockedActiveMusicVideoID = nil
+        stateLock.unlock()
+        if !isDJSpeaking {
+            AIDJListenTogetherService.shared.markIdle()
+        }
     }
 
     // MARK: - Rolling Local .m4a Audio Cache & N+1 Prefetch
@@ -3449,6 +3566,7 @@ final class AIPlaylistService: ObservableObject {
         stateLock.lock()
         if let active = activeDownloadVideoID { protected.insert(active) }
         if let prefetch = prefetchVideoID { protected.insert(prefetch) }
+        if let playing = lockedActiveMusicVideoID { protected.insert(playing) }
         stateLock.unlock()
 
         let cacheDir = Self.audioCacheDirectoryURL

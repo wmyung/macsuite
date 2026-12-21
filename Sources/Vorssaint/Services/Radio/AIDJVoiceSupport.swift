@@ -618,14 +618,15 @@ enum AIDJVoiceSupport {
 
     /// Strips markdown, URLs, hashtags, timestamps, emojis, and YouTube upload clutter,
     /// and expands common music acronyms for smooth Korean/English TTS speech.
-    /// True when `text` contains Latin letters and no Hangul (e.g. "Coldplay", "Viva La Vida"),
-    /// allowing bilingual TTS to pronounce it in native English without Korean particles glued on.
+    /// True when `text` contains Latin letters (ASCII or accented Latin Extended) and no Hangul
+    /// (e.g. "Coldplay", "Viva La Vida", "Édith Piaf", "Für Elise").
     static func isPrimarilyEnglish(_ text: String) -> Bool {
         var latin = 0
         var hangul = 0
         for scalar in text.unicodeScalars {
             let v = scalar.value
-            if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) {
+            if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x00C0 && v <= 0x024F) || (v >= 0x1E00 && v <= 0x1EFF) {
                 latin += 1
             } else if (v >= 0xAC00 && v <= 0xD7A3) || (v >= 0x3131 && v <= 0x318E) {
                 hangul += 1
@@ -634,9 +635,32 @@ enum AIDJVoiceSupport {
         return latin >= 2 && hangul == 0
     }
 
-    /// Formats a spoken Korean track announcement so English artists/titles stand as clean
-    /// native-English clauses (zero Korean particles glued onto Latin words), while pure Korean
-    /// tracks keep natural 받침-aware Korean grammar.
+    /// True when `text` contains foreign-script letters (Latin/accented Latin, Japanese Kana,
+    /// CJK Kanji/Hanzi, Cyrillic, Greek, Arabic) and ZERO Hangul, so Korean particles (`의`/`예요`)
+    /// are never glued onto foreign names/titles and multilingual TTS can speak them cleanly.
+    static func isPrimarilyForeignScript(_ text: String) -> Bool {
+        var foreign = 0
+        var hangul = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (v >= 0xAC00 && v <= 0xD7A3) || (v >= 0x3131 && v <= 0x318E) || (v >= 0x1100 && v <= 0x11FF) {
+                hangul += 1
+            } else if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x00C0 && v <= 0x024F) || (v >= 0x1E00 && v <= 0x1EFF)
+                || (v >= 0x3040 && v <= 0x30FF)
+                || (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF)
+                || (v >= 0x0400 && v <= 0x04FF)
+                || (v >= 0x0370 && v <= 0x03FF)
+                || (v >= 0x0600 && v <= 0x06FF) {
+                foreign += 1
+            }
+        }
+        return foreign >= 1 && hangul == 0 && (foreign >= 2 || text.unicodeScalars.contains { $0.value >= 0x3040 })
+    }
+
+    /// Formats a spoken Korean track announcement so English and non-English foreign-script
+    /// artists/titles stand as clean native-script clauses (zero Korean particles glued onto foreign
+    /// words), while pure Korean tracks keep natural 받침-aware Korean grammar.
     static func formatKoreanSpokenSongClause(
         artist: String,
         title: String,
@@ -645,22 +669,22 @@ enum AIDJVoiceSupport {
     ) -> String {
         let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let aEn = !a.isEmpty && isPrimarilyEnglish(a)
-        let tEn = !t.isEmpty && isPrimarilyEnglish(t)
+        let aForeign = !a.isEmpty && isPrimarilyForeignScript(a)
+        let tForeign = !t.isEmpty && isPrimarilyForeignScript(t)
 
-        if !aEn && !tEn {
+        if !aForeign && !tForeign {
             let body = a.isEmpty ? koreanCopula(t, past: past) : "\(a)의 \(koreanCopula(t, past: past))"
             return "\(leadPrefix) \(body)."
         }
-        if aEn && tEn {
+        if aForeign && tForeign {
             let lead = past ? "방금 들으신 곡입니다." : "\(leadPrefix) 바로 이 곡입니다."
             return "\(lead) \(a), \(t)."
         }
-        if !a.isEmpty && !aEn && tEn {
+        if !a.isEmpty && !aForeign && tForeign {
             let lead = past ? "방금 들으신 \(a)의 곡입니다." : "\(leadPrefix) \(a)의 노래입니다."
             return "\(lead) \(t)."
         }
-        if aEn && !t.isEmpty && !tEn {
+        if aForeign && !t.isEmpty && !tForeign {
             return "\(leadPrefix) \(a). \(koreanCopula(t, past: past))."
         }
         let solo = t.isEmpty ? a : t
@@ -1438,7 +1462,7 @@ enum AIDJVoiceSupport {
 
         let langRule: String
         if korean {
-            let englishPronunciationRule = "For `artist_spoken` and `title_spoken`, keep genuine English artist names and English song titles in clean, natural English spelling (e.g. \"Coldplay\", \"Viva La Vida\", \"Billie Eilish\") so the bilingual voice engine speaks English natively — do NOT transliterate English names into Korean Konglish Hangul (expand only stylized symbols or Korean-read acronyms like \"BTS\" -> \"비티에스\", \"IU\" -> \"아이유\")."
+            let englishPronunciationRule = "For `artist_spoken` and `title_spoken`: (a) keep genuine English artist names and English song titles in clean, natural English spelling (e.g. \"Coldplay\", \"Almost Blue\", \"Billie Eilish\") — do NOT transliterate English names into Korean Konglish Hangul, because the multilingual voice engine speaks English natively; (b) for NON-ENGLISH foreign artists, titles, and loanwords (French, German, Italian, Spanish, Portuguese, Russian, Czech, Polish, Japanese, Chinese, Latin, classical music), write natural Korean radio announcer Hangul pronunciation (e.g. \"Claude Debussy\" -> \"클로드 드뷔시\", \"Clair de Lune\" -> \"클레르 드 륀\", \"Édith Piaf\" -> \"에디트 피아프\", \"Frédéric Chopin\" -> \"프레데리크 쇼팽\", \"Ryuichi Sakamoto\" -> \"류이치 사카모토\", \"米津玄師\" -> \"요네즈 켄시\", \"Antônio Carlos Jobim\" -> \"안토니우 카를루스 조빔\", \"Dvořák\" -> \"드보르자크\", \"Bésame Mucho\" -> \"베사메 무초\") and also write non-English loanwords in Korean commentary using standard Hangul (e.g. \"보사노바\", \"샹송\", \"녹턴\", \"세레나데\"); (c) expand stylized symbols or Korean-read acronyms like \"BTS\" -> \"비티에스\", \"IU\" -> \"아이유\"."
             langRule = cleanHostPrompt.isEmpty
                 ? "Respond in warm, natural Korean radio DJ prose (polite 해요체, no markdown/emojis). \(englishPronunciationRule)"
                 : "Respond in natural Korean radio DJ prose following `<dj_hosting_style>` (polite 해요체 by default unless `<dj_hosting_style>` asks for a different speech register, no markdown/emojis). \(englishPronunciationRule)"
