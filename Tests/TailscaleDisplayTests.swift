@@ -192,8 +192,192 @@ enum TailscaleDisplayTests {
                         && html.contains("MacPro &lt;Test&gt;")
                         && !html.contains("MacPro <Test>"),
                      "embedded web viewer uses #t= fragment auth, replaceState, bitmap.close(), touch-action:none, and escapes hostname")
-        let manifest = String(data: TailscaleDisplayWebClient.manifestJSON(hostName: "MacPro"), encoding: .utf8) ?? ""
-        suite.expect(manifest.contains("\"display\": \"standalone\""),
+        let manifestData = TailscaleDisplayWebClient.manifestJSON(hostName: "MacPro")
+        let manifestObj = (try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any]) ?? [:]
+        suite.expect((manifestObj["display"] as? String) == "standalone"
+                        && (manifestObj["start_url"] as? String) == "/",
                      "PWA manifest declares standalone fullscreen mode")
+
+        // 11. Remote Desktop mode, 120fps Maxxing tier, TLS/CSP security helpers
+        suite.expect(TailscaleDisplayMode.sanitized("remoteDesktop") == .remoteDesktop
+                     && TailscaleDisplayQuality.maxxing.h264TargetFPS == 120
+                     && TailscaleDisplayQuality.maxxing.h264BitrateBps >= 20_000_000,
+                     "Remote Desktop mode and 120fps hardware H.264 Maxxing profile configured")
+        let nonce1 = TailscaleDisplaySecurity.generateCSPNonce()
+        let nonce2 = TailscaleDisplaySecurity.generateCSPNonce()
+        suite.expect(nonce1.count >= 20 && nonce1 != nonce2,
+                     "per-response CSP script nonce is random and unique")
+        suite.expect(TailscaleDisplaySecurity.isValidHostHeader("mac.tail123.ts.net:54321", expectedHosts: ["mac.tail123.ts.net", "100.64.0.10"], expectedPort: 54321)
+                     && TailscaleDisplaySecurity.isValidWebSocketOrigin("https://mac.tail123.ts.net:54321", expectedHosts: ["mac.tail123.ts.net", "100.64.0.10"], expectedHTTPPort: 54321, useTLS: true)
+                     && !TailscaleDisplaySecurity.isValidWebSocketOrigin("http://mac.tail123.ts.net:54321", expectedHosts: ["mac.tail123.ts.net"], expectedHTTPPort: 54321, useTLS: true),
+                     "TLS Host and WebSocket Origin checks accept matching *.ts.net HTTPS origins and reject scheme downgrade")
+        let tlsURL = TailscaleDisplaySecurity.connectionURLString(host: "mac.tail123.ts.net", httpPort: 54321, token: t1, useTLS: true)
+        suite.expect(tlsURL == "https://mac.tail123.ts.net:54321/#t=\(t1)",
+                     "TLS connection URL uses https:// and fragment token")
+
+        // 12. Hardware H.264 (MSFV) & System Audio (MSFA) binary codecs
+        let fakeSPS = Data([0x67, 0x64, 0x00, 0x33, 0xAC, 0xD9])
+        let fakePPS = Data([0x68, 0xEE, 0x3C, 0x80])
+        let avcC = TailscaleRemoteH264Codec.buildAVCCDescription(sps: fakeSPS, pps: fakePPS)
+        suite.expect(avcC != nil && avcC!.count == 11 + fakeSPS.count + fakePPS.count
+                     && TailscaleRemoteH264Codec.webCodecsCodecString(fromSPS: fakeSPS) == "avc1.640033",
+                     "avcC box and RFC 6381 WebCodecs codec string built accurately from SPS/PPS")
+        let fakeNAL = Data([0x00, 0x00, 0x00, 0x04, 0x65, 0x88, 0x80, 0x40])
+        let h264Packet = TailscaleRemoteH264Codec.encodeFrame(
+            sequence: 7, width: 1920, height: 1080, timestampMs: 99_001,
+            isKeyframe: true, avcC: avcC, payload: fakeNAL
+        )
+        let h264Hdr = TailscaleRemoteH264Codec.decodeHeader(h264Packet)
+        suite.expect(h264Hdr == TailscaleRemoteH264Codec.Header(
+            sequence: 7, width: 1920, height: 1080, timestampMs: 99_001,
+            isKeyframe: true, hasAVCC: true, avcCLength: UInt16(avcC!.count)
+        ) && h264Packet.dropFirst(TailscaleRemoteH264Codec.headerSize + avcC!.count) == fakeNAL,
+                     "MSFV H.264 packet header, avcC prefix, and NAL payload round-trip cleanly")
+
+        let fakePCM = Data([0x01, 0x00, 0xFF, 0x7F, 0x00, 0x80, 0x02, 0x00])
+        let audioPkt = TailscaleRemoteAudioCodec.encodeAudioFrame(sampleRate: 24_000, channels: 2, timestampMs: 55_123, pcmInt16: fakePCM)
+        let audioHdr = TailscaleRemoteAudioCodec.decodeHeader(audioPkt)
+        suite.expect(audioHdr == TailscaleRemoteAudioCodec.Header(sampleRate: 24_000, channels: 2, timestampMs: 55_123)
+                     && audioPkt.dropFirst(TailscaleRemoteAudioCodec.headerSize) == fakePCM
+                     && TailscaleRemoteAudioCodec.decodeHeader(Data("BAD!".utf8)) == nil,
+                     "MSFA audio packet header and PCM payload round-trip cleanly")
+
+        // 13. Keyboard translation, Hangul IME sanitization & concealed pasteboard guard
+        suite.expect(TailscaleRemoteKeyboardSupport.macOSKeyCode(forBrowserCode: "KeyA") == 0
+                     && TailscaleRemoteKeyboardSupport.macOSKeyCode(forBrowserCode: "Enter") == 36
+                     && TailscaleRemoteKeyboardSupport.macOSKeyCode(forBrowserCode: "Lang1") == 104
+                     && TailscaleRemoteKeyboardSupport.macOSKeyCode(forBrowserCode: "MetaLeft") == 55
+                     && TailscaleRemoteKeyboardSupport.isModifierKeyCode(55)
+                     && !TailscaleRemoteKeyboardSupport.isModifierKeyCode(0),
+                     "browser KeyboardEvent.code maps accurately to macOS CGKeyCode including modifiers and Lang1")
+        let flags = TailscaleRemoteKeyboardSupport.eventFlags(meta: true, ctrl: false, alt: true, shift: true)
+        suite.expect(flags.contains(.maskCommand) && !flags.contains(.maskControl)
+                     && flags.contains(.maskAlternate) && flags.contains(.maskShift),
+                     "modifier flags build cleanly")
+        suite.expect(TailscaleRemoteKeyboardSupport.sanitizeUnicodeInput("안녕\u{0000}하세요\u{0007}!") == "안녕하세요!"
+                     && TailscaleRemoteKeyboardSupport.sanitizeUnicodeInput("\u{0000}\u{0001}") == nil,
+                     "Unicode/Hangul IME text sanitizer strips control bytes while preserving Korean")
+        suite.expect(TailscaleRemoteKeyboardSupport.isConcealedPasteboardType("org.nspasteboard.ConcealedType")
+                     && TailscaleRemoteKeyboardSupport.isConcealedPasteboardType("org.nspasteboard.TransientType")
+                     && TailscaleRemoteKeyboardSupport.isConcealedPasteboardType("com.agilebits.onepassword")
+                     && !TailscaleRemoteKeyboardSupport.isConcealedPasteboardType("public.utf8-plain-text"),
+                     "concealed password-manager pasteboard types are blocked from remote clipboard sync")
+
+        // 14. File drop filename sanitization & collision-safe naming
+        suite.expect(TailscaleRemoteFileDropSupport.sanitizeFilename("../../etc/passwd") == "passwd"
+                     && TailscaleRemoteFileDropSupport.sanitizeFilename("%2e%2e%2fsecret.txt") == "secret.txt"
+                     && TailscaleRemoteFileDropSupport.sanitizeFilename("...hidden") == "hidden"
+                     && TailscaleRemoteFileDropSupport.sanitizeFilename("///") == "remote-upload.bin",
+                     "remote file drop blocks path traversal, percent-encoded slashes, and dotfiles")
+        let fakeDir = URL(fileURLWithPath: "/tmp/ms-drop-test", isDirectory: true)
+        let uDest = TailscaleRemoteFileDropSupport.uniqueDestinationURL(
+            filename: "report.pdf",
+            in: fakeDir,
+            fileExists: { $0.hasSuffix("/report.pdf") || $0.hasSuffix("/report (2).pdf") }
+        )
+        suite.expect(uDest.lastPathComponent == "report (3).pdf",
+                     "uniqueDestinationURL increments filename cleanly without overwriting existing files")
+
+        // 15. Wake-on-LAN Magic Packet & saved target codec
+        suite.expect(TailscaleRemoteWakeOnLAN.normalizeMAC("aa-bb-cc-dd-ee-ff") == "AA:BB:CC:DD:EE:FF"
+                     && TailscaleRemoteWakeOnLAN.normalizeMAC("00:00:00:00:00:00") == nil
+                     && TailscaleRemoteWakeOnLAN.normalizeMAC("FF:FF:FF:FF:FF:FF") == nil
+                     && TailscaleRemoteWakeOnLAN.normalizeMAC("not-a-mac") == nil,
+                     "Wake-on-LAN MAC validator normalizes valid MACs and rejects zero/broadcast/malformed input")
+        let magic = TailscaleRemoteWakeOnLAN.magicPacket(forMAC: "AA:BB:CC:DD:EE:FF")
+        suite.expect(magic != nil && magic!.count == 102
+                     && Array(magic!.prefix(6)) == [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+                     && Array(magic![6..<12]) == [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
+                     && Array(magic!.suffix(6)) == [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF],
+                     "Wake-on-LAN builds exact 102-byte Magic Packet (6xFF + 16xMAC)")
+        let savedWOL = [TailscaleRemoteWakeOnLAN.SavedTarget(name: "Studio Mac", macAddress: "AA:BB:CC:DD:EE:FF", broadcastIP: "192.168.1.255")]
+        let wolEncoded = TailscaleRemoteWakeOnLAN.encodeTargets(savedWOL)
+        suite.expect(TailscaleRemoteWakeOnLAN.decodeTargets(wolEncoded) == savedWOL,
+                     "Wake-on-LAN saved targets round-trip through JSON")
+
+        // 16. Tailscale CertDomains extractor & Remote Desktop Web Client checks
+        let tsStatusSample = Data("{\"CertDomains\":[\"mac-pro-1.tail1234.ts.net.\"]}".utf8)
+        let tsBadSample = Data("{\"CertDomains\":[\"../evil.ts.net\",\"example.com\"]}".utf8)
+        suite.expect(TailscaleRemoteCertSupport.extractCertDomain(fromStatusJSON: tsStatusSample) == "mac-pro-1.tail1234.ts.net"
+                     && TailscaleRemoteCertSupport.extractCertDomain(fromStatusJSON: tsBadSample) == nil,
+                     "Tailscale CertDomains parser extracts valid *.ts.net hostname and rejects unsafe domains")
+        let remoteHTML = String(decoding: TailscaleDisplayWebClient.indexHTML(
+            wsPort: 54322, hostName: "MacPro", displayWidth: 1920, displayHeight: 1080,
+            scriptNonce: "TESTNONCE123", useTLS: true
+        ), as: UTF8.self)
+        suite.expect(remoteHTML.contains("<script nonce=\"TESTNONCE123\">")
+                     && remoteHTML.contains("VideoDecoder")
+                     && remoteHTML.contains("AudioContext")
+                     && remoteHTML.contains("wss://")
+                     && remoteHTML.contains("/upload")
+                     && remoteHTML.contains("switchDisplay")
+                     && remoteHTML.contains("clip_set")
+                     && remoteHTML.contains("trackpadMode")
+                     && remoteHTML.contains("releaseAllClientKeys"),
+                     "upgraded web client embeds CSP script nonce, WebCodecs VideoDecoder, WebAudio, wss://, upload, display switch, clipboard, trackpad, and key release")
+
+        // 17. Hardening checks: bounded JSON integer parsers, surrogate-safe UTF-16 chunking, strict MAC format, JS string injection defense
+        suite.expect(TailscaleDisplaySecurity.parseBoundedInt(1e100, min: 0, max: 16_384) == 16_384
+                     && TailscaleDisplaySecurity.parseBoundedInt(-1e100, min: 0, max: 16_384) == 0
+                     && TailscaleDisplaySecurity.parseBoundedInt(Double.nan, min: 0, max: 16_384) == nil
+                     && TailscaleDisplaySecurity.parseBoundedInt(Double.infinity, min: 0, max: 16_384) == nil
+                     && TailscaleDisplaySecurity.parseBoundedInt(true, min: 0, max: 16_384) == nil
+                     && TailscaleDisplaySecurity.parseExactUInt32(4_294_967_296) == nil
+                     && TailscaleDisplaySecurity.parseExactUInt32(-1) == nil
+                     && TailscaleDisplaySecurity.parseExactUInt32(42) == 42
+                     && TailscaleDisplaySecurity.parseBoundedDouble(Double.nan, min: 1.0, max: 4.0) == nil
+                     && TailscaleDisplaySecurity.parseBoundedDouble(2.5, min: 1.0, max: 4.0) == 2.5,
+                     "bounded JSON number parsers reject NaN/Infinity/overflow without trapping")
+
+        if let jsonObj = try? JSONSerialization.jsonObject(
+            with: Data("{\"vw\":1e100,\"seq\":4294967296,\"okSeq\":123,\"zero\":0,\"one\":1,\"neg\":-1,\"flagT\":true,\"flagF\":false}".utf8)
+        ) as? [String: Any] {
+            suite.expect(TailscaleDisplaySecurity.parseBoundedInt(jsonObj["vw"], min: 0, max: 16_384) == 16_384
+                         && TailscaleDisplaySecurity.parseBoundedInt(jsonObj["zero"], min: -120, max: 120) == 0
+                         && TailscaleDisplaySecurity.parseBoundedInt(jsonObj["one"], min: -120, max: 120) == 1
+                         && TailscaleDisplaySecurity.parseBoundedInt(jsonObj["neg"], min: -120, max: 120) == -1
+                         && TailscaleDisplaySecurity.parseExactUInt32(jsonObj["zero"]) == 0
+                         && TailscaleDisplaySecurity.parseExactUInt32(jsonObj["one"]) == 1
+                         && TailscaleDisplaySecurity.parseExactUInt32(jsonObj["seq"]) == nil
+                         && TailscaleDisplaySecurity.parseExactUInt32(jsonObj["okSeq"]) == 123
+                         && TailscaleDisplaySecurity.parseBoundedDouble(jsonObj["one"], min: 1.0, max: 4.0) == 1.0
+                         && TailscaleDisplaySecurity.parseBoundedInt(jsonObj["flagT"], min: 0, max: 10) == nil
+                         && TailscaleDisplaySecurity.parseBoundedInt(jsonObj["flagF"], min: 0, max: 10) == nil
+                         && TailscaleDisplaySecurity.parseExactUInt32(jsonObj["flagT"]) == nil
+                         && TailscaleDisplaySecurity.parseExactUInt32(jsonObj["flagF"]) == nil,
+                         "JSONSerialization-decoded 0/1/-1 numbers succeed while overflow numbers and true/false booleans are rejected without trapping")
+        } else {
+            suite.expect(false, "JSONSerialization test payload should decode")
+        }
+
+        let ctrlManifestData = TailscaleDisplayWebClient.manifestJSON(hostName: "Mac\n\t\"Test\\Name")
+        let ctrlManifestObj = try? JSONSerialization.jsonObject(with: ctrlManifestData) as? [String: Any]
+        suite.expect((ctrlManifestObj?["display"] as? String) == "standalone",
+                     "manifestJSON produces valid JSON even when hostname contains quotes, backslashes, or control characters")
+
+        let emojiText = "가나다라마바사아자차카타파하😀🚀🎉✨끝"
+        let chunks = TailscaleRemoteKeyboardSupport.utf16Chunks(from: emojiText, maxUnitsPerChunk: 16)
+        let rejoined = chunks.map { String(utf16CodeUnits: $0, count: $0.count) }.joined()
+        suite.expect(chunks.count >= 2
+                     && chunks.allSatisfy { $0.count <= 16 }
+                     && rejoined == emojiText,
+                     "UTF-16 chunker splits on UnicodeScalar boundaries without bisecting emoji surrogate pairs")
+
+        suite.expect(TailscaleRemoteWakeOnLAN.normalizeMAC("AAA:BBB:CCC:DDD") == nil
+                     && TailscaleRemoteWakeOnLAN.normalizeMAC("AA:BB-CC:DD:EE:FF") == nil
+                     && TailscaleRemoteWakeOnLAN.normalizeMAC("aabb.ccdd.eeff") == "AA:BB:CC:DD:EE:FF"
+                     && TailscaleRemoteWakeOnLAN.normalizeMAC("aabbccddeeff") == "AA:BB:CC:DD:EE:FF",
+                     "Wake-on-LAN MAC parser enforces standard 6x2, 3x4, or 12-hex grouping")
+
+        let hostileHTML = String(decoding: TailscaleDisplayWebClient.indexHTML(
+            wsPort: 54322, hostName: "Hong's MacBook <Pro> \\ </script>", displayWidth: 1920, displayHeight: 1080,
+            scriptNonce: "N1", useTLS: true
+        ), as: UTF8.self)
+        let scriptStart = hostileHTML.range(of: "<script nonce=\"N1\">")!.upperBound
+        let scriptBody = String(hostileHTML[scriptStart...])
+        suite.expect(hostileHTML.contains("name=\"ms-host\" content=\"Hong&#39;s MacBook &lt;Pro&gt; \\ &lt;/script&gt;\"")
+                     && !scriptBody.contains("Hong's")
+                     && !scriptBody.contains("Hong&#39;s"),
+                     "hostname with apostrophe or script tags is safely placed in meta tag and never interpolated into JS")
     }
 }

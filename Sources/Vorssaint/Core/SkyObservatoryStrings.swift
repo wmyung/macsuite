@@ -116,7 +116,15 @@ struct SkyObservatoryStrings {
 
     func idleLabel(_ timeout: SkyObservatoryIdleTimeout, language: AppLanguage) -> String {
         if timeout == .off { return idleOff }
-        let mins = timeout.rawValue / 60
+        let secs = timeout.rawValue
+        if secs >= 3600 {
+            let hours = secs / 3600
+            if language == .ko {
+                return "\(hours)시간"
+            }
+            return hours == 1 ? "1 hour" : "\(hours) hours"
+        }
+        let mins = secs / 60
         return language == .ko ? "\(mins)분" : "\(mins) min"
     }
 

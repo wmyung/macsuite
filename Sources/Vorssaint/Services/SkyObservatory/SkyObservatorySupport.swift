@@ -164,6 +164,12 @@ enum SkyObservatoryIdleTimeout: Int, CaseIterable, Codable, Identifiable {
     case tenMinutes = 600
     case fifteenMinutes = 900
     case thirtyMinutes = 1800
+    case oneHour = 3600
+    case twoHours = 7200
+    case threeHours = 10800
+    case sixHours = 21600
+    case twelveHours = 43200
+    case twentyFourHours = 86400
 
     var id: Int { rawValue }
 }

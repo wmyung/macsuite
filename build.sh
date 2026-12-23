@@ -700,6 +700,7 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Display/DisplayRotationSupport.swift
         Sources/Vorssaint/Services/Display/VirtualDisplaySupport.swift
         Sources/Vorssaint/Services/Display/TailscaleDisplaySupport.swift
+        Sources/Vorssaint/Services/Display/TailscaleRemoteSupport.swift
         Sources/Vorssaint/Services/Archive/ArchiveManagerSupport.swift
         Sources/Vorssaint/Core/DisplayModeStrings.swift
         Sources/Vorssaint/Services/Bluetooth/BluetoothAudioSupport.swift

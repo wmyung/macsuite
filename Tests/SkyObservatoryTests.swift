@@ -75,6 +75,52 @@ enum SkyObservatoryTests {
         suite.expect(clean.screenSaverIdleSeconds == SkyObservatoryIdleTimeout.fiveMinutes.rawValue,
                      "unrecognized idle timeout falls back to 5 minutes")
 
+        // Extended screen saver idle timeout range: 1 minute through 24 hours
+        let allTimeouts = SkyObservatoryIdleTimeout.allCases
+        suite.expect(allTimeouts.contains(.oneMinute)
+                     && allTimeouts.contains(.oneHour)
+                     && allTimeouts.contains(.twoHours)
+                     && allTimeouts.contains(.threeHours)
+                     && allTimeouts.contains(.sixHours)
+                     && allTimeouts.contains(.twelveHours)
+                     && allTimeouts.contains(.twentyFourHours),
+                     "SkyObservatoryIdleTimeout spans 1 minute up to 24 hours")
+        var dayIdleCfg = SkyObservatoryConfig()
+        dayIdleCfg.screenSaverIdleSeconds = SkyObservatoryIdleTimeout.twentyFourHours.rawValue
+        var oneHourIdleCfg = SkyObservatoryConfig()
+        oneHourIdleCfg.screenSaverIdleSeconds = SkyObservatoryIdleTimeout.oneHour.rawValue
+        suite.expect(dayIdleCfg.sanitized().screenSaverIdleSeconds == 86_400
+                     && oneHourIdleCfg.sanitized().screenSaverIdleSeconds == 3_600,
+                     "sanitized config preserves extended 1h-24h screen saver idle timeouts")
+        suite.expect(koSkyStrings.idleLabel(.oneMinute, language: .ko) == "1분"
+                     && koSkyStrings.idleLabel(.oneHour, language: .ko) == "1시간"
+                     && koSkyStrings.idleLabel(.sixHours, language: .ko) == "6시간"
+                     && koSkyStrings.idleLabel(.twentyFourHours, language: .ko) == "24시간"
+                     && enSkyStrings.idleLabel(.oneHour, language: .enUS) == "1 hour"
+                     && enSkyStrings.idleLabel(.twentyFourHours, language: .enUS) == "24 hours",
+                     "idleLabel formats minute and hour presets cleanly in KO and EN")
+        suite.expect(!SkyObservatoryIdlePolicy.shouldActivateScreenSaver(
+            featureAvailable: true,
+            enabled: true,
+            idleSeconds: 86_399,
+            thresholdSeconds: SkyObservatoryIdleTimeout.twentyFourHours.rawValue,
+            isAlreadyActive: false,
+            isScreenLocked: false,
+            isDisplayAsleep: false,
+            isCleaningModeActive: false,
+            isRecordingActive: false
+        ) && SkyObservatoryIdlePolicy.shouldActivateScreenSaver(
+            featureAvailable: true,
+            enabled: true,
+            idleSeconds: 86_400,
+            thresholdSeconds: SkyObservatoryIdleTimeout.twentyFourHours.rawValue,
+            isAlreadyActive: false,
+            isScreenLocked: false,
+            isDisplayAsleep: false,
+            isCleaningModeActive: false,
+            isRecordingActive: false
+        ), "screen saver idle policy accurately activates at 24-hour (86400s) threshold")
+
         let nanLoc = SkyObservatoryLocation.custom(name: "NaN", latitude: .nan, longitude: .infinity)
         suite.expect(nanLoc.latitude == 37.5665 && nanLoc.longitude == 126.9780,
                      "non-finite coordinates fall back safely to Seoul")

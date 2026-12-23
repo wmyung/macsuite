@@ -13,6 +13,12 @@ struct TailscaleDisplayCardView: View {
 
     let strings: DisplayModeStrings
 
+    @State private var showWOLPanel: Bool = false
+    @State private var wolNameInput: String = ""
+    @State private var wolMACInput: String = ""
+    @State private var wolBroadcastInput: String = "255.255.255.255"
+    @State private var wolInputError: String?
+
     private var isKo: Bool { l10n.language == .ko }
 
     var body: some View {
@@ -94,8 +100,8 @@ struct TailscaleDisplayCardView: View {
                     symbol: "rectangle.on.rectangle",
                     title: strings.tailscaleDisplayModeLabel,
                     caption: isKo
-                        ? "확장 화면은 창을 태블릿으로 끌어 옮길 수 있고, 주 화면 복제는 현재 맥 화면을 그대로 보여줍니다."
-                        : "Extend lets you drag windows onto your tablet; Mirror duplicates your main Mac display."
+                        ? "원격 데스크톱은 다중 모니터 전환·키보드·오디오·파일 전송을 지원하고, 확장 보조 모니터는 창을 태블릿으로 끌어 옮길 수 있습니다."
+                        : "Remote Desktop provides full multi-display, keyboard, audio, and file control; Extend creates a virtual secondary monitor."
                 ) {
                     HStack(spacing: 4) {
                         ForEach(TailscaleDisplayMode.allCases) { mode in
@@ -199,8 +205,8 @@ struct TailscaleDisplayCardView: View {
                     symbol: "waveform.path.ecg",
                     title: strings.tailscaleDisplayQualityLabel,
                     caption: isKo
-                        ? "USB 직결·로컬 Wi-Fi에서는 선명/60fps, 저발열이나 외부 릴레이 환경에서는 절약을 권장합니다."
-                        : "Use Sharp/60fps on USB or local Wi-Fi, or Low Bandwidth for cooler thermals and relays."
+                        ? "Tailscale HTTPS 또는 USB 직결에서는 하드웨어 H.264(60–120fps)로 자동 가속되며, 일반 HTTP 환경에서는 JPEG로 자동 전환됩니다."
+                        : "Tailscale HTTPS and USB Direct automatically accelerate via hardware H.264 (60–120fps), falling back cleanly to JPEG on plain HTTP."
                 ) {
                     Picker("", selection: Binding(
                         get: { service.quality },
@@ -211,15 +217,15 @@ struct TailscaleDisplayCardView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 210)
+                    .frame(width: 230)
                 }
 
                 SettingsRow(
                     symbol: "hand.tap",
                     title: strings.tailscaleDisplayRemoteInputLabel,
                     caption: isKo
-                        ? "기본값 꺼짐(보기 전용). 켜면 태블릿 터치·S펜·애플펜슬·마우스로 이 화면을 직접 조작할 수 있습니다."
-                        : "Off by default (view-only). When enabled, touch, stylus, and mouse input are clamped to this display."
+                        ? "켜면 원격 브라우저의 마우스·트랙패드·키보드·한글 입력·터치·펜으로 Mac을 제어합니다. 연결 해제 시 눌린 키를 자동 해제합니다."
+                        : "Allows remote mouse, virtual trackpad, keyboard, IME text, touch, and stylus input. Auto-releases held keys on disconnect."
                 ) {
                     Toggle("", isOn: Binding(
                         get: { service.allowRemoteInput },
@@ -227,6 +233,53 @@ struct TailscaleDisplayCardView: View {
                     ))
                     .labelsHidden()
                 }
+
+                if service.connectionMode == .tailscaleOnly {
+                    SettingsRow(
+                        symbol: "lock.shield",
+                        title: strings.tailscaleRemoteHTTPSLabel,
+                        caption: isKo
+                            ? "Tailscale MagicDNS 인증서(*.ts.net)로 HTTPS/WSS를 자동 구성해 브라우저에서 하드웨어 H.264(60–120fps)와 클립보드 API를 활성화합니다."
+                            : "Automatically provisions Tailscale MagicDNS TLS (*.ts.net) for zero-warning HTTPS/WSS, hardware H.264 WebCodecs, and clipboard API."
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { service.preferTailscaleHTTPS },
+                            set: { service.setPreferTailscaleHTTPS($0) }
+                        ))
+                        .labelsHidden()
+                    }
+                }
+
+                SettingsRow(
+                    symbol: "speaker.wave.2",
+                    title: strings.tailscaleRemoteAudioLabel,
+                    caption: isKo
+                        ? "원격 브라우저 상단 🔊 버튼을 켜면 Mac 시스템 소리를 저지연 스테레오로 함께 들을 수 있습니다."
+                        : "Streams Mac system audio in low-latency stereo when the remote browser unmutes 🔊."
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { service.streamAudioEnabled },
+                        set: { service.setStreamAudioEnabled($0) }
+                    ))
+                    .labelsHidden()
+                }
+
+                SettingsRow(
+                    symbol: "doc.on.clipboard",
+                    title: strings.tailscaleRemoteClipboardLabel,
+                    caption: isKo
+                        ? "연결된 브라우저와 텍스트 클립보드를 양방향 동기화합니다. 1Password 등 암호 관리자 항목은 자동으로 제외됩니다."
+                        : "Syncs text clipboard bidirectionally with the connected browser while automatically excluding password-manager concealed items."
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { service.clipboardSyncEnabled },
+                        set: { service.setClipboardSyncEnabled($0) }
+                    ))
+                    .labelsHidden()
+                }
+
+                Divider()
+                wakeOnLANPanel
 
                 if service.connectionMode == .usbAndroid || !service.usbDevices.isEmpty {
                     Divider()
@@ -358,14 +411,29 @@ struct TailscaleDisplayCardView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
+                    let activeModeLabel: String = {
+                        switch service.displayMode {
+                        case .remoteDesktop: return isKo ? "원격 데스크톱" : "Remote Desktop"
+                        case .extend: return isKo ? "보조 모니터" : "Secondary Monitor"
+                        case .mirror: return isKo ? "화면 복제" : "Mirror"
+                        }
+                    }()
                     Text(service.isRunning
                          ? (isKo
-                            ? "\(service.displayMode == .mirror ? "화면 복제" : "보조 모니터") 활성화됨 (\(service.activeWidth)×\(service.activeHeight))"
-                            : "\(service.displayMode == .mirror ? "Mirror" : "Secondary Monitor") Active (\(service.activeWidth)×\(service.activeHeight))")
-                         : (isKo ? "태블릿 · 다른 기기를 USB/무선 보조 모니터로 연결" : "Use Android tablet, iPad, or PC as USB/Wi-Fi monitor"))
+                            ? "\(activeModeLabel) 활성화됨 (\(service.activeWidth)×\(service.activeHeight))"
+                            : "\(activeModeLabel) Active (\(service.activeWidth)×\(service.activeHeight))")
+                         : (isKo ? "브라우저 원격 데스크톱 · USB/무선 보조 모니터" : "Browser Remote Desktop & Secondary Monitor"))
                         .font(.callout.weight(.semibold))
+                    if service.isRunning && service.activeTLSDomain != nil {
+                        Text("HTTPS")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.blue)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.12), in: Capsule())
+                    }
                     if let client = service.connectedClientInfo {
-                        Text("\(client) · \(service.liveFPS)fps")
+                        Text("\(client) · \(service.liveFPS)fps · \(service.activeCodecBadge)")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 7)
@@ -387,11 +455,28 @@ struct TailscaleDisplayCardView: View {
                 }
                 .controlSize(.regular)
             } else {
-                Button(service.isStarting ? (isKo ? "시작 중…" : "Starting…") : (isKo ? "보조 모니터 시작" : "Start Monitor")) {
-                    service.start()
+                HStack(spacing: 6) {
+                    if service.displayMode != .remoteDesktop {
+                        Button(isKo ? "원격 데스크톱" : "Remote Desktop") {
+                            service.startRemoteDesktop()
+                        }
+                        .controlSize(.regular)
+                        .disabled(service.isStarting)
+                    }
+                    Button(service.isStarting
+                           ? (isKo ? "시작 중…" : "Starting…")
+                           : (service.displayMode == .remoteDesktop
+                              ? (isKo ? "원격 데스크톱 시작" : "Start Remote Desktop")
+                              : (isKo ? "보조 모니터 시작" : "Start Monitor"))) {
+                        if service.displayMode == .remoteDesktop {
+                            service.startRemoteDesktop()
+                        } else {
+                            service.start()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(service.isStarting || (!service.isSupported && service.displayMode == .extend))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(service.isStarting || (!service.isSupported && service.displayMode == .extend))
             }
         }
     }
@@ -488,9 +573,40 @@ struct TailscaleDisplayCardView: View {
                     }
                 }
 
+                if service.availableDisplays.count > 1 {
+                    HStack(spacing: 6) {
+                        Text(isKo ? "송출 모니터:" : "Stream Display:")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        ForEach(service.availableDisplays) { disp in
+                            let selected = service.extendedDisplayID == disp.displayID
+                            Button {
+                                service.switchCapturedDisplay(to: disp.displayID)
+                            } label: {
+                                Text("\(disp.name) (\(disp.width)×\(disp.height))")
+                                    .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(selected ? Color.accentColor : Color.secondary.opacity(0.12))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if let dropNotice = service.lastFileDropNotice {
+                    Label(dropNotice, systemImage: "arrow.down.doc.fill")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.blue)
+                }
+
                 Text(isKo
-                     ? "팁: iPad/iPhone Safari에서 ‘공유 → 홈 화면에 추가’하면 주소창 없는 진짜 풀스크린 보조 모니터로 쓸 수 있습니다."
-                     : "Tip: On iPad/iPhone Safari, use Share → Add to Home Screen for true distraction-free fullscreen.")
+                     ? "팁: 원격 브라우저에서 파일을 끌어다 놓으면 이 Mac 다운로드 폴더로 전송되며, 상단 HUD에서 트랙패드·키보드·오디오·클립보드·모니터 전환을 바로 제어할 수 있습니다."
+                     : "Tip: Drag and drop files into the browser to upload to Downloads, and use the top HUD for trackpad, keyboard, audio, clipboard, and monitor switching.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -499,5 +615,82 @@ struct TailscaleDisplayCardView: View {
         }
         .padding(10)
         .background(Color.accentColor.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var wakeOnLANPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "power.circle")
+                    .foregroundStyle(Color.accentColor)
+                Text(strings.tailscaleRemoteWOLLabel)
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button(showWOLPanel ? (isKo ? "접기" : "Hide") : (isKo ? "열기" : "Manage")) {
+                    showWOLPanel.toggle()
+                }
+                .controlSize(.small)
+            }
+
+            if showWOLPanel || !service.wolTargets.isEmpty {
+                ForEach(service.wolTargets) { target in
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(target.name)
+                                .font(.caption.weight(.semibold))
+                            Text("\(target.macAddress) · \(target.broadcastIP)")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(isKo ? "깨우기" : "Wake") {
+                            service.sendWakeOnLAN(macAddress: target.macAddress, broadcastIP: target.broadcastIP)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        Button {
+                            service.removeWOLTarget(id: target.id)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(6)
+                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                }
+            }
+
+            if showWOLPanel {
+                HStack(spacing: 6) {
+                    TextField(isKo ? "기기 이름 (예: 거실 PC)" : "Device name", text: $wolNameInput)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 140)
+                    TextField("AA:BB:CC:DD:EE:FF", text: $wolMACInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.caption, design: .monospaced))
+                    TextField("255.255.255.255", text: $wolBroadcastInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(maxWidth: 130)
+                    Button(isKo ? "추가" : "Add") {
+                        if service.addWOLTarget(name: wolNameInput, macAddress: wolMACInput, broadcastIP: wolBroadcastInput) {
+                            wolNameInput = ""
+                            wolMACInput = ""
+                            wolInputError = nil
+                        } else {
+                            wolInputError = isKo
+                                ? "유효한 MAC 주소(예: AA:BB:CC:DD:EE:FF)를 입력해 주세요."
+                                : "Enter a valid MAC address (e.g. AA:BB:CC:DD:EE:FF)."
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                if let err = wolInputError {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
     }
 }

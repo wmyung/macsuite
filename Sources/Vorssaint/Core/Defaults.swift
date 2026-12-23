@@ -1112,6 +1112,10 @@ enum DefaultsKey {
     static let tailscaleDisplayOrientation = "tailscaleDisplayOrientation"
     static let tailscaleDisplayUSBAutoConnect = "tailscaleDisplayUSBAutoConnect"
     static let tailscaleDisplayUSBTargetSerial = "tailscaleDisplayUSBTargetSerial"
+    static let tailscaleRemotePreferHTTPS = "tailscaleRemotePreferHTTPS"
+    static let tailscaleRemoteStreamAudio = "tailscaleRemoteStreamAudio"
+    static let tailscaleRemoteClipboardSync = "tailscaleRemoteClipboardSync"
+    static let tailscaleRemoteWOLTargets = "tailscaleRemoteWOLTargets"
 
     // Bluetooth Audio Quick Connect & Mic Lock
     static let bluetoothAudioMicLock = "bluetoothAudioMicLock"
@@ -2383,6 +2387,9 @@ enum Defaults {
         DefaultsKey.tailscaleDisplayOrientation: "landscape",
         DefaultsKey.tailscaleDisplayUSBAutoConnect: false,
         DefaultsKey.tailscaleDisplayUSBTargetSerial: "",
+        DefaultsKey.tailscaleRemotePreferHTTPS: true,
+        DefaultsKey.tailscaleRemoteStreamAudio: true,
+        DefaultsKey.tailscaleRemoteClipboardSync: true,
         DefaultsKey.telegramStorageChatID: "",
         DefaultsKey.telegramStorageChunkMB: 18,
         DefaultsKey.telegramStorageEncryptByDefault: false,

@@ -34,6 +34,10 @@ struct DisplayModeStrings {
     let tailscaleDisplayQualityLabel: String
     let tailscaleDisplayRemoteInputLabel: String
     let tailscaleDisplayUSBAutoConnectLabel: String
+    let tailscaleRemoteHTTPSLabel: String
+    let tailscaleRemoteAudioLabel: String
+    let tailscaleRemoteClipboardLabel: String
+    let tailscaleRemoteWOLLabel: String
 
     init(
         pageTitle: String,
@@ -57,15 +61,19 @@ struct DisplayModeStrings {
         virtualRefreshRateLabel: String = "Virtual Refresh Rate",
         virtualSleepProtectLabel: String = "Disconnect on Sleep & Reconnect on Wake",
         virtualHiDPIMirrorLabel: String = "Crisp HiDPI Mirroring",
-        tailscaleDisplaySectionTitle: String = "Tablet & Secondary Monitor (USB · Wi-Fi · Tailscale)",
+        tailscaleDisplaySectionTitle: String = "Remote Desktop & Secondary Monitor (Tailscale · Wi-Fi · USB)",
         tailscaleDisplayConnectionModeLabel: String = "Connection Transport",
         tailscaleDisplayModeLabel: String = "Display Mode",
         tailscaleDisplayOrientationLabel: String = "Orientation",
         tailscaleDisplayPresetLabel: String = "Device / Resolution Preset",
         tailscaleDisplayPlacementLabel: String = "Monitor Position",
         tailscaleDisplayQualityLabel: String = "Stream Quality",
-        tailscaleDisplayRemoteInputLabel: String = "Remote Touch & Stylus Input",
-        tailscaleDisplayUSBAutoConnectLabel: String = "Auto-Connect Android Tablet over USB"
+        tailscaleDisplayRemoteInputLabel: String = "Allow Remote Control (Mouse, Keyboard, Touch & Stylus)",
+        tailscaleDisplayUSBAutoConnectLabel: String = "Auto-Connect Android Tablet over USB",
+        tailscaleRemoteHTTPSLabel: String = "Tailscale HTTPS (Hardware 60–120fps H.264)",
+        tailscaleRemoteAudioLabel: String = "Stream Mac System Audio",
+        tailscaleRemoteClipboardLabel: String = "Bidirectional Clipboard Sync",
+        tailscaleRemoteWOLLabel: String = "Wake-on-LAN (Wake Sleeping Devices)"
     ) {
         self.pageTitle = pageTitle
         self.hubDescription = hubDescription
@@ -97,6 +105,10 @@ struct DisplayModeStrings {
         self.tailscaleDisplayQualityLabel = tailscaleDisplayQualityLabel
         self.tailscaleDisplayRemoteInputLabel = tailscaleDisplayRemoteInputLabel
         self.tailscaleDisplayUSBAutoConnectLabel = tailscaleDisplayUSBAutoConnectLabel
+        self.tailscaleRemoteHTTPSLabel = tailscaleRemoteHTTPSLabel
+        self.tailscaleRemoteAudioLabel = tailscaleRemoteAudioLabel
+        self.tailscaleRemoteClipboardLabel = tailscaleRemoteClipboardLabel
+        self.tailscaleRemoteWOLLabel = tailscaleRemoteWOLLabel
     }
 }
 
@@ -126,15 +138,19 @@ extension FeatureStrings {
                 virtualRefreshRateLabel: "가상 디스플레이 주사율",
                 virtualSleepProtectLabel: "잠자기 시 자동 분리 · 깨어나면 재연결",
                 virtualHiDPIMirrorLabel: "선명한 HiDPI 미러링",
-                tailscaleDisplaySectionTitle: "태블릿 · 보조 모니터 (Android USB · Wi-Fi · Tailscale)",
+                tailscaleDisplaySectionTitle: "원격 데스크톱 · 보조 모니터 (Tailscale · Wi-Fi · USB)",
                 tailscaleDisplayConnectionModeLabel: "연결 방식",
                 tailscaleDisplayModeLabel: "화면 모드",
                 tailscaleDisplayOrientationLabel: "화면 방향",
                 tailscaleDisplayPresetLabel: "기기 · 해상도 프리셋",
                 tailscaleDisplayPlacementLabel: "보조 모니터 배치 위치",
                 tailscaleDisplayQualityLabel: "전송 화질 · 프레임",
-                tailscaleDisplayRemoteInputLabel: "원격 터치 · 펜 · 마우스 입력 허용",
-                tailscaleDisplayUSBAutoConnectLabel: "USB 태블릿 연결 시 자동 시작"
+                tailscaleDisplayRemoteInputLabel: "원격 제어 허용 (마우스 · 키보드 · 터치 · 펜)",
+                tailscaleDisplayUSBAutoConnectLabel: "USB 태블릿 연결 시 자동 시작",
+                tailscaleRemoteHTTPSLabel: "Tailscale HTTPS 자동 암호화 (하드웨어 H.264)",
+                tailscaleRemoteAudioLabel: "Mac 시스템 오디오 함께 전송",
+                tailscaleRemoteClipboardLabel: "양방향 클립보드 동기화",
+                tailscaleRemoteWOLLabel: "Wake-on-LAN (잠든 기기 원격 깨우기)"
             )
         case .ja:
             return DisplayModeStrings(

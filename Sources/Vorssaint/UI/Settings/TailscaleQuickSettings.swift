@@ -270,26 +270,34 @@ struct TailscaleQuickSettings: View {
 
                 Divider()
                 HStack(spacing: 10) {
-                    Image(systemName: "ipad.and.iphone")
+                    Image(systemName: "desktopcomputer.and.macbook")
                         .foregroundStyle(tailscaleDisplay.isRunning ? Color.green : Color.accentColor)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isKo ? "Tailscale 보조 모니터 (iPad · iPhone · Mac · Windows)" : "Tailscale Secondary Monitor (iPad · iPhone · Mac · Windows)")
+                        Text(isKo ? "Tailscale 원격 데스크톱 · 보조 모니터 (60–120fps 브라우저)" : "Tailscale Remote Desktop & Monitor (60–120fps Browser)")
                             .font(.callout.weight(.medium))
                         Text(tailscaleDisplay.isRunning
                              ? (isKo
-                                ? "실행 중 (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight)) · QR 스캔 또는 브라우저 주소로 즉시 연결"
-                                : "Active (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight)) · Ready via QR or browser URL")
+                                ? "실행 중 (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight) · \(tailscaleDisplay.activeCodecBadge)) · QR 스캔 또는 브라우저 주소로 즉시 원격 제어"
+                                : "Active (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight) · \(tailscaleDisplay.activeCodecBadge)) · Ready via QR or browser URL")
                              : (isKo
-                                ? "Tailscale로 연결된 아이패드·아이폰·다른 맥북·윈도우 기기를 별도 앱 설치 없이 무선 보조 모니터로 확장합니다."
-                                : "Use any Tailscale-connected iPad, iPhone, Mac, or Windows device as a wireless extended monitor with zero client install."))
+                                ? "별도 앱 설치 없이 스마트폰·태블릿·PC 브라우저로 이 Mac을 60–120fps 하드웨어 H.264 원격 제어하거나 무선 보조 모니터로 확장합니다."
+                                : "Control this Mac from any phone, tablet, or desktop browser at 60–120fps hardware H.264 with audio, clipboard, file drop, and Wake-on-LAN."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
+                    if !tailscaleDisplay.isRunning {
+                        Button(isKo ? "원격 시작" : "Start Remote") {
+                            tailscaleDisplay.startRemoteDesktop()
+                            (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.displayMode))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
                     Button(tailscaleDisplay.isRunning
                            ? (isKo ? "QR · 제어" : "QR / Control")
-                           : (isKo ? "보조 모니터 열기" : "Open Monitor")) {
+                           : (isKo ? "상세 설정" : "Configure")) {
                         (NSApp.delegate as? AppDelegate)?.openSettings(to: FeatureSettingsDestination(.displayMode))
                     }
                     .buttonStyle(.bordered)

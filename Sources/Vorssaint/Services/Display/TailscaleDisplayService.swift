@@ -2,12 +2,14 @@
 // Copyright (C) 2026 MacSuite Contributors
 
 import AppKit
+import AudioToolbox
 import CoreGraphics
 import CoreMedia
 import CSystemBridge
 import Darwin
 import Foundation
 import ImageIO
+import IOKit.pwr_mgt
 import Network
 import ScreenCaptureKit
 import UniformTypeIdentifiers
@@ -47,6 +49,11 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     @Published private(set) var usbDevices: [TailscaleDisplayUSBDevice] = []
     @Published private(set) var activeUSBForwardSerial: String?
     @Published private(set) var isOpeningUSBViewer: Bool = false
+    @Published private(set) var activeCodecBadge: String = "JPEG"
+    @Published private(set) var activeTLSDomain: String?
+    @Published private(set) var availableDisplays: [TailscaleRemoteDisplayDescriptor] = []
+    @Published private(set) var lastFileDropNotice: String?
+    @Published private(set) var wolTargets: [TailscaleRemoteWakeOnLAN.SavedTarget] = []
 
     @Published var connectionMode: TailscaleDisplayConnectionMode = .tailscaleOnly
     @Published var displayMode: TailscaleDisplayMode = .extend
@@ -56,7 +63,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     @Published var quality: TailscaleDisplayQuality = .balanced
     @Published var usbAutoConnectEnabled: Bool = false
     @Published var usbTargetSerial: String = ""
-    /// Default OFF: host user must explicitly opt in to allow remote touch/mouse clicks on the secondary monitor.
+    @Published var preferTailscaleHTTPS: Bool = true
+    @Published var streamAudioEnabled: Bool = true
+    @Published var clipboardSyncEnabled: Bool = true
+    /// Default OFF for secondary monitor; Remote Desktop quick-start enables it when Accessibility is granted.
     @Published var allowRemoteInput: Bool = false
 
     // MARK: - Internal State
@@ -72,7 +82,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     private var httpListener: NWListener?
     private var wsListener: NWListener?
+    private var activeTLSIdentity: TailscaleRemoteTLSManager.LoadedIdentity?
     private var statsTimer: Timer?
+    private var clipboardTimer: Timer?
+    private var lastObservedPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var usbWatchTimer: Timer?
     private var screenObserver: NSObjectProtocol?
     private let usbQueue = DispatchQueue(label: "com.wmyung.macsuite.ts-display.usb", qos: .utility)
@@ -82,6 +95,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     // Capture & cross-queue mirror state (guarded strictly by streamLock — never cross-queue sync)
     private let streamLock = NSLock()
     private var scStream: SCStream?
+    private var h264Encoder: TailscaleRemoteH264Encoder?
     private var encodeInFlight: Bool = false
     private var currentQualityProfile: TailscaleDisplayQuality = .balanced
     private var currentAllowInput: Bool = false
@@ -90,9 +104,17 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     private var lockedSessionToken: String = ""
     private var lockedIsRunning: Bool = false
     private var lockedHasAuthenticatedClient: Bool = false
+    private var lockedClientSupportsWebCodecs: Bool = false
+    private var lockedForceJPEG: Bool = false
+    private var lockedClientAudioEnabled: Bool = false
+    private var lockedStreamAudioEnabled: Bool = true
+    private var lockedClipboardSyncEnabled: Bool = true
+    private var lockedDisplayMode: TailscaleDisplayMode = .extend
+    private var lockedAvailableDisplays: [TailscaleRemoteDisplayDescriptor] = []
     private var lockedClientViewport: (w: Int, h: Int, dpr: Double)?
     private var lockedMouseButtonsDown: UInt8 = 0
     private var lockedLastMousePoint: CGPoint?
+    private var lockedHeldKeyCodes: Set<CGKeyCode> = []
     private var frameSequence: UInt32 = 0
     private var lastAckedSequence: UInt32 = 0
     private var lastSentFrameTime: CFAbsoluteTime = 0
@@ -103,14 +125,21 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     private var activeClientConnection: NWConnection?
     private var activeClientID: UUID?
     private var activeClientPeerIP: String?
+    private var displayWakeAssertionID: IOPMAssertionID = 0
+    private var lastClientKeyframeRequestTime: CFAbsoluteTime = 0
+    private var activeUploadCount: Int = 0
+    private var audioSendsInFlight: Int = 0
+    private var consecutiveH264Failures: Int = 0 // owned exclusively by encodeQueue
     private var rateLimiter = TailscaleDisplayRateLimiter()
     private var expectedHostIP: String = ""
+    private var expectedHostNames: [String] = []
+    private var expectedUseTLS: Bool = false
     private var expectedConnectionMode: TailscaleDisplayConnectionMode = .tailscaleOnly
     private var expectedHTTPPort: UInt16 = 0
     private var expectedWSPort: UInt16 = 0
     private var cachedHostName: String = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
 
-    private static let maxInFlightUnackedFrames: UInt32 = 3
+    private static let maxInFlightUnackedFrames: UInt32 = 4
 
     private override init() {
         super.init()
@@ -129,13 +158,21 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         quality = TailscaleDisplayQuality.sanitized(d.string(forKey: DefaultsKey.tailscaleDisplayQuality))
         usbAutoConnectEnabled = d.bool(forKey: DefaultsKey.tailscaleDisplayUSBAutoConnect)
         usbTargetSerial = d.string(forKey: DefaultsKey.tailscaleDisplayUSBTargetSerial) ?? ""
+        preferTailscaleHTTPS = (d.object(forKey: DefaultsKey.tailscaleRemotePreferHTTPS) as? Bool) ?? true
+        streamAudioEnabled = (d.object(forKey: DefaultsKey.tailscaleRemoteStreamAudio) as? Bool) ?? true
+        clipboardSyncEnabled = (d.object(forKey: DefaultsKey.tailscaleRemoteClipboardSync) as? Bool) ?? true
+        wolTargets = TailscaleRemoteWakeOnLAN.decodeTargets(d.data(forKey: DefaultsKey.tailscaleRemoteWOLTargets))
         let dims = selectedPreset.dimensions(orientation: orientation)
         activeWidth = dims.width
         activeHeight = dims.height
         streamLock.withLock {
             currentQualityProfile = quality
+            lockedStreamAudioEnabled = streamAudioEnabled
+            lockedClipboardSyncEnabled = clipboardSyncEnabled
+            lockedDisplayMode = displayMode
         }
         adbPath = Self.resolveADBPath()
+        refreshAvailableDisplays()
         if usbAutoConnectEnabled {
             startUSBWatchTimer()
         }
@@ -214,6 +251,197 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
     }
 
+    /// One-click launcher for full Remote Desktop mode.
+    /// Auto-enables remote mouse/keyboard ONLY on encrypted Tailscale or local USB loopback transports;
+    /// plaintext LAN (.localWiFi) always requires explicit opt-in via the remote input toggle.
+    func startRemoteDesktop() {
+        DispatchQueue.main.async {
+            if self.displayMode != .remoteDesktop {
+                self.displayMode = .remoteDesktop
+                UserDefaults.standard.set(TailscaleDisplayMode.remoteDesktop.rawValue, forKey: DefaultsKey.tailscaleDisplayMode)
+            }
+            if self.connectionMode != .localWiFi && CGPreflightPostEventAccess() && !self.allowRemoteInput {
+                self.allowRemoteInput = true
+                self.hasAccessibilityPermission = true
+                self.streamLock.withLock { self.currentAllowInput = true }
+            }
+            if self.isRunning || self.isStarting {
+                self.stopOnMain()
+            }
+            self.startOnMain()
+        }
+    }
+
+    func setPreferTailscaleHTTPS(_ enabled: Bool) {
+        guard preferTailscaleHTTPS != enabled else { return }
+        let wasRunning = isRunning
+        preferTailscaleHTTPS = enabled
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.tailscaleRemotePreferHTTPS)
+        if wasRunning && connectionMode == .tailscaleOnly {
+            stopOnMain()
+            startOnMain()
+        }
+    }
+
+    func setStreamAudioEnabled(_ enabled: Bool) {
+        streamAudioEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.tailscaleRemoteStreamAudio)
+        streamLock.withLock {
+            lockedStreamAudioEnabled = enabled
+        }
+        if isRunning {
+            updateCaptureStreamConfiguration()
+        }
+    }
+
+    func setClipboardSyncEnabled(_ enabled: Bool) {
+        clipboardSyncEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.tailscaleRemoteClipboardSync)
+        streamLock.withLock {
+            lockedClipboardSyncEnabled = enabled
+        }
+        if enabled && isRunning && connectedClientInfo != nil {
+            startClipboardWatcher()
+        } else {
+            stopClipboardWatcher()
+        }
+    }
+
+    func addWOLTarget(name: String, macAddress: String, broadcastIP: String) -> Bool {
+        guard let normalized = TailscaleRemoteWakeOnLAN.normalizeMAC(macAddress) else { return false }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBcast = broadcastIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveBcast = TailscaleRemoteWakeOnLAN.isValidIPv4(cleanBcast) ? cleanBcast : "255.255.255.255"
+        let item = TailscaleRemoteWakeOnLAN.SavedTarget(
+            name: cleanName.isEmpty ? normalized : String(cleanName.prefix(40)),
+            macAddress: normalized,
+            broadcastIP: effectiveBcast
+        )
+        wolTargets.removeAll { $0.macAddress == normalized }
+        wolTargets.insert(item, at: 0)
+        if wolTargets.count > 12 {
+            wolTargets = Array(wolTargets.prefix(12))
+        }
+        if let data = TailscaleRemoteWakeOnLAN.encodeTargets(wolTargets) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.tailscaleRemoteWOLTargets)
+        }
+        return true
+    }
+
+    func removeWOLTarget(id: UUID) {
+        wolTargets.removeAll { $0.id == id }
+        if let data = TailscaleRemoteWakeOnLAN.encodeTargets(wolTargets) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.tailscaleRemoteWOLTargets)
+        }
+    }
+
+    func sendWakeOnLAN(macAddress: String, broadcastIP: String = "255.255.255.255") {
+        let isKo = L10n.shared.language == .ko
+        let res = TailscaleRemoteWakeOnLAN.sendMagicPacket(macAddress: macAddress, broadcastIP: broadcastIP)
+        switch res {
+        case .success(let normalized):
+            lastError = nil
+            statusNote = isKo
+                ? "Wake-on-LAN 매직 패킷을 전송했습니다 (\(normalized))."
+                : "Sent Wake-on-LAN magic packet to \(normalized)."
+        case .failure(let err):
+            lastError = err.localizedDescription
+        }
+    }
+
+    func refreshAvailableDisplays() {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return }
+        let mainID = CGMainDisplayID()
+        let activeIDs = Array(ids.prefix(Int(count)))
+        var list: [TailscaleRemoteDisplayDescriptor] = []
+        var extIndex = 1
+        for did in activeIDs {
+            let bounds = CGDisplayBounds(did)
+            guard bounds.width > 0, bounds.height > 0 else { continue }
+            let isMain = (did == mainID)
+            let isBuiltIn = CGDisplayIsBuiltin(did) != 0
+            let isVirtual = VirtualDisplayIdentity.isMacSuiteVirtualDisplay(
+                vendor: CGDisplayVendorNumber(did),
+                model: CGDisplayModelNumber(did),
+                serial: CGDisplaySerialNumber(did)
+            )
+            let name: String
+            if isVirtual {
+                name = L10n.shared.language == .ko ? "가상 디스플레이" : "Virtual Display"
+            } else if isBuiltIn {
+                name = L10n.shared.language == .ko ? "내장 디스플레이" : "Built-in Display"
+            } else {
+                name = L10n.shared.language == .ko ? "외장 모니터 \(extIndex)" : "External Display \(extIndex)"
+                extIndex += 1
+            }
+            list.append(TailscaleRemoteDisplayDescriptor(
+                displayID: did,
+                name: name,
+                width: Int(bounds.width.rounded()),
+                height: Int(bounds.height.rounded()),
+                isMain: isMain,
+                isBuiltIn: isBuiltIn,
+                isVirtual: isVirtual
+            ))
+        }
+        streamLock.withLock {
+            self.lockedAvailableDisplays = list
+        }
+        DispatchQueue.main.async {
+            self.availableDisplays = list
+        }
+    }
+
+    func switchCapturedDisplay(to displayID: CGDirectDisplayID) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.switchCapturedDisplay(to: displayID)
+            }
+            return
+        }
+        guard isRunning, displayID != 0 else { return }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success,
+              ids.prefix(Int(count)).contains(displayID) else { return }
+        let bounds = CGDisplayBounds(displayID)
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let gen = sessionGeneration
+
+        releaseHeldHostMouseButtons()
+        releaseHeldHostKeys()
+
+        let oldStream: SCStream? = streamLock.withLock {
+            let s = scStream
+            scStream = nil
+            currentExtendedDisplayID = displayID
+            encodeInFlight = false
+            return s
+        }
+        encodeQueue.async { [weak self] in
+            self?.h264Encoder?.invalidate()
+        }
+        extendedDisplayID = displayID
+        activeWidth = Int(bounds.width.rounded())
+        activeHeight = Int(bounds.height.rounded())
+        refreshAvailableDisplays()
+
+        let startNew = { [weak self] in
+            guard let self, self.sessionGeneration == gen, self.isRunning else { return }
+            self.startCaptureStream(displayID: displayID, generation: gen)
+            self.broadcastConfigToActiveClient(allowInput: self.allowRemoteInput)
+        }
+        if let oldStream {
+            oldStream.stopCapture { _ in
+                DispatchQueue.main.async(execute: startNew)
+            }
+        } else {
+            startNew()
+        }
+    }
+
     func stop() {
         if Thread.isMainThread {
             stopOnMain()
@@ -226,10 +454,19 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     func setConnectionMode(_ mode: TailscaleDisplayConnectionMode) {
         guard connectionMode != mode else { return }
-        let wasRunning = isRunning
+        let wasActive = isRunning || isStarting
         connectionMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.tailscaleDisplayConnectionMode)
-        if wasRunning {
+        // Never silently carry an active remote-control grant into plaintext LAN (.localWiFi).
+        if mode == .localWiFi && allowRemoteInput {
+            allowRemoteInput = false
+            streamLock.withLock { currentAllowInput = false }
+            netQueue.async { [weak self] in
+                self?.releaseHeldHostMouseButtons()
+                self?.releaseHeldHostKeys()
+            }
+        }
+        if wasActive {
             stopOnMain()
             startOnMain()
         }
@@ -237,10 +474,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     func setDisplayMode(_ mode: TailscaleDisplayMode) {
         guard displayMode != mode else { return }
-        let wasRunning = isRunning
+        let wasActive = isRunning || isStarting
         displayMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.tailscaleDisplayMode)
-        if wasRunning {
+        if wasActive {
             stopOnMain()
             startOnMain()
         }
@@ -409,7 +646,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             currentAllowInput = enabled
         }
         if !enabled {
-            releaseHeldHostMouseButtons()
+            netQueue.async { [weak self] in
+                self?.releaseHeldHostMouseButtons()
+                self?.releaseHeldHostKeys()
+            }
         }
         broadcastConfigToActiveClient(allowInput: enabled)
     }
@@ -439,10 +679,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         lastError = nil
         statusNote = nil
 
-        guard isSupported || displayMode == .mirror else {
+        guard isSupported || displayMode == .mirror || displayMode == .remoteDesktop else {
             lastError = isKo
-                ? "이 macOS 버전에서는 가상 보조 모니터 API를 사용할 수 없습니다. 주 화면 복제 모드를 사용해 주세요."
-                : "Virtual display API is unavailable on this macOS version. Try Mirror Main Display mode."
+                ? "이 macOS 버전에서는 가상 보조 모니터 API를 사용할 수 없습니다. 원격 데스크톱 또는 주 화면 복제 모드를 사용해 주세요."
+                : "Virtual display API is unavailable on this macOS version. Try Remote Desktop or Mirror Main Display mode."
             return
         }
 
@@ -457,22 +697,29 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
         let requestedConnMode = connectionMode
         let requestedDisplayMode = displayMode
+        let wantHTTPS = (requestedConnMode == .tailscaleOnly) && preferTailscaleHTTPS
 
         isStarting = true
         sessionGeneration &+= 1
         let gen = sessionGeneration
         let token = TailscaleDisplaySecurity.generateSessionToken()
         sessionToken = token
-        cachedHostName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        cachedHostName = TailscaleDiscovery.localComputerName()
+        activeTLSDomain = nil
+        activeCodecBadge = "JPEG"
+        lastFileDropNotice = nil
         streamLock.withLock {
             lockedSessionGeneration = gen
             lockedSessionToken = token
             lockedIsRunning = false
             lockedHasAuthenticatedClient = false
+            lockedClientSupportsWebCodecs = false
+            lockedForceJPEG = false
+            lockedClientAudioEnabled = false
             lockedClientViewport = nil
         }
 
-        // Resolve bind IP according to selected transport mode off main thread.
+        // Resolve bind IP and optional Tailscale MagicDNS TLS certificate off main thread.
         netQueue.async { [weak self] in
             guard let self else { return }
             let resolvedIP: String?
@@ -483,6 +730,11 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 resolvedIP = Self.resolveActivePrivateLANIPv4()
             case .usbAndroid:
                 resolvedIP = "127.0.0.1"
+            }
+
+            var loadedTLS: TailscaleRemoteTLSManager.LoadedIdentity?
+            if resolvedIP != nil && wantHTTPS {
+                loadedTLS = TailscaleRemoteTLSManager.loadTailscaleTLSIdentitySync()
             }
 
             DispatchQueue.main.async {
@@ -511,8 +763,11 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                     self.localLANIPv4 = bindIP
                 }
                 self.activeBindIPv4 = bindIP
+                self.activeTLSIdentity = loadedTLS
+                self.activeTLSDomain = loadedTLS?.domain
                 self.continueStartWithVerifiedIP(
                     bindIP,
+                    tlsIdentity: loadedTLS,
                     connectionMode: requestedConnMode,
                     displayMode: requestedDisplayMode,
                     token: token,
@@ -525,30 +780,40 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     private func continueStartWithVerifiedIP(
         _ bindIP: String,
+        tlsIdentity: TailscaleRemoteTLSManager.LoadedIdentity?,
         connectionMode activeConnMode: TailscaleDisplayConnectionMode,
         displayMode activeDispMode: TailscaleDisplayMode,
         token: String,
         generation gen: UInt64,
         isKo: Bool
     ) {
-        // 1. Start HTTP & WebSocket listeners bound strictly to the chosen interface IP.
-        startNetworkListeners(bindIP: bindIP, connectionMode: activeConnMode, generation: gen) { [weak self] result in
+        // 1. Start HTTP(S) & WebSocket(WSS) listeners bound strictly to the chosen interface IP.
+        startNetworkListeners(
+            bindIP: bindIP,
+            tlsIdentity: tlsIdentity,
+            connectionMode: activeConnMode,
+            generation: gen
+        ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.sessionGeneration == gen else { return }
                 switch result {
                 case .failure(let msg):
                     self.isStarting = false
                     self.lastError = msg.localizedDescription
+                    self.activeTLSIdentity = nil
+                    self.activeTLSDomain = nil
                     self.stopNetworkListeners()
                 case .success(let ports):
                     self.httpPort = ports.httpPort
                     self.wsPort = ports.wsPort
 
                     let targetDisplayID: CGDirectDisplayID
-                    if activeDispMode == .mirror {
+                    if activeDispMode == .mirror || activeDispMode == .remoteDesktop {
                         let mainID = CGMainDisplayID()
                         guard mainID != 0 else {
                             self.isStarting = false
+                            self.activeTLSIdentity = nil
+                            self.activeTLSDomain = nil
                             self.stopNetworkListeners()
                             self.lastError = isKo ? "주 디스플레이를 찾지 못했습니다." : "Could not locate primary display."
                             return
@@ -568,6 +833,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                             targetHeight: self.activeHeight
                         ) else {
                             self.isStarting = false
+                            self.activeTLSIdentity = nil
+                            self.activeTLSDomain = nil
                             self.stopNetworkListeners()
                             self.lastError = isKo
                                 ? "확장 가상 모니터를 생성하지 못했습니다."
@@ -582,15 +849,19 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                         self.currentExtendedDisplayID = targetDisplayID
                         self.currentQualityProfile = self.quality
                         self.currentAllowInput = self.allowRemoteInput
+                        self.lockedDisplayMode = activeDispMode
                         self.lockedIsRunning = true
                         self.frameSequence = 0
                         self.lastAckedSequence = 0
                     }
 
+                    let useTLS = (tlsIdentity != nil)
+                    let displayHost = tlsIdentity?.domain ?? bindIP
                     let urlStr = TailscaleDisplaySecurity.connectionURLString(
-                        tailscaleIP: bindIP,
+                        host: displayHost,
                         httpPort: ports.httpPort,
-                        token: token
+                        token: token,
+                        useTLS: useTLS
                     )
                     self.connectionURL = urlStr
                     self.qrCodeImage = activeConnMode == .usbAndroid
@@ -602,19 +873,26 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                         )
                     self.isStarting = false
                     self.isRunning = true
+                    self.refreshAvailableDisplays()
                     switch activeConnMode {
                     case .tailscaleOnly:
-                        self.statusNote = isKo
-                            ? "QR 코드를 스캔하거나 연결 주소를 열면 바로 보조 모니터가 표시됩니다."
-                            : "Scan the QR code or open the URL on any Tailscale device."
+                        if let domain = tlsIdentity?.domain {
+                            self.statusNote = isKo
+                                ? "Tailscale HTTPS(\(domain)) 활성화 · 브라우저에서 하드웨어 60–120fps H.264 원격 제어가 가능합니다."
+                                : "Tailscale HTTPS (\(domain)) active · Hardware 60–120fps WebCodecs H.264 enabled in any browser."
+                        } else {
+                            self.statusNote = isKo
+                                ? "QR 코드를 스캔하거나 연결 주소를 열면 브라우저에서 바로 연결됩니다."
+                                : "Scan the QR code or open the URL on any Tailscale device."
+                        }
                     case .localWiFi:
                         self.statusNote = isKo
                             ? "같은 Wi-Fi의 태블릿(Android/iPad)·PC에서 QR을 스캔하거나 주소를 여세요."
                             : "Scan the QR code or open the URL on any tablet/PC on the same Wi-Fi."
                     case .usbAndroid:
                         self.statusNote = isKo
-                            ? "USB 직결 준비 완료. 아래 ‘태블릿에서 바로 열기 (USB)’를 누르면 자동 연결됩니다."
-                            : "USB Direct ready. Click Open on Tablet (USB) below to tunnel and launch automatically."
+                            ? "USB 직결 준비 완료 (127.0.0.1 하드웨어 H.264 지원). ‘태블릿에서 바로 열기 (USB)’를 눌러 보세요."
+                            : "USB Direct ready (127.0.0.1 hardware H.264 supported). Click Open on Tablet (USB) below."
                     }
 
                     self.installScreenObserver()
@@ -657,13 +935,15 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
         statsTimer?.invalidate()
         statsTimer = nil
+        stopClipboardWatcher()
         if let obs = screenObserver {
             NotificationCenter.default.removeObserver(obs)
             screenObserver = nil
         }
 
-        // Step 0: Release any held remote mouse buttons before tearing down.
+        // Step 0: Release any held remote mouse buttons & keyboard keys before tearing down.
         releaseHeldHostMouseButtons()
+        releaseHeldHostKeys()
 
         // Step 1: Stop ScreenCaptureKit BEFORE destroying the virtual display.
         let streamToStop: SCStream? = streamLock.withLock {
@@ -674,9 +954,17 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             lockedSessionToken = ""
             lockedIsRunning = false
             lockedHasAuthenticatedClient = false
+            lockedClientSupportsWebCodecs = false
+            lockedForceJPEG = false
+            lockedClientAudioEnabled = false
             lockedClientViewport = nil
             encodeInFlight = false
             return s
+        }
+        encodeQueue.async { [weak self] in
+            self?.h264Encoder?.invalidate()
+            self?.h264Encoder = nil
+            self?.consecutiveH264Failures = 0
         }
         if let streamToStop {
             let sem = DispatchSemaphore(value: 0)
@@ -686,8 +974,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             _ = sem.wait(timeout: .now() + 1.0)
         }
 
-        // Step 2: Close WebSocket & HTTP listeners and remove any USB adb reverse rules.
+        // Step 2: Close WebSocket & HTTP listeners, release ephemeral TLS keychain, and remove USB adb reverse rules.
         stopNetworkListeners()
+        activeTLSIdentity = nil
+        activeTLSDomain = nil
         cleanupUSBPortForwards()
 
         // Step 3: Destroy the secondary CGVirtualDisplay handle.
@@ -708,6 +998,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         connectedClientInfo = nil
         clientViewportSize = nil
         liveFPS = 0
+        activeCodecBadge = "JPEG"
+        lastFileDropNotice = nil
         statusNote = nil
         DisplayModeService.shared.refresh()
     }
@@ -914,9 +1206,24 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     }
 
     private func makeStreamConfiguration(displayWidth: Int, displayHeight: Int) -> SCStreamConfiguration {
-        let (profile, vp) = streamLock.withLock { (currentQualityProfile, lockedClientViewport) }
-        let clientPxW = vp.map { Int((Double($0.w) * min(2.0, max(1.0, $0.dpr))).rounded()) }
-        let clientPxH = vp.map { Int((Double($0.h) * min(2.0, max(1.0, $0.dpr))).rounded()) }
+        let (profile, vp, useH264, wantAudio) = streamLock.withLock {
+            (
+                currentQualityProfile,
+                lockedClientViewport,
+                lockedClientSupportsWebCodecs && !lockedForceJPEG,
+                lockedStreamAudioEnabled && lockedClientAudioEnabled
+            )
+        }
+        let clientPxW = vp.flatMap { info -> Int? in
+            let safeW = max(1, min(16_384, info.w))
+            let safeDPR = info.dpr.isFinite ? min(2.0, max(1.0, info.dpr)) : 1.0
+            return Int((Double(safeW) * safeDPR).rounded())
+        }
+        let clientPxH = vp.flatMap { info -> Int? in
+            let safeH = max(1, min(16_384, info.h))
+            let safeDPR = info.dpr.isFinite ? min(2.0, max(1.0, info.dpr)) : 1.0
+            return Int((Double(safeH) * safeDPR).rounded())
+        }
         let dims = TailscaleDisplayGeometry.streamEncodeDimensions(
             displayWidth: displayWidth,
             displayHeight: displayHeight,
@@ -927,10 +1234,17 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         let cfg = SCStreamConfiguration()
         cfg.width = dims.width
         cfg.height = dims.height
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(profile.targetFPS))
+        let fps = useH264 ? profile.h264TargetFPS : profile.targetFPS
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(15, fps)))
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         cfg.showsCursor = true
-        cfg.queueDepth = 3
+        cfg.queueDepth = 4
+        if #available(macOS 13.0, *) {
+            cfg.capturesAudio = wantAudio
+            cfg.excludesCurrentProcessAudio = false
+            cfg.sampleRate = 48_000
+            cfg.channelCount = 2
+        }
         return cfg
     }
 
@@ -940,6 +1254,9 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         let stream = SCStream(filter: filter, configuration: cfg, delegate: self)
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
+            if #available(macOS 13.0, *) {
+                try? stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: captureQueue)
+            }
         } catch {
             DispatchQueue.main.async {
                 guard self.sessionGeneration == generation else { return }
@@ -988,6 +1305,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
     private func startNetworkListeners(
         bindIP: String,
+        tlsIdentity: TailscaleRemoteTLSManager.LoadedIdentity?,
         connectionMode: TailscaleDisplayConnectionMode,
         generation: UInt64,
         completion: @escaping (Result<(httpPort: UInt16, wsPort: UInt16), Error>) -> Void
@@ -1002,10 +1320,17 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             }
 
             self.expectedHostIP = bindIP
+            if let domain = tlsIdentity?.domain {
+                self.expectedHostNames = [domain, bindIP]
+                self.expectedUseTLS = true
+            } else {
+                self.expectedHostNames = [bindIP]
+                self.expectedUseTLS = false
+            }
             self.expectedConnectionMode = connectionMode
             self.rateLimiter = TailscaleDisplayRateLimiter()
 
-            // 1. WebSocket Listener (native Apple NWProtocolWebSocket)
+            // 1. WebSocket Listener (native Apple NWProtocolWebSocket, optional TLS for wss://)
             let wsOptions = NWProtocolWebSocket.Options()
             wsOptions.autoReplyPing = true
             wsOptions.maximumMessageSize = 262_144
@@ -1016,8 +1341,9 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 let origin = headers.first(where: { $0.name.lowercased() == "origin" })?.value
                 let validOrigin = TailscaleDisplaySecurity.isValidWebSocketOrigin(
                     origin,
-                    expectedHost: self.expectedHostIP,
-                    expectedHTTPPort: self.expectedHTTPPort
+                    expectedHosts: self.expectedHostNames,
+                    expectedHTTPPort: self.expectedHTTPPort,
+                    useTLS: self.expectedUseTLS
                 )
                 guard validOrigin else {
                     return NWProtocolWebSocket.Response(status: .reject, subprotocol: nil, additionalHeaders: nil)
@@ -1025,13 +1351,20 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 return NWProtocolWebSocket.Response(status: .accept, subprotocol: nil, additionalHeaders: nil)
             }
 
-            let wsParams = NWParameters.tcp
+            let wsParams: NWParameters
+            let httpParams: NWParameters
+            if let tlsIdentity {
+                wsParams = NWParameters(tls: TailscaleRemoteTLSManager.makeTLSOptions(identity: tlsIdentity.nwIdentity), tcp: NWProtocolTCP.Options())
+                httpParams = NWParameters(tls: TailscaleRemoteTLSManager.makeTLSOptions(identity: tlsIdentity.nwIdentity), tcp: NWProtocolTCP.Options())
+            } else {
+                wsParams = NWParameters.tcp
+                httpParams = NWParameters.tcp
+            }
             wsParams.allowLocalEndpointReuse = true
             wsParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(ipv4), port: .any)
             wsParams.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
 
-            // 2. HTTP Listener
-            let httpParams = NWParameters.tcp
+            // 2. HTTP(S) Listener
             httpParams.allowLocalEndpointReuse = true
             httpParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(ipv4), port: .any)
 
@@ -1097,22 +1430,52 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
     }
 
+    private func releaseDisplayWakeAssertionOnNetQueue() {
+        if displayWakeAssertionID != 0 {
+            IOPMAssertionRelease(displayWakeAssertionID)
+            displayWakeAssertionID = 0
+        }
+    }
+
+    private func cleanupStaleUploadTempFiles() {
+        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: downloadsDir,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-3600)
+        for item in items where item.lastPathComponent.hasPrefix(".macsuite-upload-") && item.pathExtension == "tmp" {
+            let mod = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if mod < cutoff {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+    }
+
     private func stopNetworkListeners() {
         netQueue.sync {
+            releaseHeldHostMouseButtons()
+            releaseHeldHostKeys()
+            releaseDisplayWakeAssertionOnNetQueue()
             activeClientConnection?.cancel()
             activeClientConnection = nil
             activeClientID = nil
             activeClientPeerIP = nil
+            audioSendsInFlight = 0
             httpListener?.cancel()
             httpListener = nil
             wsListener?.cancel()
             wsListener = nil
+            expectedHostIP = ""
+            expectedHostNames = []
+            expectedUseTLS = false
             expectedHTTPPort = 0
             expectedWSPort = 0
         }
     }
 
-    // MARK: - HTTP Connection Handler (netQueue)
+    // MARK: - HTTP(S) Connection Handler (netQueue)
 
     private func handleNewHTTPConnection(_ conn: NWConnection) {
         let peerIP = Self.peerIPAddress(from: conn.endpoint)
@@ -1148,10 +1511,12 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 if let data, !data.isEmpty {
                     buffer.append(data)
                 }
-                if buffer.range(of: headerDelimiter) != nil {
+                if let range = buffer.range(of: headerDelimiter) {
                     completed = true
                     timeoutItem.cancel()
-                    self.processHTTPRequest(buffer, conn: conn)
+                    let headerData = Data(buffer[..<range.lowerBound])
+                    let initialBody = Data(buffer[range.upperBound...])
+                    self.processHTTPRequest(headerData: headerData, initialBody: initialBody, peerIP: peerIP, conn: conn)
                     return
                 }
                 if error != nil || isComplete || buffer.count >= maxHeaderBytes {
@@ -1171,8 +1536,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         readMore()
     }
 
-    private func processHTTPRequest(_ data: Data, conn: NWConnection) {
-        guard let requestText = String(data: data, encoding: .utf8) else {
+    private func processHTTPRequest(headerData: Data, initialBody: Data, peerIP: String, conn: NWConnection) {
+        guard let requestText = String(data: headerData, encoding: .utf8) else {
             conn.cancel()
             return
         }
@@ -1188,24 +1553,23 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
         let method = String(parts[0])
         let rawPath = String(parts[1])
-        guard method == "GET" else {
-            sendHTTPResponse(conn: conn, status: "405 Method Not Allowed", contentType: "text/plain; charset=utf-8", body: Data("Method Not Allowed".utf8))
-            return
-        }
-        var hostHeader: String?
+
+        var headers: [String: String] = [:]
+        var hasDuplicateContentLength = false
         for line in lines.dropFirst() {
             if line.isEmpty { break }
             if let colon = line.firstIndex(of: ":") {
                 let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-                if key == "host" {
-                    hostHeader = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                    break
+                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if key == "content-length" && headers[key] != nil {
+                    hasDuplicateContentLength = true
                 }
+                headers[key] = val
             }
         }
         guard TailscaleDisplaySecurity.isValidHostHeader(
-            hostHeader,
-            expectedHost: expectedHostIP,
+            headers["host"],
+            expectedHosts: expectedHostNames,
             expectedPort: expectedHTTPPort
         ) else {
             sendHTTPResponse(conn: conn, status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden Host".utf8))
@@ -1213,16 +1577,48 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
 
         let pathOnly = rawPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? "/"
+
+        if method == "POST" && pathOnly == "/upload" {
+            handleFileUploadRequest(
+                headers: headers,
+                hasDuplicateContentLength: hasDuplicateContentLength,
+                initialBody: initialBody,
+                peerIP: peerIP,
+                conn: conn
+            )
+            return
+        }
+
+        guard method == "GET" else {
+            sendHTTPResponse(conn: conn, status: "405 Method Not Allowed", contentType: "text/plain; charset=utf-8", body: Data("Method Not Allowed".utf8))
+            return
+        }
+
         switch pathOnly {
         case "/", "/index.html":
             let (w, h) = currentDisplayDimensions()
+            let nonce = TailscaleDisplaySecurity.generateCSPNonce()
             let body = TailscaleDisplayWebClient.indexHTML(
                 wsPort: expectedWSPort,
                 hostName: cachedHostName,
                 displayWidth: w,
-                displayHeight: h
+                displayHeight: h,
+                scriptNonce: nonce,
+                useTLS: expectedUseTLS
             )
-            sendHTTPResponse(conn: conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: body)
+            let wsScheme = expectedUseTLS ? "wss" : "ws"
+            let wsSources = expectedHostNames
+                .filter { !$0.isEmpty }
+                .map { "\(wsScheme)://\($0):\(expectedWSPort)" }
+                .joined(separator: " ")
+            let csp = "default-src 'self'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' \(wsSources); frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            sendHTTPResponse(
+                conn: conn,
+                status: "200 OK",
+                contentType: "text/html; charset=utf-8",
+                body: body,
+                contentSecurityPolicy: csp
+            )
         case "/manifest.json":
             let body = TailscaleDisplayWebClient.manifestJSON(hostName: cachedHostName)
             sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/manifest+json; charset=utf-8", body: body)
@@ -1231,19 +1627,217 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         }
     }
 
-    private func sendHTTPResponse(conn: NWConnection, status: String, contentType: String, body: Data) {
-        let header = """
-        HTTP/1.1 \(status)\r
-        Content-Type: \(contentType)\r
-        Content-Length: \(body.count)\r
-        Cache-Control: no-store\r
-        Referrer-Policy: no-referrer\r
-        X-Content-Type-Options: nosniff\r
-        X-Frame-Options: DENY\r
-        Connection: close\r
-        \r
+    private func handleFileUploadRequest(
+        headers: [String: String],
+        hasDuplicateContentLength: Bool,
+        initialBody: Data,
+        peerIP: String,
+        conn: NWConnection
+    ) {
+        if let origin = headers["origin"] {
+            let validOrigin = TailscaleDisplaySecurity.isValidWebSocketOrigin(
+                origin,
+                expectedHosts: expectedHostNames,
+                expectedHTTPPort: expectedHTTPPort,
+                useTLS: expectedUseTLS
+            )
+            guard validOrigin else {
+                sendJSONHTTPResponse(conn: conn, status: "403 Forbidden", payload: ["ok": false, "error": "Invalid origin"])
+                return
+            }
+        }
+        if rateLimiter.isLockedOut(ip: peerIP) {
+            sendJSONHTTPResponse(conn: conn, status: "429 Too Many Requests", payload: ["ok": false, "error": "Too many attempts"])
+            return
+        }
+        let expectedToken = streamLock.withLock { self.lockedIsRunning ? self.lockedSessionToken : "" }
+        guard let providedToken = headers["x-ms-token"],
+              TailscaleDisplaySecurity.constantTimeEqual(providedToken, expectedToken) else {
+            _ = rateLimiter.recordFailure(ip: peerIP)
+            sendJSONHTTPResponse(conn: conn, status: "401 Unauthorized", payload: ["ok": false, "error": "Unauthorized"])
+            return
+        }
+        rateLimiter.recordSuccess(ip: peerIP)
 
-        """
+        guard !hasDuplicateContentLength, headers["transfer-encoding"] == nil else {
+            sendJSONHTTPResponse(conn: conn, status: "400 Bad Request", payload: ["ok": false, "error": "Unsupported transfer encoding"])
+            return
+        }
+        guard let lenStr = headers["content-length"], let contentLength = Int(lenStr), contentLength >= 0 else {
+            sendJSONHTTPResponse(conn: conn, status: "411 Length Required", payload: ["ok": false, "error": "Missing Content-Length"])
+            return
+        }
+        guard contentLength <= TailscaleRemoteFileDropSupport.maxUploadBytes else {
+            sendJSONHTTPResponse(conn: conn, status: "413 Payload Too Large", payload: ["ok": false, "error": "File exceeds 50 MB limit"])
+            return
+        }
+        guard initialBody.count <= contentLength else {
+            sendJSONHTTPResponse(conn: conn, status: "400 Bad Request", payload: ["ok": false, "error": "Body exceeds Content-Length"])
+            return
+        }
+        guard activeUploadCount < 2 else {
+            sendJSONHTTPResponse(conn: conn, status: "429 Too Many Requests", payload: ["ok": false, "error": "Too many concurrent uploads"])
+            return
+        }
+        cleanupStaleUploadTempFiles()
+
+        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+        } catch {
+            sendJSONHTTPResponse(conn: conn, status: "500 Internal Server Error", payload: ["ok": false, "error": "Cannot access Downloads"])
+            return
+        }
+
+        let rawFilename = headers["x-ms-filename"] ?? "remote-upload.bin"
+        let tempURL = downloadsDir.appendingPathComponent(".macsuite-upload-\(UUID().uuidString).tmp", isDirectory: false)
+        guard FileManager.default.createFile(atPath: tempURL.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let fileHandle = try? FileHandle(forWritingTo: tempURL) else {
+            try? FileManager.default.removeItem(at: tempURL)
+            sendJSONHTTPResponse(conn: conn, status: "500 Internal Server Error", payload: ["ok": false, "error": "Could not stage upload"])
+            return
+        }
+
+        activeUploadCount += 1
+        var received = 0
+        var finished = false
+        var inactivityTimeout: DispatchWorkItem?
+
+        func markUploadFinished() {
+            inactivityTimeout?.cancel()
+            inactivityTimeout = nil
+            if !finished {
+                finished = true
+                activeUploadCount = max(0, activeUploadCount - 1)
+            }
+        }
+
+        func cleanupAndFail(status: String, message: String) {
+            guard !finished else { return }
+            markUploadFinished()
+            try? fileHandle.close()
+            try? FileManager.default.removeItem(at: tempURL)
+            sendJSONHTTPResponse(conn: conn, status: status, payload: ["ok": false, "error": message])
+        }
+
+        func bumpInactivityTimeout() {
+            inactivityTimeout?.cancel()
+            let item = DispatchWorkItem {
+                cleanupAndFail(status: "408 Request Timeout", message: "Upload stalled")
+            }
+            inactivityTimeout = item
+            netQueue.asyncAfter(deadline: .now() + 30.0, execute: item)
+        }
+        bumpInactivityTimeout()
+
+        func finalizeUpload() {
+            guard !finished else { return }
+            markUploadFinished()
+            do {
+                try fileHandle.close()
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
+                var savedURL: URL?
+                for _ in 0..<32 {
+                    let candidate = TailscaleRemoteFileDropSupport.uniqueDestinationURL(filename: rawFilename, in: downloadsDir)
+                    do {
+                        try FileManager.default.moveItem(at: tempURL, to: candidate)
+                        savedURL = candidate
+                        break
+                    } catch let err as NSError where err.domain == NSCocoaErrorDomain && err.code == NSFileWriteFileExistsError {
+                        continue
+                    }
+                }
+                guard let destURL = savedURL else {
+                    try? FileManager.default.removeItem(at: tempURL)
+                    sendJSONHTTPResponse(conn: conn, status: "500 Internal Server Error", payload: ["ok": false, "error": "Could not save file"])
+                    return
+                }
+                let finalName = destURL.lastPathComponent
+                DispatchQueue.main.async { [weak self] in
+                    let isKo = L10n.shared.language == .ko
+                    self?.lastFileDropNotice = isKo
+                        ? "다운로드 폴더에 저장됨: \(finalName)"
+                        : "Saved to Downloads: \(finalName)"
+                }
+                sendJSONHTTPResponse(conn: conn, status: "200 OK", payload: ["ok": true, "name": finalName])
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                sendJSONHTTPResponse(conn: conn, status: "500 Internal Server Error", payload: ["ok": false, "error": "Failed to finalize upload"])
+            }
+        }
+
+        if !initialBody.isEmpty {
+            do {
+                try fileHandle.write(contentsOf: initialBody)
+                received += initialBody.count
+            } catch {
+                cleanupAndFail(status: "500 Internal Server Error", message: "Disk write error")
+                return
+            }
+        }
+        if received >= contentLength {
+            finalizeUpload()
+            return
+        }
+
+        func receiveChunk() {
+            guard !finished else { return }
+            let remaining = contentLength - received
+            if remaining <= 0 {
+                finalizeUpload()
+                return
+            }
+            conn.receive(minimumIncompleteLength: 1, maximumLength: min(65_536, remaining)) { data, _, isComplete, error in
+                guard !finished else { return }
+                if let data, !data.isEmpty {
+                    do {
+                        try fileHandle.write(contentsOf: data)
+                        received += data.count
+                        bumpInactivityTimeout()
+                    } catch {
+                        cleanupAndFail(status: "500 Internal Server Error", message: "Disk write error")
+                        return
+                    }
+                }
+                if received >= contentLength {
+                    finalizeUpload()
+                    return
+                }
+                if error != nil || isComplete {
+                    cleanupAndFail(status: "400 Bad Request", message: "Incomplete upload body")
+                    return
+                }
+                receiveChunk()
+            }
+        }
+
+        receiveChunk()
+    }
+
+    private func sendJSONHTTPResponse(conn: NWConnection, status: String, payload: [String: Any]) {
+        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"ok\":false}".utf8)
+        sendHTTPResponse(conn: conn, status: status, contentType: "application/json; charset=utf-8", body: data)
+    }
+
+    private func sendHTTPResponse(
+        conn: NWConnection,
+        status: String,
+        contentType: String,
+        body: Data,
+        contentSecurityPolicy: String? = nil
+    ) {
+        var header = "HTTP/1.1 \(status)\r\n"
+        header += "Content-Type: \(contentType)\r\n"
+        header += "Content-Length: \(body.count)\r\n"
+        header += "Cache-Control: no-store\r\n"
+        header += "Referrer-Policy: no-referrer\r\n"
+        header += "X-Content-Type-Options: nosniff\r\n"
+        header += "X-Frame-Options: DENY\r\n"
+        if let csp = contentSecurityPolicy {
+            header += "Content-Security-Policy: \(csp)\r\n"
+        }
+        header += "Connection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
         conn.send(content: packet, completion: .contentProcessed { _ in
@@ -1282,18 +1876,27 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             case .failed, .cancelled:
                 authTimeout.cancel()
                 if self.activeClientID == connID {
+                    self.releaseDisplayWakeAssertionOnNetQueue()
                     self.activeClientConnection = nil
                     self.activeClientID = nil
                     self.activeClientPeerIP = nil
+                    self.audioSendsInFlight = 0
                     self.streamLock.withLock {
                         self.lockedHasAuthenticatedClient = false
+                        self.lockedClientSupportsWebCodecs = false
+                        self.lockedForceJPEG = false
+                        self.lockedClientAudioEnabled = false
                         self.lockedClientViewport = nil
                     }
                     self.releaseHeldHostMouseButtons()
+                    self.releaseHeldHostKeys()
                     DispatchQueue.main.async {
+                        self.stopClipboardWatcher()
                         self.connectedClientInfo = nil
                         self.clientViewportSize = nil
                         self.liveFPS = 0
+                        self.activeCodecBadge = "JPEG"
+                        self.updateCaptureStreamConfiguration()
                     }
                 }
             default:
@@ -1376,37 +1979,82 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             authTimeout.cancel()
             rateLimiter.recordSuccess(ip: peerIP)
 
-            // Replace any previous active client cleanly so stale tabs don't accumulate.
+            // Replace any previous active client cleanly so stale tabs don't accumulate
+            // and release any mouse buttons/keys held by the previous client first.
             if let prev = activeClientConnection, activeClientID != connID {
+                releaseHeldHostMouseButtons()
+                releaseHeldHostKeys()
                 prev.cancel()
             }
             activeClientConnection = conn
             activeClientID = connID
             activeClientPeerIP = peerIP
+            audioSendsInFlight = 0
 
-            let vw = (obj["vw"] as? Int) ?? Int((obj["vw"] as? Double) ?? 0)
-            let vh = (obj["vh"] as? Int) ?? Int((obj["vh"] as? Double) ?? 0)
-            let dpr = (obj["dpr"] as? Double) ?? 1.0
+            let vw = TailscaleDisplaySecurity.parseBoundedInt(obj["vw"], min: 0, max: 16_384) ?? 0
+            let vh = TailscaleDisplaySecurity.parseBoundedInt(obj["vh"], min: 0, max: 16_384) ?? 0
+            let dpr = TailscaleDisplaySecurity.parseBoundedDouble(obj["dpr"], min: 1.0, max: 4.0) ?? 1.0
             let ua = (obj["ua"] as? String) ?? ""
+            let wantsWebCodecs = (obj["webcodecs"] as? Bool) ?? false
+            let wantsAudio = (obj["audio"] as? Bool) ?? false
 
-            let (allowIn, qual) = streamLock.withLock { () -> (Bool, TailscaleDisplayQuality) in
+            // Wake local display cleanly if the Mac screen was asleep when connecting remotely;
+            // reuse/track displayWakeAssertionID and release on disconnect/stop so assertions never leak.
+            var nextWakeID = self.displayWakeAssertionID
+            let wakeRes = IOPMAssertionDeclareUserActivity(
+                "MacSuite Remote Desktop" as CFString,
+                kIOPMUserActiveLocal,
+                &nextWakeID
+            )
+            if wakeRes == kIOReturnSuccess {
+                self.displayWakeAssertionID = nextWakeID
+            }
+
+            let (allowIn, qual, activeDispID, displaysList, isRemoteMode) = streamLock.withLock {
+                () -> (Bool, TailscaleDisplayQuality, CGDirectDisplayID, [TailscaleRemoteDisplayDescriptor], Bool) in
                 lockedHasAuthenticatedClient = true
+                lockedClientSupportsWebCodecs = wantsWebCodecs
+                lockedForceJPEG = false
+                lockedClientAudioEnabled = wantsAudio
                 if vw > 0 && vh > 0 {
                     lockedClientViewport = (vw, vh, dpr)
                 }
                 frameSequence = 0
                 lastAckedSequence = 0
-                return (currentAllowInput, currentQualityProfile)
+                return (
+                    currentAllowInput,
+                    currentQualityProfile,
+                    currentExtendedDisplayID,
+                    lockedAvailableDisplays,
+                    lockedDisplayMode == .remoteDesktop
+                )
             }
-            sendWSText(["type": "welcome", "allowInput": allowIn, "qualityLabel": Self.shortQualityBadge(qual)], on: conn)
+            encodeQueue.async { [weak self] in
+                self?.h264Encoder?.requestKeyframe()
+            }
+            let codecLabel = wantsWebCodecs ? "H.264" : "JPEG"
+            sendWSText([
+                "type": "welcome",
+                "allowInput": allowIn,
+                "defaultDirectInput": isRemoteMode,
+                "qualityLabel": Self.shortQualityBadge(qual),
+                "codec": codecLabel,
+                "activeDisplayID": activeDispID,
+                "displays": displaysList.map { $0.toJSONDictionary() },
+            ], on: conn)
 
             let deviceLabel = Self.friendlyClientLabel(userAgent: ua, peerIP: peerIP)
             DispatchQueue.main.async {
                 self.connectedClientInfo = deviceLabel
+                self.activeCodecBadge = wantsWebCodecs ? "H.264 (HW)" : "JPEG"
                 if vw > 0 && vh > 0 {
                     self.clientViewportSize = CGSize(width: vw, height: vh)
                 }
+                self.refreshAvailableDisplays()
                 self.updateCaptureStreamConfiguration()
+                if self.clipboardSyncEnabled {
+                    self.startClipboardWatcher()
+                }
             }
             return
         }
@@ -1415,7 +2063,7 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
         switch type {
         case "ack":
-            if let seq = (obj["seq"] as? UInt32) ?? (obj["seq"] as? Int).map({ UInt32(max(0, $0)) }) {
+            if let seq = TailscaleDisplaySecurity.parseExactUInt32(obj["seq"]) {
                 streamLock.withLock {
                     if seq > lastAckedSequence {
                         lastAckedSequence = seq
@@ -1423,9 +2071,9 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 }
             }
         case "viewport":
-            let vw = (obj["vw"] as? Int) ?? Int((obj["vw"] as? Double) ?? 0)
-            let vh = (obj["vh"] as? Int) ?? Int((obj["vh"] as? Double) ?? 0)
-            let dpr = (obj["dpr"] as? Double) ?? 1.0
+            let vw = TailscaleDisplaySecurity.parseBoundedInt(obj["vw"], min: 0, max: 16_384) ?? 0
+            let vh = TailscaleDisplaySecurity.parseBoundedInt(obj["vh"], min: 0, max: 16_384) ?? 0
+            let dpr = TailscaleDisplaySecurity.parseBoundedDouble(obj["dpr"], min: 1.0, max: 4.0) ?? 1.0
             if vw > 0 && vh > 0 {
                 streamLock.withLock {
                     lockedClientViewport = (vw, vh, dpr)
@@ -1436,8 +2084,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
                 }
             }
         case "fit":
-            let vw = (obj["vw"] as? Int) ?? Int((obj["vw"] as? Double) ?? 0)
-            let vh = (obj["vh"] as? Int) ?? Int((obj["vh"] as? Double) ?? 0)
+            let vw = TailscaleDisplaySecurity.parseBoundedInt(obj["vw"], min: 0, max: 16_384) ?? 0
+            let vh = TailscaleDisplaySecurity.parseBoundedInt(obj["vh"], min: 0, max: 16_384) ?? 0
             if let norm = TailscaleDisplayGeometry.normalizedViewportResolution(viewportWidth: vw, viewportHeight: vh) {
                 DispatchQueue.main.async {
                     self.clientViewportSize = CGSize(width: vw, height: vh)
@@ -1456,12 +2104,180 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 self.cycleQualityFromClient()
             }
+        case "keyframe":
+            let nowKF = CFAbsoluteTimeGetCurrent()
+            if nowKF - lastClientKeyframeRequestTime >= 0.5 {
+                lastClientKeyframeRequestTime = nowKF
+                encodeQueue.async { [weak self] in
+                    self?.h264Encoder?.requestKeyframe()
+                }
+            }
+        case "fallbackJPEG":
+            streamLock.withLock {
+                lockedForceJPEG = true
+            }
+            DispatchQueue.main.async {
+                self.activeCodecBadge = "JPEG"
+                self.updateCaptureStreamConfiguration()
+            }
+        case "switchDisplay":
+            if let did = TailscaleDisplaySecurity.parseExactUInt32(obj["displayID"]), did > 0 {
+                switchCapturedDisplay(to: did)
+            }
+        case "audio":
+            let enabled = (obj["enabled"] as? Bool) ?? false
+            streamLock.withLock {
+                lockedClientAudioEnabled = enabled
+            }
+            DispatchQueue.main.async {
+                self.updateCaptureStreamConfiguration()
+            }
+        case "clip_set":
+            let clipAllowed = streamLock.withLock { lockedClipboardSyncEnabled }
+            if clipAllowed,
+               let text = obj["text"] as? String,
+               !text.isEmpty,
+               text.utf8.count <= TailscaleRemoteFileDropSupport.maxClipboardBytes {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.clipboardSyncEnabled else { return }
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(text, forType: .string)
+                    self.lastObservedPasteboardChangeCount = pb.changeCount
+                }
+            }
+        case "clip_get":
+            DispatchQueue.main.async { [weak self] in
+                self?.pushClipboardToClient()
+            }
         case "ptr":
             handleRemotePointer(obj)
         case "scroll":
             handleRemoteScroll(obj)
+        case "key":
+            handleRemoteKey(obj)
+        case "text":
+            handleRemoteText(obj)
         default:
             break
+        }
+    }
+
+    private func handleRemoteKey(_ obj: [String: Any]) {
+        guard CGPreflightPostEventAccess() else { return }
+        guard let code = obj["code"] as? String,
+              let down = obj["down"] as? Bool,
+              let keyCode = TailscaleRemoteKeyboardSupport.macOSKeyCode(forBrowserCode: code) else {
+            return
+        }
+        let meta = (obj["meta"] as? Bool) ?? false
+        let ctrl = (obj["ctrl"] as? Bool) ?? false
+        let alt = (obj["alt"] as? Bool) ?? false
+        let shift = (obj["shift"] as? Bool) ?? false
+        let flags = TailscaleRemoteKeyboardSupport.eventFlags(meta: meta, ctrl: ctrl, alt: alt, shift: shift)
+
+        let allowedToPost: Bool = streamLock.withLock {
+            guard currentAllowInput, currentExtendedDisplayID != 0 else { return false }
+            if down {
+                if !lockedHeldKeyCodes.contains(keyCode) && lockedHeldKeyCodes.count >= 64 {
+                    return false
+                }
+                lockedHeldKeyCodes.insert(keyCode)
+            } else {
+                lockedHeldKeyCodes.remove(keyCode)
+            }
+            return true
+        }
+        guard allowedToPost else { return }
+
+        if let ev = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: down) {
+            ev.flags = flags
+            ev.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func handleRemoteText(_ obj: [String: Any]) {
+        let (allowed, extID) = streamLock.withLock { (currentAllowInput, currentExtendedDisplayID) }
+        guard allowed, extID != 0, CGPreflightPostEventAccess() else { return }
+        guard let raw = obj["text"] as? String,
+              let cleaned = TailscaleRemoteKeyboardSupport.sanitizeUnicodeInput(raw, maxUTF16Units: 64) else {
+            return
+        }
+        // macOS CGEventKeyboardSetUnicodeString caps each event to 20 UTF-16 code units;
+        // chunk along UnicodeScalar boundaries at max 16 units so Hangul & emoji surrogate pairs never split.
+        for var slice in TailscaleRemoteKeyboardSupport.utf16Chunks(from: cleaned, maxUnitsPerChunk: 16) {
+            if let downEv = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+               let upEv = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
+                downEv.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+                upEv.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+                downEv.post(tap: .cghidEventTap)
+                upEv.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    /// Synthesizes matching key-up events for any held remote keys on disconnect or input disable.
+    private func releaseHeldHostKeys() {
+        let held: [CGKeyCode] = streamLock.withLock {
+            let codes = Array(lockedHeldKeyCodes)
+            lockedHeldKeyCodes.removeAll()
+            return codes
+        }
+        guard !held.isEmpty, CGPreflightPostEventAccess() else { return }
+        for keyCode in held {
+            if let ev = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
+                ev.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    // MARK: - Bidirectional Clipboard Sync (Password-Manager Safe)
+
+    private func startClipboardWatcher() {
+        clipboardTimer?.invalidate()
+        lastObservedPasteboardChangeCount = NSPasteboard.general.changeCount
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.pollClipboardChanges()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        clipboardTimer = timer
+    }
+
+    private func stopClipboardWatcher() {
+        clipboardTimer?.invalidate()
+        clipboardTimer = nil
+    }
+
+    private func pollClipboardChanges() {
+        guard isRunning, clipboardSyncEnabled, connectedClientInfo != nil else { return }
+        let pb = NSPasteboard.general
+        let count = pb.changeCount
+        guard count != lastObservedPasteboardChangeCount else { return }
+        lastObservedPasteboardChangeCount = count
+        pushClipboardToClient()
+    }
+
+    private func pushClipboardToClient() {
+        guard isRunning, clipboardSyncEnabled else { return }
+        let pb = NSPasteboard.general
+        var allTypes: [NSPasteboard.PasteboardType] = pb.types ?? []
+        if let items = pb.pasteboardItems {
+            for item in items {
+                allTypes.append(contentsOf: item.types)
+            }
+        }
+        // Strictly refuse to transmit concealed / password-manager clipboard entries.
+        if allTypes.contains(where: { TailscaleRemoteKeyboardSupport.isConcealedPasteboardType($0.rawValue) }) {
+            return
+        }
+        guard let text = pb.string(forType: .string),
+              !text.isEmpty,
+              text.utf8.count <= TailscaleRemoteFileDropSupport.maxClipboardBytes else {
+            return
+        }
+        netQueue.async { [weak self] in
+            guard let self, let conn = self.activeClientConnection, conn.state == .ready else { return }
+            self.sendWSText(["type": "clip", "text": text], on: conn)
         }
     }
 
@@ -1486,23 +2302,27 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         switch kind {
         case "down":
             eventType = (btn == 2) ? .rightMouseDown : .leftMouseDown
-            streamLock.withLock {
-                lockedMouseButtonsDown |= bit
-                lockedLastMousePoint = point
-            }
         case "drag":
             eventType = (btn == 2) ? .rightMouseDragged : .leftMouseDragged
-            streamLock.withLock { lockedLastMousePoint = point }
         case "up":
             eventType = (btn == 2) ? .rightMouseUp : .leftMouseUp
-            streamLock.withLock {
-                lockedMouseButtonsDown &= ~bit
-                lockedLastMousePoint = point
-            }
         default:
             eventType = .mouseMoved
-            streamLock.withLock { lockedLastMousePoint = point }
         }
+        let stillAllowed: Bool = streamLock.withLock {
+            guard currentAllowInput, currentExtendedDisplayID == extID else { return false }
+            switch kind {
+            case "down":
+                lockedMouseButtonsDown |= bit
+            case "up":
+                lockedMouseButtonsDown &= ~bit
+            default:
+                break
+            }
+            lockedLastMousePoint = point
+            return true
+        }
+        guard stillAllowed else { return }
         if let ev = CGEvent(mouseEventSource: nil, mouseType: eventType, mouseCursorPosition: point, mouseButton: mouseButton) {
             ev.post(tap: .cghidEventTap)
         }
@@ -1532,8 +2352,8 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
         guard allowed, extID != 0, CGPreflightPostEventAccess() else { return }
         guard let nx = obj["nx"] as? Double,
               let ny = obj["ny"] as? Double else { return }
-        let dx = Int32(max(-120, min(120, (obj["dx"] as? Int) ?? 0)))
-        let dy = Int32(max(-120, min(120, (obj["dy"] as? Int) ?? 0)))
+        let dx = Int32(TailscaleDisplaySecurity.parseBoundedInt(obj["dx"], min: -120, max: 120) ?? 0)
+        let dy = Int32(TailscaleDisplaySecurity.parseBoundedInt(obj["dy"], min: -120, max: 120) ?? 0)
         let bounds = CGDisplayBounds(extID)
         guard let point = TailscaleDisplayInputMapper.clampedGlobalPoint(
             normalizedX: nx,
@@ -1551,14 +2371,29 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
     private func broadcastConfigToActiveClient(allowInput: Bool, quality: TailscaleDisplayQuality? = nil) {
         let qual = quality ?? self.quality
         let badge = Self.shortQualityBadge(qual)
+        let (displays, activeID, codecLabel) = streamLock.withLock {
+            (
+                lockedAvailableDisplays,
+                currentExtendedDisplayID,
+                (lockedClientSupportsWebCodecs && !lockedForceJPEG) ? "H.264" : "JPEG"
+            )
+        }
         netQueue.async { [weak self] in
             guard let self, let conn = self.activeClientConnection else { return }
-            self.sendWSText(["type": "config", "allowInput": allowInput, "qualityLabel": badge], on: conn)
+            self.sendWSText([
+                "type": "config",
+                "allowInput": allowInput,
+                "qualityLabel": badge,
+                "codec": codecLabel,
+                "activeDisplayID": activeID,
+                "displays": displays.map { $0.toJSONDictionary() },
+            ], on: conn)
         }
     }
 
     private static func shortQualityBadge(_ q: TailscaleDisplayQuality) -> String {
         switch q {
+        case .maxxing: return "120fps"
         case .balanced: return "균형 30"
         case .sharp: return "선명"
         case .smooth: return "60fps"
@@ -1813,6 +2648,10 @@ final class TailscaleDisplayService: NSObject, ObservableObject {
 
 extension TailscaleDisplayService: SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if #available(macOS 13.0, *), type == .audio {
+            handleAudioSampleBuffer(sampleBuffer, from: stream)
+            return
+        }
         guard type == .screen else { return }
 
         // Skip idle/blank/suspended frames immediately for ~0% idle CPU.
@@ -1826,7 +2665,7 @@ extension TailscaleDisplayService: SCStreamOutput, SCStreamDelegate {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
         let now = CFAbsoluteTimeGetCurrent()
-        let encodeSpec: (seq: UInt32, quality: Double)? = streamLock.withLock {
+        let encodeSpec: (seq: UInt32, profile: TailscaleDisplayQuality, useH264: Bool)? = streamLock.withLock {
             guard scStream === stream, lockedHasAuthenticatedClient, !encodeInFlight else { return nil }
             let unacked = frameSequence &- lastAckedSequence
             if unacked >= Self.maxInFlightUnackedFrames && (now - lastSentFrameTime) < 0.4 {
@@ -1834,11 +2673,11 @@ extension TailscaleDisplayService: SCStreamOutput, SCStreamDelegate {
             }
             encodeInFlight = true
             frameSequence &+= 1
-            return (frameSequence, currentQualityProfile.jpegQuality)
+            return (frameSequence, currentQualityProfile, lockedClientSupportsWebCodecs && !lockedForceJPEG)
         }
         guard let spec = encodeSpec else { return }
 
-        // Dispatch hardware JPEG encoding onto dedicated serial encodeQueue (never blocks captureQueue or MainActor).
+        // Dispatch hardware H.264 / JPEG encoding onto dedicated serial encodeQueue (never blocks captureQueue or MainActor).
         encodeQueue.async { [weak self] in
             guard let self else { return }
             defer {
@@ -1846,7 +2685,79 @@ extension TailscaleDisplayService: SCStreamOutput, SCStreamDelegate {
             }
 
             guard self.streamLock.withLock({ self.lockedHasAuthenticatedClient }) else { return }
+            let tsMs = UInt32(truncatingIfNeeded: UInt64(CFAbsoluteTimeGetCurrent() * 1000.0))
 
+            if spec.useH264 {
+                let encoder: TailscaleRemoteH264Encoder
+                if let existing = self.h264Encoder {
+                    encoder = existing
+                } else {
+                    let created = TailscaleRemoteH264Encoder { [weak self] seq, w, h, fts, isKey, avcC, payload in
+                        guard let self else { return }
+                        let packet = TailscaleRemoteH264Codec.encodeFrame(
+                            sequence: seq,
+                            width: UInt16(clamping: w),
+                            height: UInt16(clamping: h),
+                            timestampMs: fts,
+                            isKeyframe: isKey,
+                            avcC: avcC,
+                            payload: payload
+                        )
+                        self.netQueue.async { [weak self] in
+                            guard let self else { return }
+                            let canSend = self.streamLock.withLock {
+                                self.lockedHasAuthenticatedClient && self.lockedClientSupportsWebCodecs && !self.lockedForceJPEG
+                            }
+                            guard canSend, let conn = self.activeClientConnection, conn.state == .ready else { return }
+                            let meta = NWProtocolWebSocket.Metadata(opcode: .binary)
+                            let ctx = NWConnection.ContentContext(identifier: "ts-remote-h264", metadata: [meta])
+                            conn.send(content: packet, contentContext: ctx, isComplete: true, completion: .contentProcessed { _ in })
+                            self.streamLock.withLock {
+                                self.lastSentFrameTime = CFAbsoluteTimeGetCurrent()
+                                self.framesSentInWindow += 1
+                            }
+                        }
+                    }
+                    self.h264Encoder = created
+                    encoder = created
+                }
+
+                let asyncFailures = encoder.asyncFailureCount
+                if asyncFailures >= 3 {
+                    self.h264Encoder?.invalidate()
+                    self.h264Encoder = nil
+                    self.consecutiveH264Failures = 0
+                    self.streamLock.withLock { self.lockedForceJPEG = true }
+                    DispatchQueue.main.async {
+                        self.activeCodecBadge = "JPEG"
+                        self.updateCaptureStreamConfiguration()
+                        self.broadcastConfigToActiveClient(allowInput: self.allowRemoteInput)
+                    }
+                } else if encoder.encode(
+                    pixelBuffer: pixelBuffer,
+                    sequence: spec.seq,
+                    timestampMs: tsMs,
+                    bitrateBps: spec.profile.h264BitrateBps,
+                    targetFPS: spec.profile.h264TargetFPS
+                ) {
+                    self.consecutiveH264Failures = 0
+                    return
+                } else {
+                    self.consecutiveH264Failures += 1
+                    if self.consecutiveH264Failures >= 3 {
+                        self.h264Encoder?.invalidate()
+                        self.h264Encoder = nil
+                        self.streamLock.withLock { self.lockedForceJPEG = true }
+                        DispatchQueue.main.async {
+                            self.activeCodecBadge = "JPEG"
+                            self.updateCaptureStreamConfiguration()
+                            self.broadcastConfigToActiveClient(allowInput: self.allowRemoteInput)
+                        }
+                    }
+                }
+            }
+
+            // Automatic hardware JPEG fallback (non-SecureContext or unsupported decoder).
             var cgImageOut: CGImage?
             let vtStatus = VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &cgImageOut)
             guard vtStatus == noErr, let cgImage = cgImageOut else { return }
@@ -1859,12 +2770,11 @@ extension TailscaleDisplayService: SCStreamOutput, SCStreamDelegate {
                 nil
             ) else { return }
             let options: CFDictionary = [
-                kCGImageDestinationLossyCompressionQuality: spec.quality
+                kCGImageDestinationLossyCompressionQuality: spec.profile.jpegQuality
             ] as CFDictionary
             CGImageDestinationAddImage(dest, cgImage, options)
             guard CGImageDestinationFinalize(dest) else { return }
 
-            let tsMs = UInt32(truncatingIfNeeded: UInt64(CFAbsoluteTimeGetCurrent() * 1000.0))
             let packet = TailscaleDisplayFrameCodec.encodeFrame(
                 sequence: spec.seq,
                 width: UInt16(clamping: cgImage.width),
@@ -1883,6 +2793,141 @@ extension TailscaleDisplayService: SCStreamOutput, SCStreamDelegate {
                     self.framesSentInWindow += 1
                 }
             }
+        }
+    }
+
+    @available(macOS 13.0, *)
+    private func handleAudioSampleBuffer(_ sampleBuffer: CMSampleBuffer, from stream: SCStream) {
+        let wantsAudio = streamLock.withLock {
+            scStream === stream && lockedHasAuthenticatedClient && lockedStreamAudioEnabled && lockedClientAudioEnabled
+        }
+        guard wantsAudio,
+              CMSampleBufferDataIsReady(sampleBuffer),
+              let fmtDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else {
+            return
+        }
+        let asbd = asbdPtr.pointee
+        guard asbd.mFormatID == kAudioFormatLinearPCM,
+              (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0,
+              asbd.mBitsPerChannel == 32,
+              asbd.mSampleRate >= 8000 else {
+            return
+        }
+        let inChannels = Int(asbd.mChannelsPerFrame)
+        guard inChannels == 1 || inChannels == 2 else { return }
+        let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+        let maxBuffers = isNonInterleaved ? inChannels : 1
+        let ablList = AudioBufferList.allocate(maximumBuffers: maxBuffers)
+        defer { free(ablList.unsafeMutablePointer) }
+
+        var blockBuffer: CMBlockBuffer?
+        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer,
+            bufferListSizeNeededOut: nil,
+            bufferListOut: ablList.unsafeMutablePointer,
+            bufferListSize: AudioBufferList.sizeInBytes(maximumBuffers: maxBuffers),
+            blockBufferAllocator: nil,
+            blockBufferMemoryAllocator: nil,
+            flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+            blockBufferOut: &blockBuffer
+        )
+        guard status == noErr, ablList.count >= maxBuffers else { return }
+
+        let decimate = (Int(asbd.mSampleRate.rounded()) == 48_000) ? 2 : 1
+        let outSampleRate = UInt16(clamping: Int(asbd.mSampleRate.rounded()) / decimate)
+        guard outSampleRate >= 8000 else { return }
+
+        var pcmSamples: [Int16] = []
+        var hasNonZero = false
+        var outCh: UInt8 = UInt8(inChannels)
+
+        @inline(__always)
+        func toInt16(_ v: Float) -> Int16 {
+            let clamped = max(-1.0 as Float, min(1.0 as Float, v))
+            let scaled = Int32((clamped * 32767.0).rounded())
+            let s = Int16(clamping: scaled)
+            if s != 0 { hasNonZero = true }
+            return s
+        }
+
+        // Extend blockBuffer lifetime across all mData pointer reads so ARC cannot release it early.
+        withExtendedLifetime(blockBuffer) {
+            if isNonInterleaved {
+                guard let ptr0 = ablList[0].mData?.assumingMemoryBound(to: Float.self) else { return }
+                let frames0 = Int(ablList[0].mDataByteSize) / MemoryLayout<Float>.size
+                guard frames0 > 0 else { return }
+                if inChannels == 2, let ptr1 = ablList[1].mData?.assumingMemoryBound(to: Float.self) {
+                    let frames1 = Int(ablList[1].mDataByteSize) / MemoryLayout<Float>.size
+                    let totalFrames = min(frames0, frames1)
+                    let outFrames = totalFrames / decimate
+                    guard outFrames > 0 else { return }
+                    pcmSamples.reserveCapacity(outFrames * 2)
+                    var idx = 0
+                    while idx + decimate <= totalFrames {
+                        let l = decimate == 2 ? (ptr0[idx] + ptr0[idx + 1]) * 0.5 : ptr0[idx]
+                        let r = decimate == 2 ? (ptr1[idx] + ptr1[idx + 1]) * 0.5 : ptr1[idx]
+                        pcmSamples.append(toInt16(l))
+                        pcmSamples.append(toInt16(r))
+                        idx += decimate
+                    }
+                } else {
+                    outCh = 1
+                    let outFrames = frames0 / decimate
+                    guard outFrames > 0 else { return }
+                    pcmSamples.reserveCapacity(outFrames)
+                    var idx = 0
+                    while idx + decimate <= frames0 {
+                        let m = decimate == 2 ? (ptr0[idx] + ptr0[idx + 1]) * 0.5 : ptr0[idx]
+                        pcmSamples.append(toInt16(m))
+                        idx += decimate
+                    }
+                }
+            } else {
+                guard let ptr = ablList[0].mData?.assumingMemoryBound(to: Float.self) else { return }
+                let totalFloats = Int(ablList[0].mDataByteSize) / MemoryLayout<Float>.size
+                let totalFrames = totalFloats / inChannels
+                let outFrames = totalFrames / decimate
+                guard outFrames > 0 else { return }
+                pcmSamples.reserveCapacity(outFrames * inChannels)
+                var frameIdx = 0
+                while frameIdx + decimate <= totalFrames {
+                    for ch in 0..<inChannels {
+                        let base = frameIdx * inChannels + ch
+                        let sample = decimate == 2
+                            ? (ptr[base] + ptr[base + inChannels]) * 0.5
+                            : ptr[base]
+                        pcmSamples.append(toInt16(sample))
+                    }
+                    frameIdx += decimate
+                }
+            }
+        }
+
+        guard hasNonZero, !pcmSamples.isEmpty else { return }
+        let leSamples = pcmSamples.map { $0.littleEndian }
+        let pcmData = leSamples.withUnsafeBytes { Data($0) }
+        let tsMs = UInt32(truncatingIfNeeded: UInt64(CFAbsoluteTimeGetCurrent() * 1000.0))
+        let packet = TailscaleRemoteAudioCodec.encodeAudioFrame(
+            sampleRate: outSampleRate,
+            channels: outCh,
+            timestampMs: tsMs,
+            pcmInt16: pcmData
+        )
+        netQueue.async { [weak self] in
+            guard let self,
+                  self.audioSendsInFlight < 4,
+                  let conn = self.activeClientConnection,
+                  conn.state == .ready else { return }
+            self.audioSendsInFlight += 1
+            let meta = NWProtocolWebSocket.Metadata(opcode: .binary)
+            let ctx = NWConnection.ContentContext(identifier: "ts-remote-audio", metadata: [meta])
+            conn.send(content: packet, contentContext: ctx, isComplete: true, completion: .contentProcessed { [weak self] _ in
+                self?.netQueue.async {
+                    guard let self else { return }
+                    self.audioSendsInFlight = max(0, self.audioSendsInFlight - 1)
+                }
+            })
         }
     }
 
