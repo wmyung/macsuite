@@ -2255,5 +2255,451 @@ enum TailIMETests {
             try check(ctrlReleasePreserved.contains(.maskAlternate), "remaining Option in flagsChanged must be preserved")
             try check(!ctrlReleasePreserved.contains(.maskSecondaryFn), "SecondaryFn must be stripped during flagsChanged")
         }
+
+        test(suite, "v1.25.1 ViewBridge Save/Open panel focus resolution, TSM outcome isolation, and fallback policies") {
+            // 1. Excluded system input/chrome ViewBridge helpers vs eligible Save/Open panel targets
+            try checkEqual(
+                FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: "com.apple.inputmethod.Korean"),
+                true,
+                "KIM_Extension must never be treated as a user-editable ViewBridge panel"
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: "com.apple.TextInputUI.xpc.CursorUIViewService"),
+                true
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: "com.apple.appkit.xpc.ThemeWidgetControlViewService"),
+                true
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: "com.apple.appkit.xpc.openAndSavePanelService"),
+                false
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isEligibleViewBridgeTarget(
+                    hasViewBridgeServiceAttribute: true,
+                    bundleID: "com.apple.inputmethod.Korean"
+                ),
+                false,
+                "Excluded helper must remain ineligible even when LaunchServices sets ViewBridgeService"
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isEligibleViewBridgeTarget(
+                    hasViewBridgeServiceAttribute: true,
+                    bundleID: "com.apple.appkit.xpc.openAndSavePanelService"
+                ),
+                true
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isEligibleViewBridgeTarget(
+                    hasViewBridgeServiceAttribute: false,
+                    bundleID: "com.apple.appkit.xpc.openAndSavePanelService"
+                ),
+                true
+            )
+            try checkEqual(
+                FocusTargetResolutionPolicy.isEligibleViewBridgeTarget(
+                    hasViewBridgeServiceAttribute: false,
+                    bundleID: "com.microsoft.Word"
+                ),
+                false
+            )
+
+            // 2. Sandboxed host app (Microsoft Word = 46319) with out-of-process Save Panel (openAndSavePanelService = 51200)
+            let wordSaveViaLSAndAX = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: 51200,
+                axFocusedPID: 51200,
+                isAXFocusedEligibleViewBridge: true,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(wordSaveViaLSAndAX.primaryViewBridgePID, 51200)
+            try checkEqual(wordSaveViaLSAndAX.candidatePIDs, [51200], "Must target ONLY openAndSavePanelService, never poke blocked parent Word")
+            try checkEqual(wordSaveViaLSAndAX.effectivePID, 51200)
+            try checkEqual(wordSaveViaLSAndAX.isViewBridgeSheet, true)
+            try checkEqual(wordSaveViaLSAndAX.isSelfFocused, false)
+
+            // 3. AX proxied under host app while an active sheet/dialog is corroborated -> still routes to Save Panel
+            let wordSaveCorroboratedSheet = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: 51200,
+                axFocusedPID: 46319,
+                isAXFocusedEligibleViewBridge: false,
+                hostSheetCorroboration: .confirmedSheetOrDialog,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(wordSaveCorroboratedSheet.primaryViewBridgePID, 51200)
+            try checkEqual(wordSaveCorroboratedSheet.candidatePIDs, [51200])
+            try checkEqual(wordSaveCorroboratedSheet.effectivePID, 51200)
+            try checkEqual(wordSaveCorroboratedSheet.isViewBridgeSheet, true)
+
+            // 3b. Stale LaunchServices proxy after panel closed (AX focused on host, NO active sheet/dialog) -> must route to host!
+            let staleLSProxyIgnored = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: 51200,
+                axFocusedPID: 46319,
+                isAXFocusedEligibleViewBridge: false,
+                hostSheetCorroboration: .confirmedNoSheet,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(staleLSProxyIgnored.primaryViewBridgePID, nil, "Stale LS proxy without an active sheet must never hijack normal host typing")
+            try checkEqual(staleLSProxyIgnored.candidatePIDs, [46319])
+            try checkEqual(staleLSProxyIgnored.effectivePID, 46319)
+            try checkEqual(staleLSProxyIgnored.isViewBridgeSheet, false)
+
+            // 3c. Stale LaunchServices proxy even when AX focused element is nil (or non-host), yet host window probe confirmed NO sheet -> must fail closed to host!
+            let staleLSProxyWhenAXNil = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: 51200,
+                axFocusedPID: nil,
+                isAXFocusedEligibleViewBridge: false,
+                hostSheetCorroboration: .confirmedNoSheet,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(staleLSProxyWhenAXNil.primaryViewBridgePID, nil, "Stale LS proxy must be rejected when host window probe confirms no sheet even if AX focused element is nil")
+            try checkEqual(staleLSProxyWhenAXNil.candidatePIDs, [46319])
+            try checkEqual(staleLSProxyWhenAXNil.isViewBridgeSheet, false)
+
+            // 3d. AX focused element nil AND window probe confirmed sheet (or AX completely unavailable) -> routes to Save Panel
+            let saveViaCorroboratedSheetWhenAXNil = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: 51200,
+                axFocusedPID: nil,
+                isAXFocusedEligibleViewBridge: false,
+                hostSheetCorroboration: .confirmedSheetOrDialog,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(saveViaCorroboratedSheetWhenAXNil.primaryViewBridgePID, 51200)
+            try checkEqual(saveViaCorroboratedSheetWhenAXNil.isViewBridgeSheet, true)
+
+            let saveViaLSWhenAXCompletelyUnavailable = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: 51200,
+                axFocusedPID: nil,
+                isAXFocusedEligibleViewBridge: false,
+                hostSheetCorroboration: .unavailable,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(saveViaLSWhenAXCompletelyUnavailable.primaryViewBridgePID, 51200)
+            try checkEqual(saveViaLSWhenAXCompletelyUnavailable.candidatePIDs, [51200])
+            try checkEqual(saveViaLSWhenAXCompletelyUnavailable.isViewBridgeSheet, true)
+
+            // 4. LS proxy absent, yet AX directly resolves openAndSavePanelService
+            let saveViaAXOnly = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: nil,
+                axFocusedPID: 51200,
+                isAXFocusedEligibleViewBridge: true,
+                typingFocusPID: 46319,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(saveViaAXOnly.primaryViewBridgePID, 51200)
+            try checkEqual(saveViaAXOnly.candidatePIDs, [51200])
+            try checkEqual(saveViaAXOnly.isViewBridgeSheet, true)
+
+            // 5. Excluded helper (KIM_Extension=708 / CursorUIViewService=953) must never hijack focus or enter candidatePIDs
+            let excludedHelperIgnored = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: nil,
+                axFocusedPID: 708,
+                isAXFocusedEligibleViewBridge: false,
+                isAXFocusedExcludedHelper: true,
+                typingFocusPID: 953,
+                isTypingFocusEligibleViewBridge: false,
+                isTypingFocusExcludedHelper: true,
+                keyFocusPID: 46319,
+                frontmostPID: 46319,
+                selfPID: 2517
+            )
+            try checkEqual(excludedHelperIgnored.primaryViewBridgePID, nil)
+            try checkEqual(excludedHelperIgnored.candidatePIDs, [46319])
+            try checkEqual(excludedHelperIgnored.effectivePID, 46319)
+            try checkEqual(excludedHelperIgnored.isViewBridgeSheet, false)
+
+            // 6. Regular Electron/Chromium + floating RustDesk --cm caps fan-out to <= 2 PIDs and keeps effectivePID on frontmost app
+            let chromeWithRustDesk = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: nil,
+                axFocusedPID: 33333,
+                isAXFocusedEligibleViewBridge: false,
+                typingFocusPID: 44444,
+                keyFocusPID: 26747,
+                frontmostPID: 1000,
+                selfPID: 2517
+            )
+            try checkEqual(chromeWithRustDesk.primaryViewBridgePID, nil)
+            try checkEqual(chromeWithRustDesk.candidatePIDs, [26747, 1000], "Regular-app fan-out stays capped at <= 2 PIDs (120ms <= 160ms budget)")
+            try checkEqual(chromeWithRustDesk.effectivePID, 1000, "Floating non-ViewBridge helper must not displace frontmost app's effectivePID")
+            try checkEqual(chromeWithRustDesk.isViewBridgeSheet, false)
+
+            // 7. MacSuite itself focused -> selfFocused with empty remote candidatePIDs
+            let selfFocused = FocusTargetResolutionPolicy.resolve(
+                proxiedViewBridgePID: nil,
+                axFocusedPID: 2517,
+                isAXFocusedEligibleViewBridge: false,
+                typingFocusPID: 2517,
+                keyFocusPID: 2517,
+                frontmostPID: 2517,
+                selfPID: 2517
+            )
+            try checkEqual(selfFocused.candidatePIDs, [])
+            try checkEqual(selfFocused.isSelfFocused, true)
+            try checkEqual(selfFocused.effectivePID, 2517)
+            try checkEqual(TSMDirectResultPolicy.evaluate(resolved: selfFocused, succeededPIDs: []), .selfFocused)
+
+            // 8. TSMDirectResultPolicy: ViewBridge failure is NEVER masked by parent app success
+            try checkEqual(
+                TSMDirectResultPolicy.evaluate(resolved: wordSaveViaLSAndAX, succeededPIDs: [46319]),
+                .failed,
+                "Parent Word succeeding must NEVER mask openAndSavePanelService failure"
+            )
+            try checkEqual(
+                TSMDirectResultPolicy.evaluate(resolved: wordSaveViaLSAndAX, succeededPIDs: [51200]),
+                .succeeded
+            )
+            try checkEqual(
+                TSMDirectResultPolicy.evaluate(resolved: chromeWithRustDesk, succeededPIDs: [1000]),
+                .succeeded
+            )
+            try checkEqual(
+                TSMDirectResultPolicy.evaluate(resolved: chromeWithRustDesk, succeededPIDs: []),
+                .failed
+            )
+
+            // 9. TransientHealEligibilityPolicy blocks focus-stealing heal on ViewBridge sheets AND unresolved timeouts
+            try checkEqual(
+                TransientHealEligibilityPolicy.shouldAttemptTransientHeal(
+                    isViewBridgeSheet: true,
+                    isSecureInput: false,
+                    isScreenLocked: false,
+                    allowFromOwner: true
+                ),
+                false,
+                "Must never steal focus from a modal ViewBridge Save/Open sheet"
+            )
+            try checkEqual(
+                TransientHealEligibilityPolicy.shouldAttemptTransientHeal(
+                    isViewBridgeSheet: false,
+                    isFocusResolutionTimedOut: true,
+                    isSecureInput: false,
+                    isScreenLocked: false,
+                    allowFromOwner: true
+                ),
+                false,
+                "Must never attempt focus-stealing heal when focus-target resolution timed out before ViewBridge check completed"
+            )
+            try checkEqual(
+                TransientHealEligibilityPolicy.shouldAttemptTransientHeal(
+                    isViewBridgeSheet: false,
+                    isSecureInput: false,
+                    isScreenLocked: false,
+                    allowFromOwner: true
+                ),
+                true
+            )
+            try checkEqual(
+                TransientHealEligibilityPolicy.shouldAttemptTransientHeal(
+                    isViewBridgeSheet: false,
+                    isSecureInput: true,
+                    isScreenLocked: false,
+                    allowFromOwner: true
+                ),
+                false
+            )
+            try checkEqual(
+                TransientHealEligibilityPolicy.shouldAttemptTransientHeal(
+                    isViewBridgeSheet: false,
+                    isSecureInput: false,
+                    isScreenLocked: true,
+                    allowFromOwner: true
+                ),
+                false
+            )
+
+            // 10. InputSwitchPathPolicy & DirectFallbackPolicy for ViewBridge sheets (both Korean and English!)
+            try checkEqual(
+                InputSwitchPathPolicy.shouldForceDirectResync(
+                    forceDirectWhenAtTarget: false,
+                    directTSMAvailable: true,
+                    isViewBridgeSheet: true
+                ),
+                true,
+                "Active ViewBridge sheet must never silently short-circuit alreadyAtTarget"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldDeferTISBeforePulse(
+                    isKeyboardLayout: true,
+                    isViewBridgeSheet: true,
+                    canFallbackPulse: true
+                ),
+                true,
+                "English ABC fallback on a ViewBridge sheet must defer TIS so warmed hotkey pulse can run first"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldDeferTISBeforePulse(
+                    isKeyboardLayout: true,
+                    isViewBridgeSheet: false,
+                    canFallbackPulse: true
+                ),
+                false,
+                "Regular app English ABC keeps immediate TIS behavior"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldMirrorKeyboardLayoutImmediatelyAfterDirectSuccess(
+                    isKeyboardLayout: true,
+                    isViewBridgeSheet: true,
+                    canFallbackPulse: true
+                ),
+                false,
+                "ViewBridge English switch waits for panel to update TIS so silent no-ops are caught"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldMirrorKeyboardLayoutImmediatelyAfterDirectSuccess(
+                    isKeyboardLayout: true,
+                    isViewBridgeSheet: false,
+                    canFallbackPulse: true
+                ),
+                true
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldAllowPulseFirstInFallback(
+                    directOutcome: .succeeded,
+                    isKeyboardLayout: true,
+                    isViewBridgeSheet: true,
+                    canFallbackPulse: true
+                ),
+                true,
+                "If ViewBridge panel silently ignored direct TSM msg 7, fallback must try warmed hotkey pulse first"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldAllowPulseFirstInFallback(
+                    directOutcome: .succeeded,
+                    isKeyboardLayout: false,
+                    isViewBridgeSheet: false,
+                    canFallbackPulse: true
+                ),
+                false,
+                "Regular-app CJK direct success must NOT pulse before absolute TIS fallback (preserves Electron/Chromium parity)"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldAllowPulseFirstInFallback(
+                    directOutcome: .failed,
+                    isKeyboardLayout: true,
+                    isViewBridgeSheet: true,
+                    canFallbackPulse: true
+                ),
+                true
+            )
+            try checkEqual(
+                DirectFallbackPolicy.shouldAllowPulseFirstInFallback(
+                    directOutcome: .selfFocused,
+                    isKeyboardLayout: false,
+                    isViewBridgeSheet: false,
+                    canFallbackPulse: true
+                ),
+                false
+            )
+            // ViewBridge AND unresolved-timeout direct failure must never be masked by global TIS (BOTH Korean AND English!)
+            try checkEqual(
+                DirectFallbackPolicy.isKoreanSwitchHealthyAfterViewBridgeFallback(
+                    directOutcome: .failed,
+                    recoveredViaPulse: false,
+                    currentLangIsKorean: true,
+                    isZombieKorean: false
+                ),
+                false,
+                "Remote/alreadyAtTarget ViewBridge direct failure must remain unhealthy when no pulse recovered it"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.isSwitchHealthyAfterDirectOutcome(
+                    directOutcome: .failed,
+                    isViewBridgeSheet: true,
+                    isFocusResolutionTimedOut: false,
+                    recoveredViaPulse: false,
+                    targetMatchesCurrent: true,
+                    isKoreanTarget: false,
+                    isZombieKorean: false
+                ),
+                false,
+                "English remote .set ViewBridge direct failure must NOT be masked as healthy by global TIS"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.isSwitchHealthyAfterDirectOutcome(
+                    directOutcome: .failed,
+                    isViewBridgeSheet: false,
+                    isFocusResolutionTimedOut: true,
+                    recoveredViaPulse: false,
+                    targetMatchesCurrent: true,
+                    isKoreanTarget: true,
+                    isZombieKorean: false
+                ),
+                false,
+                "Unresolved focus-timeout direct failure must NOT be masked as healthy by global TIS"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.isSwitchHealthyAfterDirectOutcome(
+                    directOutcome: .failed,
+                    isViewBridgeSheet: true,
+                    isFocusResolutionTimedOut: false,
+                    recoveredViaPulse: true,
+                    targetMatchesCurrent: true,
+                    isKoreanTarget: false,
+                    isZombieKorean: false
+                ),
+                true,
+                "English ViewBridge switch recovered via warmed hotkey pulse is healthy"
+            )
+            try checkEqual(
+                DirectFallbackPolicy.isKoreanSwitchHealthyAfterViewBridgeFallback(
+                    directOutcome: .failed,
+                    recoveredViaPulse: true,
+                    currentLangIsKorean: true,
+                    isZombieKorean: false
+                ),
+                true
+            )
+            try checkEqual(
+                DirectFallbackPolicy.isKoreanSwitchHealthyAfterViewBridgeFallback(
+                    directOutcome: .succeeded,
+                    recoveredViaPulse: false,
+                    currentLangIsKorean: true,
+                    isZombieKorean: false
+                ),
+                true
+            )
+            try checkEqual(
+                DirectFallbackPolicy.isKoreanSwitchHealthyAfterViewBridgeFallback(
+                    directOutcome: .succeeded,
+                    recoveredViaPulse: false,
+                    currentLangIsKorean: true,
+                    isZombieKorean: true
+                ),
+                false
+            )
+            // Distinct verifiedKoreanPID tracking between Word (46319) and openAndSavePanelService (51200)
+            try checkEqual(
+                KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
+                    inputSourceID: "com.apple.inputmethod.Korean.2SetKorean",
+                    layoutID: "com.apple.keylayout.2SetHangul",
+                    wasPreviouslyKorean: false,
+                    overrideChanged: false,
+                    frontmostPID: 51200,
+                    verifiedKoreanPID: 46319
+                ),
+                true,
+                "Word's verifiedKoreanPID must not falsely verify a distinct openAndSavePanelService PID"
+            )
+        }
     }
 }

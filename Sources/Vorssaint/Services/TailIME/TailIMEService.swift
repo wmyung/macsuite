@@ -930,22 +930,40 @@ final class TailIMEService: ObservableObject {
 
     private func handleLocalTrigger(spec: TriggerSpec? = nil, holdGen: UInt64 = 0, fromSessionTap: Bool = false) {
         let s = settingsStore.settings
+        let capturedLocalGen: UInt64 = (!fromSessionTap && holdGen != 0) ? holdGen : 0
+        let capturedSessionGen: UInt64 = (fromSessionTap && holdGen != 0) ? holdGen : 0
         if holdGen != 0 {
             if fromSessionTap {
+                if currentSessionHoldGen != 0 && currentSessionHoldGen != holdGen {
+                    tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: currentSessionHoldGen)
+                }
                 currentSessionHoldGen = holdGen
             } else {
+                if currentLocalHoldGen != 0 && currentLocalHoldGen != holdGen {
+                    tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: currentLocalHoldGen)
+                }
                 currentLocalHoldGen = holdGen
             }
         }
 
         let finishHold: (InputSourceInfo?) -> Void = { [weak self] info in
             guard let self else { return }
-            if self.currentLocalHoldGen != 0 {
+            if capturedLocalGen != 0 {
+                if self.currentLocalHoldGen == capturedLocalGen {
+                    self.currentLocalHoldGen = 0
+                }
+                self.tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: capturedLocalGen)
+            } else if capturedSessionGen == 0 && self.currentLocalHoldGen != 0 {
                 let gen = self.currentLocalHoldGen
                 self.currentLocalHoldGen = 0
                 self.tapController.flushHoldGateAsync(reason: .completed, expectedGeneration: gen)
             }
-            if self.currentSessionHoldGen != 0 {
+            if capturedSessionGen != 0 {
+                if self.currentSessionHoldGen == capturedSessionGen {
+                    self.currentSessionHoldGen = 0
+                }
+                self.tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: capturedSessionGen)
+            } else if capturedLocalGen == 0 && self.currentSessionHoldGen != 0 {
                 let sgen = self.currentSessionHoldGen
                 self.currentSessionHoldGen = 0
                 self.tapController.flushSessionHoldGateAsync(reason: .completed, expectedGeneration: sgen)

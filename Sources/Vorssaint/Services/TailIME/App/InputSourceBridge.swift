@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import CSystemBridge
 import Foundation
@@ -11,6 +12,11 @@ final class InputSwitcherWaker {
     private let lock = NSLock()
     private var _isRunning = false
     private var lastKickstartAt: TimeInterval = 0
+    private var isWarmLoopActive = false
+    private var needsUrgentKickstart = false
+    private var backgroundPollUntil: TimeInterval = 0
+    private var nextWaiterID: UInt64 = 0
+    private var pendingWaiters: [UInt64: (timer: DispatchWorkItem, completion: (Bool) -> Void)] = [:]
 
     var isRunning: Bool {
         lock.lock()
@@ -26,23 +32,113 @@ final class InputSwitcherWaker {
 
     func checkAndWarmAsync(force: Bool = false) {
         queue.async { [weak self] in
-            self?.checkAndWarmSync(force: force)
+            self?.triggerBackgroundWarm(force: force)
         }
     }
 
-    private func checkAndWarmSync(force: Bool) {
-        let running = tailime_mach_service_exists("com.apple.inputswitcher.running")
+    /// Ensures `com.apple.TextInputSwitcher` is alive before posting a fallback native hotkey pulse.
+    /// - Fast path (already running): invokes `completion(true)` synchronously with 0ms delay.
+    /// - Cold path (jetsam-killed on macOS 26+): kickstarts `TextInputSwitcher` non-blockingly off-main
+    ///   and guards the waiter with an independent main-queue deadline timer so completion is bounded
+    ///   on the main run loop by `timeout` even if `queue` or `launchctl` stalls.
+    func ensureWarmAsync(timeout: TimeInterval = 0.180, completion: @escaping (Bool) -> Void) {
+        if tailime_mach_service_exists("com.apple.inputswitcher.running") {
+            lock.lock()
+            _isRunning = true
+            lock.unlock()
+            completion(true)
+            return
+        }
+        guard isMacOS26OrLater && tailime_mach_service_exists("com.apple.inputswitcher.startup") else {
+            lock.lock()
+            _isRunning = false
+            lock.unlock()
+            completion(false)
+            return
+        }
+
+        let clampedTimeout = max(0.02, timeout)
+        let waiterID: UInt64
         lock.lock()
-        _isRunning = running
+        nextWaiterID &+= 1
+        waiterID = nextWaiterID
+        lock.unlock()
+
+        let timeoutWork = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            var expiredCompletion: ((Bool) -> Void)?
+            self.lock.lock()
+            if let entry = self.pendingWaiters.removeValue(forKey: waiterID) {
+                expiredCompletion = entry.completion
+            }
+            self.lock.unlock()
+            expiredCompletion?(false)
+        }
+
+        let shouldStartLoop: Bool
+        lock.lock()
+        _isRunning = false
+        needsUrgentKickstart = true
+        pendingWaiters[waiterID] = (timer: timeoutWork, completion: completion)
+        if isWarmLoopActive {
+            shouldStartLoop = false
+        } else {
+            isWarmLoopActive = true
+            shouldStartLoop = true
+        }
+        lock.unlock()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + clampedTimeout, execute: timeoutWork)
+
+        if shouldStartLoop {
+            queue.async { [weak self] in
+                self?.runCoalescedWarmLoop(kickstartCooldown: 1.5)
+            }
+        }
+    }
+
+    private func triggerBackgroundWarm(force: Bool) {
+        if tailime_mach_service_exists("com.apple.inputswitcher.running") {
+            lock.lock()
+            _isRunning = true
+            lock.unlock()
+            return
+        }
+        guard isMacOS26OrLater && tailime_mach_service_exists("com.apple.inputswitcher.startup") else {
+            lock.lock()
+            _isRunning = false
+            lock.unlock()
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
-        let shouldKick = !running && isMacOS26OrLater
-            && tailime_mach_service_exists("com.apple.inputswitcher.startup")
-            && (force || now - lastKickstartAt >= 10.0)
+        let shouldStartLoop: Bool
+        lock.lock()
+        _isRunning = false
+        backgroundPollUntil = max(backgroundPollUntil, now + 0.40)
+        if force {
+            needsUrgentKickstart = true
+        }
+        if isWarmLoopActive {
+            shouldStartLoop = false
+        } else {
+            isWarmLoopActive = true
+            shouldStartLoop = true
+        }
+        lock.unlock()
+
+        if shouldStartLoop {
+            runCoalescedWarmLoop(kickstartCooldown: force ? 1.5 : 10.0)
+        }
+    }
+
+    private func kickstartIfAllowed(cooldown: TimeInterval) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let shouldKick = (now - lastKickstartAt) >= cooldown
         if shouldKick {
             lastKickstartAt = now
         }
         lock.unlock()
-
         guard shouldKick else { return }
 
         let task = Process()
@@ -50,29 +146,87 @@ final class InputSwitcherWaker {
         task.arguments = ["kickstart", "gui/\(getuid())/com.apple.TextInputSwitcher"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
-        try? task.run()
-        task.waitUntilExit()
+        do {
+            try task.run()
+            // Reap off the warm-waiter loop so waiter deadlines and early Mach port detection
+            // never stall on `launchctl`'s CLI teardown.
+            DispatchQueue.global(qos: .background).async {
+                task.waitUntilExit()
+            }
+        } catch {
+            // Best-effort kickstart; independent main-queue timers expire waiters cleanly at deadline.
+        }
+    }
 
-        // Poll briefly on background queue so status reflects warm state
-        for _ in 0..<40 {
-            if tailime_mach_service_exists("com.apple.inputswitcher.running") {
-                lock.lock()
+    private func runCoalescedWarmLoop(kickstartCooldown: TimeInterval) {
+        lock.lock()
+        let urgentAtStart = needsUrgentKickstart
+        needsUrgentKickstart = false
+        lock.unlock()
+        kickstartIfAllowed(cooldown: urgentAtStart ? 1.5 : kickstartCooldown)
+
+        while true {
+            let running = tailime_mach_service_exists("com.apple.inputswitcher.running")
+            let now = ProcessInfo.processInfo.systemUptime
+            var toNotify: [(DispatchWorkItem, (Bool) -> Void)] = []
+            var keepLooping = true
+            var urgentKick = false
+
+            lock.lock()
+            if running {
                 _isRunning = true
-                lock.unlock()
+                toNotify = pendingWaiters.values.map { ($0.timer, $0.completion) }
+                pendingWaiters.removeAll()
+                backgroundPollUntil = 0
+                needsUrgentKickstart = false
+                isWarmLoopActive = false
+                keepLooping = false
+            } else if pendingWaiters.isEmpty && now >= backgroundPollUntil {
+                needsUrgentKickstart = false
+                isWarmLoopActive = false
+                keepLooping = false
+            } else if needsUrgentKickstart {
+                needsUrgentKickstart = false
+                urgentKick = true
+            }
+            lock.unlock()
+
+            if !toNotify.isEmpty {
+                DispatchQueue.main.async {
+                    for (timer, callback) in toNotify {
+                        timer.cancel()
+                        callback(true)
+                    }
+                }
+            }
+            if !keepLooping {
                 return
             }
-            usleep(10_000)
+            if urgentKick {
+                kickstartIfAllowed(cooldown: 1.5)
+            }
+            usleep(8_000)
         }
     }
 }
 
-/// Runtime-resolved TSM port helper (benchmarked from `laishulu/macism`).
-/// Sends message ID 7 directly to the key-focused process's `com.apple.tsm.portname`,
-/// avoiding the notorious macOS Carbon TIS bug where CJK sources update the menu bar
-/// without updating the focused app's input context.
+/// Runtime-resolved TSM port helper (benchmarked from `laishulu/macism`, extended with ViewBridge
+/// out-of-process Save/Open panel targeting mirroring Apple's `TextInputMenuAgent`).
+/// Sends message ID 7 directly to the active typing process's `com.apple.tsm.portname`,
+/// including out-of-process `com.apple.appkit.xpc.openAndSavePanelService` ViewBridge sheets.
 enum TSMDirectBridge {
     private static let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
     private static let ipcQueue = DispatchQueue(label: "com.tailime.tsm-direct", qos: .userInteractive)
+    private static let kLSDefaultSessionID: Int32 = -2
+
+    private static let coreServicesHandle = dlopen(
+        "/System/Library/Frameworks/CoreServices.framework/CoreServices",
+        RTLD_LAZY
+    )
+    private static let skyLightHandle = dlopen(
+        "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+        RTLD_LAZY
+    )
 
     private typealias KeyFocusFn = @convention(c) (
         UnsafeMutablePointer<ProcessSerialNumber>,
@@ -87,44 +241,257 @@ enum TSMDirectBridge {
     private typealias FlattenFn = @convention(c) (
         TISInputSource, UnsafeMutablePointer<Unmanaged<AnyObject>?>
     ) -> DarwinBoolean
+    private typealias LSASNCreateWithPidFn = @convention(c) (
+        CFAllocator?, pid_t
+    ) -> Unmanaged<CFTypeRef>?
+    private typealias LSCopyAppInfoItemFn = @convention(c) (
+        Int32, CFTypeRef, CFString
+    ) -> Unmanaged<CFTypeRef>?
+    private typealias SLSMainConnectionIDFn = @convention(c) () -> Int32
+    private typealias SLPSGetTypingFocusProcessFn = @convention(c) () -> pid_t
 
-    private static func sym<T>(_ name: String, _: T.Type) -> T? {
-        dlsym(rtldDefault, name).map { unsafeBitCast($0, to: T.self) }
+    private static func sym<T>(_ name: String, _: T.Type, handle: UnsafeMutableRawPointer? = rtldDefault) -> T? {
+        guard let ptr = dlsym(handle, name) else { return nil }
+        return unsafeBitCast(ptr, to: T.self)
     }
 
-    private static func candidateFocusPIDs() -> [pid_t] {
-        var pids: [pid_t] = []
-        if let keyFocus = sym("CPSGetKeyFocusProcess", KeyFocusFn.self),
-           let psnToPID = sym("GetProcessPID", PSNToPIDFn.self) {
-            var psn = ProcessSerialNumber()
-            var ignored: DarwinBoolean = false
-            var pid: pid_t = -1
-            if keyFocus(&psn, &ignored) == 0, psnToPID(&psn, &pid) == noErr, pid > 0 {
-                pids.append(pid)
+    private static let keyFocusFn: KeyFocusFn? = sym("CPSGetKeyFocusProcess", KeyFocusFn.self)
+    private static let psnToPIDFn: PSNToPIDFn? = sym("GetProcessPID", PSNToPIDFn.self)
+    private static let remotePortFn: RemotePortFn? = sym("CFMessagePortCreatePerProcessRemote", RemotePortFn.self)
+    private static let flattenFn: FlattenFn? = sym("_CreateFlattenedInputSource", FlattenFn.self)
+    private static let lsASNCreateWithPidFn: LSASNCreateWithPidFn? = coreServicesHandle.flatMap {
+        sym("_LSASNCreateWithPid", LSASNCreateWithPidFn.self, handle: $0)
+    }
+    private static let lsCopyAppInfoItemFn: LSCopyAppInfoItemFn? = coreServicesHandle.flatMap {
+        sym("_LSCopyApplicationInformationItem", LSCopyAppInfoItemFn.self, handle: $0)
+    }
+    private static let slsMainConnectionIDFn: SLSMainConnectionIDFn? = skyLightHandle.flatMap {
+        sym("SLSMainConnectionID", SLSMainConnectionIDFn.self, handle: $0)
+    }
+    private static let slpsGetTypingFocusProcessFn: SLPSGetTypingFocusProcessFn? = skyLightHandle.flatMap {
+        sym("SLPSGetTypingFocusProcess", SLPSGetTypingFocusProcessFn.self, handle: $0)
+    }
+    private static let ensureSkyLightConnectionOnce: Bool = {
+        _ = slsMainConnectionIDFn?()
+        return true
+    }()
+
+    private struct LSProcessMeta {
+        let hasViewBridgeService: Bool
+        let bundleID: String?
+        let proxiedViewBridgePID: pid_t?
+    }
+
+    private static func isProcessAlive(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    private static func launchServicesMeta(forPID pid: pid_t, selfPID: pid_t) -> LSProcessMeta {
+        guard pid > 0,
+              let createASN = lsASNCreateWithPidFn,
+              let copyItem = lsCopyAppInfoItemFn,
+              let asn = createASN(nil, pid)?.takeRetainedValue() else {
+            return LSProcessMeta(hasViewBridgeService: false, bundleID: nil, proxiedViewBridgePID: nil)
+        }
+        let hasVB = copyItem(kLSDefaultSessionID, asn, "ViewBridgeService" as CFString)?.takeRetainedValue() != nil
+        let bundleID = copyItem(kLSDefaultSessionID, asn, "CFBundleIdentifier" as CFString)?.takeRetainedValue() as? String
+
+        var proxiedPID: pid_t?
+        if let proxiedASN = copyItem(
+            kLSDefaultSessionID,
+            asn,
+            "ViewBridgeMostRecentlyProxiedKeyboardEventsForViewService" as CFString
+        )?.takeRetainedValue() {
+            let servicePID = (copyItem(kLSDefaultSessionID, proxiedASN, "pid" as CFString)?.takeRetainedValue() as? NSNumber)?.int32Value ?? 0
+            let serviceBundle = copyItem(kLSDefaultSessionID, proxiedASN, "CFBundleIdentifier" as CFString)?.takeRetainedValue() as? String
+            if servicePID > 0,
+               servicePID != selfPID,
+               servicePID != pid,
+               isProcessAlive(servicePID),
+               !FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: serviceBundle) {
+                proxiedPID = servicePID
             }
         }
-        // Fallback / complement: if CPSGetKeyFocusProcess failed or returned a floating helper
-        // (e.g. RustDesk --cm) while an Electron/AppKit app is actually frontmost, include frontmostApplication PID!
-        if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-           frontPID > 0,
-           !pids.contains(frontPID) {
-            pids.append(frontPID)
+        return LSProcessMeta(hasViewBridgeService: hasVB, bundleID: bundleID, proxiedViewBridgePID: proxiedPID)
+    }
+
+    private static func currentKeyFocusPID() -> pid_t? {
+        guard let keyFocus = keyFocusFn, let psnToPID = psnToPIDFn else { return nil }
+        var psn = ProcessSerialNumber()
+        var ignored: DarwinBoolean = false
+        var pid: pid_t = -1
+        if keyFocus(&psn, &ignored) == 0, psnToPID(&psn, &pid) == noErr, isProcessAlive(pid) {
+            return pid
         }
-        return pids
+        return nil
+    }
+
+    private static func currentTypingFocusPID() -> pid_t? {
+        _ = ensureSkyLightConnectionOnce
+        guard let fn = slpsGetTypingFocusProcessFn else { return nil }
+        let pid = fn()
+        return isProcessAlive(pid) ? pid : nil
+    }
+
+    private static func currentAXFocusedPIDOffMain() -> pid_t? {
+        guard AXIsProcessTrusted() else { return nil }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.015)
+        var focusedRef: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef)
+        guard err == .success, let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let element = unsafeDowncast(focusedRef, to: AXUIElement.self)
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, isProcessAlive(pid) else { return nil }
+        return pid
+    }
+
+    /// Corroborates whether `hostPID` currently displays an active sheet, dialog, or modal window.
+    /// Called off-main ONLY when LaunchServices reports a proxied ViewBridge service so stale proxy
+    /// entries are rejected even if `kAXFocusedUIElementAttribute` returned nil, hostPID, or another PID.
+    /// Sets an explicit 15ms messaging timeout on BOTH `appElem` and every retrieved window element.
+    private static func hostSheetCorroborationOffMain(hostPID: pid_t) -> HostSheetCorroboration {
+        guard hostPID > 0, AXIsProcessTrusted() else { return .unavailable }
+        let appElem = AXUIElementCreateApplication(hostPID)
+        AXUIElementSetMessagingTimeout(appElem, 0.015)
+
+        func windowIndicatesSheetOrDialog(_ win: AXUIElement) -> Bool {
+            AXUIElementSetMessagingTimeout(win, 0.015)
+            var sheetsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(win, "AXSheets" as CFString, &sheetsRef) == .success,
+               let sheets = sheetsRef as? [Any], !sheets.isEmpty {
+                return true
+            }
+            var roleRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(win, kAXRoleAttribute as CFString, &roleRef) == .success,
+               let role = roleRef as? String, role == "AXSheet" {
+                return true
+            }
+            var subroleRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(win, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+               let subrole = subroleRef as? String,
+               subrole == (kAXDialogSubrole as String)
+                   || subrole == (kAXSystemDialogSubrole as String)
+                   || subrole == "AXSheet" {
+                return true
+            }
+            var modalRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(win, kAXModalAttribute as CFString, &modalRef) == .success,
+               let isModal = modalRef as? Bool, isModal {
+                return true
+            }
+            return false
+        }
+
+        var inspectedAnyWindow = false
+        for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var winRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElem, attr as CFString, &winRef) == .success,
+               let winRef, CFGetTypeID(winRef) == AXUIElementGetTypeID() {
+                inspectedAnyWindow = true
+                let win = unsafeDowncast(winRef, to: AXUIElement.self)
+                if windowIndicatesSheetOrDialog(win) {
+                    return .confirmedSheetOrDialog
+                }
+            }
+        }
+        return inspectedAnyWindow ? .confirmedNoSheet : .unavailable
+    }
+
+    /// LaunchServices check for an active out-of-process ViewBridge keyboard proxy
+    /// (such as `com.apple.appkit.xpc.openAndSavePanelService`) hosted by `hostPID`.
+    /// Called only on the `alreadyAtTarget` fast-path guard so normal toggles incur zero main-thread LS IPC.
+    static func quickViewBridgeServicePID(forHostPID hostPID: pid_t) -> pid_t {
+        guard hostPID > 0 else { return 0 }
+        return launchServicesMeta(forPID: hostPID, selfPID: getpid()).proxiedViewBridgePID ?? 0
+    }
+
+    private static func resolveFocusTargetsOffMain(
+        frontmostPID: pid_t?,
+        keyFocusPID: pid_t?,
+        selfPID: pid_t
+    ) -> ResolvedFocusTargets {
+        let typingPID = currentTypingFocusPID()
+        let axPID = currentAXFocusedPIDOffMain()
+
+        // Query LaunchServices' authoritative ViewBridge keyboard proxy across host candidates.
+        var proxiedVBPID: pid_t?
+        var hostCandidates: [pid_t] = []
+        for pid in [typingPID, keyFocusPID, frontmostPID] {
+            if let pid, pid > 0, !hostCandidates.contains(pid) {
+                hostCandidates.append(pid)
+            }
+        }
+        var metaCache: [pid_t: LSProcessMeta] = [:]
+        func cachedMeta(for pid: pid_t) -> LSProcessMeta {
+            if let existing = metaCache[pid] { return existing }
+            let fetched = launchServicesMeta(forPID: pid, selfPID: selfPID)
+            metaCache[pid] = fetched
+            return fetched
+        }
+        var proxiedHostPID: pid_t?
+        for host in hostCandidates {
+            if let vb = cachedMeta(for: host).proxiedViewBridgePID {
+                proxiedVBPID = vb
+                proxiedHostPID = host
+                break
+            }
+        }
+
+        // Only inspect AX / SkyLight PIDs in LaunchServices when they differ from frontmostPID.
+        var isAXEligibleVB = false
+        var isAXExcluded = false
+        if let ax = axPID, ax != selfPID, ax != frontmostPID {
+            let meta = cachedMeta(for: ax)
+            isAXExcluded = FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: meta.bundleID)
+            isAXEligibleVB = FocusTargetResolutionPolicy.isEligibleViewBridgeTarget(
+                hasViewBridgeServiceAttribute: meta.hasViewBridgeService,
+                bundleID: meta.bundleID
+            )
+        }
+
+        var isTypingEligibleVB = false
+        var isTypingExcluded = false
+        if let tp = typingPID, tp != selfPID, tp != frontmostPID {
+            let meta = cachedMeta(for: tp)
+            isTypingExcluded = FocusTargetResolutionPolicy.isExcludedViewBridgeHelper(bundleID: meta.bundleID)
+            isTypingEligibleVB = FocusTargetResolutionPolicy.isEligibleViewBridgeTarget(
+                hasViewBridgeServiceAttribute: meta.hasViewBridgeService,
+                bundleID: meta.bundleID
+            )
+        }
+
+        // Corroborate a LaunchServices proxy with bounded off-main AX window inspection whenever a proxy
+        // is present and AX did not already directly identify an eligible ViewBridge service process.
+        var sheetCorroboration: HostSheetCorroboration = .unavailable
+        if proxiedVBPID != nil && !isAXEligibleVB {
+            let hostToProbe = frontmostPID ?? proxiedHostPID ?? 0
+            if hostToProbe > 0 {
+                sheetCorroboration = hostSheetCorroborationOffMain(hostPID: hostToProbe)
+            }
+        }
+
+        return FocusTargetResolutionPolicy.resolve(
+            proxiedViewBridgePID: proxiedVBPID,
+            axFocusedPID: axPID,
+            isAXFocusedEligibleViewBridge: isAXEligibleVB,
+            isAXFocusedExcludedHelper: isAXExcluded,
+            hostSheetCorroboration: sheetCorroboration,
+            typingFocusPID: typingPID,
+            isTypingFocusEligibleViewBridge: isTypingEligibleVB,
+            isTypingFocusExcludedHelper: isTypingExcluded,
+            keyFocusPID: keyFocusPID,
+            frontmostPID: frontmostPID,
+            selfPID: selfPID
+        )
     }
 
     /// Returns true when the private TSM per-process port symbols resolved successfully at runtime.
     static var isAvailable: Bool {
-        sym("CFMessagePortCreatePerProcessRemote", RemotePortFn.self) != nil
-            && sym("_CreateFlattenedInputSource", FlattenFn.self) != nil
-    }
-
-    /// Returns true when `CPSGetKeyFocusProcess` and `NSWorkspace.shared.frontmostApplication`
-    /// report different PIDs (e.g. a floating `RustDesk --cm` connection bar over a frontmost
-    /// Electron/Chromium app), which can cause `TextInputSwitcher` to log
-    /// `target app and typing focus mismatch` and skip activating `KIM_Extension`.
-    static func hasFocusMismatch() -> Bool {
-        candidateFocusPIDs().count > 1
+        remotePortFn != nil && flattenFn != nil
     }
 
     private static func sendSelectRequest(_ data: CFData, toPID pid: pid_t, remotePort: RemotePortFn) -> Bool {
@@ -147,63 +514,90 @@ enum TSMDirectBridge {
         return true
     }
 
-    enum DirectOutcome: Equatable {
-        case succeeded
-        case selfFocused
-        case failed
+    typealias DirectOutcome = TSMDirectOutcome
+
+    struct DirectResult: Equatable, Sendable {
+        let outcome: DirectOutcome
+        let effectivePID: pid_t
+        let isViewBridgeSheet: Bool
     }
 
-    /// Asynchronously asks the currently focused app(s) to switch directly to `source` via `com.apple.tsm.portname`.
-    /// All Carbon/AppKit work (`TISInputSource`, `_CreateFlattenedInputSource`, `NSWorkspace`) executes on the
-    /// calling main thread, while the `CFMessagePortSendRequest` IPC runs off-main on a `.userInteractive` serial
-    /// queue with a bounded 60ms timeout per PID. `isCurrent` is polled before each per-PID send so superseded
-    /// or timed-out switches abort immediately instead of inverting a newer switch request.
+    /// Asynchronously asks the currently focused app (or out-of-process ViewBridge Save/Open panel)
+    /// to switch directly to `source` via `com.apple.tsm.portname`.
+    /// All Carbon/AppKit work (`TISInputSource`, `_CreateFlattenedInputSource`, `NSWorkspace`) runs on
+    /// the calling main thread, while AX/LaunchServices/SkyLight focus resolution and `CFMessagePortSendRequest`
+    /// IPC run off-main on a `.userInteractive` serial queue. `isCurrent` is polled before each send so
+    /// superseded or timed-out switches abort immediately instead of inverting a newer switch request.
     static func selectInFocusedAppAsync(
         _ source: TISInputSource,
         isCurrent: @escaping @Sendable () -> Bool,
-        completion: @escaping (DirectOutcome) -> Void
+        completion: @escaping (DirectResult) -> Void
     ) {
-        guard let remotePort = sym("CFMessagePortCreatePerProcessRemote", RemotePortFn.self),
-              let flatten = sym("_CreateFlattenedInputSource", FlattenFn.self) else {
-            completion(.failed)
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let fallbackEffective = frontPID ?? 0
+        guard let remotePort = remotePortFn,
+              let flatten = flattenFn else {
+            completion(DirectResult(outcome: .failed, effectivePID: fallbackEffective, isViewBridgeSheet: false))
             return
         }
 
         let selfPID = getpid()
-        let allPIDs = candidateFocusPIDs()
-        let remotePIDs = allPIDs.filter { $0 != selfPID }
-        if remotePIDs.isEmpty {
-            // When MacSuite itself is the focused process, skip remote Mach IPC to self and let
-            // caller invoke `TISSelectInputSource` directly on the main thread (works in-process).
-            completion(allPIDs.contains(selfPID) ? .selfFocused : .failed)
-            return
-        }
+        let keyPID = currentKeyFocusPID()
 
         var flatRef: Unmanaged<AnyObject>?
         guard flatten(source, &flatRef).boolValue,
               let flat = flatRef?.takeRetainedValue() else {
-            completion(.failed)
+            completion(DirectResult(outcome: .failed, effectivePID: fallbackEffective, isViewBridgeSheet: false))
             return
         }
 
         let request = ["tsmInputSourceSelectedInpSrcKey": flat] as CFDictionary
         guard let cfData = CFPropertyListCreateData(nil, request, .xmlFormat_v1_0, 0, nil)?.takeRetainedValue() else {
-            completion(.failed)
+            completion(DirectResult(outcome: .failed, effectivePID: fallbackEffective, isViewBridgeSheet: false))
             return
         }
         let payload = cfData as Data
 
         ipcQueue.async {
+            guard isCurrent() else {
+                DispatchQueue.main.async {
+                    completion(DirectResult(outcome: .failed, effectivePID: fallbackEffective, isViewBridgeSheet: false))
+                }
+                return
+            }
+
+            let resolved = resolveFocusTargetsOffMain(
+                frontmostPID: frontPID,
+                keyFocusPID: keyPID,
+                selfPID: selfPID
+            )
+            guard !resolved.candidatePIDs.isEmpty else {
+                let outcome = TSMDirectResultPolicy.evaluate(resolved: resolved, succeededPIDs: [])
+                DispatchQueue.main.async {
+                    completion(DirectResult(
+                        outcome: outcome,
+                        effectivePID: resolved.effectivePID,
+                        isViewBridgeSheet: resolved.isViewBridgeSheet
+                    ))
+                }
+                return
+            }
+
             let bridged = payload as CFData
-            var anySucceeded = false
-            for pid in remotePIDs {
+            var succeededPIDs = Set<Int32>()
+            for pid in resolved.candidatePIDs {
                 guard isCurrent() else { break }
                 if sendSelectRequest(bridged, toPID: pid, remotePort: remotePort) {
-                    anySucceeded = true
+                    succeededPIDs.insert(pid)
                 }
             }
+            let outcome = TSMDirectResultPolicy.evaluate(resolved: resolved, succeededPIDs: succeededPIDs)
             DispatchQueue.main.async {
-                completion(anySucceeded ? .succeeded : .failed)
+                completion(DirectResult(
+                    outcome: outcome,
+                    effectivePID: resolved.effectivePID,
+                    isViewBridgeSheet: resolved.isViewBridgeSheet
+                ))
             }
         }
     }
@@ -241,7 +635,11 @@ final class LocalSwitchEngine {
         let targetLang: InputLanguage?
         let wasPreviouslyKorean: Bool
         let overrideCountBefore: Int
-        let frontmostPID: pid_t
+        var effectiveFocusPID: pid_t
+        var isViewBridgeSheet: Bool
+        var directOutcome: TSMDirectOutcome?
+        var focusResolutionTimedOut: Bool
+        var recoveredViaPulse: Bool
         let forceVerifyActivation: Bool
         let completion: ((InputSourceInfo?) -> Void)?
     }
@@ -257,7 +655,10 @@ final class LocalSwitchEngine {
     private let layoutOverridePasteboard = NSPasteboard(name: NSPasteboard.Name("AppleKeyboardLayoutOverridePasteboard"))
     private var lastObservedOverrideCount: Int = 0
     private var verifiedKoreanPID: pid_t = 0
+    private var lastResolvedHostPID: pid_t = 0
+    private var lastResolvedEffectivePID: pid_t = 0
     private(set) var lastKoreanSwitchHealthy: Bool = true
+    private(set) var lastSwitchHealthy: Bool = true
     private var transientHealWindow: NSWindow?
     private var transientHealTextView: NSTextView?
     private var transientHealPrevFront: NSRunningApplication?
@@ -336,6 +737,10 @@ final class LocalSwitchEngine {
             if pid != getpid(), pid != self.verifiedKoreanPID {
                 self.verifiedKoreanPID = 0
             }
+            if pid != getpid() {
+                self.lastResolvedHostPID = 0
+                self.lastResolvedEffectivePID = 0
+            }
         }
     }
 
@@ -387,15 +792,40 @@ final class LocalSwitchEngine {
         let currentOverrideCount = layoutOverridePasteboard.changeCount
         let overrideAdvancedExternally = (currentOverrideCount != lastObservedOverrideCount)
         lastObservedOverrideCount = currentOverrideCount
+        let pendingBlocksExternalHealth: Bool
+        if let pending = pendingSwitchCompletion, generationTracker.isCurrent(pending.gen) {
+            pendingBlocksExternalHealth = (pending.isViewBridgeSheet || pending.focusResolutionTimedOut)
+                && pending.directOutcome == .failed
+                && !pending.recoveredViaPulse
+        } else {
+            pendingBlocksExternalHealth = false
+        }
+
         if overrideAdvancedExternally,
+           !pendingBlocksExternalHealth,
            info.language == .korean,
-           !KoreanLayoutHealthPolicy.isZombieKorean(inputSourceID: info.id, layoutID: currentKeyboardLayoutID()),
-           let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-           frontPID > 0, frontPID != getpid() {
-            verifiedKoreanPID = frontPID
+           !KoreanLayoutHealthPolicy.isZombieKorean(inputSourceID: info.id, layoutID: currentKeyboardLayoutID()) {
+            let effectivePID: pid_t
+            if let pending = pendingSwitchCompletion,
+               generationTracker.isCurrent(pending.gen),
+               pending.effectiveFocusPID > 0 {
+                effectivePID = pending.effectiveFocusPID
+            } else if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier, frontPID > 0 {
+                effectivePID = (lastResolvedHostPID == frontPID && lastResolvedEffectivePID > 0)
+                    ? lastResolvedEffectivePID
+                    : frontPID
+            } else {
+                effectivePID = 0
+            }
+            if effectivePID > 0 && effectivePID != getpid() {
+                verifiedKoreanPID = effectivePID
+            }
         }
         if let pending = pendingSwitchCompletion,
            generationTracker.isCurrent(pending.gen) {
+            if pendingBlocksExternalHealth {
+                return
+            }
             let ready: Bool
             if let targetLang = pending.targetLang {
                 ready = isSourceHealthyForPending(
@@ -403,7 +833,7 @@ final class LocalSwitchEngine {
                     targetLang: targetLang,
                     wasPreviouslyKorean: pending.wasPreviouslyKorean,
                     overrideCountBefore: pending.overrideCountBefore,
-                    frontmostPID: pending.frontmostPID,
+                    effectiveFocusPID: pending.effectiveFocusPID,
                     forceVerifyActivation: pending.forceVerifyActivation
                 )
             } else {
@@ -413,7 +843,10 @@ final class LocalSwitchEngine {
                 )
             }
             if ready {
-                lastKoreanSwitchHealthy = true
+                lastSwitchHealthy = true
+                if pending.targetLang == .korean || info.language == .korean {
+                    lastKoreanSwitchHealthy = true
+                }
                 completePendingSwitch(expectedGeneration: pending.gen, info: info)
             } else {
                 // Pending switch is still settling or in Zombie/Detached Korean state awaiting self-heal;
@@ -471,7 +904,7 @@ final class LocalSwitchEngine {
         targetLang: InputLanguage,
         wasPreviouslyKorean: Bool,
         overrideCountBefore: Int,
-        frontmostPID: pid_t,
+        effectiveFocusPID: pid_t,
         forceVerifyActivation: Bool
     ) -> Bool {
         guard let info, info.language == targetLang else { return false }
@@ -482,12 +915,12 @@ final class LocalSwitchEngine {
             layoutID: currentKeyboardLayoutID(),
             wasPreviouslyKorean: wasPreviouslyKorean,
             overrideChanged: overrideChanged,
-            frontmostPID: frontmostPID,
+            frontmostPID: effectiveFocusPID,
             verifiedKoreanPID: verifiedKoreanPID,
             forceVerifyActivation: forceVerifyActivation
         )
-        if !needsHeal && overrideChanged && frontmostPID > 0 && frontmostPID != getpid() {
-            verifiedKoreanPID = frontmostPID
+        if !needsHeal && overrideChanged && effectiveFocusPID > 0 && effectiveFocusPID != getpid() {
+            verifiedKoreanPID = effectiveFocusPID
         }
         return !needsHeal
     }
@@ -528,9 +961,6 @@ final class LocalSwitchEngine {
             completion?(currentInputSource())
             return
         }
-        if !switcherWaker.isRunning {
-            switcherWaker.checkAndWarmAsync(force: false)
-        }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         let overrideBefore = layoutOverridePasteboard.changeCount
         pendingSwitchCompletion = PendingSwitch(
@@ -538,17 +968,25 @@ final class LocalSwitchEngine {
             targetLang: nil,
             wasPreviouslyKorean: KoreanLayoutHealthPolicy.requiresHangulKeyboardLayout(sourceID: currentInputSource()?.id),
             overrideCountBefore: overrideBefore,
-            frontmostPID: frontPID,
+            effectiveFocusPID: frontPID,
+            isViewBridgeSheet: false,
+            directOutcome: nil,
+            focusResolutionTimedOut: false,
+            recoveredViaPulse: false,
             forceVerifyActivation: false,
             completion: completion
         )
-        _ = postSyntheticHotkeyPulse(hotkey)
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.completePendingSwitch(expectedGeneration: gen, info: self.currentInputSource())
+        switcherWaker.ensureWarmAsync(timeout: 0.180) { [weak self] _ in
+            guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+            _ = self.postSyntheticHotkeyPulse(hotkey)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.completePendingSwitch(expectedGeneration: gen, info: self.currentInputSource())
+            }
+            self.pendingVerificationWork?.cancel()
+            self.pendingVerificationWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: work)
         }
-        pendingVerificationWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: work)
     }
 
     /// Deterministically switches to an absolute target language (`.korean` or `.english`).
@@ -556,9 +994,8 @@ final class LocalSwitchEngine {
     /// delayed verification from an earlier switch BEFORE returning.
     ///
     /// Prefers direct per-process TSM IPC (`TSMDirectBridge` -> `com.apple.tsm.portname`, msg ID 7)
-    /// over macOS `TextInputSwitcher` hotkey pulses (`F18` / `Ctrl+Space`) because direct TSM is both
-    /// 3-4x faster (4-9ms vs 20-35ms) and immune to macOS `TextInputSwitcher`'s persistent
-    /// `target app and typing focus mismatch` bug on Electron/Chromium/ViewBridge apps.
+    /// targeting out-of-process ViewBridge panels (`openAndSavePanelService`) when active, with
+    /// warm-guaranteed `TextInputSwitcher` hotkey pulse fallback and non-disruptive sheet handling.
     func switchTo(
         language targetLang: InputLanguage,
         allowHotkeyPulse: Bool = true,
@@ -577,6 +1014,7 @@ final class LocalSwitchEngine {
         let wasPreviouslyKorean = KoreanLayoutHealthPolicy.requiresHangulKeyboardLayout(sourceID: current?.id)
         let overrideCountBefore = layoutOverridePasteboard.changeCount
         lastObservedOverrideCount = overrideCountBefore
+        lastSwitchHealthy = true
         if targetLang != .korean {
             lastKoreanSwitchHealthy = true
         }
@@ -584,18 +1022,31 @@ final class LocalSwitchEngine {
         let hadInFlightDirect = generationTracker.hasInFlightDirectSwitch
         let directAvailable = TSMDirectBridge.isAvailable
         let alreadyAtTarget = isSourceHealthyForTarget(current, targetLang: targetLang)
+        // Check LaunchServices for an active ViewBridge proxy on the main thread ONLY when we would
+        // otherwise short-circuit `alreadyAtTarget` (normal toggles have `alreadyAtTarget == false`, so
+        // they perform 0 main-thread LS/AX IPC and resolve everything off-main on `ipcQueue`).
+        let quickVB: pid_t = (alreadyAtTarget && !forceDirectWhenAtTarget && directAvailable)
+            ? TSMDirectBridge.quickViewBridgeServicePID(forHostPID: frontPID)
+            : 0
+        var activeEffectivePID: pid_t = (quickVB > 0) ? quickVB : frontPID
+        var activeIsViewBridge: Bool = (quickVB > 0)
+        var lastDirectOutcome: TSMDirectOutcome = .succeeded
+        var focusResolutionTimedOut = false
+        var recoveredViaPulse = false
         let shouldForceDirect = InputSwitchPathPolicy.shouldForceDirectResync(
             forceDirectWhenAtTarget: forceDirectWhenAtTarget,
-            directTSMAvailable: directAvailable
+            directTSMAvailable: directAvailable,
+            isViewBridgeSheet: activeIsViewBridge
         )
         let needsInitialHeal = (targetLang == .korean)
+            && !activeIsViewBridge
             && current?.language == .korean
             && KoreanLayoutHealthPolicy.needsKoreanActivationHeal(
                 inputSourceID: current?.id,
                 layoutID: currentKeyboardLayoutID(),
                 wasPreviouslyKorean: wasPreviouslyKorean,
                 overrideChanged: false,
-                frontmostPID: frontPID,
+                frontmostPID: activeEffectivePID,
                 verifiedKoreanPID: verifiedKoreanPID,
                 forceVerifyActivation: forceDirectWhenAtTarget
             )
@@ -603,6 +1054,7 @@ final class LocalSwitchEngine {
            !shouldForceDirect,
            !needsInitialHeal,
            generationTracker.canShortCircuitAlreadyAtTarget(alreadyAtTarget) {
+            lastSwitchHealthy = true
             if targetLang == .korean {
                 lastKoreanSwitchHealthy = true
             }
@@ -611,6 +1063,7 @@ final class LocalSwitchEngine {
         }
 
         guard let targetTIS = resolveTargetTISSource(for: targetLang) else {
+            lastSwitchHealthy = false
             if targetLang == .korean {
                 lastKoreanSwitchHealthy = false
             }
@@ -618,30 +1071,88 @@ final class LocalSwitchEngine {
             return
         }
 
+        let syncPendingOutcomeState: () -> Void = { [weak self] in
+            guard let self, var updated = self.pendingSwitchCompletion, updated.gen == gen else { return }
+            updated.effectiveFocusPID = activeEffectivePID
+            updated.isViewBridgeSheet = activeIsViewBridge
+            updated.directOutcome = lastDirectOutcome
+            updated.focusResolutionTimedOut = focusResolutionTimedOut
+            updated.recoveredViaPulse = recoveredViaPulse
+            self.pendingSwitchCompletion = updated
+        }
+
         let isHealthyNow: (InputSourceInfo?) -> Bool = { [weak self] info in
             guard let self else { return false }
+            if (activeIsViewBridge || focusResolutionTimedOut) && lastDirectOutcome == .failed && !recoveredViaPulse {
+                // Never let an already-matching global TIS state mask a failed ViewBridge or timed-out unresolved direct switch.
+                self.lastSwitchHealthy = false
+                if targetLang == .korean {
+                    self.lastKoreanSwitchHealthy = false
+                }
+                return false
+            }
             let healthy = self.isSourceHealthyForPending(
                 info,
                 targetLang: targetLang,
                 wasPreviouslyKorean: wasPreviouslyKorean,
                 overrideCountBefore: overrideCountBefore,
-                frontmostPID: frontPID,
+                effectiveFocusPID: activeEffectivePID,
                 forceVerifyActivation: forceDirectWhenAtTarget
             )
-            if targetLang == .korean && healthy {
-                self.lastKoreanSwitchHealthy = true
+            if healthy {
+                self.lastSwitchHealthy = true
+                if targetLang == .korean {
+                    self.lastKoreanSwitchHealthy = true
+                }
             }
             return healthy
         }
         let needsHealNow: (InputSourceInfo?) -> Bool = { [weak self] info in
             guard let self, targetLang == .korean, info?.language == .korean else { return false }
+            if (activeIsViewBridge || focusResolutionTimedOut) && lastDirectOutcome == .failed && !recoveredViaPulse {
+                return true
+            }
             return !self.isSourceHealthyForPending(
                 info,
                 targetLang: .korean,
                 wasPreviouslyKorean: wasPreviouslyKorean,
                 overrideCountBefore: overrideCountBefore,
-                frontmostPID: frontPID,
+                effectiveFocusPID: activeEffectivePID,
                 forceVerifyActivation: forceDirectWhenAtTarget
+            )
+        }
+        let computeFinalSwitchHealth: (InputSourceInfo?) -> Bool = { [weak self] info in
+            guard let self else { return false }
+            if activeIsViewBridge || focusResolutionTimedOut {
+                return DirectFallbackPolicy.isSwitchHealthyAfterDirectOutcome(
+                    directOutcome: lastDirectOutcome,
+                    isViewBridgeSheet: activeIsViewBridge,
+                    isFocusResolutionTimedOut: focusResolutionTimedOut,
+                    recoveredViaPulse: recoveredViaPulse,
+                    targetMatchesCurrent: info?.language == targetLang,
+                    isKoreanTarget: targetLang == .korean,
+                    isZombieKorean: self.isCurrentSourceZombieKorean
+                )
+            }
+            return isHealthyNow(info)
+        }
+        let finishOrHealKorean: (InputSourceInfo?) -> Void = { [weak self] info in
+            guard let self else { return }
+            if activeIsViewBridge || focusResolutionTimedOut {
+                // Never run focus-stealing transient heal on an out-of-process ViewBridge Save/Open sheet
+                // or when focus-target resolution timed out before ViewBridge status was confirmed.
+                let ok = computeFinalSwitchHealth(info)
+                self.lastSwitchHealthy = ok
+                self.lastKoreanSwitchHealthy = ok
+                self.completePendingSwitch(expectedGeneration: gen, info: info)
+                if let info { self.onInputSourceChanged?(info) }
+                return
+            }
+            self.healZombieKoreanViaTransientFocus(
+                targetTIS: targetTIS,
+                expectedGeneration: gen,
+                isViewBridgeSheet: activeIsViewBridge,
+                isFocusResolutionTimedOut: focusResolutionTimedOut
             )
         }
 
@@ -657,61 +1168,78 @@ final class LocalSwitchEngine {
 
         if primaryPath == .hotkeyPulse, let hotkey = hotkeysSnapshot.preferredPulseHotkey {
             // Fallback path when runtime TSM symbols are unavailable.
-            if !switcherWaker.isRunning {
-                switcherWaker.checkAndWarmAsync(force: false)
-            }
             pendingSwitchCompletion = PendingSwitch(
                 gen: gen,
                 targetLang: targetLang,
                 wasPreviouslyKorean: wasPreviouslyKorean,
                 overrideCountBefore: overrideCountBefore,
-                frontmostPID: frontPID,
+                effectiveFocusPID: activeEffectivePID,
+                isViewBridgeSheet: activeIsViewBridge,
+                directOutcome: nil,
+                focusResolutionTimedOut: false,
+                recoveredViaPulse: false,
                 forceVerifyActivation: forceDirectWhenAtTarget,
                 completion: completion
             )
-            if postSyntheticHotkeyPulse(hotkey) {
-                let verify = DispatchWorkItem { [weak self] in
-                    guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
-                    let nowInfo = self.currentInputSource()
-                    if isHealthyNow(nowInfo) {
-                        self.completePendingSwitch(expectedGeneration: gen, info: nowInfo)
-                        return
-                    }
-                    if needsHealNow(nowInfo) {
-                        self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
-                        return
-                    }
+            switcherWaker.ensureWarmAsync(timeout: 0.180) { [weak self] _ in
+                guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+                let runDirectTISAfterPulseFailure: () -> Void = {
                     _ = TISSelectInputSource(targetTIS)
                     let afterTISWork = DispatchWorkItem { [weak self] in
                         guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
                         let afterInfo = self.currentInputSource()
                         if needsHealNow(afterInfo) {
-                            self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
+                            finishOrHealKorean(afterInfo)
                             return
                         }
+                        let ok = computeFinalSwitchHealth(afterInfo)
+                        self.lastSwitchHealthy = ok
                         if targetLang == .korean {
-                            self.lastKoreanSwitchHealthy = isHealthyNow(afterInfo)
+                            self.lastKoreanSwitchHealthy = ok
                         }
                         self.completePendingSwitch(expectedGeneration: gen, info: afterInfo)
                     }
+                    self.pendingVerificationWork?.cancel()
                     self.pendingVerificationWork = afterTISWork
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.015, execute: afterTISWork)
                 }
-                pendingVerificationWork = verify
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.150, execute: verify)
-                return
+                if self.postSyntheticHotkeyPulse(hotkey) {
+                    let verify = DispatchWorkItem { [weak self] in
+                        guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+                        let nowInfo = self.currentInputSource()
+                        if isHealthyNow(nowInfo) {
+                            self.completePendingSwitch(expectedGeneration: gen, info: nowInfo)
+                            return
+                        }
+                        if needsHealNow(nowInfo) {
+                            finishOrHealKorean(nowInfo)
+                            return
+                        }
+                        runDirectTISAfterPulseFailure()
+                    }
+                    self.pendingVerificationWork?.cancel()
+                    self.pendingVerificationWork = verify
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.150, execute: verify)
+                } else {
+                    runDirectTISAfterPulseFailure()
+                }
             }
-            pendingSwitchCompletion = nil
+            return
         }
 
         // Primary deterministic direct TSM path (`com.apple.tsm.portname`, msg ID 7) with
-        // `TISSelectInputSource` + optional hotkey pulse + Zombie/Detached Korean transient focus self-healing.
+        // out-of-process ViewBridge targeting, warm-guaranteed native hotkey pulse fallback,
+        // `TISSelectInputSource`, and Zombie/Detached Korean transient focus self-healing (regular apps only).
         pendingSwitchCompletion = PendingSwitch(
             gen: gen,
             targetLang: targetLang,
             wasPreviouslyKorean: wasPreviouslyKorean,
             overrideCountBefore: overrideCountBefore,
-            frontmostPID: frontPID,
+            effectiveFocusPID: activeEffectivePID,
+            isViewBridgeSheet: activeIsViewBridge,
+            directOutcome: nil,
+            focusResolutionTimedOut: false,
+            recoveredViaPulse: false,
             forceVerifyActivation: forceDirectWhenAtTarget,
             completion: completion
         )
@@ -731,6 +1259,65 @@ final class LocalSwitchEngine {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
 
+        let finalizeAndComplete: (InputSourceInfo?) -> Void = { [weak self] info in
+            guard let self else { return }
+            let ok = computeFinalSwitchHealth(info)
+            self.lastSwitchHealthy = ok
+            if targetLang == .korean {
+                self.lastKoreanSwitchHealthy = ok
+            }
+            self.completePendingSwitch(expectedGeneration: gen, info: info)
+        }
+
+        let runTISFallback: (_ allowTrailingPulse: Bool) -> Void = { [weak self] allowTrailingPulse in
+            guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+            _ = TISSelectInputSource(targetTIS)
+            scheduleFallbackWork(0.015) { [weak self] in
+                guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+                let afterTIS = self.currentInputSource()
+                if needsHealNow(afterTIS) {
+                    finishOrHealKorean(afterTIS)
+                    return
+                }
+                if allowTrailingPulse,
+                   afterTIS?.language != targetLang,
+                   canFallbackPulse,
+                   let hotkey = self.hotkeysSnapshot.preferredPulseHotkey {
+                    self.switcherWaker.ensureWarmAsync(timeout: 0.180) { [weak self] _ in
+                        guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+                        let freshInfo = self.currentInputSource()
+                        if isHealthyNow(freshInfo) {
+                            self.completePendingSwitch(expectedGeneration: gen, info: freshInfo)
+                            return
+                        }
+                        if needsHealNow(freshInfo) {
+                            finishOrHealKorean(freshInfo)
+                            return
+                        }
+                        if freshInfo?.language != targetLang && self.postSyntheticHotkeyPulse(hotkey) {
+                            scheduleFallbackWork(0.035) { [weak self] in
+                                guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+                                let finalAfterPulse = self.currentInputSource()
+                                if finalAfterPulse?.language == targetLang {
+                                    recoveredViaPulse = true
+                                    syncPendingOutcomeState()
+                                }
+                                if needsHealNow(finalAfterPulse) {
+                                    finishOrHealKorean(finalAfterPulse)
+                                    return
+                                }
+                                finalizeAndComplete(finalAfterPulse)
+                            }
+                            return
+                        }
+                        finalizeAndComplete(freshInfo)
+                    }
+                    return
+                }
+                finalizeAndComplete(afterTIS)
+            }
+        }
+
         let finishWithFallback: (_ allowPulseFirst: Bool) -> Void = { [weak self] allowPulseFirst in
             guard let self,
                   !fallbackStarted,
@@ -741,12 +1328,12 @@ final class LocalSwitchEngine {
             self.pendingVerificationWork = nil
 
             let nowInfo = self.currentInputSource()
-            if !allowPulseFirst && isHealthyNow(nowInfo) {
+            if isHealthyNow(nowInfo) {
                 self.completePendingSwitch(expectedGeneration: gen, info: nowInfo)
                 return
             }
-            if !allowPulseFirst && needsHealNow(nowInfo) {
-                self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
+            if needsHealNow(nowInfo) {
+                finishOrHealKorean(nowInfo)
                 return
             }
 
@@ -754,115 +1341,118 @@ final class LocalSwitchEngine {
                canFallbackPulse,
                nowInfo?.language != targetLang,
                let hotkey = self.hotkeysSnapshot.preferredPulseHotkey {
-                if !self.switcherWaker.isRunning {
-                    self.switcherWaker.checkAndWarmAsync(force: false)
-                }
-                if self.postSyntheticHotkeyPulse(hotkey) {
-                    scheduleFallbackWork(0.050) { [weak self] in
-                        guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
-                        let afterPulse = self.currentInputSource()
-                        if isHealthyNow(afterPulse) {
-                            self.completePendingSwitch(expectedGeneration: gen, info: afterPulse)
-                            return
-                        }
-                        if needsHealNow(afterPulse) {
-                            self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
-                            return
-                        }
-                        _ = TISSelectInputSource(targetTIS)
-                        scheduleFallbackWork(0.015) { [weak self] in
-                            guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
-                            let afterTIS = self.currentInputSource()
-                            if needsHealNow(afterTIS) {
-                                self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
-                                return
-                            }
-                            if targetLang == .korean {
-                                self.lastKoreanSwitchHealthy = isHealthyNow(afterTIS)
-                            }
-                            self.completePendingSwitch(expectedGeneration: gen, info: afterTIS)
-                        }
+                self.switcherWaker.ensureWarmAsync(timeout: 0.180) { [weak self] _ in
+                    guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
+                    let freshInfo = self.currentInputSource()
+                    if isHealthyNow(freshInfo) {
+                        self.completePendingSwitch(expectedGeneration: gen, info: freshInfo)
+                        return
                     }
-                    return
-                }
-            }
-
-            _ = TISSelectInputSource(targetTIS)
-            scheduleFallbackWork(0.015) { [weak self] in
-                guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
-                let afterTIS = self.currentInputSource()
-                if needsHealNow(afterTIS) {
-                    self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
-                    return
-                }
-                if afterTIS?.language != targetLang,
-                   canFallbackPulse,
-                   let hotkey = self.hotkeysSnapshot.preferredPulseHotkey {
-                    if !self.switcherWaker.isRunning {
-                        self.switcherWaker.checkAndWarmAsync(force: false)
+                    if needsHealNow(freshInfo) {
+                        finishOrHealKorean(freshInfo)
+                        return
+                    }
+                    if freshInfo?.language == targetLang {
+                        finalizeAndComplete(freshInfo)
+                        return
                     }
                     if self.postSyntheticHotkeyPulse(hotkey) {
-                        scheduleFallbackWork(0.035) { [weak self] in
+                        scheduleFallbackWork(0.050) { [weak self] in
                             guard let self, self.generationTracker.isCurrent(gen), self.pendingSwitchCompletion?.gen == gen else { return }
-                            let finalAfterPulse = self.currentInputSource()
-                            if needsHealNow(finalAfterPulse) {
-                                self.healZombieKoreanViaTransientFocus(targetTIS: targetTIS, expectedGeneration: gen)
+                            let afterPulse = self.currentInputSource()
+                            if afterPulse?.language == targetLang {
+                                recoveredViaPulse = true
+                                syncPendingOutcomeState()
+                            }
+                            if isHealthyNow(afterPulse) {
+                                self.completePendingSwitch(expectedGeneration: gen, info: afterPulse)
                                 return
                             }
-                            if targetLang == .korean {
-                                self.lastKoreanSwitchHealthy = isHealthyNow(finalAfterPulse)
+                            if needsHealNow(afterPulse) {
+                                finishOrHealKorean(afterPulse)
+                                return
                             }
-                            self.completePendingSwitch(expectedGeneration: gen, info: finalAfterPulse)
+                            runTISFallback(false)
                         }
                         return
                     }
+                    runTISFallback(false)
                 }
-                if targetLang == .korean {
-                    self.lastKoreanSwitchHealthy = isHealthyNow(afterTIS)
-                }
-                self.completePendingSwitch(expectedGeneration: gen, info: afterTIS)
+                return
             }
+
+            runTISFallback(true)
         }
 
-        // When direct TSM fails on a non-TSM external app while switching to a CJK input method (not keyboard layout),
-        // defer `TISSelectInputSource` so we can try the hotkey pulse first without prematurely flipping global TIS.
-        let deferTISOnFailure = !isKeyboardLayout && canFallbackPulse
-
-        // Bounded 140ms hard-cap timer guarantees completion even if a busy helper stalls the off-main TSM IPC queue.
-        // Marks `timedOut = true` first so any queued IPC work for `gen` aborts instead of executing late out of order.
+        // Bounded 160ms hard-cap timer guarantees completion even if a busy helper stalls the off-main TSM IPC queue.
+        // Marks `timedOut = true` and `focusResolutionTimedOut = true` so we fail safe: never run focus-stealing
+        // transient heal on an unresolved app/sheet and never mask a timed-out direct switch as healthy.
         let hardCap = DispatchWorkItem {
             timedOut.withLock { $0 = true }
-            finishWithFallback(deferTISOnFailure)
+            lastDirectOutcome = .failed
+            focusResolutionTimedOut = true
+            syncPendingOutcomeState()
+            let allowPulseOnTimeout = DirectFallbackPolicy.shouldAllowPulseFirstInFallback(
+                directOutcome: .failed,
+                isKeyboardLayout: isKeyboardLayout,
+                isViewBridgeSheet: activeIsViewBridge,
+                canFallbackPulse: canFallbackPulse
+            )
+            finishWithFallback(allowPulseOnTimeout)
         }
         pendingVerificationWork = hardCap
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.140, execute: hardCap)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.160, execute: hardCap)
 
         selectDirectly(
             targetTIS,
             expectedGeneration: gen,
-            deferTISOnFailure: deferTISOnFailure,
+            canFallbackPulse: canFallbackPulse,
             abortedFlag: timedOut
-        ) { [weak self] outcome in
+        ) { [weak self] result in
             guard let self,
                   self.generationTracker.isCurrent(gen),
                   !timedOut.withLock({ $0 }),
-                  self.pendingSwitchCompletion != nil else { return }
+                  self.pendingSwitchCompletion?.gen == gen else { return }
 
-            if outcome == .failed && deferTISOnFailure {
-                // Direct TSM failed on a non-TSM app for CJK: fall back to hotkey pulse before touching global TIS.
+            lastDirectOutcome = result.outcome
+            if result.effectivePID > 0 {
+                activeEffectivePID = result.effectivePID
+                self.lastResolvedHostPID = frontPID
+                self.lastResolvedEffectivePID = result.effectivePID
+            }
+            activeIsViewBridge = result.isViewBridgeSheet
+            syncPendingOutcomeState()
+
+            let allowPulseFirst = DirectFallbackPolicy.shouldAllowPulseFirstInFallback(
+                directOutcome: result.outcome,
+                isKeyboardLayout: isKeyboardLayout,
+                isViewBridgeSheet: activeIsViewBridge,
+                canFallbackPulse: canFallbackPulse
+            )
+
+            if result.outcome == .failed && allowPulseFirst {
+                // Direct TSM failed (on CJK or an out-of-process ViewBridge sheet):
+                // wake TextInputSwitcher and try the native hotkey pulse before touching global TIS.
                 finishWithFallback(true)
                 return
             }
 
-            if isHealthyNow(self.currentInputSource()) {
-                // Direct TSM IPC (or in-process self-focused TIS) already landed on healthy targetLang (~4-9ms).
+            if result.outcome == .failed && activeIsViewBridge {
+                // Direct TSM failed on a ViewBridge sheet and hotkey pulse cannot run (e.g. alreadyAtTarget):
+                // complete with accurate unhealthy status rather than letting global TIS mask failure.
                 finishWithFallback(false)
                 return
             }
-            // Wait briefly for macOS TIS / KIM_Extension Overriding keyboard before running fallback or Zombie/Detached Korean heal.
+
+            if isHealthyNow(self.currentInputSource()) {
+                // Direct TSM IPC (or in-process self-focused TIS) already landed on healthy targetLang (~4-12ms).
+                finishWithFallback(false)
+                return
+            }
+            // Wait briefly for macOS TIS / KIM_Extension Overriding keyboard before running fallback or heal.
             self.pendingVerificationWork?.cancel()
             let directFallback = DispatchWorkItem {
-                finishWithFallback(false)
+                finishWithFallback(allowPulseFirst)
             }
             self.pendingVerificationWork = directFallback
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: directFallback)
@@ -870,28 +1460,41 @@ final class LocalSwitchEngine {
     }
 
     /// Self-heals macOS "Zombie Korean" (`tis=com.apple.inputmethod.Korean.*` while `layout=ABC/US`
-    /// because Electron/Chromium/ViewBridge skipped `KIM_Extension`'s `Activate Server` + `Overriding keyboard`).
-    /// Runs ONLY when `isCurrentSourceZombieKorean` is confirmed true, using an invisible 1x1 offscreen
-    /// `NSWindow`/`NSTextView` focus handoff (~44ms) that forces `KIM_Extension` to override the layout to
-    /// `*Hangul` and refreshes the frontmost app's IMK XPC session.
-    private func canSafelyContinueTransientHeal() -> Bool {
+    /// because Electron/Chromium skipped `KIM_Extension`'s `Activate Server` + `Overriding keyboard`).
+    /// Runs ONLY when `isCurrentSourceZombieKorean` (or detached KIM_Extension) is confirmed true on
+    /// a regular non-ViewBridge app, using an invisible 1x1 offscreen `NSWindow`/`NSTextView` focus
+    /// handoff (~44ms) that forces `KIM_Extension` to override the layout to `*Hangul`.
+    private func canSafelyContinueTransientHeal(
+        isViewBridgeSheet: Bool = false,
+        isFocusResolutionTimedOut: Bool = false
+    ) -> Bool {
         let sessionDict = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return !IsSecureEventInputEnabled()
-            && !RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: sessionDict)
-            && (shouldAllowTransientHeal?() ?? true)
+        return TransientHealEligibilityPolicy.shouldAttemptTransientHeal(
+            isViewBridgeSheet: isViewBridgeSheet,
+            isFocusResolutionTimedOut: isFocusResolutionTimedOut,
+            isSecureInput: IsSecureEventInputEnabled(),
+            isScreenLocked: RemoteActionScreenLockEvaluator.isLockedOrUnavailable(sessionDict: sessionDict),
+            allowFromOwner: shouldAllowTransientHeal?() ?? true
+        )
     }
 
     private func healZombieKoreanViaTransientFocus(
         targetTIS: TISInputSource,
-        expectedGeneration gen: UInt64
+        expectedGeneration gen: UInt64,
+        isViewBridgeSheet: Bool = false,
+        isFocusResolutionTimedOut: Bool = false
     ) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard canSafelyContinueTransientHeal(),
+        guard canSafelyContinueTransientHeal(
+                  isViewBridgeSheet: isViewBridgeSheet,
+                  isFocusResolutionTimedOut: isFocusResolutionTimedOut
+              ),
               !isPerformingTransientHeal,
               (now - lastTransientHealAt) >= 0.45,
               let prevFront = NSWorkspace.shared.frontmostApplication,
               prevFront.processIdentifier != getpid(),
               prevFront.activationPolicy == .regular else {
+            lastSwitchHealthy = false
             lastKoreanSwitchHealthy = false
             let cur = currentInputSource()
             completePendingSwitch(expectedGeneration: gen, info: cur)
@@ -1062,18 +1665,21 @@ final class LocalSwitchEngine {
             alreadyAtTarget: alreadyAtTarget
         )
         if path == .hotkeyPulse, let hotkey = hotkeysSnapshot.preferredPulseHotkey {
-            _ = postSyntheticHotkeyPulse(hotkey)
+            switcherWaker.ensureWarmAsync(timeout: 0.180) { [weak self] _ in
+                guard let self, self.generationTracker.isCurrent(gen) else { return }
+                _ = self.postSyntheticHotkeyPulse(hotkey)
+            }
             return
         }
-        selectDirectly(target, expectedGeneration: gen)
+        selectDirectly(target, expectedGeneration: gen, canFallbackPulse: false)
     }
 
     private func selectDirectly(
         _ source: TISInputSource,
         expectedGeneration gen: UInt64,
-        deferTISOnFailure: Bool = false,
+        canFallbackPulse: Bool = false,
         abortedFlag: OSAllocatedUnfairLock<Bool>? = nil,
-        completion: ((TSMDirectBridge.DirectOutcome) -> Void)? = nil
+        completion: ((TSMDirectBridge.DirectResult) -> Void)? = nil
     ) {
         let isKeyboardLayout = (describe(source)?.isKeyboardLayout == true)
         let tracker = generationTracker
@@ -1083,25 +1689,34 @@ final class LocalSwitchEngine {
             if let abortedFlag, abortedFlag.withLock({ $0 }) { return false }
             return true
         }
-        // First try TSMDirectBridge off-main (macism trick — reliably activates Korean 2-Set in focused app(s))
-        TSMDirectBridge.selectInFocusedAppAsync(source, isCurrent: stillActive) { [weak self] outcome in
+        // First try TSMDirectBridge off-main (direct per-process TSM IPC, including ViewBridge XPC panels)
+        TSMDirectBridge.selectInFocusedAppAsync(source, isCurrent: stillActive) { [weak self] result in
             tracker.endInFlightDirectSwitch()
             guard self != nil, stillActive() else { return }
-            switch outcome {
+            switch result.outcome {
             case .succeeded:
-                if isKeyboardLayout {
-                    // Mirror plain keyboard layouts so menu bar stays in sync immediately
+                if DirectFallbackPolicy.shouldMirrorKeyboardLayoutImmediatelyAfterDirectSuccess(
+                    isKeyboardLayout: isKeyboardLayout,
+                    isViewBridgeSheet: result.isViewBridgeSheet,
+                    canFallbackPulse: canFallbackPulse
+                ) {
+                    // Mirror plain keyboard layouts on regular apps so menu bar stays in sync immediately
                     _ = TISSelectInputSource(source)
                 }
             case .selfFocused:
                 // MacSuite itself is focused: in-process TISSelectInputSource activates directly
                 _ = TISSelectInputSource(source)
             case .failed:
-                if !deferTISOnFailure || isKeyboardLayout {
+                let deferTIS = DirectFallbackPolicy.shouldDeferTISBeforePulse(
+                    isKeyboardLayout: isKeyboardLayout,
+                    isViewBridgeSheet: result.isViewBridgeSheet,
+                    canFallbackPulse: canFallbackPulse
+                )
+                if !deferTIS {
                     _ = TISSelectInputSource(source)
                 }
             }
-            completion?(outcome)
+            completion?(result)
         }
     }
 

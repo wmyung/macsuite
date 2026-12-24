@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.25.1:
+  - **TailIME — Reliable Korean/English Switching Inside macOS Save & Open Dialogs**:
+    - Fixed frequent Korean/English switching failures when saving or opening files in sandboxed macOS apps whose file dialogs run in a separate system panel process.
+    - Improved active-panel focus detection with sheet/dialog corroboration so input-source switches target the active Save/Open dialog directly instead of only the background host window, without stealing focus from modal save sheets or disrupting normal app switching.
+    - Added on-demand wake-up of the macOS input switcher service before fallback keyboard switching so idle termination on macOS 26+ no longer drops fallback switches.
+
 ### Added
 - MacSuite v1.25.0:
   - **Zero-Install Tailscale Browser Remote Desktop — Hardware 60–120fps H.264, Audio, Keyboard, Trackpad, Clipboard, File Drop & Wake-on-LAN (`TailscaleRemoteSupport` / `TailscaleRemoteH264Encoder` / `TailscaleDisplaySupport` / `TailscaleDisplayService` / `TailscaleDisplayCardView` / `TailscaleQuickSettings`)**:

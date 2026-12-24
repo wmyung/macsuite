@@ -1316,7 +1316,8 @@ final class RemoteCoordinator {
                 let actualLang = info?.language
                 let unhealthyKorean = (targetLang == .korean)
                     && (self.localEngine.isCurrentSourceZombieKorean || !self.localEngine.lastKoreanSwitchHealthy)
-                let ok = !unhealthyKorean && (actualLang == targetLang)
+                let unhealthySwitch = unhealthyKorean || !self.localEngine.lastSwitchHealthy
+                let ok = !unhealthySwitch && (actualLang == targetLang)
                 let ack = WireMessage(
                     cmd: .ack,
                     senderDeviceID: self.identity.deviceID,

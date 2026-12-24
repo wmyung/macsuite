@@ -93,12 +93,14 @@ public enum InputSwitchPathPolicy {
     }
 
     /// Returns true only when forcing a direct TSM resync is safe and meaningful
-    /// (i.e. `forceDirectWhenAtTarget` is requested AND runtime TSM Mach IPC symbols are available).
+    /// (i.e. `forceDirectWhenAtTarget` or an active out-of-process ViewBridge sheet is detected
+    /// AND runtime TSM Mach IPC symbols are available).
     public static func shouldForceDirectResync(
         forceDirectWhenAtTarget: Bool,
-        directTSMAvailable: Bool
+        directTSMAvailable: Bool,
+        isViewBridgeSheet: Bool = false
     ) -> Bool {
-        forceDirectWhenAtTarget && directTSMAvailable
+        (forceDirectWhenAtTarget || isViewBridgeSheet) && directTSMAvailable
     }
 
     /// Computes the next toggle target language while respecting any in-flight switch target so
@@ -109,6 +111,318 @@ public enum InputSwitchPathPolicy {
     ) -> InputLanguage {
         let effective = pendingTarget ?? currentReported ?? .english
         return (effective == .korean) ? .english : .korean
+    }
+}
+
+/// Outcome of a direct per-process TSM Mach IPC (`com.apple.tsm.portname`, msg ID 7) switch.
+public enum TSMDirectOutcome: Equatable, Sendable {
+    case succeeded
+    case selfFocused
+    case failed
+}
+
+/// Resolved target process set for direct TSM input-source switching.
+public struct ResolvedFocusTargets: Equatable, Sendable {
+    /// Non-nil when an out-of-process ViewBridge XPC panel (e.g. `openAndSavePanelService`)
+    /// is actively receiving keyboard focus.
+    public let primaryViewBridgePID: Int32?
+    /// Ordered, deduplicated remote (non-self) PIDs to target with TSM msg ID 7.
+    public let candidatePIDs: [Int32]
+    /// Effective PID owning keyboard typing focus (distinct from the host app PID during ViewBridge sheets).
+    public let effectivePID: Int32
+    /// True when keyboard focus is inside an out-of-process ViewBridge sheet/panel.
+    public let isViewBridgeSheet: Bool
+    /// True when no remote PID is targeted and the current process itself holds focus.
+    public let isSelfFocused: Bool
+
+    public init(
+        primaryViewBridgePID: Int32?,
+        candidatePIDs: [Int32],
+        effectivePID: Int32,
+        isViewBridgeSheet: Bool,
+        isSelfFocused: Bool
+    ) {
+        self.primaryViewBridgePID = primaryViewBridgePID
+        self.candidatePIDs = candidatePIDs
+        self.effectivePID = effectivePID
+        self.isViewBridgeSheet = isViewBridgeSheet
+        self.isSelfFocused = isSelfFocused
+    }
+}
+
+/// Result of off-main Accessibility inspection of the host app's focused/main windows to
+/// corroborate whether a LaunchServices `ViewBridgeMostRecentlyProxiedKeyboardEventsForViewService`
+/// attribute reflects an actually open sheet/dialog rather than a stale proxy entry.
+public enum HostSheetCorroboration: Equatable, Sendable {
+    /// AX confirmed the host app currently presents an active sheet, dialog, or modal window.
+    case confirmedSheetOrDialog
+    /// AX inspected the host app's window(s) and confirmed no sheet/dialog/modal is open.
+    case confirmedNoSheet
+    /// AX is untrusted or could not inspect the host app's windows.
+    case unavailable
+}
+
+/// Pure focus-target resolution policy for out-of-process ViewBridge panels (`NSSavePanel` /
+/// `NSOpenPanel` / `com.apple.appkit.xpc.openAndSavePanelService`) as well as regular,
+/// Electron/Chromium, and floating remote-control toolbar apps.
+public enum FocusTargetResolutionPolicy {
+    /// Returns true when a bundle ID belongs to a non-editable macOS input-method or window-chrome
+    /// ViewBridge helper (e.g. `KIM_Extension`, `CursorUIViewService`, `ThemeWidgetControlViewService`)
+    /// that must never be mistaken for an editable Save/Open panel target.
+    public static func isExcludedViewBridgeHelper(bundleID: String?) -> Bool {
+        guard let lower = bundleID?.lowercased(), !lower.isEmpty else { return false }
+        if lower.hasPrefix("com.apple.inputmethod.") { return true }
+        if lower.hasPrefix("com.apple.textinputui.") { return true }
+        if lower == "com.apple.textinputswitcher" || lower == "com.apple.textinputmenuagent" { return true }
+        if lower.contains("themewidgetcontrolviewservice") { return true }
+        if lower.contains("cursoruiviewservice") { return true }
+        return false
+    }
+
+    /// Returns true when a process is an eligible out-of-process ViewBridge/XPC panel target
+    /// (such as `com.apple.appkit.xpc.openAndSavePanelService` or `com.apple.sharing.ShareSheetUI`).
+    public static func isEligibleViewBridgeTarget(
+        hasViewBridgeServiceAttribute: Bool,
+        bundleID: String?
+    ) -> Bool {
+        if isExcludedViewBridgeHelper(bundleID: bundleID) {
+            return false
+        }
+        if hasViewBridgeServiceAttribute {
+            return true
+        }
+        guard let lower = bundleID?.lowercased(), !lower.isEmpty else { return false }
+        return lower == "com.apple.appkit.xpc.openandsavepanelservice"
+            || lower.hasPrefix("com.apple.appkit.xpc.")
+    }
+
+    /// Resolves the ordered TSM target PIDs, effective typing PID, and ViewBridge sheet status
+    /// from LaunchServices (`ViewBridgeMostRecentlyProxiedKeyboardEventsForViewService`),
+    /// Accessibility (`kAXFocusedUIElementAttribute` + `HostSheetCorroboration`),
+    /// SkyLight (`SLPSGetTypingFocusProcess`), Carbon (`CPSGetKeyFocusProcess`), and AppKit (`frontmostApplication`).
+    public static func resolve(
+        proxiedViewBridgePID: Int32?,
+        axFocusedPID: Int32?,
+        isAXFocusedEligibleViewBridge: Bool,
+        isAXFocusedExcludedHelper: Bool = false,
+        hostSheetCorroboration: HostSheetCorroboration = .unavailable,
+        typingFocusPID: Int32?,
+        isTypingFocusEligibleViewBridge: Bool = false,
+        isTypingFocusExcludedHelper: Bool = false,
+        keyFocusPID: Int32?,
+        frontmostPID: Int32?,
+        selfPID: Int32
+    ) -> ResolvedFocusTargets {
+        func normalize(_ pid: Int32?) -> Int32? {
+            guard let pid, pid > 0 else { return nil }
+            return pid
+        }
+
+        let normProxied = normalize(proxiedViewBridgePID)
+        let normAX = isAXFocusedExcludedHelper ? nil : normalize(axFocusedPID)
+        let normTyping = isTypingFocusExcludedHelper ? nil : normalize(typingFocusPID)
+        let normKey = normalize(keyFocusPID)
+        let normFront = normalize(frontmostPID)
+
+        // Guard against stale LaunchServices `ViewBridgeMostRecentlyProxiedKeyboardEventsForViewService`:
+        // - `.confirmedSheetOrDialog`: always corroborated (even if AX wrapped focus under host or returned nil).
+        // - `.confirmedNoSheet`: always rejected (blocks stale proxy even when AX focused element is nil or elsewhere).
+        // - `.unavailable`: accepted ONLY when AX returned no conflicting non-ViewBridge focused element (normAX == nil),
+        //   matching Apple TextInputMenuAgent when Accessibility is unavailable.
+        let proxiedCorroborated: Bool
+        switch hostSheetCorroboration {
+        case .confirmedSheetOrDialog:
+            proxiedCorroborated = true
+        case .confirmedNoSheet:
+            proxiedCorroborated = false
+        case .unavailable:
+            proxiedCorroborated = (normAX == nil)
+        }
+
+        // Out-of-process ViewBridge sheet/panel target (e.g. sandboxed app -> openAndSavePanelService).
+        // Prefer an eligible AX-focused ViewBridge service (handles nested panels), then corroborated
+        // LaunchServices keyboard-proxy attribution, then SkyLight typing focus.
+        let primaryVB: Int32?
+        if let ax = normAX, isAXFocusedEligibleViewBridge, ax != selfPID, ax != normFront {
+            primaryVB = ax
+        } else if let proxied = normProxied, proxiedCorroborated, proxied != selfPID, proxied != normFront {
+            primaryVB = proxied
+        } else if let typing = normTyping, isTypingFocusEligibleViewBridge, typing != selfPID, typing != normFront {
+            primaryVB = typing
+        } else {
+            primaryVB = nil
+        }
+
+        if let vbPID = primaryVB {
+            // Target ONLY the active ViewBridge XPC service; never poke the modal-blocked host app
+            // behind a Save/Open sheet (which can steal KIM_Extension focus or mask a panel failure).
+            return ResolvedFocusTargets(
+                primaryViewBridgePID: vbPID,
+                candidatePIDs: [vbPID],
+                effectivePID: vbPID,
+                isViewBridgeSheet: true,
+                isSelfFocused: false
+            )
+        }
+
+        // For regular non-ViewBridge apps, cap fan-out to <= 2 PIDs ([keyFocusPID ?? typingFocusPID, frontmostPID])
+        // so worst-case IPC (2 x 60ms = 120ms) always stays safely within the 160ms hard-cap and never pokes
+        // unrelated renderer/WebContent helpers while preserving Electron + floating RustDesk --cm multi-PID coverage.
+        var allPIDs: [Int32] = []
+        let primaryRegularPID = normKey ?? normTyping ?? normAX
+        for pid in [primaryRegularPID, normFront] {
+            if let pid, !allPIDs.contains(pid) {
+                allPIDs.append(pid)
+            }
+        }
+        let remotePIDs = allPIDs.filter { $0 != selfPID }
+        if remotePIDs.isEmpty {
+            let selfFocused = allPIDs.contains(selfPID)
+            return ResolvedFocusTargets(
+                primaryViewBridgePID: nil,
+                candidatePIDs: [],
+                effectivePID: selfFocused ? selfPID : 0,
+                isViewBridgeSheet: false,
+                isSelfFocused: selfFocused
+            )
+        }
+
+        // Keep effectivePID anchored on frontmostPID for regular non-ViewBridge apps so floating
+        // remote-control bars (e.g. RustDesk --cm) never displace the app's verifiedKoreanPID tracking.
+        let effectivePID: Int32
+        if let front = normFront, front != selfPID {
+            effectivePID = front
+        } else {
+            effectivePID = remotePIDs[0]
+        }
+
+        return ResolvedFocusTargets(
+            primaryViewBridgePID: nil,
+            candidatePIDs: remotePIDs,
+            effectivePID: effectivePID,
+            isViewBridgeSheet: false,
+            isSelfFocused: false
+        )
+    }
+}
+
+/// Pure outcome evaluator for direct TSM IPC across one or more candidate PIDs.
+public enum TSMDirectResultPolicy {
+    public static func evaluate(
+        resolved: ResolvedFocusTargets,
+        succeededPIDs: Set<Int32>
+    ) -> TSMDirectOutcome {
+        if resolved.isSelfFocused && resolved.candidatePIDs.isEmpty {
+            return .selfFocused
+        }
+        if let vbPID = resolved.primaryViewBridgePID {
+            // Never let a parent host app mask failure of the active ViewBridge panel.
+            return succeededPIDs.contains(vbPID) ? .succeeded : .failed
+        }
+        return succeededPIDs.isEmpty ? .failed : .succeeded
+    }
+}
+
+/// Pure eligibility guard for offscreen focus-bounce Zombie-Korean self-healing.
+public enum TransientHealEligibilityPolicy {
+    /// Out-of-process ViewBridge sheets (`NSSavePanel` / `NSOpenPanel` / `ShareSheetUI`) and switches
+    /// whose focus-target resolution timed out (so ViewBridge status is unknown) must NEVER undergo
+    /// focus-stealing transient heal because activating MacSuite and re-activating the host app yanks
+    /// focus away from modal XPC sheets and breaks ViewBridge keyboard proxying.
+    public static func shouldAttemptTransientHeal(
+        isViewBridgeSheet: Bool,
+        isFocusResolutionTimedOut: Bool = false,
+        isSecureInput: Bool,
+        isScreenLocked: Bool,
+        allowFromOwner: Bool
+    ) -> Bool {
+        !isViewBridgeSheet && !isFocusResolutionTimedOut && !isSecureInput && !isScreenLocked && allowFromOwner
+    }
+}
+
+/// Pure fallback ordering policy deciding when to defer `TISSelectInputSource` and prefer a warmed
+/// native Symbolic Hotkey pulse over bare global TIS selection.
+public enum DirectFallbackPolicy {
+    public static func shouldDeferTISBeforePulse(
+        isKeyboardLayout: Bool,
+        isViewBridgeSheet: Bool,
+        canFallbackPulse: Bool
+    ) -> Bool {
+        guard canFallbackPulse else { return false }
+        return !isKeyboardLayout || isViewBridgeSheet
+    }
+
+    public static func shouldMirrorKeyboardLayoutImmediatelyAfterDirectSuccess(
+        isKeyboardLayout: Bool,
+        isViewBridgeSheet: Bool,
+        canFallbackPulse: Bool
+    ) -> Bool {
+        guard isKeyboardLayout else { return false }
+        return !(isViewBridgeSheet && canFallbackPulse)
+    }
+
+    public static func shouldAllowPulseFirstInFallback(
+        directOutcome: TSMDirectOutcome,
+        isKeyboardLayout: Bool,
+        isViewBridgeSheet: Bool,
+        canFallbackPulse: Bool
+    ) -> Bool {
+        guard canFallbackPulse else { return false }
+        switch directOutcome {
+        case .selfFocused:
+            return false
+        case .failed:
+            return !isKeyboardLayout || isViewBridgeSheet
+        case .succeeded:
+            // Preserve regular-app CJK direct-TSM -> TIS fallback ordering (never pulse before TIS on
+            // Electron/Chromium), while still allowing ViewBridge sheets to recover from silent no-ops.
+            return isViewBridgeSheet
+        }
+    }
+
+    /// Evaluates whether a switch (Korean OR English) can be reported healthy after ViewBridge
+    /// or unresolved-timeout direct TSM handling.
+    /// Prevents a pre-existing global TIS state (e.g. remote `.set` with `alreadyAtTarget == true`
+    /// or a bare `TISSelectInputSource` mirror) from masking a failed direct TSM switch to an
+    /// out-of-process ViewBridge panel or a timed-out unresolved focus lookup when no hotkey pulse
+    /// recovered it.
+    public static func isSwitchHealthyAfterDirectOutcome(
+        directOutcome: TSMDirectOutcome,
+        isViewBridgeSheet: Bool,
+        isFocusResolutionTimedOut: Bool,
+        recoveredViaPulse: Bool,
+        targetMatchesCurrent: Bool,
+        isKoreanTarget: Bool,
+        isZombieKorean: Bool
+    ) -> Bool {
+        guard targetMatchesCurrent else { return false }
+        if isKoreanTarget && isZombieKorean {
+            return false
+        }
+        if (isViewBridgeSheet || isFocusResolutionTimedOut)
+            && directOutcome == .failed
+            && !recoveredViaPulse {
+            return false
+        }
+        return true
+    }
+
+    /// Convenience wrapper for Korean ViewBridge fallback health checks.
+    public static func isKoreanSwitchHealthyAfterViewBridgeFallback(
+        directOutcome: TSMDirectOutcome,
+        recoveredViaPulse: Bool,
+        currentLangIsKorean: Bool,
+        isZombieKorean: Bool
+    ) -> Bool {
+        isSwitchHealthyAfterDirectOutcome(
+            directOutcome: directOutcome,
+            isViewBridgeSheet: true,
+            isFocusResolutionTimedOut: false,
+            recoveredViaPulse: recoveredViaPulse,
+            targetMatchesCurrent: currentLangIsKorean,
+            isKoreanTarget: true,
+            isZombieKorean: isZombieKorean
+        )
     }
 }
 
