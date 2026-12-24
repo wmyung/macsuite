@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.26.1:
+  - **Dynamic Island — Always Show Now-Playing Song Title on Notched MacBook Displays**:
+    - Fixed the collapsed Dynamic Island music strip on built-in notched MacBook displays showing only the album cover and equalizer bars without the song title.
+    - Measured left and right menu-bar clearance independently around the physical camera notch so the song title (and artist) automatically appears beside the notch on the roomier side (preferring the right side next to the equalizer bars when app menus crowd the left, and falling back to the left side when the right is crowded) without overlapping menus or status icons.
+
 ### Added
 - MacSuite v1.26.0:
   - **Auto Screen Lock & Delayed Lock-Screen Brightness Zeroing (Energy → Displays)**:

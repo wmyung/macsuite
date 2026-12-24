@@ -9,8 +9,10 @@ struct NotchCompactMusicSnapshot {
     let artwork: NSImage?
     let tint: NotchArtworkTint?
     let geometry: NotchGeometry
-    /// The left side of a strip that was naming its song.
+    /// The left side of a strip that was naming its song (kept for snapshot compatibility).
     var namedWing: CGFloat? = nil
+    /// The asymmetric wings of a strip that was naming its song (left or right of the camera).
+    var namedWings: NotchNoticeWings? = nil
     /// A capsule that was naming its song for the pointer.
     var namesSong = false
 }
@@ -64,31 +66,35 @@ struct NotchMusicStrip: View {
     /// A simulated camera has room for the track even when its wings disappear.
     private var fillsCameraGap: Bool { Layout.fillsCameraGap(geometry) }
     private var showsArtist: Bool { Layout.showsArtist(geometry) }
-    /// The left side while the pointer has the song named, nil otherwise. A
-    /// strip on its way out keeps the name it had, which leaves with it.
-    private var namedWing: CGFloat? { live ? service.namedMusicWings?.leading : snapshot?.namedWing }
+    /// The asymmetric wings while the strip names its song (resting on a notched
+    /// display or on cover hover), nil otherwise. A departing strip keeps the wings it had.
+    private var namedWings: NotchNoticeWings? { live ? service.namedMusicWings : snapshot?.namedWings }
     private var showsControl: Bool { live && service.musicStripShowsControl }
     /// A click's request shows at once, before the player says so.
     private var playing: Bool { (live ? service.musicStripRequest : nil) ?? playback?.isPlaying == true }
 
     var body: some View {
         let wing = geometry.compactActivityWingWidth
-        let named = namedWing
+        let named = namedWings
+        let leadingWidth = named?.leading ?? wing
+        let trailingWidth = named?.trailing ?? wing
+        let showsLeadingName = leadingWidth > wing
+        let showsTrailingName = trailingWidth > wing
         Button { live ? service.activateMusicStrip() : service.openActivity(.music) } label: {
             HStack(spacing: 0) {
                 HStack(spacing: Layout.spacing) {
                     // The words grow out from behind the cover, which keeps its place.
-                    if named != nil { namedLabel }
+                    if showsLeadingName { leadingNamedLabel }
                     if wing > 0 {
                         // Circular corners, like the strip's, so the two stay parallel.
                         NotchMusicCover(artwork: artwork, side: artworkSide, radius: artworkRadius,
                                         source: playback?.track)
                     }
                 }
-                .padding(.leading, named == nil ? artworkInset : Layout.endInset)
-                .padding(.trailing, named == nil ? innerInset : wing - artworkInset - artworkSide)
-                .frame(width: named ?? wing, height: geometry.compactActivityContentHeight,
-                       alignment: named == nil ? .leading : .trailing)
+                .padding(.leading, showsLeadingName ? Layout.endInset : artworkInset)
+                .padding(.trailing, showsLeadingName ? wing - artworkInset - artworkSide : innerInset)
+                .frame(width: leadingWidth, height: geometry.compactActivityContentHeight,
+                       alignment: showsLeadingName ? .trailing : .leading)
                 .clipped()
                 .contentShape(Rectangle())
                 .onHover { if live { service.hoverMusicStrip(.cover, entered: $0) } }
@@ -97,14 +103,29 @@ struct NotchMusicStrip: View {
                 }
                 .frame(width: geometry.compactActivityCameraGap, height: geometry.compactActivityContentHeight)
                 .clipped()
-                HStack {
-                    if wing > 0 { bars }
+                if showsTrailingName {
+                    HStack(spacing: Layout.spacing) {
+                        trailingNamedLabel
+                        if wing > 0 {
+                            bars
+                                .contentShape(Rectangle())
+                                .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
+                        }
+                    }
+                    .padding(.leading, Layout.trailingCameraGap)
+                    .padding(.trailing, barsInset)
+                    .frame(width: trailingWidth, height: geometry.compactActivityContentHeight, alignment: .leading)
+                    .clipped()
+                } else {
+                    HStack {
+                        if wing > 0 { bars }
+                    }
+                    .padding(.leading, innerInset)
+                    .padding(.trailing, barsInset)
+                    .frame(width: trailingWidth, height: geometry.compactActivityContentHeight, alignment: .trailing)
+                    .contentShape(Rectangle())
+                    .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
                 }
-                .padding(.leading, innerInset)
-                .padding(.trailing, barsInset)
-                .frame(width: wing, height: geometry.compactActivityContentHeight, alignment: .trailing)
-                .contentShape(Rectangle())
-                .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
             }
             .frame(height: geometry.compactActivityContentHeight)
             .modifier(NotchMusicSwipeFeedback(enabled: snapshot == nil))
@@ -117,10 +138,9 @@ struct NotchMusicStrip: View {
             if !service.toggleMusicStripSong() { service.openActivity(.music) }
         }
         .help(title)
-        // Named, the strip reaches further left. Laid out as wide on both
-        // sides, it keeps the camera's gap over the camera, while the button
-        // keeps to the strip, which takes clicks only in its own frame.
-        .frame(width: (named ?? wing) * 2 + geometry.compactActivityCameraGap, alignment: .leading)
+        // Shift toward the wider wing by half the asymmetry so the camera gap
+        // stays pinned directly over the physical camera housing (same as NotchNoticeView).
+        .offset(x: (trailingWidth - leadingWidth) / 2)
     }
 
     /// The bars, or the button they become while the pointer rests on them.
@@ -142,9 +162,9 @@ struct NotchMusicStrip: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsControl)
     }
 
-    /// The song as the pointer asked for it: the title over the artist,
+    /// The song on the left side of the camera: the title over the artist,
     /// ending at the cover.
-    private var namedLabel: some View {
+    private var leadingNamedLabel: some View {
         VStack(alignment: .trailing, spacing: 1) {
             Text(title)
                 .font(Font(Layout.titleFont as CTFont))
@@ -159,6 +179,26 @@ struct NotchMusicStrip: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityHidden(true)
+    }
+
+    /// The song on the right side of a physical camera notch: the title over
+    /// the artist, starting beside the camera and ending before the bars.
+    private var trailingNamedLabel: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(Font(Layout.titleFont as CTFont))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if showsArtist, let artist {
+                Text(artist)
+                    .font(Font(Layout.artistFont as CTFont))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityHidden(true)
     }
 

@@ -65,6 +65,7 @@ enum NotchPresentationRefreshContract {
         let artwork: NSImage?
         let tint: NotchArtworkTint?
         var namedWing: CGFloat?
+        var namedWings: NotchNoticeWings?
         var namesSong = false
         var track: Int { playback.track }
         init(track: Int) { playback = NotchPlayback(track: track); artwork = nil; tint = nil }

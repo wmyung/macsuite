@@ -1663,6 +1663,62 @@ enum NotchTests {
                   == (Layout.endInset + titleOnly + Layout.spacing + short.compactActivityWingWidth - Layout.coverInset(short))
                      .rounded(.up),
                "a strip too short for a second line names only the title and measures only it")
+
+        // Resting song titles beside a physical MacBook camera notch:
+        // 1. Asymmetric menu bar (tight Chrome menus on the left, wide open right side) -> shows title on the right wing.
+        let rightOpen = Layout.restingTitleWings(title: "Midnight City", artist: "M83",
+                                                 geometry: compactMusic, leadingRoom: 65, trailingRoom: 220)
+        let expectedTrailing = Layout.trailingNamedWing(title: "Midnight City", artist: "M83", geometry: compactMusic)
+        suite.expect(rightOpen == NotchNoticeWings(leading: wing, trailing: expectedTrailing)
+               && expectedTrailing > wing && expectedTrailing <= 220,
+               "notched MacBook displays show the song title on the right wing when app menus crowd the left")
+        // 2. Long title clamped to right room without touching right-side status icons.
+        let longRight = Layout.restingTitleWings(title: String(repeating: "A very long song title ", count: 12),
+                                                 artist: nil, geometry: compactMusic, leadingRoom: 60, trailingRoom: 180.7)
+        suite.expect(longRight == NotchNoticeWings(leading: wing, trailing: 180),
+               "a long resting title on the right wing stops short of status items")
+        // 3. Crowded right side (many status items), wide open left side (Finder) -> falls back to the left wing.
+        let leftFallback = Layout.restingTitleWings(title: "Midnight City", artist: "M83",
+                                                    geometry: compactMusic, leadingRoom: 220, trailingRoom: 52)
+        suite.expect(leftFallback == NotchNoticeWings(leading: Layout.namedWing(title: "Midnight City", artist: "M83", geometry: compactMusic),
+                                                      trailing: wing),
+               "notched MacBook displays automatically fall back to the left wing when the right side is crowded")
+        // 4. Both sides too tight to fit readable text -> stays compact (cover + bars only) with no overlap.
+        suite.expect(Layout.restingTitleWings(title: "Midnight City", artist: "M83",
+                                              geometry: compactMusic, leadingRoom: 50, trailingRoom: 52) == nil,
+               "crowded menu bars on both sides leave the notched strip compact instead of truncating to a sliver")
+        // 5. Very short titles (shorter than minimumTitleTextWidth) still display cleanly when they fit whole.
+        let shortTitle = Layout.restingTitleWings(title: "Hi", artist: nil,
+                                                  geometry: compactMusic, leadingRoom: 50, trailingRoom: 120)
+        suite.expect(shortTitle == NotchNoticeWings(leading: wing,
+                                                    trailing: Layout.trailingNamedWing(title: "Hi", artist: nil, geometry: compactMusic)),
+               "very short song titles display cleanly on a notched MacBook")
+        // 6. Non-notched displays (which already fill the camera gap) return nil for restingTitleWings.
+        suite.expect(Layout.restingTitleWings(title: "Midnight City", artist: "M83",
+                                              geometry: simulated, leadingRoom: 300, trailingRoom: 300) == nil,
+               "non-notched displays keep their centered title instead of expanding a resting wing")
+        // 7. Asymmetric side-room measurement preserves independent left and right free space.
+        let macbookScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let barY = macbookScreen.maxY - 37
+        let chromeMenu = CGRect(x: 0, y: barY, width: 590, height: 37)
+        let statusItem = CGRect(x: 1120, y: barY, width: 392, height: 37)
+        let rooms = NotchMenuBarLayout.sideRooms(screen: macbookScreen, cameraWidth: 185, barHeight: 37,
+                                                 occupied: [chromeMenu, statusItem])
+        let expectedLeadingRoom = (macbookScreen.midX - 185.0 / 2.0) - (chromeMenu.maxX + 8)
+        let expectedTrailingRoom = (statusItem.minX - 8) - (macbookScreen.midX + 185.0 / 2.0)
+        suite.expect(rooms == NotchMenuBarSideRooms(leading: expectedLeadingRoom, trailing: expectedTrailingRoom)
+               && rooms?.symmetric == min(expectedLeadingRoom, expectedTrailingRoom)
+               && (rooms?.trailing ?? 0) > (rooms?.leading ?? 0) + 150,
+               "sideRooms preserves wide right-side room even when app menus narrow the left side")
+        // 8. Asymmetric hover emphasis respects each side's own free space.
+        var asym = NotchGeometry(screen: macbookScreen, safeAreaTop: 37, cameraWidth: 185, menuBarHeight: 37)
+        asym.setCompactSideRooms(rooms)
+        if let wings = rightOpen {
+            let resting = CGSize(width: asym.cameraWidth + wings.leading + wings.trailing, height: 37)
+            let pulsed = NotchHoverEmphasis.size(from: resting, geometry: asym, wings: wings)
+            suite.expect(pulsed.width == resting.width + 20 && pulsed.height == resting.height + 5,
+                   "asymmetric hover emphasis grows safely when both sides have room past their own wings")
+        }
     }
 
     private static func activitySelectionContracts(_ suite: TestSuite) {

@@ -992,13 +992,15 @@ final class NotchService: ObservableObject {
         if showsCompactActivityPicker { return compactActivityPickerLayout.size }
         if compactActivity != nil {
             var resting = compactActivityGeometry.compactActivitySize
-            // A strip naming its song reaches further on its cover's side,
-            // where the emphasis has the least room.
+            // A strip naming its song reaches further on its wider side (trailing
+            // by default on notched displays, or leading when left has more room / hovered).
             let named = namedMusicWings
-            if let named { resting.width += named.leading - named.trailing }
+            if let named {
+                resting.width = compactActivityGeometry.compactActivityCameraGap + named.leading + named.trailing
+            }
             return hoverEmphasized
-                ? NotchHoverEmphasis.size(from: resting, geometry: geometry,
-                                          reach: named.map { ($0.leading - $0.trailing) / 2 } ?? 0)
+                ? (named.map { NotchHoverEmphasis.size(from: resting, geometry: geometry, wings: $0) }
+                    ?? NotchHoverEmphasis.size(from: resting, geometry: geometry))
                 : resting
         }
         let resting = geometry.restingSize(showsContent: idleContent != .none || mascotShows(on: geometry))
@@ -1338,7 +1340,7 @@ final class NotchService: ObservableObject {
         gesture = NotchGestureSupport()
         sectionScroll = NotchSectionScroll()
         stopMenuSpaceMonitoring()
-        geometry.compactSideRoom = nil
+        geometry.setCompactSideRooms(nil)
         hoverWork?.cancel(); hoverWork = nil
         noticeWork?.cancel(); noticeWork = nil
         endDeparture()
@@ -2262,7 +2264,7 @@ final class NotchService: ObservableObject {
         captureControlsWork?.cancel(); captureControlsWork = nil
         hoverWork?.cancel(); hoverWork = nil
         captureControls?.onSelectionProgressChange = nil
-        geometry.compactSideRoom = nil
+        geometry.setCompactSideRooms(nil)
         captureControls = nil
         captureControlsCollapsed = false
         captureSelectionInProgress = false
@@ -2663,6 +2665,7 @@ final class NotchService: ObservableObject {
         var shown = musicStripSnapshot(for: NotchCompactMusicSnapshot(playback: playback, artwork: artwork,
                                                                       tint: tint, geometry: compactActivityGeometry))
         shown.namedWing = namedMusicWings?.leading
+        shown.namedWings = namedMusicWings
         shown.namesSong = musicStripNamesSong
         presentedMusic = shown
     }
@@ -3061,16 +3064,28 @@ final class NotchService: ObservableObject {
         musicStripNamed && musicStripAnswers(.cover)
     }
 
-    /// Beside a camera, the sides of a strip naming its song: the words and
-    /// the cover on the camera's left, the bars alone on its right. Nil while
-    /// it shows only the cover and the bars, or already shows the song.
+    /// Beside a physical camera, the sides of a music strip naming its song:
+    /// automatically shown at rest on the roomier side (preferring right of the
+    /// camera so left app menus stay clear, falling back to left when right is
+    /// crowded), or on cover hover when resting room is too tight. Nil while
+    /// showing only cover + bars or on non-notched displays (which fill the center).
     var namedMusicWings: NotchNoticeWings? {
-        guard musicStripNamesSong, !geometry.floats else { return nil }
+        guard compactMusicIsVisible, !showsCompactActivityPicker, !hiddenUntilHover, !geometry.floats else { return nil }
         // The song the strip shows, which may still be the one a skip left.
         let live = NotchMusicService.shared.playback
         let track = (heldMusic ?? musicStripStandIn(for: live))?.playback.track ?? live?.track
+        if let resting = NotchMusicStripLayout.restingTitleWings(
+            title: track?.title,
+            artist: track?.artist,
+            geometry: compactActivityGeometry,
+            leadingRoom: geometry.effectiveCompactLeadingRoom,
+            trailingRoom: geometry.effectiveCompactTrailingRoom
+        ) {
+            return resting
+        }
+        guard musicStripNamesSong else { return nil }
         return NotchMusicStripLayout.namedWings(title: track?.title, artist: track?.artist, geometry: compactActivityGeometry,
-                                                room: geometry.compactSideRoom ?? 0)
+                                                room: geometry.effectiveCompactLeadingRoom)
     }
 
     /// Whether a reading is the song paused from the strip's button, or one
@@ -3099,6 +3114,14 @@ final class NotchService: ObservableObject {
     /// A strip beside a camera naming its song fits the name it shows now in place.
     private func fitNamedMusicStrip() {
         guard musicStripNamesSong, !geometry.floats else { return }
+        musicStripFitsInPlace = true
+        refreshPresentation()
+    }
+
+    /// Fits resting notched music titles (or retracts them when a song ends/clears) in place.
+    private func fitMusicStripTitleIfNeeded() {
+        guard !geometry.floats,
+              musicStripNamesSong || namedMusicWings != nil || presentedMusic?.namedWings != nil else { return }
         musicStripFitsInPlace = true
         refreshPresentation()
     }
@@ -3497,8 +3520,8 @@ final class NotchService: ObservableObject {
         }
         guard AXIsProcessTrusted() else {
             stopMenuSpaceMonitoring()
-            if geometry.compactSideRoom != nil {
-                geometry.compactSideRoom = nil
+            if geometry.compactSideRoom != nil || geometry.compactLeadingRoom != nil || geometry.compactTrailingRoom != nil {
+                geometry.setCompactSideRooms(nil)
                 refreshPresentation(animated: false)
             }
             return
@@ -3544,7 +3567,7 @@ final class NotchService: ObservableObject {
         // Settings has focus, the menu owner can briefly be nil.
         guard menuSpaceTimer != nil, !menuSpaceReading else { return }
         guard let pid = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
-            ?? (NSApp.isActive ? getpid() : nil) else { applyMenuSpace(nil); return }
+            ?? (NSApp.isActive ? getpid() : nil) else { applyMenuSideRooms(nil); return }
         menuSpaceReading = true
         let generation = menuSpaceGeneration
         let geometry = geometry
@@ -3552,12 +3575,12 @@ final class NotchService: ObservableObject {
         let window = panel?.windowNumber ?? -1
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.menuSpaceTimer != nil, self.menuSpaceReading else { return }
-            self.applyMenuSpace(nil)
+            self.applyMenuSideRooms(nil)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: timeout)
         menuSpaceQueue.async { [weak self] in
-            let room = NotchMenuBarSpace.measure(pid: pid, geometry: geometry,
-                                                primaryTop: primaryTop, ownWindow: window)
+            let rooms = NotchMenuBarSpace.measureSideRooms(pid: pid, geometry: geometry,
+                                                           primaryTop: primaryTop, ownWindow: window)
             DispatchQueue.main.async {
                 timeout.cancel()
                 guard let self else { return }
@@ -3568,18 +3591,39 @@ final class NotchService: ObservableObject {
                         ?? (NSApp.isActive ? getpid() : nil)) == pid else {
                     self.readMenuSpace(); return
                 }
-                self.applyMenuSpace(room)
+                self.applyMenuSideRooms(rooms)
             }
         }
     }
 
     private func applyMenuSpace(_ room: CGFloat?) {
-        guard geometry.compactSideRoom != room else { return }
+        guard geometry.compactSideRoom != room
+            || geometry.compactLeadingRoom != nil
+            || geometry.compactTrailingRoom != nil else { return }
         let previousSize = surfaceSize
         let grows = (room ?? 0) > (geometry.compactSideRoom ?? 0)
         geometry.compactSideRoom = room
+        geometry.compactLeadingRoom = nil
+        geometry.compactTrailingRoom = nil
         // Losing a safe center must also hide an unchanged bare cutout.
         if previousSize != surfaceSize || panel?.isVisible != true || room == nil {
+            refreshPresentation(animated: grows)
+        } else { syncScreenEdgeClicks() }
+    }
+
+    private func applyMenuSideRooms(_ rooms: NotchMenuBarSideRooms?) {
+        let room = rooms?.symmetric
+        guard geometry.compactSideRoom != room
+            || geometry.compactLeadingRoom != rooms?.leading
+            || geometry.compactTrailingRoom != rooms?.trailing else { return }
+        let previousSize = surfaceSize
+        let previousShift = surfaceShift
+        let grows = (room ?? 0) > (geometry.compactSideRoom ?? 0)
+            || (rooms?.leading ?? 0) > (geometry.compactLeadingRoom ?? 0)
+            || (rooms?.trailing ?? 0) > (geometry.compactTrailingRoom ?? 0)
+        geometry.setCompactSideRooms(rooms)
+        // Losing a safe center must also hide an unchanged bare cutout.
+        if previousSize != surfaceSize || previousShift != surfaceShift || panel?.isVisible != true || room == nil {
             refreshPresentation(animated: grows)
         } else { syncScreenEdgeClicks() }
     }
@@ -3648,7 +3692,11 @@ final class NotchService: ObservableObject {
         displayID = screen.notchDisplayID
         var next = baseGeometry(for: screen)
         let sameMenuBar = next.hasSameMenuBar(as: geometry)
-        if sameMenuBar { next.compactSideRoom = geometry.compactSideRoom }
+        if sameMenuBar {
+            next.compactSideRoom = geometry.compactSideRoom
+            next.compactLeadingRoom = geometry.compactLeadingRoom
+            next.compactTrailingRoom = geometry.compactTrailingRoom
+        }
         let access = NotchQuickAccessConfiguration.current()
         next.quickAccessBottomInset = access.hasBottom ? NotchQuickAccessLayout.gutter : 0
         // Read with the floating buttons rather than on every layout pass,
@@ -4188,9 +4236,10 @@ final class NotchService: ObservableObject {
                 }.store(in: &subscriptions)
             // A strip naming its song fits the next song's name in place, or
             // its cover and bars when the next reading names nothing.
-            music.$playback.map { [$0?.track.title, $0?.track.artist] }.removeDuplicates()
+            music.$playback.map { [$0?.track.title, $0?.track.artist] }.removeDuplicates().map { _ in () }
+                .merge(with: $heldMusic.map { [$0?.playback.track.title, $0?.playback.track.artist] }.removeDuplicates().map { _ in () })
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.fitNamedMusicStrip() }
+                .sink { [weak self] in self?.fitMusicStripTitleIfNeeded() }
                 .store(in: &subscriptions)
             // The strip's button shows what a click asked for until the player
             // says the same, or moves on to another song.

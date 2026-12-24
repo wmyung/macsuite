@@ -9,6 +9,12 @@ import ApplicationServices
 enum NotchMenuBarSpace {
     static func measure(pid: pid_t, geometry: NotchGeometry, primaryTop: CGFloat,
                         ownWindow: Int, hasAccessibility: () -> Bool = AXIsProcessTrusted) -> CGFloat? {
+        measureSideRooms(pid: pid, geometry: geometry, primaryTop: primaryTop,
+                         ownWindow: ownWindow, hasAccessibility: hasAccessibility)?.symmetric
+    }
+
+    static func measureSideRooms(pid: pid_t, geometry: NotchGeometry, primaryTop: CGFloat,
+                                 ownWindow: Int, hasAccessibility: () -> Bool = AXIsProcessTrusted) -> NotchMenuBarSideRooms? {
         guard hasAccessibility() else { return nil }
         let reader = NotchMenuBarAXReader(primaryTop: primaryTop)
         let app = AXUIElementCreateApplication(pid)
@@ -39,9 +45,9 @@ enum NotchMenuBarSpace {
                 NotchStatusItemOwners.shared.frames(reader: reader, modernBar: requiresExtras ? bar : nil)
             }),
               reader.timeRemaining > 0 else { return nil }
-        return NotchMenuBarLayout.measuredSideRoom(screen: geometry.screen, cameraWidth: geometry.cameraWidth,
-                                                   barHeight: geometry.menuBarHeight, menuItems: menuItems,
-                                                   statusItems: measured, physicalCamera: geometry.physicalCamera)
+        return NotchMenuBarLayout.measuredSideRooms(screen: geometry.screen, cameraWidth: geometry.cameraWidth,
+                                                    barHeight: geometry.menuBarHeight, menuItems: menuItems,
+                                                    statusItems: measured, physicalCamera: geometry.physicalCamera)
     }
 }
 

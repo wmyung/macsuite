@@ -1300,7 +1300,8 @@ struct NotchMascotActivityVisit: ViewModifier {
         let rightWing = track?.mirrored == true && visit?.kind.watchesTimer == false
         // Beside a strip naming its song, the black starts where the words
         // end, which the cover's inset leaves less room before than spacing.
-        let clearance = ownStrip && !rightWing && service.namedMusicWings != nil
+        let leftNamed = service.namedMusicWings.map { $0.leading > $0.trailing } == true
+        let clearance = ownStrip && !rightWing && leftNamed
             ? max(0, NotchMusicStripLayout.coverInset(service.compactActivityGeometry) - NotchMusicStripLayout.spacing) : 0
         content
             .opacity(stepsAside ? 0 : 1)

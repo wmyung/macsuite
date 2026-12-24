@@ -733,6 +733,15 @@ enum NotchHoverEmphasis {
         // A capsule stretches along the bar and stays inside it.
         return CGSize(width: resting.width + growth * 2, height: resting.height + (geometry.floats ? 0 : 5))
     }
+
+    /// Asymmetric variant for strips whose left and right wings differ (e.g. a
+    /// notched music strip showing the song title on the roomier side of the camera).
+    static func size(from resting: CGSize, geometry: NotchGeometry, wings: NotchNoticeWings) -> CGSize {
+        let freeLeading = max(0, geometry.effectiveCompactLeadingRoom - wings.leading)
+        let freeTrailing = max(0, geometry.effectiveCompactTrailingRoom - wings.trailing)
+        let growth = min(10, min(freeLeading, freeTrailing))
+        return CGSize(width: resting.width + growth * 2, height: resting.height + (geometry.floats ? 0 : 5))
+    }
 }
 
 /// What the pointer rests on in the closed music strip: the cover names the
@@ -749,8 +758,12 @@ enum NotchMusicStripLayout {
     static let artistFont = NSFont.systemFont(ofSize: 9, weight: .medium)
     /// From the island's curved end to the words, as a banner keeps it.
     static let endInset = NotchNotificationBannerLayout.inset
-    /// Between the words and the cover.
+    /// Between the words and the cover (or equalizer bars).
     static let spacing: CGFloat = 8
+    /// Breathing room between the physical camera bezel and trailing song text.
+    static let trailingCameraGap: CGFloat = 6
+    /// Minimum readable text width before expanding a wing at rest on a notched display.
+    static let minimumTitleTextWidth: CGFloat = 44
     /// The widest a named side grows, as a notice's. A longer title ends in an ellipsis.
     static let maximumWing: CGFloat = 240
     /// How long the pointer rests on the cover before the strip names the song,
@@ -792,13 +805,34 @@ enum NotchMusicStripLayout {
         return width
     }
 
+    static func leadingOverhead(_ geometry: NotchGeometry) -> CGFloat {
+        endInset + spacing + geometry.compactActivityWingWidth - coverInset(geometry)
+    }
+
+    static func trailingOverhead(_ geometry: NotchGeometry) -> CGFloat {
+        let wing = geometry.compactActivityWingWidth
+        let barsInset = max(0, min(geometry.compactMusicBarsInset,
+                                   wing - NotchLayout.compactMusicBarsWidth - innerInset(geometry)))
+        return trailingCameraGap + spacing + NotchLayout.compactMusicBarsWidth + barsInset
+    }
+
     /// The left side while the strip names its song: the words from the curved
     /// end, then the cover as far from the camera as it rests at the end of
     /// its own wing. Never narrower than that wing.
     static func namedWing(title: String, artist: String?, geometry: NotchGeometry) -> CGFloat {
         let wing = geometry.compactActivityWingWidth
         let shown = showsArtist(geometry) ? artist : nil
-        let named = endInset + wordsWidth(title: title, artist: shown) + spacing + wing - coverInset(geometry)
+        let named = leadingOverhead(geometry) + wordsWidth(title: title, artist: shown)
+        return max(wing, min(maximumWing, named.rounded(.up)))
+    }
+
+    /// The right side while a notched strip shows its song beside the camera:
+    /// a small gap from the camera bezel, the title (over artist), then the bars
+    /// at the curved end. Never narrower than the resting wing.
+    static func trailingNamedWing(title: String, artist: String?, geometry: NotchGeometry) -> CGFloat {
+        let wing = geometry.compactActivityWingWidth
+        let shown = showsArtist(geometry) ? artist : nil
+        let named = trailingOverhead(geometry) + wordsWidth(title: title, artist: shown)
         return max(wing, min(maximumWing, named.rounded(.up)))
     }
 
@@ -814,6 +848,43 @@ enum NotchMusicStripLayout {
         let named = namedWing(title: title, artist: artist?.isEmpty == false ? artist : nil, geometry: geometry)
         let leading = min(named, geometry.noticeWingWidth(preferred: named), max(0, room).rounded(.down))
         return leading > wing ? NotchNoticeWings(leading: leading, trailing: wing) : nil
+    }
+
+    /// Resting wings that show the current song title beside a physical camera
+    /// notch without overlapping menus on the left or status items on the right.
+    /// Prefers the right side when it fits cleanly (stable across app menu changes)
+    /// and automatically falls back to the left side when the right is crowded.
+    static func restingTitleWings(title: String?, artist: String?, geometry: NotchGeometry,
+                                  leadingRoom: CGFloat, trailingRoom: CGFloat) -> NotchNoticeWings? {
+        let wing = geometry.compactActivityWingWidth
+        guard geometry.isNotched, !geometry.floats, wing > 0, !fillsCameraGap(geometry),
+              let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawTitle.isEmpty else { return nil }
+        let trimmedArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanArtist = trimmedArtist?.isEmpty == false ? trimmedArtist : nil
+        let shownArtist = showsArtist(geometry) ? cleanArtist : nil
+        let words = wordsWidth(title: rawTitle, artist: shownArtist)
+        let minReadable = min(words, minimumTitleTextWidth)
+
+        let desiredTrailing = trailingNamedWing(title: rawTitle, artist: cleanArtist, geometry: geometry)
+        let trailingLimit = min(desiredTrailing, geometry.noticeWingWidth(preferred: desiredTrailing),
+                                max(0, trailingRoom).rounded(.down))
+        let trailingText = trailingLimit - trailingOverhead(geometry)
+        let trailingFits = trailingLimit > wing && trailingText >= minReadable
+
+        let desiredLeading = namedWing(title: rawTitle, artist: cleanArtist, geometry: geometry)
+        let leadingLimit = min(desiredLeading, geometry.noticeWingWidth(preferred: desiredLeading),
+                               max(0, leadingRoom).rounded(.down))
+        let leadingText = leadingLimit - leadingOverhead(geometry)
+        let leadingFits = leadingLimit > wing && leadingText >= minReadable
+
+        if trailingFits && (trailingLimit >= desiredTrailing || !leadingFits || trailingText >= leadingText) {
+            return NotchNoticeWings(leading: wing, trailing: trailingLimit)
+        }
+        if leadingFits {
+            return NotchNoticeWings(leading: leadingLimit, trailing: wing)
+        }
+        return nil
     }
 }
 
@@ -2259,6 +2330,15 @@ struct NotchGeometry: Equatable {
     let outlineRoom: CGFloat
     private let capsuleWidthFit: CGFloat
     var compactSideRoom: CGFloat?
+    var compactLeadingRoom: CGFloat? = nil
+    var compactTrailingRoom: CGFloat? = nil
+    var effectiveCompactLeadingRoom: CGFloat { compactLeadingRoom ?? compactSideRoom ?? 0 }
+    var effectiveCompactTrailingRoom: CGFloat { compactTrailingRoom ?? compactSideRoom ?? 0 }
+    mutating func setCompactSideRooms(_ rooms: NotchMenuBarSideRooms?) {
+        compactSideRoom = rooms?.symmetric
+        compactLeadingRoom = rooms?.leading
+        compactTrailingRoom = rooms?.trailing
+    }
     var quickAccessBottomInset: CGFloat = 0
     var requiresFullWidthHeader = false
     /// What the open page puts in the island's top row.
@@ -3154,6 +3234,13 @@ struct NotchGlassFade: Equatable {
     }
 }
 
+/// Free menu-bar room measured independently on the left and right of the camera.
+struct NotchMenuBarSideRooms: Equatable, Sendable {
+    let leading: CGFloat
+    let trailing: CGFloat
+    var symmetric: CGFloat { min(leading, trailing) }
+}
+
 /// Free room on both sides of the camera, in Cocoa screen coordinates.
 /// Unknown/occupied camera space is distinct from a known zero-width wing.
 enum NotchMenuBarLayout {
@@ -3185,17 +3272,23 @@ enum NotchMenuBarLayout {
         return frames
     }
 
-    static func measuredSideRoom(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat,
-                                 menuItems: [CGRect], statusItems: [CGRect], physicalCamera: CGRect? = nil) -> CGFloat? {
+    static func measuredSideRooms(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat,
+                                  menuItems: [CGRect], statusItems: [CGRect], physicalCamera: CGRect? = nil) -> NotchMenuBarSideRooms? {
         let bar = CGRect(x: screen.minX, y: screen.maxY - barHeight, width: screen.width, height: barHeight)
         guard menuItems.contains(where: { !$0.intersection(bar).isEmpty }) else { return nil }
         let visibleStatus = statusItems.filter { physicalCamera?.contains($0.intersection(bar)) != true }
-        return sideRoom(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
-                        occupied: menuItems + visibleStatus)
+        return sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                         occupied: menuItems + visibleStatus)
     }
 
-    static func sideRoom(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat,
-                         occupied: [CGRect]) -> CGFloat? {
+    static func measuredSideRoom(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat,
+                                 menuItems: [CGRect], statusItems: [CGRect], physicalCamera: CGRect? = nil) -> CGFloat? {
+        measuredSideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                          menuItems: menuItems, statusItems: statusItems, physicalCamera: physicalCamera)?.symmetric
+    }
+
+    static func sideRooms(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat,
+                          occupied: [CGRect]) -> NotchMenuBarSideRooms? {
         let bar = CGRect(x: screen.minX, y: screen.maxY - barHeight, width: screen.width, height: barHeight)
         let camera = CGRect(x: screen.midX - cameraWidth / 2, y: bar.minY,
                             width: cameraWidth, height: barHeight)
@@ -3207,7 +3300,13 @@ enum NotchMenuBarLayout {
             if rect.maxX <= camera.minX { left = max(left, rect.maxX + 8) }
             if rect.minX >= camera.maxX { right = min(right, rect.minX - 8) }
         }
-        return max(0, min(camera.minX - left, right - camera.maxX))
+        return NotchMenuBarSideRooms(leading: max(0, camera.minX - left),
+                                     trailing: max(0, right - camera.maxX))
+    }
+
+    static func sideRoom(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat,
+                         occupied: [CGRect]) -> CGFloat? {
+        sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight, occupied: occupied)?.symmetric
     }
 }
 
