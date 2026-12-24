@@ -263,6 +263,7 @@ struct MetricsTests {
             ("menubar-organizer", { MenuBarOrganizerTests.run(suite) }),
             ("tailime", { TailIMETests.run(suite) }),
             ("display-mode", { DisplayModeTests.run(suite) }),
+            ("screen-lock-dimming", { ScreenLockDimmingTests.run(suite) }),
             ("bluetooth-audio", { BluetoothAudioTests.run(suite) }),
             ("tailscale-quick", { TailscaleQuickTests.run(suite) }),
             ("youtube-downloader", { YouTubeDownloaderTests.run(suite) }),

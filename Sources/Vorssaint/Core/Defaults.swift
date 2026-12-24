@@ -13,6 +13,12 @@ enum DefaultsKey {
     static let notchLiquidGlassEnabled = "notchLiquidGlassEnabled" // Notch Bar glass, independently controlled
     static let clamshellPreferred = "clamshellPreferred"  // apply closed-lid mode to every session
     static let dimScreenOnLidClose = "dimScreenOnLidClose" // dim the built-in display to zero while the lid is closed
+    static let autoScreenLockEnabled = "autoScreenLockEnabled" // auto-lock macOS screen after idle timeout
+    static let autoScreenLockIdleSeconds = "autoScreenLockIdleSeconds" // idle seconds before auto-lock
+    static let lockScreenDimEnabled = "lockScreenDimEnabled" // dim display brightness to 0% after lock-screen delay
+    static let lockScreenDimDelaySeconds = "lockScreenDimDelaySeconds" // seconds on Lock Screen before dimming to 0%
+    static let lockScreenDimRestoreMode = "lockScreenDimRestoreMode" // LockScreenDimRestoreMode rawValue ("auto" or "manual")
+    static let lockScreenDimSavedLevels = "vorssLockScreenDimSavedLevels" // internal crash-recovery snapshot (never backed up)
     static let onboardingStep = "onboardingStep"          // resume point if onboarding is interrupted
     static let featuresOnboardingVersion = "featuresOnboardingVersion" // last feature-tour marker handled
     static let lastUpdateIntroVersion = "lastUpdateIntroVersion"
@@ -1500,6 +1506,11 @@ enum Defaults {
         DefaultsKey.notchLiquidGlassEnabled: false,
         DefaultsKey.clamshellPreferred: false,
         DefaultsKey.dimScreenOnLidClose: false,
+        DefaultsKey.autoScreenLockEnabled: false,
+        DefaultsKey.autoScreenLockIdleSeconds: AutoScreenLockTimeout.defaultValue.rawValue,
+        DefaultsKey.lockScreenDimEnabled: false,
+        DefaultsKey.lockScreenDimDelaySeconds: LockScreenDimDelay.defaultValue.rawValue,
+        DefaultsKey.lockScreenDimRestoreMode: LockScreenDimRestoreMode.defaultValue.rawValue,
         DefaultsKey.defaultDuration: 0,
         DefaultsKey.batteryLimit: 10,
         DefaultsKey.keepAwakeAutoStart: false,

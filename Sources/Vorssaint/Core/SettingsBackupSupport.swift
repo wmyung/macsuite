@@ -268,6 +268,8 @@ enum SettingsBackupSupport {
         DefaultsKey.cloudDriveAccounts,
         DefaultsKey.cloudDriveHasGoogleClientSecret,
         DefaultsKey.resumableDownloadDirectory,
+        // Machine-local lock-screen brightness crash-recovery snapshot stays on this Mac.
+        DefaultsKey.lockScreenDimSavedLevels,
     ]
 
     /// The file's content: an envelope with the format version, the app

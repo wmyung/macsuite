@@ -220,6 +220,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // One binding per feature: only available features are touched, so a
         // feature switched off in the hub never even instantiates here.
         FeatureRuntime.shared.syncAtLaunch()
+        // Run after FeatureRuntime.syncAtLaunch() so BrightnessService DDC/software routes are starting
+        // up when recovering external monitors left dimmed across a crash or relaunch.
+        if ScreenLockDimmingService.hasSavedStateToRecover {
+            ScreenLockDimmingService.shared.recoverOnLaunchIfNeeded()
+        }
         if AppFeature.monitorPower.isAvailable, PowerSampler.hasInternalBattery {
             MaxCapacityProbe.shared.refreshIfStale()
         }
@@ -559,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // Quitting properly means the start worked, whenever it happened.
         endStartupWatch()
         if AppFeature.brightness.isAvailable {
+            ScreenLockDimmingService.shared.restoreBeforeTerminationIfNeeded()
             BrightnessService.shared.restoreDisplaysBeforeTermination()
         }
         ExtraBrightnessService.shared.stop()

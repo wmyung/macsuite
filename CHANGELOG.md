@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.26.0:
+  - **Auto Screen Lock & Delayed Lock-Screen Brightness Zeroing (Energy → Displays)**:
+    - Added an optional **Auto-lock screen after inactivity** timer (`1m` to `2h`) that locks macOS automatically when idle (automatically paused during screen recording, Cleaning Mode, or inactive Fast User Switching sessions).
+    - Added an optional **Dim screen brightness to 0% while locked** timer (`Immediately`, `10s`, `30s`, `1m` to `1h`) that works with both automatic and manual screen locks (`⌘⌃Q`) across built-in and connected displays, with crash-safe brightness recovery.
+    - Added a selectable **Restore brightness** mode: **Auto restore on wake** (restores saved brightness immediately on mouse/keyboard activity, display wake, or unlock, and re-dims if left locked again) or **Manual** (keeps brightness at 0% until you turn it back up yourself, plus a 1-click **Restore Brightness Now** button in Settings).
+
 ### Fixed
 - MacSuite v1.25.1:
   - **TailIME — Reliable Korean/English Switching Inside macOS Save & Open Dialogs**:

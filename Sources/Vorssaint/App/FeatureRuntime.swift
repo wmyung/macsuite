@@ -345,7 +345,10 @@ final class FeatureRuntime: ObservableObject {
             HotkeyManager.shared.syncWithPreferences()
         },
         .batteryLimit: { BatteryLimitService.shared.syncWithPreferences() },
-        .brightness: { BrightnessService.shared.syncWithPreferences() },
+        .brightness: {
+            BrightnessService.shared.syncWithPreferences()
+            ScreenLockDimmingService.shared.syncWithPreferences()
+        },
         .extraBrightness: { ExtraBrightnessService.shared.syncWithPreferences() },
         .displayMode: { DisplayModeService.shared.syncWithPreferences() },
         .bluetoothSleep: { BluetoothSleepService.shared.syncWithPreferences() },

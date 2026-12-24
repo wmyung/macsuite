@@ -15,6 +15,7 @@ struct EnergySettings: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var extraBrightness = ExtraBrightnessService.shared
     @ObservedObject private var brightness = BrightnessService.shared
+    @ObservedObject private var lockDimming = ScreenLockDimmingService.shared
     @ObservedObject private var batteryLimiter = BatteryLimitService.shared
     @AppStorage(DefaultsKey.batteryLimitEnabled) private var batteryLimitEnabled = false
     @AppStorage(DefaultsKey.batteryLimitPercent) private var batteryLimitPercent = BatteryLimitPolicy.defaultLimit
@@ -33,6 +34,14 @@ struct EnergySettings: View {
     @AppStorage(DefaultsKey.displayVolumeKeysEnabled) private var displayVolumeKeys = false
     @AppStorage(DefaultsKey.brightnessKeyStep)
     private var brightnessKeyStep = BrightnessSupport.KeyStep.standard.rawValue
+    @AppStorage(DefaultsKey.autoScreenLockEnabled) private var autoScreenLockEnabled = false
+    @AppStorage(DefaultsKey.autoScreenLockIdleSeconds)
+    private var autoScreenLockIdleSeconds = AutoScreenLockTimeout.defaultValue.rawValue
+    @AppStorage(DefaultsKey.lockScreenDimEnabled) private var lockScreenDimEnabled = false
+    @AppStorage(DefaultsKey.lockScreenDimDelaySeconds)
+    private var lockScreenDimDelaySeconds = LockScreenDimDelay.defaultValue.rawValue
+    @AppStorage(DefaultsKey.lockScreenDimRestoreMode)
+    private var lockScreenDimRestoreModeRaw = LockScreenDimRestoreMode.defaultValue.rawValue
     @AppStorage(DefaultsKey.extraBrightnessEnabled) private var extraBrightnessEnabled = false
     @AppStorage(DefaultsKey.extraBrightnessLevel) private var extraBrightnessLevel = 100
     @AppStorage(DefaultsKey.bluetoothSleepEnabled) private var bluetoothSleepEnabled = false
@@ -73,6 +82,7 @@ struct EnergySettings: View {
                 if (focus == nil || focus == .brightness), AppFeature.brightness.isAvailable {
                     displaysCard
                         .settingsSectionAnchor(.brightness, cornerRadius: 16)
+                    screenLockDimmingCard
                 }
                 if (focus == nil || focus == .extraBrightness), AppFeature.extraBrightness.isAvailable {
                     extraBrightnessCard
@@ -96,6 +106,9 @@ struct EnergySettings: View {
             keepAwakeIconTint = Defaults.sanitizedKeepAwakeIconTint(keepAwakeIconTint).rawValue
             keepAwakeActiveIcon = Defaults.sanitizedKeepAwakeActiveIcon(keepAwakeActiveIcon).rawValue
             keepAwakeMouseJiggleInterval = Defaults.sanitizedKeepAwakeMouseJiggleInterval(keepAwakeMouseJiggleInterval)
+            autoScreenLockIdleSeconds = AutoScreenLockTimeout.sanitized(autoScreenLockIdleSeconds).rawValue
+            lockScreenDimDelaySeconds = LockScreenDimDelay.sanitized(lockScreenDimDelaySeconds).rawValue
+            lockScreenDimRestoreModeRaw = LockScreenDimRestoreMode.sanitized(lockScreenDimRestoreModeRaw).rawValue
             refreshVisibleServices()
         }
         .onChange(of: focus) { _, _ in refreshVisibleServices() }
@@ -821,6 +834,112 @@ struct EnergySettings: View {
             }
             SoftwareDimmingButton(display: display)
             DisplayPowerButton(display: display)
+        }
+    }
+
+    // MARK: - Auto Screen Lock & Lock-Screen Dimming
+
+    private var screenLockDimmingCard: some View {
+        let strings = FeatureStrings.screenLockDimming(l10n.language)
+        let restoreMode = LockScreenDimRestoreMode.sanitized(lockScreenDimRestoreModeRaw)
+        return SettingsCard(title: strings.cardTitle) {
+            SettingsRow(symbol: "lock.badge.clock", title: strings.autoLockToggle,
+                        caption: strings.autoLockCaption) {
+                Toggle(strings.autoLockToggle, isOn: $autoScreenLockEnabled)
+                    .labelsHidden()
+                    .onChange(of: autoScreenLockEnabled) { _, _ in
+                        ScreenLockDimmingService.shared.syncWithPreferences()
+                    }
+            }
+            if autoScreenLockEnabled {
+                SettingsRow(symbol: "timer", title: strings.autoLockTimeoutLabel) {
+                    Picker(strings.autoLockTimeoutLabel, selection: autoScreenLockTimeoutBinding) {
+                        ForEach(AutoScreenLockTimeout.allCases) { timeout in
+                            Text(strings.autoLockTimeoutTitle(timeout, language: l10n.language))
+                                .tag(timeout)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
+                .padding(.leading, settingsRowTextInset)
+            }
+            Divider()
+            SettingsRow(symbol: "sun.min.fill", title: strings.lockDimToggle,
+                        caption: strings.lockDimCaption) {
+                Toggle(strings.lockDimToggle, isOn: $lockScreenDimEnabled)
+                    .labelsHidden()
+                    .onChange(of: lockScreenDimEnabled) { _, _ in
+                        ScreenLockDimmingService.shared.syncWithPreferences()
+                    }
+            }
+            if lockScreenDimEnabled {
+                SettingsRow(symbol: "clock.arrow.circlepath", title: strings.lockDimDelayLabel) {
+                    Picker(strings.lockDimDelayLabel, selection: lockScreenDimDelayBinding) {
+                        ForEach(LockScreenDimDelay.allCases) { delay in
+                            Text(strings.lockDimDelayTitle(delay, language: l10n.language))
+                                .tag(delay)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
+                .padding(.leading, settingsRowTextInset)
+                SettingsRow(symbol: "sun.max.circle", title: strings.restoreModeLabel,
+                            caption: restoreMode == .autoOnWake
+                                ? strings.restoreModeAutoCaption
+                                : strings.restoreModeManualCaption) {
+                    Picker(strings.restoreModeLabel, selection: lockScreenDimRestoreModeBinding) {
+                        Text(strings.restoreModeAuto).tag(LockScreenDimRestoreMode.autoOnWake)
+                        Text(strings.restoreModeManual).tag(LockScreenDimRestoreMode.manual)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
+                .padding(.leading, settingsRowTextInset)
+            }
+            if lockDimming.hasSavedLevelsToRestore {
+                HStack(spacing: 10) {
+                    Image(systemName: "moon.stars.fill")
+                        .foregroundStyle(.secondary)
+                    Text(strings.statusDimmed)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(strings.restoreNowButton) {
+                        ScreenLockDimmingService.shared.restoreBrightnessNow()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    private var autoScreenLockTimeoutBinding: Binding<AutoScreenLockTimeout> {
+        Binding {
+            AutoScreenLockTimeout.sanitized(autoScreenLockIdleSeconds)
+        } set: { value in
+            autoScreenLockIdleSeconds = value.rawValue
+            ScreenLockDimmingService.shared.syncWithPreferences()
+        }
+    }
+
+    private var lockScreenDimDelayBinding: Binding<LockScreenDimDelay> {
+        Binding {
+            LockScreenDimDelay.sanitized(lockScreenDimDelaySeconds)
+        } set: { value in
+            lockScreenDimDelaySeconds = value.rawValue
+            ScreenLockDimmingService.shared.syncWithPreferences()
+        }
+    }
+
+    private var lockScreenDimRestoreModeBinding: Binding<LockScreenDimRestoreMode> {
+        Binding {
+            LockScreenDimRestoreMode.sanitized(lockScreenDimRestoreModeRaw)
+        } set: { value in
+            lockScreenDimRestoreModeRaw = value.rawValue
+            ScreenLockDimmingService.shared.syncWithPreferences()
         }
     }
 
