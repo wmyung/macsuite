@@ -6,6 +6,14 @@ import Foundation
 enum AIPlaylistTests {
     static func run(_ suite: TestSuite) {
         // 1. Strict JSON parsing (fenced, prose-wrapped, URL injection stripped, deduplicated)
+        // 0. Conservative LLM ToS compliance: consumer CLI engines retired and safely migrated to `.auto`
+        suite.expect(AIPlaylistEngineChoice.sanitized("claudeCLI") == .auto
+                     && AIPlaylistEngineChoice.sanitized("codexCLI") == .auto
+                     && AIPlaylistEngineChoice.sanitized("appleOnDevice") == .appleOnDevice
+                     && AIPlaylistEngineChoice.sanitized("ollama") == .ollama
+                     && AIPlaylistEngineChoice.sanitized("youtubeDirect") == .youtubeDirect
+                     && AIPlaylistEngineChoice.allCases == [.auto, .appleOnDevice, .ollama, .youtubeDirect],
+                     "retired consumer CLI engine choices sanitize to strictly local auto mode")
         let fenced = """
         Here is your curated list:
         ```json

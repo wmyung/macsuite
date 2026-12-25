@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security & Compliance
+- MacSuite v1.26.2:
+  - **Conservative LLM Terms of Service Safety (100% Local-Only Usage & On-Device Curation)**:
+    - **AI Radio / Playlist Curator**: Retired external consumer CLI engines (`Claude Code CLI` and `Codex CLI`) from music curation and DJ script generation so consumer OAuth subscriptions are never invoked from a third-party media feature. Automatically migrates any previously saved CLI choice to `.auto` (**Apple On-Device AI → local non-cloud Ollama on `127.0.0.1` → keyless YouTube Direct Search**), and blocks `:cloud` remote-proxied Ollama models and off-loopback redirects.
+    - **AI Agent Usage & AI Token Menu Bar**: Disabled all automatic background headless `claude` CLI (`get_usage`) and multi-account `codex app-server` polling (`AgentUsageService.allowsLiveProviderCLIQueries = false`, `CodexProfileLimitsService.shared` local-only, `AgentCodexResetService.refreshIfStale` no-op). Usage and quota tracking now operates strictly offline from local session logs (`~/.claude/projects`, `~/.codex/sessions`, Cursor/OpenCode/Copilot local logs) and the official Claude Desktop app's local history file (`plan-usage-history.json`) with zero Keychain OAuth token access, zero browser cookie reads, and zero background LLM API polling.
+
 ### Fixed
 - MacSuite v1.26.1:
   - **Dynamic Island — Always Show Now-Playing Song Title on Notched MacBook Displays**:

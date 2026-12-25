@@ -180,8 +180,6 @@ final class AIPlaylistService: ObservableObject {
     @Published private(set) var isContinuingSet: Bool = false
     @Published private(set) var isLoadingDirectURL: Bool = false
     @Published private(set) var availability = AIPlaylistEngineAvailability(
-        codexInstalled: false,
-        claudeInstalled: false,
         appleOnDeviceAvailable: false,
         ollamaModels: []
     )

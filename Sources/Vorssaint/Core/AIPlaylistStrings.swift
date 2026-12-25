@@ -84,7 +84,7 @@ extension FeatureStrings {
 private extension AIPlaylistStrings {
     static let en = AIPlaylistStrings(
         pageTitle: "AI YouTube Playlist DJ",
-        hubDescription: "Curate continuous YouTube music playlists with Codex, Claude, Apple On-Device AI, Ollama, or keyless YouTube InnerTube search, with optional on-device Voice DJ commentary (Supertonic-3 or OmniVoice 0.6B) and listener story postcards.",
+        hubDescription: "Curate continuous YouTube music playlists with Apple On-Device AI, local Ollama, or keyless YouTube InnerTube search, with optional on-device Voice DJ commentary (Supertonic-3 or OmniVoice 0.6B) and listener story postcards.",
         keywordSection: "Create playlist from keyword",
         keywordPlaceholder: "e.g. rainy night jazz, deep focus lo-fi, 90s Korean ballad",
         generateButton: "Create & Play",
@@ -124,7 +124,7 @@ private extension AIPlaylistStrings {
 
     static let ko = AIPlaylistStrings(
         pageTitle: "AI 유튜브 플레이리스트 DJ",
-        hubDescription: "키워드·분위기·사연을 입력하면 Codex·Claude·Apple 로컬 AI·Ollama가 맞춤 선곡하고 YouTube InnerTube 정밀 매칭으로 연속 재생합니다. 원할 때 로컬 보이스 DJ(Supertonic-3 · OmniVoice 0.6B)로 곡 소개와 사연 읽기를 함께 즐길 수 있습니다.",
+        hubDescription: "키워드·분위기·사연을 입력하면 Apple 로컬 AI·로컬 Ollama가 맞춤 선곡하고 YouTube InnerTube 정밀 매칭으로 연속 재생합니다. 원할 때 로컬 보이스 DJ(Supertonic-3 · OmniVoice 0.6B)로 곡 소개와 사연 읽기를 함께 즐길 수 있습니다.",
         keywordSection: "키워드로 플레이리스트 만들기",
         keywordPlaceholder: "예: 비 오는 밤 재즈, 코딩 집중 로파이, 2000년대 드라이브 발라드",
         generateButton: "생성하고 재생",

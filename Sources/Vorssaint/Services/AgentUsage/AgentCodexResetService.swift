@@ -47,11 +47,10 @@ final class AgentCodexResetService: ObservableObject {
 
     private init() {}
 
+    /// Conservative LLM ToS compliance: never auto-spawn `codex app-server` merely because
+    /// the AI card appeared on screen. Resets are checked only when explicitly requested by the user.
     func refreshIfStale(now: Date = Date()) {
-        // Only the person can sign Codex in or update it, so those wait as long as a reading.
-        let settled = failure == nil || failure == .needsSignIn || failure == .outdated
-        guard now.timeIntervalSince(attempted) >= (settled ? Self.freshness : Self.retryAfter) else { return }
-        refresh()
+        _ = now
     }
 
     func refresh(searchingShell: Bool = false) {

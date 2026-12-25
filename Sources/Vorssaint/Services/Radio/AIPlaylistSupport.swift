@@ -5,14 +5,14 @@ import Foundation
 
 enum AIPlaylistEngineChoice: String, CaseIterable, Identifiable, Codable {
     case auto
-    case codexCLI
-    case claudeCLI
     case appleOnDevice
     case ollama
     case youtubeDirect
 
     var id: String { rawValue }
 
+    /// Sanitizes stored engine preferences, automatically migrating retired consumer CLI
+    /// values (`codexCLI`, `claudeCLI`) safely to strictly local `.auto`.
     static func sanitized(_ raw: String?) -> AIPlaylistEngineChoice {
         guard let raw, let value = AIPlaylistEngineChoice(rawValue: raw) else { return .auto }
         return value
@@ -21,11 +21,7 @@ enum AIPlaylistEngineChoice: String, CaseIterable, Identifiable, Codable {
     func label(korean: Bool) -> String {
         switch self {
         case .auto:
-            return korean ? "자동 추천 (Codex·Claude → Apple 로컬 → Ollama → YouTube)" : "Auto (Codex/Claude -> Apple On-Device -> Ollama -> YouTube)"
-        case .codexCLI:
-            return korean ? "Codex CLI 연결" : "Codex CLI"
-        case .claudeCLI:
-            return korean ? "Claude Code CLI 연결" : "Claude Code CLI"
+            return korean ? "자동 추천 (Apple 로컬 → Ollama → YouTube)" : "Auto (Apple On-Device -> Ollama -> YouTube)"
         case .appleOnDevice:
             return korean ? "Apple 온디바이스 로컬 AI (macOS 26)" : "Apple On-Device AI (macOS 26)"
         case .ollama:
@@ -38,8 +34,6 @@ enum AIPlaylistEngineChoice: String, CaseIterable, Identifiable, Codable {
     func shortBadge(korean: Bool) -> String {
         switch self {
         case .auto: return korean ? "자동" : "Auto"
-        case .codexCLI: return "Codex"
-        case .claudeCLI: return "Claude"
         case .appleOnDevice: return "Apple AI"
         case .ollama: return "Ollama"
         case .youtubeDirect: return "YouTube"

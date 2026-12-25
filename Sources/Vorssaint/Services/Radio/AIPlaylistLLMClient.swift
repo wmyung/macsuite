@@ -8,8 +8,6 @@ import FoundationModels
 #endif
 
 struct AIPlaylistEngineAvailability: Equatable {
-    let codexInstalled: Bool
-    let claudeInstalled: Bool
     let appleOnDeviceAvailable: Bool
     let ollamaModels: [String]
 
@@ -22,9 +20,9 @@ struct AIPlaylistCurationResult: Equatable {
     let engineDetail: String
 }
 
-/// Multi-tier playlist curation engine supporting Codex CLI, Claude Code CLI,
-/// weak-linked macOS 26 Apple On-Device `FoundationModels`, local Ollama (`127.0.0.1:11434`),
-/// and zero-LLM YouTube direct fallback. Never reads or stores credentials.
+/// Strictly on-device / loopback playlist curation engine supporting weak-linked macOS 26
+/// Apple On-Device `FoundationModels`, local Ollama (`127.0.0.1:11434`, non-cloud models only),
+/// and zero-LLM YouTube direct fallback. Never invokes consumer OAuth CLIs or reads credentials.
 enum AIPlaylistLLMClient {
     enum ClientError: Error, LocalizedError {
         case engineUnavailable(String)
@@ -40,15 +38,9 @@ enum AIPlaylistLLMClient {
 
     static func probeAvailability(completion: @escaping (AIPlaylistEngineAvailability) -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            let home = FileManager.default.homeDirectoryForCurrentUser
-            let apps = codexAppURLs()
-            let hasCodex = AgentCodexServer.executable(apps: apps, home: home) != nil
-            let hasClaude = AgentClaudeServer.executable(home: home) != nil
             let hasApple = isAppleOnDeviceAvailable()
             let ollamaModels = fetchOllamaModelsSync(timeout: 1.5)
             let snap = AIPlaylistEngineAvailability(
-                codexInstalled: hasCodex,
-                claudeInstalled: hasClaude,
                 appleOnDeviceAvailable: hasApple,
                 ollamaModels: ollamaModels
             )
@@ -171,8 +163,8 @@ enum AIPlaylistLLMClient {
         let order: [AIPlaylistEngineChoice]
         switch choice {
         case .auto:
-            order = [.codexCLI, .claudeCLI, .appleOnDevice, .ollama]
-        case .codexCLI, .claudeCLI, .appleOnDevice, .ollama:
+            order = [.appleOnDevice, .ollama]
+        case .appleOnDevice, .ollama:
             order = [choice]
         case .youtubeDirect:
             return nil
@@ -184,12 +176,6 @@ enum AIPlaylistLLMClient {
             do {
                 let (rawOutput, detail): (String, String)
                 switch engine {
-                case .codexCLI:
-                    rawOutput = try runCodexCLI(prompt: prompt)
-                    detail = "Codex CLI"
-                case .claudeCLI:
-                    rawOutput = try runClaudeCLI(prompt: prompt)
-                    detail = "Claude Code CLI"
                 case .appleOnDevice:
                     rawOutput = try runAppleOnDevice(prompt: prompt)
                     detail = "Apple On-Device AI"
@@ -217,100 +203,6 @@ enum AIPlaylistLLMClient {
             return nil
         }
         throw lastError ?? ClientError.generationFailed("AI 요청에 실패했습니다.")
-    }
-
-    // MARK: - Codex CLI
-
-    private static func codexAppURLs() -> [URL] {
-        AgentCodexServer.appIdentifiers.compactMap {
-            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
-        }
-    }
-
-    private static func runCodexCLI(prompt: String) throws -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        guard let binary = AgentCodexServer.executable(apps: codexAppURLs(), home: home) else {
-            throw ClientError.engineUnavailable("Codex CLI가 설치되어 있지 않습니다.")
-        }
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("macsuite-aipl-codex-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let outFile = tempDir.appendingPathComponent("response.txt")
-        let env = AgentCodexServer.environment(for: binary, searchPath: nil)
-        let args = [
-            "exec",
-            "-c", "model_reasoning_effort=\"low\"",
-            "-c", "project_doc_max_bytes=0",
-            "-s", "read-only",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "-C", tempDir.path,
-            "-o", outFile.path,
-            "--",
-            prompt,
-        ]
-        let result = BoundedProcessRunner.runInNewSession(
-            binary.path,
-            args,
-            timeout: 60,
-            maxOutputBytes: 256 * 1024,
-            environment: env
-        )
-        guard !result.timedOut else {
-            throw ClientError.generationFailed("Codex CLI 응답 시간이 초과되었습니다.")
-        }
-        if let saved = try? String(contentsOf: outFile, encoding: .utf8),
-           !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return saved
-        }
-        let stdout = String(decoding: result.output, as: UTF8.self)
-        guard result.status == 0, !stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ClientError.generationFailed("Codex CLI 실행에 실패했습니다 (로그인 상태를 확인해 주세요).")
-        }
-        return stdout
-    }
-
-    // MARK: - Claude Code CLI
-
-    private static func runClaudeCLI(prompt: String) throws -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        guard let binary = AgentClaudeServer.executable(home: home) else {
-            throw ClientError.engineUnavailable("Claude Code CLI가 설치되어 있지 않습니다.")
-        }
-        let baseEnv = AgentClaudeServer.environment(ProcessInfo.processInfo.environment, home: home)
-        let env = AgentCodexServer.environment(
-            for: binary,
-            searchPath: AgentClaudeServer.searchPath(after: "/opt/homebrew/bin:/usr/local/bin", home: home),
-            base: baseEnv
-        )
-        let args = [
-            "-p",
-            "--no-session-persistence",
-            "--tools", "",
-            "--strict-mcp-config",
-            "--mcp-config", "{\"mcpServers\":{}}",
-            "--setting-sources", "",
-            "--settings", "{\"disableAllHooks\":true}",
-            "--",
-            prompt,
-        ]
-        let result = BoundedProcessRunner.runInNewSession(
-            binary.path,
-            args,
-            timeout: 60,
-            maxOutputBytes: 256 * 1024,
-            environment: env
-        )
-        guard !result.timedOut else {
-            throw ClientError.generationFailed("Claude Code CLI 응답 시간이 초과되었습니다.")
-        }
-        let stdout = String(decoding: result.output, as: UTF8.self)
-        guard result.status == 0, !stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ClientError.generationFailed("Claude Code CLI 실행에 실패했습니다 (로그인 상태를 확인해 주세요).")
-        }
-        return stdout
     }
 
     // MARK: - Apple On-Device FoundationModels (macOS 26+, Weak-Linked)
@@ -361,7 +253,8 @@ enum AIPlaylistLLMClient {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: cfg)
+        let redirectBlocker = LocalOnlyRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         session.dataTask(with: req) { data, resp, _ in
@@ -372,8 +265,11 @@ enum AIPlaylistLLMClient {
                   let models = root["models"] as? [[String: Any]] else {
                 return
             }
-            let names = models.compactMap { $0["name"] as? String }
-                .filter { !$0.lowercased().contains("embed") }
+            let names = models.compactMap { entry -> String? in
+                guard let name = entry["name"] as? String else { return nil }
+                if let remoteHost = entry["remote_host"] as? String, !remoteHost.isEmpty { return nil }
+                return isStrictlyLocalOllamaModel(name) ? name : nil
+            }
             box.set(names)
         }.resume()
         _ = sem.wait(timeout: .now() + timeout + 0.5)
@@ -414,7 +310,8 @@ enum AIPlaylistLLMClient {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 45
         cfg.timeoutIntervalForResource = 50
-        let session = URLSession(configuration: cfg)
+        let redirectBlocker = LocalOnlyRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         session.dataTask(with: req) { data, resp, err in

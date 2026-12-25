@@ -49,8 +49,6 @@ struct AITokenBarPopoverView: View {
                 Button {
                     usage.syncWithPreferences()
                     usage.checkClaudeAccount()
-                    usage.refreshCodexLimits(force: true)
-                    codexAccounts.refresh(force: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -114,7 +112,7 @@ struct AITokenBarPopoverView: View {
                         .font(.title2)
                         .foregroundStyle(.secondary)
                     Text(isRefreshing
-                         ? (isKo ? "Claude · Codex 한도 및 로컬 사용량을 불러오는 중입니다…" : "Fetching Claude & Codex limits and local usage…")
+                         ? (isKo ? "로컬 사용량 로그를 불러오는 중입니다…" : "Reading local usage logs…")
                          : strings.noDataCaption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -172,12 +170,9 @@ struct AITokenBarPopoverView: View {
         .onAppear {
             usage.syncWithPreferences()
             usage.pageDidAppear(preview: false)
-            codexAccounts.pageDidAppear(preview: false)
-            codexAccounts.refresh(force: false)
         }
         .onDisappear {
             usage.pageDidDisappear()
-            codexAccounts.pageDidDisappear()
         }
     }
 

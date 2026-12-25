@@ -331,6 +331,19 @@ enum CodexAccountLimitsTests {
                      "the page runs no account timer when no account was added")
         empty.pause()
 
+        // Conservative LLM ToS compliance: production default (`allowLiveAccountPolling: false`)
+        // never spawns `codex app-server` or runs background multi-account polling timers.
+        defaults.set(CodexAccountProfile.encode(profiles), forKey: DefaultsKey.notchAgentsCodexProfiles)
+        let blockedProbe = Probe()
+        let blocked = CodexProfileLimitsService(defaults: defaults, reader: blockedProbe.read,
+                                                loginShellPath: { nil }, allowLiveAccountPolling: false)
+        blocked.pageDidAppear()
+        blocked.refresh(force: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        suite.expect(!blocked.isEnabled && blocked.timer == nil && blockedProbe.calls.isEmpty,
+                     "conservative local-only mode never spawns Codex CLI probes or background timers")
+        blocked.pause()
+
         defaults.set(CodexAccountProfile.encode(profiles), forKey: DefaultsKey.notchAgentsCodexProfiles)
         let probe = Probe()
         let shellLookups = NSLock()

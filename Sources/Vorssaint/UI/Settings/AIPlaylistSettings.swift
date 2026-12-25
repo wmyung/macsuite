@@ -234,28 +234,11 @@ struct AIPlaylistSettings: View {
                 .frame(minWidth: 250, maxWidth: 330)
             }
 
-            // Live availability indicator strip
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    availabilityPills(isKo: isKo)
-                    Spacer(minLength: 4)
-                    refreshEnginesButton(isKo: isKo)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        availabilityPill("Codex", ready: service.availability.codexInstalled)
-                        availabilityPill("Claude", ready: service.availability.claudeInstalled)
-                        Spacer()
-                        refreshEnginesButton(isKo: isKo)
-                    }
-                    HStack(spacing: 8) {
-                        availabilityPill(isKo ? "Apple 로컬 AI" : "Apple AI", ready: service.availability.appleOnDeviceAvailable)
-                        availabilityPill(
-                            service.availability.ollamaRunning ? "Ollama (\(service.availability.ollamaModels.count))" : "Ollama",
-                            ready: service.availability.ollamaRunning
-                        )
-                    }
-                }
+            // Live availability indicator strip (strictly on-device / loopback local engines only)
+            HStack(spacing: 8) {
+                availabilityPills(isKo: isKo)
+                Spacer(minLength: 4)
+                refreshEnginesButton(isKo: isKo)
             }
 
             if engineChoice == .ollama {
@@ -411,8 +394,6 @@ struct AIPlaylistSettings: View {
 
     @ViewBuilder
     private func availabilityPills(isKo: Bool) -> some View {
-        availabilityPill("Codex", ready: service.availability.codexInstalled)
-        availabilityPill("Claude", ready: service.availability.claudeInstalled)
         availabilityPill(isKo ? "Apple 로컬 AI" : "Apple AI", ready: service.availability.appleOnDeviceAvailable)
         availabilityPill(
             service.availability.ollamaRunning ? "Ollama (\(service.availability.ollamaModels.count))" : "Ollama",
@@ -1144,8 +1125,8 @@ struct AIPlaylistSettings: View {
 
             if engineChoice == .youtubeDirect {
                 Text(isKo
-                     ? "현재 'YouTube 직접 검색' 모드입니다. 진행 방식 프롬프트는 Codex·Claude·Apple 로컬 AI·Ollama 선곡 또는 사연 엽서에서 적용됩니다."
-                     : "Direct YouTube Search skips LLM text generation. Hosting prompts apply with Codex, Claude, Apple AI, Ollama, or listener postcards.")
+                     ? "현재 'YouTube 직접 검색' 모드입니다. 진행 방식 프롬프트는 Apple 로컬 AI·Ollama 선곡 또는 사연 엽서에서 적용됩니다."
+                     : "Direct YouTube Search skips LLM text generation. Hosting prompts apply with Apple AI, Ollama, or listener postcards.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)

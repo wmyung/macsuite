@@ -70,7 +70,7 @@ extension AITokenBarStrings {
         activeNowLabel: "Active",
         noDataCaption: "No local Claude, Codex, Cursor, OpenCode, or Copilot session logs found yet.",
         resetsInPrefix: "Resets in",
-        privacyNotice: "Reads only local session logs and CLI plan status on this Mac. No API keys or prompts are uploaded."
+        privacyNotice: "Strictly offline local mode: reads only local session logs and desktop app history files on this Mac. Never accesses Keychain OAuth tokens, browser cookies, or background LLM account polling."
     )
 
     static let ko = AITokenBarStrings(
@@ -98,7 +98,7 @@ extension AITokenBarStrings {
         activeNowLabel: "작업 중",
         noDataCaption: "아직 이 Mac에서 감지된 Claude·Codex·Cursor·OpenCode·Copilot 로그가 없습니다.",
         resetsInPrefix: "초기화까지",
-        privacyNotice: "이 Mac의 로컬 세션 로그와 설치된 CLI 계정 한도만 읽습니다. 프롬프트나 API 키는 외부로 전송하지 않습니다."
+        privacyNotice: "완전 로컬 오프라인 안전 모드: 이 Mac의 로컬 세션 로그와 공식 데스크톱 앱이 저장한 로컬 기록 파일만 읽습니다. 키체인 OAuth 토큰·브라우저 쿠키 접근이나 외부 LLM 계정 백그라운드 폴링을 절대 수행하지 않습니다."
     )
 
     static let ja = AITokenBarStrings(
@@ -126,7 +126,7 @@ extension AITokenBarStrings {
         activeNowLabel: "稼働中",
         noDataCaption: "ローカルの AI セッションログがまだ検出されていません。",
         resetsInPrefix: "リセットまで",
-        privacyNotice: "この Mac 上のローカルログと CLI 状態のみを読み取り、プロンプトや鍵を外部送信しません。"
+        privacyNotice: "完全ローカル安全モード: この Mac 上のローカルログと公式デスクトップアプリの履歴ファイルのみを読み取り、キーチェーン OAuth トークン・Cookie 読み取りやバックグラウンド API ポーリングは一切行いません。"
     )
 
     static let zhHans = AITokenBarStrings(
@@ -154,7 +154,7 @@ extension AITokenBarStrings {
         activeNowLabel: "运行中",
         noDataCaption: "尚未检测到本地 Claude、Codex、Cursor、OpenCode 或 Copilot 会话记录。",
         resetsInPrefix: "重置倒计时",
-        privacyNotice: "仅读取本机本地日志与 CLI 额度信息，不上传任何提示词或密钥。"
+        privacyNotice: "纯本地离线安全模式：仅读取本机本地会话日志与官方桌面应用本地记录，绝不读取钥匙串 OAuth 令牌、浏览器 Cookie 或在后台轮询外部 LLM 账号接口。"
     )
 
     static let zhTW = AITokenBarStrings(
@@ -182,6 +182,6 @@ extension AITokenBarStrings {
         activeNowLabel: "執行中",
         noDataCaption: "尚未偵測到本機 Claude、Codex、Cursor、OpenCode 或 Copilot 工作階段記錄。",
         resetsInPrefix: "重置倒數",
-        privacyNotice: "僅讀取本機記錄與 CLI 額度資訊，不會上傳任何提示詞或金鑰。"
+        privacyNotice: "純本機離線安全模式：僅讀取本機工作階段記錄與官方桌面應用本機紀錄，絕不讀取鑰匙圈 OAuth 權杖、瀏覽器 Cookie 或在背景輪詢外部 LLM 帳號介面。"
     )
 }

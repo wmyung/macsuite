@@ -35,6 +35,13 @@ final class AgentUsageService: ObservableObject {
     @Published private(set) var pricesUpdated: Date?
     let events = PassthroughSubject<AgentUsageEvent, Never>()
 
+    /// Conservative LLM ToS compliance: MacSuite never spawns headless `claude` or `codex`
+    /// CLI processes to poll consumer subscription rate limits or extract OAuth tokens.
+    /// All usage and quota readings come strictly from local session logs (`~/.claude/projects`,
+    /// `~/.codex/sessions`, Cursor/OpenCode/Copilot local logs) and local desktop app history
+    /// (`~/Library/Application Support/Claude/plan-usage-history.json`).
+    static let allowsLiveProviderCLIQueries = false
+
     /// The history the island can show: thirteen weeks for the activity map.
     static let horizon = AgentUsageSnapshot.historyDuration
     private static let tick: TimeInterval = 30
@@ -280,9 +287,22 @@ final class AgentUsageService: ObservableObject {
         pageVisible = false
     }
 
-    /// A deliberate retry after choosing or signing in to an account.
+    /// Refreshes local Claude plan metadata and Claude Desktop app usage history on disk.
+    /// Under conservative ToS safety (`allowsLiveProviderCLIQueries == false`), never spawns
+    /// headless `claude` CLI subprocesses.
     func checkClaudeAccount() {
-        guard running, !paused, claudeAccountRequest == nil else { return }
+        guard running, !paused else { return }
+        if !Self.allowsLiveProviderCLIQueries {
+            queue.async { [self] in
+                guard readerSession >= 0 else { return }
+                readClaudePlan()
+                readClaudeApp(now: Date())
+                checkLimits()
+                publish()
+            }
+            return
+        }
+        guard claudeAccountRequest == nil else { return }
         claudeAccountAttempted = .distantPast
         refreshClaudeLimits(pageShows: true)
     }
@@ -888,6 +908,7 @@ final class AgentUsageService: ObservableObject {
     // Main thread. Every minute only while the page shows; failures back
     // off, and looking at the page does not bypass that.
     func refreshClaudeLimits(now: Date = Date(), pageShows: Bool = false) {
+        guard Self.allowsLiveProviderCLIQueries else { return }
         guard claudeLimitsDue(at: now, pageShows: pageShows) else { return }
         claudeAccountAttempted = now
         claudeAccountChecking = true
@@ -929,8 +950,10 @@ final class AgentUsageService: ObservableObject {
     }
 
     /// Polls the default `~/.codex` account's live rate limits through `AgentCodexServer`
-    /// whenever the standalone Menu Bar AI Token Bar (or Notch limits) is active.
+    /// only when live provider CLI queries are explicitly allowed (disabled by default for ToS safety;
+    /// local `~/.codex/sessions` logs are read offline by `CodexReader` instead).
     func refreshCodexLimits(now: Date = Date(), force: Bool = false) {
+        guard Self.allowsLiveProviderCLIQueries else { return }
         guard running, !paused, online, providers.contains(.codex), !codexAccountInFlight,
               AITokenBarSupport.isEnabled() || NotchAgentSupport.limitsInUse(pageShown: pageVisible) else { return }
         let minInterval: TimeInterval = (codexAccountFailure == .missing || codexAccountFailure == .needsSignIn)

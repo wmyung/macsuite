@@ -41,7 +41,9 @@ struct CodexProfileLimitsState: Equatable, Identifiable {
 final class CodexProfileLimitsService: ObservableObject {
     typealias Reader = (CodexAccountProfile, _ searchPath: String?, BoundedProcessCancellation)
         -> Result<CodexAccountReading, CodexAccountUsageError>
-    static let shared = CodexProfileLimitsService()
+    /// Production singleton keeps live multi-account `codex app-server` polling disabled by
+    /// default for conservative LLM ToS compliance (local session logs are read offline instead).
+    static let shared = CodexProfileLimitsService(allowLiveAccountPolling: false)
 
     @Published private(set) var states: [CodexProfileLimitsState] = []
     /// Asks the due homes again while the page shows any; nil otherwise.
@@ -51,6 +53,7 @@ final class CodexProfileLimitsService: ObservableObject {
     private let defaults: UserDefaults
     private let reader: Reader?
     private let loginShellPath: () -> String?
+    private let allowLiveAccountPolling: Bool
     private var running: (id: String, cancellation: BoundedProcessCancellation)?
     /// Checks waiting their turn. Those the person asked for still run after
     /// the page closes; the page's own wait for it to show again.
@@ -62,17 +65,19 @@ final class CodexProfileLimitsService: ObservableObject {
     private var shellPath: String?
 
     init(defaults: UserDefaults = .standard, reader: Reader? = nil,
-         loginShellPath: @escaping () -> String? = AgentCodexServer.loginShellPath) {
+         loginShellPath: @escaping () -> String? = AgentCodexServer.loginShellPath,
+         allowLiveAccountPolling: Bool = true) {
         self.defaults = defaults
         self.reader = reader
         self.loginShellPath = loginShellPath
+        self.allowLiveAccountPolling = allowLiveAccountPolling
     }
 
-    /// Active whenever either the Notch Limits card OR the standalone Menu Bar AI Token Bar shows Codex.
+    /// Active only when live multi-account polling is allowed and the Notch Limits card shows Codex.
     var isEnabled: Bool {
+        guard allowLiveAccountPolling else { return false }
         let providers = NotchAgentSupport.providers(in: defaults)
         guard providers.contains(.codex) else { return false }
-        if AITokenBarSupport.isEnabled(in: defaults) { return true }
         return NotchAgentSupport.usageTrackingActive(in: defaults) && NotchAgentSupport.showsCodexAccounts(in: defaults)
     }
 
@@ -99,7 +104,7 @@ final class CodexProfileLimitsService: ObservableObject {
             }
         }
         syncTimer()
-        if visible || AITokenBarSupport.isEnabled(in: defaults) { refresh() }
+        if visible { refresh() }
     }
 
     /// A Settings preview shows what is known without asking.
@@ -129,8 +134,7 @@ final class CodexProfileLimitsService: ObservableObject {
     /// Queues the homes that are due, or, when the person asks, `id` or every
     /// home. One already waiting or under way is not asked twice.
     func refresh(id: String? = nil, force: Bool = false, now: Date = Date()) {
-        let tokenBarActive = AITokenBarSupport.isEnabled(in: defaults) && SessionActivity.shared.isActive
-        guard isEnabled, visible || tokenBarActive || force else { return }
+        guard isEnabled, visible || force else { return }
         for index in states.indices where id == nil || states[index].id == id {
             let state = states[index]
             if state.checking {
@@ -207,21 +211,20 @@ final class CodexProfileLimitsService: ObservableObject {
     private var timerInterval: TimeInterval?
 
     private func syncTimer() {
-        let tokenBarActive = AITokenBarSupport.isEnabled(in: defaults)
-        guard (visible || tokenBarActive), isEnabled, !states.isEmpty else {
+        guard visible, isEnabled, !states.isEmpty else {
             timer?.invalidate()
             timer = nil
             timerInterval = nil
             return
         }
-        let interval: TimeInterval = visible ? 30 : 180
+        let interval: TimeInterval = 30
         if timer != nil && timerInterval == interval { return }
         timer?.invalidate()
         let nextTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             guard let self, SessionActivity.shared.isActive else { return }
             self.refresh()
         }
-        nextTimer.tolerance = visible ? 5 : 30
+        nextTimer.tolerance = 5
         RunLoop.main.add(nextTimer, forMode: .common)
         self.timer = nextTimer
         self.timerInterval = interval
