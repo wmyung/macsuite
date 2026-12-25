@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MacSuite v1.26.4:
+  - **Display Resolution Switcher — Recent Resolution Favorites at Top (`DisplayModeSupport` / `DisplayModeService` / `DisplayModeSettings` / `MacSuiteQuickStrip`)**:
+    - Automatically remembers confirmed resolutions per monitor (up to 6 MRU entries per display, plus a dedicated virtual display bucket) once confirmed via **Keep**, never saving reverted trial modes.
+    - Displays 1-click **Recent Favorites** chips above the resolution selector on every connected display card and above the virtual display preset tabs, promotes recent favorites into a top **★ Recent Favorites** section inside the resolution Picker menu, and adds a top **★ Recent** section to the Menu Panel quick-switch dropdown (with 1-click removal on any favorite chip).
+
 ### Fixed
 - MacSuite v1.26.3:
   - **AI Radio / Playlist DJ — Reliable Multi-Track Local Curation (Fixes 1-Song Curation Bug)**:

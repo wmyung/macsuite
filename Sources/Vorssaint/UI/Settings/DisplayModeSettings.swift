@@ -259,6 +259,88 @@ struct DisplayModeSettings: View {
                             .foregroundStyle(liveBackingW > 4096 ? .orange : .secondary)
                     }
 
+                    let virtualRecents = service.virtualDisplayRecentFavorites
+                    if !virtualRecents.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "star.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                Text(isKo ? "최근 선택 즐겨찾기" : "Recent Favorites")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            let recentCols = [GridItem(.adaptive(minimum: 156), spacing: 6)]
+                            LazyVGrid(columns: recentCols, spacing: 6) {
+                                ForEach(virtualRecents) { fav in
+                                    let isSelected = liveWidth == fav.logicalWidth
+                                        && liveHeight == fav.logicalHeight
+                                        && liveHiDPI == fav.isHiDPI
+                                    let fitsTier: Bool = {
+                                        guard let tier = virtualDisplay.activeMaxPixelTier else { return true }
+                                        return UInt32(fav.logicalWidth) <= tier.maxPixelsWide
+                                            && UInt32(fav.logicalHeight) <= tier.maxPixelsHigh
+                                    }()
+                                    HStack(spacing: 4) {
+                                        Button {
+                                            virtualDisplay.selectRecentFavorite(fav)
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: "star.fill")
+                                                    .font(.system(size: 9))
+                                                    .foregroundStyle(isSelected ? Color.accentColor : Color.orange)
+                                                Text(fav.resolutionLabel)
+                                                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 2)
+                                                Text(fav.isHiDPI ? "HiDPI" : "1x")
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 1)
+                                                    .background(
+                                                        (fav.isHiDPI ? Color.accentColor : Color.secondary).opacity(0.15),
+                                                        in: Capsule()
+                                                    )
+                                                    .foregroundStyle(fav.isHiDPI ? Color.accentColor : Color.secondary)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(virtualDisplay.isTransitioning || !fitsTier)
+
+                                        Button {
+                                            service.removeRecentFavorite(
+                                                resolutionKey: fav.resolutionKey,
+                                                forBucketKey: DisplayModeRecentFavoritesStore.virtualDisplayBucketKey
+                                            )
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(isKo ? "즐겨찾기에서 제거" : "Remove from favorites")
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(isSelected ? Color.accentColor.opacity(0.13) : Color.orange.opacity(0.07))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(
+                                                isSelected ? Color.accentColor : Color.orange.opacity(0.24),
+                                                lineWidth: isSelected ? 1.4 : 1
+                                            )
+                                    )
+                                    .opacity(fitsTier ? 1.0 : 0.45)
+                                }
+                            }
+                        }
+                    }
+
                     DisplaySegmentedChoice(
                         selection: $selectedCategory,
                         options: VirtualDisplayAspectCategory.allCases.map {
@@ -862,7 +944,86 @@ struct DisplayModeSettings: View {
             }
 
             if !choices.isEmpty {
+                let bucketKey = service.favoriteBucketKey(for: display)
+                let partitioned = DisplayModeRecentFavoritesStore.partitionChoices(
+                    choices,
+                    recentFavorites: service.recentFavorites(for: display)
+                )
                 Divider()
+                if !partitioned.favorites.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            Text(isKo ? "최근 선택 즐겨찾기" : "Recent Favorites")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        let favCols = [GridItem(.adaptive(minimum: 156), spacing: 6)]
+                        LazyVGrid(columns: favCols, spacing: 6) {
+                            ForEach(partitioned.favorites) { mode in
+                                let isSelected = mode.resolutionKey == currentKey
+                                let badge = mode.isHiDPI ? strings.hiDPILabel : strings.standardLabel
+                                HStack(spacing: 4) {
+                                    Button {
+                                        if !isSelected {
+                                            service.applyMode(mode, to: display.displayID)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(isSelected ? Color.accentColor : Color.orange)
+                                            Text(mode.resolutionLabel)
+                                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 2)
+                                            Text(badge)
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    (mode.isHiDPI ? Color.accentColor : Color.secondary).opacity(0.15),
+                                                    in: Capsule()
+                                                )
+                                                .foregroundStyle(mode.isHiDPI ? Color.accentColor : Color.secondary)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button {
+                                        service.removeRecentFavorite(
+                                            resolutionKey: mode.resolutionKey,
+                                            forBucketKey: bucketKey
+                                        )
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(isKo ? "즐겨찾기에서 제거" : "Remove from favorites")
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(isSelected ? Color.accentColor.opacity(0.13) : Color.orange.opacity(0.07))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(
+                                            isSelected ? Color.accentColor : Color.orange.opacity(0.24),
+                                            lineWidth: isSelected ? 1.4 : 1
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
                 SettingsRow(symbol: "arrow.up.left.and.arrow.down.right", title: strings.resolutionLabel) {
                     Picker(strings.resolutionLabel, selection: Binding(
                         get: {
@@ -874,9 +1035,26 @@ struct DisplayModeSettings: View {
                             }
                         }
                     )) {
-                        ForEach(choices) { mode in
-                            let badge = mode.isHiDPI ? strings.hiDPILabel : strings.standardLabel
-                            Text("\(mode.resolutionLabel) (\(badge))").tag(mode.id)
+                        if !partitioned.favorites.isEmpty {
+                            Section(isKo ? "★ 최근 선택 (즐겨찾기)" : "★ Recent Favorites") {
+                                ForEach(partitioned.favorites) { mode in
+                                    let badge = mode.isHiDPI ? strings.hiDPILabel : strings.standardLabel
+                                    Text("\(mode.resolutionLabel) (\(badge))").tag(mode.id)
+                                }
+                            }
+                            if !partitioned.others.isEmpty {
+                                Section(isKo ? "전체 해상도" : "All Resolutions") {
+                                    ForEach(partitioned.others) { mode in
+                                        let badge = mode.isHiDPI ? strings.hiDPILabel : strings.standardLabel
+                                        Text("\(mode.resolutionLabel) (\(badge))").tag(mode.id)
+                                    }
+                                }
+                            }
+                        } else {
+                            ForEach(choices) { mode in
+                                let badge = mode.isHiDPI ? strings.hiDPILabel : strings.standardLabel
+                                Text("\(mode.resolutionLabel) (\(badge))").tag(mode.id)
+                            }
                         }
                     }
                     .pickerStyle(.menu)

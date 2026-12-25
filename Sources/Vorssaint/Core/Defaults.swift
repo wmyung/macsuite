@@ -1099,6 +1099,7 @@ enum DefaultsKey {
 
     // Display Resolution & HiDPI (+ Headless Virtual Display & HiDPI Mirroring)
     static let displayModeShowStandard = "displayModeShowStandard"
+    static let displayModeRecentFavorites = "displayModeRecentFavorites"
     static let virtualDisplayActivationMode = "virtualDisplayActivationMode"
     static let virtualDisplayTargetWidth = "virtualDisplayTargetWidth"
     static let virtualDisplayTargetHeight = "virtualDisplayTargetHeight"
@@ -2379,6 +2380,7 @@ enum Defaults {
         DefaultsKey.tailIMEEnabled: true,
         DefaultsKey.tailIMEShowMenuBarBadge: false,
         DefaultsKey.displayModeShowStandard: false,
+        DefaultsKey.displayModeRecentFavorites: "",
         DefaultsKey.virtualDisplayActivationMode: "off",
         DefaultsKey.virtualDisplayTargetWidth: 2560,
         DefaultsKey.virtualDisplayTargetHeight: 1440,

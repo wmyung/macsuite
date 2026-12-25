@@ -52,6 +52,7 @@ final class DisplayModeService: ObservableObject {
     @Published private(set) var pendingRevert: PendingDisplayRevert?
     @Published private(set) var lastError: String?
     @Published private(set) var rotationShortcuts: [DisplayRotationShortcutRule] = []
+    @Published private(set) var recentFavoritesByBucket: [String: [DisplayModeRecentFavorite]] = [:]
 
     private enum RollbackTarget {
         case mode(displayID: CGDirectDisplayID, mode: CGDisplayMode)
@@ -82,6 +83,7 @@ final class DisplayModeService: ObservableObject {
 
     private init() {
         loadRotationShortcuts()
+        loadRecentFavorites()
     }
 
     func syncWithPreferences() {
@@ -105,6 +107,7 @@ final class DisplayModeService: ObservableObject {
             }
         }
         loadRotationShortcuts()
+        loadRecentFavorites()
         VirtualDisplayService.shared.start()
         refresh()
         reregisterRotationHotKeys()
@@ -524,10 +527,11 @@ final class DisplayModeService: ObservableObject {
             VirtualDisplayService.shared.confirmHiDPIMirroring()
         }
         if let applied = pendingAppliedMode {
-            if VirtualDisplayService.shared.isVirtualDisplayID(applied.displayID) {
+            let desc = Self.descriptor(from: applied.mode)
+            let isVirtual = VirtualDisplayService.shared.isVirtualDisplayID(applied.displayID)
+            if isVirtual {
                 // Virtual displays disappear on quit, so never write permanent WindowServer display prefs;
                 // persist the confirmed mode cleanly in MacSuite preferences instead.
-                let desc = Self.descriptor(from: applied.mode)
                 VirtualDisplayService.shared.confirmAppliedMode(
                     width: desc.logicalWidth,
                     height: desc.logicalHeight,
@@ -537,8 +541,68 @@ final class DisplayModeService: ObservableObject {
             } else if !commitDisplayMode(applied.mode, to: applied.displayID, option: .permanently) {
                 lastError = "Display mode stayed active for this session, but permanent save failed."
             }
+            recordRecentFavorite(desc, forDisplayID: applied.displayID, isVirtual: isVirtual)
         }
         cancelRevertTimer(revert: false)
+    }
+
+    // MARK: - Recent Resolution Favorites
+
+    func favoriteBucketKey(for display: ManagedDisplayInfo) -> String {
+        display.isVirtualDisplay
+            ? DisplayModeRecentFavoritesStore.virtualDisplayBucketKey
+            : display.monitorKey
+    }
+
+    func recentFavorites(for display: ManagedDisplayInfo) -> [DisplayModeRecentFavorite] {
+        recentFavoritesByBucket[favoriteBucketKey(for: display)] ?? []
+    }
+
+    var virtualDisplayRecentFavorites: [DisplayModeRecentFavorite] {
+        recentFavoritesByBucket[DisplayModeRecentFavoritesStore.virtualDisplayBucketKey] ?? []
+    }
+
+    func removeRecentFavorite(resolutionKey: String, forBucketKey bucketKey: String) {
+        recentFavoritesByBucket = DisplayModeRecentFavoritesStore.remove(
+            resolutionKey: resolutionKey,
+            for: bucketKey,
+            in: recentFavoritesByBucket
+        )
+        saveRecentFavorites()
+    }
+
+    private func recordRecentFavorite(
+        _ descriptor: DisplayModeDescriptor,
+        forDisplayID displayID: CGDirectDisplayID,
+        isVirtual: Bool
+    ) {
+        let bucketKey: String
+        if isVirtual {
+            bucketKey = DisplayModeRecentFavoritesStore.virtualDisplayBucketKey
+        } else if let existing = displays.first(where: { $0.displayID == displayID }) {
+            bucketKey = existing.monitorKey
+        } else {
+            bucketKey = Self.stableMonitorKey(for: displayID)
+        }
+        let fav = DisplayModeRecentFavorite(descriptor: descriptor)
+        recentFavoritesByBucket = DisplayModeRecentFavoritesStore.record(
+            fav,
+            for: bucketKey,
+            in: recentFavoritesByBucket
+        )
+        saveRecentFavorites()
+    }
+
+    private func loadRecentFavorites() {
+        let raw = UserDefaults.standard.string(forKey: DefaultsKey.displayModeRecentFavorites)
+        recentFavoritesByBucket = DisplayModeRecentFavoritesStore.decode(raw)
+    }
+
+    private func saveRecentFavorites() {
+        UserDefaults.standard.set(
+            DisplayModeRecentFavoritesStore.encode(recentFavoritesByBucket),
+            forKey: DefaultsKey.displayModeRecentFavorites
+        )
     }
 
     func revertPendingModeNow() {

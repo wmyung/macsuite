@@ -28,6 +28,7 @@ struct MacSuiteQuickStrip: View {
     @AppStorage(DefaultsKey.panelQuickStripHiddenIDs) private var hiddenIDsRaw = ""
     @AppStorage(DefaultsKey.panelQuickStripAddedIDs) private var addedIDsRaw = ""
     @AppStorage(DefaultsKey.panelQuickStripOrder) private var customOrderRaw = ""
+    @AppStorage(DefaultsKey.displayModeShowStandard) private var displayModeShowStandard = false
     @State private var isEditingQuickStrip = false
     @State private var favoriteSearchQuery = ""
 
@@ -667,49 +668,109 @@ struct MacSuiteQuickStrip: View {
             }
             .buttonStyle(.plain)
 
-            if virtualDisplay.isSupported {
+            let topPhysical = displayMode.displays.first(where: { !$0.isVirtualDisplay })
+            let physicalTopFavorites: [DisplayModeDescriptor] = {
+                guard let phys = topPhysical else { return [] }
+                let filtered = DisplayModeCatalog.deduplicateAndSort(
+                    phys.allModes,
+                    includeStandard: displayModeShowStandard || !phys.hasHiDPIModes
+                )
+                let choices = DisplayModeCatalog.distinctResolutionChoices(
+                    from: filtered,
+                    preferredHz: phys.currentMode?.roundedHz
+                )
+                return DisplayModeRecentFavoritesStore.partitionChoices(
+                    choices,
+                    recentFavorites: displayMode.recentFavorites(for: phys)
+                ).favorites
+            }()
+            let virtualFavorites = displayMode.virtualDisplayRecentFavorites
+
+            if virtualDisplay.isSupported || !physicalTopFavorites.isEmpty {
                 Menu {
-                    Section(isKo ? "가상 화면 빠른 해상도 전환" : "Quick Virtual Display Presets") {
-                        ForEach(VirtualDisplayPresetCatalog.quickMenuPresets) { preset in
-                            let suffix = preset.defaultHiDPI ? "HiDPI" : "1x"
-                            Button("\(preset.resolutionLabel) (\(suffix)) · \(preset.subtitle(korean: isKo))") {
-                                virtualDisplay.quickSelectPreset(preset)
-                            }
-                        }
-                    }
-                    Divider()
-                    Section(isKo ? "가상 디스플레이 모드" : "Virtual Display Mode") {
-                        ForEach(VirtualDisplayActivationMode.allCases) { mode in
-                            Button {
-                                virtualDisplay.setActivationMode(mode)
-                            } label: {
-                                if virtualDisplay.activationMode == mode {
-                                    Label(mode.label(korean: isKo), systemImage: "checkmark")
-                                } else {
-                                    Text(mode.label(korean: isKo))
+                    if let phys = topPhysical, !physicalTopFavorites.isEmpty {
+                        Section(isKo ? "★ 최근 선택 · \(phys.name)" : "★ Recent · \(phys.name)") {
+                            ForEach(physicalTopFavorites) { mode in
+                                let badge = mode.isHiDPI ? "HiDPI" : "1x"
+                                let isCurrent = phys.currentMode?.resolutionKey == mode.resolutionKey
+                                Button {
+                                    if !isCurrent {
+                                        displayMode.applyMode(mode, to: phys.displayID, showFloatingHUD: true)
+                                    }
+                                } label: {
+                                    if isCurrent {
+                                        Label("\(mode.resolutionLabel) (\(badge))", systemImage: "checkmark")
+                                    } else {
+                                        Text("\(mode.resolutionLabel) (\(badge))")
+                                    }
                                 }
                             }
                         }
+                        Divider()
                     }
-                    Divider()
-                    Section(isKo ? "Tailscale 보조 모니터" : "Tailscale Secondary Monitor") {
-                        if tailscaleDisplay.isRunning {
-                            Button(isKo
-                                   ? "보조 모니터 중지 (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight))"
-                                   : "Stop Secondary Monitor (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight))") {
-                                tailscaleDisplay.stop()
-                            }
-                            Button(isKo ? "연결 주소 복사" : "Copy Connection URL") {
-                                tailscaleDisplay.copyConnectionURL()
-                            }
-                        } else {
-                            Button(isKo ? "보조 모니터 시작 (QR · 브라우저)" : "Start Secondary Monitor (QR / Browser)") {
-                                tailscaleDisplay.start()
-                                appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
+                    if virtualDisplay.isSupported && !virtualFavorites.isEmpty {
+                        let activeVirtual = displayMode.displays.first(where: \.isVirtualDisplay)
+                        Section(isKo ? "★ 최근 선택 (가상 화면)" : "★ Recent Virtual Resolutions") {
+                            ForEach(virtualFavorites) { fav in
+                                let suffix = fav.isHiDPI ? "HiDPI" : "1x"
+                                let isCurrent = virtualDisplay.isActive
+                                    && activeVirtual?.currentMode?.resolutionKey == fav.resolutionKey
+                                Button {
+                                    virtualDisplay.selectRecentFavorite(fav, activateIfOff: true)
+                                } label: {
+                                    if isCurrent {
+                                        Label("\(fav.resolutionLabel) (\(suffix))", systemImage: "checkmark")
+                                    } else {
+                                        Text("\(fav.resolutionLabel) (\(suffix))")
+                                    }
+                                }
                             }
                         }
+                        Divider()
                     }
-                    Divider()
+                    if virtualDisplay.isSupported {
+                        Section(isKo ? "가상 화면 빠른 해상도 전환" : "Quick Virtual Display Presets") {
+                            ForEach(VirtualDisplayPresetCatalog.quickMenuPresets) { preset in
+                                let suffix = preset.defaultHiDPI ? "HiDPI" : "1x"
+                                Button("\(preset.resolutionLabel) (\(suffix)) · \(preset.subtitle(korean: isKo))") {
+                                    virtualDisplay.quickSelectPreset(preset)
+                                }
+                            }
+                        }
+                        Divider()
+                        Section(isKo ? "가상 디스플레이 모드" : "Virtual Display Mode") {
+                            ForEach(VirtualDisplayActivationMode.allCases) { mode in
+                                Button {
+                                    virtualDisplay.setActivationMode(mode)
+                                } label: {
+                                    if virtualDisplay.activationMode == mode {
+                                        Label(mode.label(korean: isKo), systemImage: "checkmark")
+                                    } else {
+                                        Text(mode.label(korean: isKo))
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Section(isKo ? "Tailscale 보조 모니터" : "Tailscale Secondary Monitor") {
+                            if tailscaleDisplay.isRunning {
+                                Button(isKo
+                                       ? "보조 모니터 중지 (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight))"
+                                       : "Stop Secondary Monitor (\(tailscaleDisplay.activeWidth)×\(tailscaleDisplay.activeHeight))") {
+                                    tailscaleDisplay.stop()
+                                }
+                                Button(isKo ? "연결 주소 복사" : "Copy Connection URL") {
+                                    tailscaleDisplay.copyConnectionURL()
+                                }
+                            } else {
+                                Button(isKo ? "보조 모니터 시작 (QR · 브라우저)" : "Start Secondary Monitor (QR / Browser)") {
+                                    tailscaleDisplay.start()
+                                    appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
+                                }
+                            }
+                        }
+                        Divider()
+                    }
                     Button(isKo ? "디스플레이 설정 열기…" : "Open Display Settings…") {
                         appDelegate()?.openSettings(to: FeatureSettingsDestination(.displayMode))
                     }
@@ -723,7 +784,7 @@ struct MacSuiteQuickStrip: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(virtualDisplay.isTransitioning)
-                .help(isKo ? "가상 디스플레이 해상도 빠르게 전환" : "Quick-switch virtual display resolution")
+                .help(isKo ? "최근 해상도 및 가상 디스플레이 빠르게 전환" : "Quick-switch recent and virtual display resolutions")
             }
         }
         .padding(.horizontal, 8)

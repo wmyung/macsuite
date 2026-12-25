@@ -301,6 +301,18 @@ final class VirtualDisplayService: ObservableObject {
         )
     }
 
+    /// Selects a recently confirmed virtual display resolution favorite under 15-second rollback protection.
+    func selectRecentFavorite(_ favorite: DisplayModeRecentFavorite, activateIfOff: Bool = false) {
+        guard !isTransitioning, favorite.isValid else { return }
+        applyOrStageResolution(
+            width: favorite.logicalWidth,
+            height: favorite.logicalHeight,
+            hiDPI: favorite.isHiDPI,
+            hz: targetHz,
+            activateIfOff: activateIfOff
+        )
+    }
+
     private func liveOrTargetSpec() -> TargetSpec {
         if let id = activeDisplayID,
            let cur = DisplayModeService.shared.displays.first(where: { $0.displayID == id })?.currentMode {

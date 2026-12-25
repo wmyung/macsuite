@@ -419,5 +419,90 @@ enum DisplayModeTests {
         macsuite_virtual_display_destroy(nil)
         suite.expect(macsuite_virtual_display_is_supported(),
                      "CGVirtualDisplay private runtime bridge resolves cleanly on this macOS host")
+
+        // MARK: - Recent Resolution Favorites Store & Partitioning (v1.26.4)
+
+        var recentMap: [String: [DisplayModeRecentFavorite]] = [:]
+        let fav1440 = DisplayModeRecentFavorite(logicalWidth: 2560, logicalHeight: 1440, isHiDPI: true)
+        let fav1080 = DisplayModeRecentFavorite(logicalWidth: 1920, logicalHeight: 1080, isHiDPI: true)
+        let favStd = DisplayModeRecentFavorite(logicalWidth: 1920, logicalHeight: 1080, isHiDPI: false)
+        let favInvalid = DisplayModeRecentFavorite(logicalWidth: 320, logicalHeight: 240, isHiDPI: false)
+
+        recentMap = DisplayModeRecentFavoritesStore.record(fav1440, for: "mon-1", in: recentMap)
+        recentMap = DisplayModeRecentFavoritesStore.record(fav1080, for: "mon-1", in: recentMap)
+        recentMap = DisplayModeRecentFavoritesStore.record(favStd, for: "mon-1", in: recentMap)
+        recentMap = DisplayModeRecentFavoritesStore.record(favInvalid, for: "mon-1", in: recentMap)
+        // Re-selecting fav1440 promotes it back to index 0 without duplicating
+        recentMap = DisplayModeRecentFavoritesStore.record(fav1440, for: "mon-1", in: recentMap)
+        suite.expect(recentMap["mon-1"] == [fav1440, favStd, fav1080],
+                     "record maintains MRU order, deduplicates re-selected modes, and ignores invalid dimensions")
+
+        // Cap per display at maxFavoritesPerDisplay (6)
+        var cappedMap = recentMap
+        for w in [1280, 1440, 1600, 1680, 2048, 3008, 3440] {
+            cappedMap = DisplayModeRecentFavoritesStore.record(
+                DisplayModeRecentFavorite(logicalWidth: w, logicalHeight: 1080, isHiDPI: true),
+                for: "mon-cap",
+                in: cappedMap
+            )
+        }
+        suite.expect(cappedMap["mon-cap"]?.count == DisplayModeRecentFavoritesStore.maxFavoritesPerDisplay
+                     && cappedMap["mon-cap"]?.first?.logicalWidth == 3440,
+                     "per-display recent favorites are capped at \(DisplayModeRecentFavoritesStore.maxFavoritesPerDisplay) with newest first")
+
+        // Bucket cap preserves virtualDisplayBucketKey and newly recorded bucket
+        var manyBuckets: [String: [DisplayModeRecentFavorite]] = [
+            DisplayModeRecentFavoritesStore.virtualDisplayBucketKey: [fav1440],
+        ]
+        for i in 0..<40 {
+            manyBuckets = DisplayModeRecentFavoritesStore.record(
+                fav1080,
+                for: String(format: "mon-%02d", i),
+                in: manyBuckets
+            )
+        }
+        suite.expect(manyBuckets.count == DisplayModeRecentFavoritesStore.maxStoredDisplayBuckets
+                     && manyBuckets[DisplayModeRecentFavoritesStore.virtualDisplayBucketKey] == [fav1440]
+                     && manyBuckets["mon-39"] == [fav1080],
+                     "stored display buckets stay bounded while preserving virtual display and active buckets")
+
+        // Partition live choices: favorites strictly in MRU order at top, disjoint from others, union == choices
+        let liveChoices = DisplayModeCatalog.distinctResolutionChoices(from: all, preferredHz: 120)
+        let recentsForLive = [
+            DisplayModeRecentFavorite(logicalWidth: 1920, logicalHeight: 1080, isHiDPI: true),
+            DisplayModeRecentFavorite(logicalWidth: 9999, logicalHeight: 9999, isHiDPI: true), // unsupported/invalid
+            DisplayModeRecentFavorite(logicalWidth: 2560, logicalHeight: 1440, isHiDPI: true),
+        ]
+        let partitioned = DisplayModeRecentFavoritesStore.partitionChoices(liveChoices, recentFavorites: recentsForLive)
+        suite.expect(partitioned.favorites.map(\.resolutionKey) == ["1920x1080:hidpi", "2560x1440:hidpi"],
+                     "partitionChoices places matching recent favorites in exact MRU order and skips unsupported entries")
+        let favIDs = Set(partitioned.favorites.map(\.id))
+        let otherIDs = Set(partitioned.others.map(\.id))
+        suite.expect(favIDs.isDisjoint(with: otherIDs)
+                     && partitioned.favorites.count + partitioned.others.count == liveChoices.count,
+                     "partitionChoices produces disjoint favorites and others whose union equals all live choices")
+
+        // Removal & JSON round-trip
+        let afterRemove = DisplayModeRecentFavoritesStore.remove(resolutionKey: favStd.resolutionKey, for: "mon-1", in: recentMap)
+        suite.expect(afterRemove["mon-1"] == [fav1440, fav1080], "remove deletes matching favorite from bucket")
+        let encodedRecents = DisplayModeRecentFavoritesStore.encode(afterRemove)
+        let decodedRecents = DisplayModeRecentFavoritesStore.decode(encodedRecents)
+        suite.expect(decodedRecents == afterRemove, "recent resolution favorites JSON round-trips cleanly")
+        suite.expect(DisplayModeRecentFavoritesStore.decode("not-valid-json").isEmpty,
+                     "corrupt recent resolution favorites JSON decodes safely to empty dictionary")
+
+        // Oversized decode preserves virtualDisplayBucketKey deterministically regardless of dictionary order
+        var oversizedRawMap: [String: [DisplayModeRecentFavorite]] = [
+            DisplayModeRecentFavoritesStore.virtualDisplayBucketKey: [fav1440],
+        ]
+        for i in 0..<45 {
+            oversizedRawMap[String(format: "aaa-mon-%02d", i)] = [fav1080]
+        }
+        let decodedOversized = DisplayModeRecentFavoritesStore.decode(
+            DisplayModeRecentFavoritesStore.encode(oversizedRawMap)
+        )
+        suite.expect(decodedOversized.count == DisplayModeRecentFavoritesStore.maxStoredDisplayBuckets
+                     && decodedOversized[DisplayModeRecentFavoritesStore.virtualDisplayBucketKey] == [fav1440],
+                     "decode preserves reserved virtual display bucket when trimming oversized maps")
     }
 }
