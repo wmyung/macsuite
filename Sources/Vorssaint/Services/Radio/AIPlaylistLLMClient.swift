@@ -76,26 +76,36 @@ enum AIPlaylistLLMClient {
         anchorTracks: [String] = [],
         isCancelled: () -> Bool
     ) throws -> AIPlaylistCurationResult? {
-        let prompt = AIPlaylistSupport.buildCurationPrompt(
-            keyword: keyword,
-            count: trackCount,
-            korean: korean,
-            avoid: avoid,
-            continuationNote: continuationNote,
-            djToneHint: djToneHint,
-            djHostingPrompt: djHostingPrompt,
-            includeDJ: includeDJ,
-            referenceTracks: referenceTracks,
-            anchorTracks: anchorTracks
-        )
+        let minimumSeeds = (choice == .auto)
+            ? AIPlaylistSupport.minimumAcceptableSeedCount(requestedCount: trackCount)
+            : 1
 
         guard let response = try runPrompt(
-            prompt: prompt,
+            promptForEngine: { engine in
+                AIPlaylistSupport.buildCurationPrompt(
+                    keyword: keyword,
+                    count: trackCount,
+                    korean: korean,
+                    avoid: avoid,
+                    continuationNote: continuationNote,
+                    djToneHint: djToneHint,
+                    djHostingPrompt: djHostingPrompt,
+                    includeDJ: includeDJ,
+                    referenceTracks: referenceTracks,
+                    anchorTracks: anchorTracks,
+                    compactForOnDevice: (engine == .appleOnDevice)
+                )
+            },
+            systemInstructions: "You are an expert music curator. Respond strictly with valid raw JSON only and include all requested distinct tracks.",
             choice: choice,
             preferredOllamaModel: preferredOllamaModel,
             isCancelled: isCancelled,
             validator: { rawOutput in
-                AIPlaylistSupport.parseCurationJSON(rawOutput, fallbackTitle: keyword)
+                AIPlaylistSupport.parseCurationJSON(
+                    rawOutput,
+                    fallbackTitle: keyword,
+                    minimumSeeds: minimumSeeds
+                )
             }
         ) else {
             return nil
@@ -133,7 +143,8 @@ enum AIPlaylistLLMClient {
             useStyleFallback: useStyleFallback
         )
         return (try? runPrompt(
-            prompt: prompt,
+            promptForEngine: { _ in prompt },
+            systemInstructions: "You are a warm radio DJ. Respond strictly with valid raw JSON only.",
             choice: choice == .youtubeDirect ? .auto : choice,
             preferredOllamaModel: preferredOllamaModel,
             isCancelled: isCancelled,
@@ -150,7 +161,8 @@ enum AIPlaylistLLMClient {
     }
 
     private static func runPrompt<T>(
-        prompt: String,
+        promptForEngine: (AIPlaylistEngineChoice) -> String,
+        systemInstructions: String,
         choice: AIPlaylistEngineChoice,
         preferredOllamaModel: String?,
         isCancelled: () -> Bool,
@@ -160,10 +172,45 @@ enum AIPlaylistLLMClient {
             return nil
         }
 
+        // Probe local Ollama once up front so `.auto` prefers a capable (>= 2B) local Ollama
+        // model over Apple's 3B/4K-context on-device model, while avoiding tiny (< 2B) models
+        // ahead of Apple On-Device AI — even if a stale tiny model was previously saved as preferred.
+        let ollamaProbed = (choice == .auto || choice == .ollama)
+        let ollamaRunning = ollamaProbed
+            ? fetchLocalOllamaModelInfoSync(path: "/api/ps", isLoaded: true, timeout: 0.8)
+            : []
+        let ollamaInstalled = ollamaProbed
+            ? fetchLocalOllamaModelInfoSync(path: "/api/tags", isLoaded: false, timeout: 1.5)
+            : []
+        let effectivePreferredOllama: String?
+        if choice == .auto {
+            // In `.auto`, honor a saved preferred model only if it is capable (>= 2B);
+            // otherwise drop the stale tiny preference so capable >= 2B models or Apple AI run first.
+            let prefCandidate = VoiceDictationLocalModelSelector.selectBest(
+                running: ollamaRunning,
+                installed: ollamaInstalled,
+                preferred: preferredOllamaModel,
+                allowTinyFallback: false
+            )
+            if let prefCandidate, (prefCandidate.estimatedBillions ?? 7.0) < 2.0 {
+                effectivePreferredOllama = nil
+            } else {
+                effectivePreferredOllama = preferredOllamaModel
+            }
+        } else {
+            effectivePreferredOllama = preferredOllamaModel
+        }
+        let hasCapableOllama = VoiceDictationLocalModelSelector.selectBest(
+            running: ollamaRunning,
+            installed: ollamaInstalled,
+            preferred: effectivePreferredOllama,
+            allowTinyFallback: false
+        ).map { ($0.estimatedBillions ?? 7.0) >= 2.0 } ?? false
+
         let order: [AIPlaylistEngineChoice]
         switch choice {
         case .auto:
-            order = [.appleOnDevice, .ollama]
+            order = hasCapableOllama ? [.ollama, .appleOnDevice] : [.appleOnDevice, .ollama]
         case .appleOnDevice, .ollama:
             order = [choice]
         case .youtubeDirect:
@@ -173,19 +220,34 @@ enum AIPlaylistLLMClient {
         var lastError: Error?
         for engine in order {
             if isCancelled() { return nil }
+            let prompt = promptForEngine(engine)
             do {
                 let (rawOutput, detail): (String, String)
                 switch engine {
                 case .appleOnDevice:
-                    rawOutput = try runAppleOnDevice(prompt: prompt)
+                    rawOutput = try runAppleOnDevice(
+                        prompt: prompt,
+                        instructions: systemInstructions,
+                        isCancelled: isCancelled
+                    )
                     detail = "Apple On-Device AI"
                 case .ollama:
-                    let (text, modelName) = try runOllama(prompt: prompt, preferredModel: preferredOllamaModel)
+                    let (text, modelName) = try runOllama(
+                        prompt: prompt,
+                        instructions: systemInstructions,
+                        preferredModel: effectivePreferredOllama,
+                        runningModels: ollamaRunning,
+                        installedModels: ollamaInstalled,
+                        alreadyProbed: ollamaProbed,
+                        allowTinyFallback: (choice != .auto || !isAppleOnDeviceAvailable()),
+                        isCancelled: isCancelled
+                    )
                     rawOutput = text
                     detail = "Ollama (\(modelName))"
                 case .auto, .youtubeDirect:
                     continue
                 }
+                if isCancelled() { return nil }
                 if let parsed = validator(rawOutput) {
                     return PromptRunResult(value: parsed, engineUsed: engine, engineDetail: detail)
                 }
@@ -207,7 +269,11 @@ enum AIPlaylistLLMClient {
 
     // MARK: - Apple On-Device FoundationModels (macOS 26+, Weak-Linked)
 
-    private static func runAppleOnDevice(prompt: String) throws -> String {
+    private static func runAppleOnDevice(
+        prompt: String,
+        instructions: String,
+        isCancelled: () -> Bool
+    ) throws -> String {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             guard SystemLanguageModel.default.isAvailable else {
@@ -217,9 +283,7 @@ enum AIPlaylistLLMClient {
             let box = LockedResultBox<Result<String, Error>>()
             let task = Task.detached(priority: .userInitiated) {
                 do {
-                    let session = LanguageModelSession(
-                        instructions: "You are a music curator. Respond strictly with valid raw JSON only."
-                    )
+                    let session = LanguageModelSession(instructions: instructions)
                     let response = try await session.respond(to: prompt)
                     box.set(.success(response.content))
                 } catch {
@@ -227,9 +291,16 @@ enum AIPlaylistLLMClient {
                 }
                 sem.signal()
             }
-            if sem.wait(timeout: .now() + 35) == .timedOut {
-                task.cancel()
-                throw ClientError.generationFailed("Apple 온디바이스 AI 응답 시간이 초과되었습니다.")
+            let deadline = DispatchTime.now() + .seconds(35)
+            while sem.wait(timeout: .now() + .milliseconds(250)) == .timedOut {
+                if isCancelled() {
+                    task.cancel()
+                    throw ClientError.generationFailed("요청이 취소되었습니다.")
+                }
+                if DispatchTime.now() >= deadline {
+                    task.cancel()
+                    throw ClientError.generationFailed("Apple 온디바이스 AI 응답 시간이 초과되었습니다.")
+                }
             }
             switch box.get() {
             case .success(let text): return text
@@ -244,63 +315,99 @@ enum AIPlaylistLLMClient {
     // MARK: - Local Ollama (127.0.0.1:11434)
 
     static func fetchOllamaModelsSync(timeout: TimeInterval) -> [String] {
-        guard let url = URL(string: "http://127.0.0.1:11434/api/tags") else { return [] }
-        var req = URLRequest(url: url, timeoutInterval: timeout)
-        req.httpMethod = "GET"
-
-        let sem = DispatchSemaphore(value: 0)
-        let box = LockedResultBox<[String]>()
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = timeout
-        cfg.timeoutIntervalForResource = timeout
-        let redirectBlocker = LocalOnlyRedirectDelegate()
-        let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-
-        session.dataTask(with: req) { data, resp, _ in
-            defer { sem.signal() }
-            guard let data,
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = root["models"] as? [[String: Any]] else {
-                return
-            }
-            let names = models.compactMap { entry -> String? in
-                guard let name = entry["name"] as? String else { return nil }
-                if let remoteHost = entry["remote_host"] as? String, !remoteHost.isEmpty { return nil }
-                return isStrictlyLocalOllamaModel(name) ? name : nil
-            }
-            box.set(names)
-        }.resume()
-        _ = sem.wait(timeout: .now() + timeout + 0.5)
-        return box.get() ?? []
+        let running = fetchLocalOllamaModelInfoSync(path: "/api/ps", isLoaded: true, timeout: min(timeout, 0.9))
+        let installed = fetchLocalOllamaModelInfoSync(path: "/api/tags", isLoaded: false, timeout: timeout)
+        let ranked = VoiceDictationLocalModelSelector.ranked(running: running, installed: installed)
+        return ranked.map(\.name)
     }
 
-    private static func runOllama(prompt: String, preferredModel: String?) throws -> (String, String) {
-        let models = fetchOllamaModelsSync(timeout: 2.0)
-        guard !models.isEmpty else {
-            throw ClientError.engineUnavailable("로컬 Ollama 서버(127.0.0.1:11434)가 실행 중이지 않거나 설치된 모델이 없습니다.")
-        }
-        let chosenModel: String
-        if let pref = preferredModel?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !pref.isEmpty,
-           models.contains(pref) {
-            chosenModel = pref
-        } else {
-            chosenModel = models.first!
-        }
+    private static func runOllama(
+        prompt: String,
+        instructions: String,
+        preferredModel: String?,
+        runningModels: [VoiceDictationLocalModelInfo],
+        installedModels: [VoiceDictationLocalModelInfo],
+        alreadyProbed: Bool,
+        allowTinyFallback: Bool,
+        isCancelled: () -> Bool
+    ) throws -> (String, String) {
+        let running = alreadyProbed
+            ? runningModels
+            : fetchLocalOllamaModelInfoSync(path: "/api/ps", isLoaded: true, timeout: 0.8)
+        let installed = alreadyProbed
+            ? installedModels
+            : fetchLocalOllamaModelInfoSync(path: "/api/tags", isLoaded: false, timeout: 2.0)
 
-        guard let url = URL(string: "http://127.0.0.1:11434/api/generate") else {
+        let trimmedPref = preferredModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let selected = VoiceDictationLocalModelSelector.selectBest(
+            running: running,
+            installed: installed,
+            preferred: (trimmedPref?.isEmpty == false) ? trimmedPref : nil,
+            allowTinyFallback: allowTinyFallback
+        ) else {
+            throw ClientError.engineUnavailable("로컬 Ollama 서버(127.0.0.1:11434)가 실행 중이지 않거나 사용 가능한 로컬 모델이 없습니다.")
+        }
+        let chosenModel = selected.name
+
+        do {
+            let text = try performOllamaStructuredChat(
+                model: chosenModel,
+                prompt: prompt,
+                instructions: instructions,
+                includeThinkFalse: true,
+                timeout: 75,
+                isCancelled: isCancelled
+            )
+            return (text, chosenModel)
+        } catch OllamaStructuredHTTPError.badRequest {
+            // Compatibility fallback for older Ollama builds that reject the `think` field.
+            let text = try performOllamaStructuredChat(
+                model: chosenModel,
+                prompt: prompt,
+                instructions: instructions,
+                includeThinkFalse: false,
+                timeout: 75,
+                isCancelled: isCancelled
+            )
+            return (text, chosenModel)
+        }
+    }
+
+    private enum OllamaStructuredHTTPError: Error {
+        case badRequest
+    }
+
+    private static func performOllamaStructuredChat(
+        model: String,
+        prompt: String,
+        instructions: String,
+        includeThinkFalse: Bool,
+        timeout: TimeInterval,
+        isCancelled: () -> Bool
+    ) throws -> String {
+        guard let url = URL(string: "http://127.0.0.1:11434/api/chat") else {
             throw ClientError.engineUnavailable("잘못된 Ollama 엔드포인트입니다.")
         }
-        let payload: [String: Any] = [
-            "model": chosenModel,
-            "prompt": prompt,
+        var payload: [String: Any] = [
+            "model": model,
+            "messages": [
+                ["role": "system", "content": instructions],
+                ["role": "user", "content": prompt],
+            ],
             "format": "json",
             "stream": false,
+            "keep_alive": "10m",
+            "options": [
+                "temperature": 0.4,
+                "num_predict": 2560,
+                "num_ctx": 8192,
+            ],
         ]
+        if includeThinkFalse {
+            payload["think"] = false
+        }
         let body = try JSONSerialization.data(withJSONObject: payload)
-        var req = URLRequest(url: url, timeoutInterval: 45)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
@@ -308,33 +415,57 @@ enum AIPlaylistLLMClient {
         let sem = DispatchSemaphore(value: 0)
         let box = LockedResultBox<Result<String, Error>>()
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 45
-        cfg.timeoutIntervalForResource = 50
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout + 5
         let redirectBlocker = LocalOnlyRedirectDelegate()
         let session = URLSession(configuration: cfg, delegate: redirectBlocker, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
-        session.dataTask(with: req) { data, resp, err in
+        let task = session.dataTask(with: req) { data, resp, err in
             defer { sem.signal() }
             if let err {
                 box.set(.failure(err))
                 return
             }
+            let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if statusCode == 400 && includeThinkFalse {
+                box.set(.failure(OllamaStructuredHTTPError.badRequest))
+                return
+            }
             guard let data,
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let text = root["response"] as? String else {
+                  statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 box.set(.failure(ClientError.generationFailed("Ollama 응답을 파싱하지 못했습니다.")))
                 return
             }
-            box.set(.success(text))
-        }.resume()
+            if let message = root["message"] as? [String: Any],
+               let content = message["content"] as? String,
+               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                box.set(.success(content))
+                return
+            }
+            if let text = root["response"] as? String,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                box.set(.success(text))
+                return
+            }
+            box.set(.failure(ClientError.generationFailed("Ollama 응답 내용이 비어 있습니다.")))
+        }
+        task.resume()
 
-        if sem.wait(timeout: .now() + 50) == .timedOut {
-            throw ClientError.generationFailed("Ollama 응답 시간이 초과되었습니다.")
+        let deadline = DispatchTime.now() + .milliseconds(Int((timeout + 6) * 1000))
+        while sem.wait(timeout: .now() + .milliseconds(250)) == .timedOut {
+            if isCancelled() {
+                task.cancel()
+                throw ClientError.generationFailed("요청이 취소되었습니다.")
+            }
+            if DispatchTime.now() >= deadline {
+                task.cancel()
+                throw ClientError.generationFailed("Ollama 응답 시간이 초과되었습니다.")
+            }
         }
         switch box.get() {
-        case .success(let text): return (text, chosenModel)
+        case .success(let text): return text
         case .failure(let err): throw err
         case nil: throw ClientError.generationFailed("Ollama 응답이 비어 있습니다.")
         }

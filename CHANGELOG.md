@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- MacSuite v1.26.3:
+  - **AI Radio / Playlist DJ — Reliable Multi-Track Local Curation (Fixes 1-Song Curation Bug)**:
+    - Fixed playlist curation stopping at 1 song when running strictly with local/on-device AI engines (Apple On-Device `FoundationModels` / local Ollama).
+    - Upgraded local Ollama curation (`AIPlaylistLLMClient`) to use `/api/chat` with `"think": false`, adequate context/output budgets (`num_ctx: 8192`, `num_predict: 2560`), and smart capability-ranked model selection (`VoiceDictationLocalModelSelector.ranked` / `selectBest`) so capable local models (e.g. `gemma4:latest` 8B) are chosen over tiny thinking models (e.g. `qwen3:0.6b`) while still excluding `:cloud` and embedding models.
+    - Updated `.auto` priority to prefer a capable (`>= 2B`) strictly-local Ollama model first before Apple On-Device AI, added a compact 4K-safe on-device prompt (`compactForOnDevice: true`) for Apple `FoundationModels`, filtered echoed schema placeholders, and enforced a minimum seed count (`>= min(3, requested)`) in `.auto` mode so degraded 1-track outputs automatically fall through.
+    - Added automatic keyless YouTube Direct top-up in `AIPlaylistService` (for both initial generation and "Add more" continuation) whenever local LLM curation resolves fewer tracks than requested, and sanitized legacy engine/model Picker bindings in `AIPlaylistSettings`.
+
 ### Security & Compliance
 - MacSuite v1.26.2:
   - **Conservative LLM Terms of Service Safety (100% Local-Only Usage & On-Device Curation)**:

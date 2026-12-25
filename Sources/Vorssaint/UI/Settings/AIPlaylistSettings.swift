@@ -224,7 +224,11 @@ struct AIPlaylistSettings: View {
             Divider()
 
             SettingsRow(symbol: "cpu", title: strings.engineLabel) {
-                Picker("", selection: $engineRaw) {
+                let sanitizedEngineBinding = Binding<String>(
+                    get: { engineChoice.rawValue },
+                    set: { engineRaw = $0 }
+                )
+                Picker("", selection: sanitizedEngineBinding) {
                     ForEach(AIPlaylistEngineChoice.allCases) { choice in
                         Text(choice.label(korean: isKo)).tag(choice.rawValue)
                     }
@@ -250,7 +254,15 @@ struct AIPlaylistSettings: View {
                         : (isKo ? "Ollama가 실행 중이지 않습니다 (ollama serve 실행 후 새로고침)" : "Ollama not running (start ollama serve then refresh)")
                 ) {
                     if !service.availability.ollamaModels.isEmpty {
-                        Picker("", selection: $ollamaModel) {
+                        let sanitizedOllamaBinding = Binding<String>(
+                            get: {
+                                (ollamaModel.isEmpty || service.availability.ollamaModels.contains(ollamaModel))
+                                    ? ollamaModel
+                                    : ""
+                            },
+                            set: { ollamaModel = $0 }
+                        )
+                        Picker("", selection: sanitizedOllamaBinding) {
                             Text(isKo ? "자동 선택 (\(service.availability.ollamaModels.first ?? ""))" : "Auto (\(service.availability.ollamaModels.first ?? ""))")
                                 .tag("")
                             ForEach(service.availability.ollamaModels, id: \.self) { m in

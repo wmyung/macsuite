@@ -1488,6 +1488,26 @@ enum VoiceDictationLocalModelSelector {
         return pool.max { score($0) < score($1) }
     }
 
+    /// Returns all eligible strictly-local Ollama models ordered best-first, keeping capable
+    /// (>= 2B or unknown size) models strictly ahead of tiny (< 2B) models so UI pickers and
+    /// auto-selection always agree with `selectBest`.
+    static func ranked(
+        running: [VoiceDictationLocalModelInfo],
+        installed: [VoiceDictationLocalModelInfo]
+    ) -> [VoiceDictationLocalModelInfo] {
+        let all = running + installed.filter { inst in !running.contains(where: { $0.name == inst.name }) }
+        let eligible = all.filter { isEligibleDictationModel($0.name) }
+        let capable = eligible.filter { ($0.estimatedBillions ?? 7.0) >= 2.0 }
+        let tiny = eligible.filter { ($0.estimatedBillions ?? 7.0) < 2.0 }
+        let comparator: (VoiceDictationLocalModelInfo, VoiceDictationLocalModelInfo) -> Bool = { lhs, rhs in
+            let ls = score(lhs)
+            let rs = score(rhs)
+            if ls != rs { return ls > rs }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        return capable.sorted(by: comparator) + tiny.sorted(by: comparator)
+    }
+
     static func isEligibleDictationModel(_ name: String) -> Bool {
         let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }

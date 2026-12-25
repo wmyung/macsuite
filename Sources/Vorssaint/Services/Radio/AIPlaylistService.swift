@@ -716,77 +716,52 @@ final class AIPlaylistService: ObservableObject {
                             }
                         }
                     }
+                    // If local/on-device LLM curation returned fewer resolved tracks than requested
+                    // (e.g. small on-device context cap, Stage 2 timeout, or unmatched seeds),
+                    // automatically top up the remaining tracks via keyless YouTube Direct search
+                    // so the playlist never stalls at just 1 or a few songs.
+                    if !isStale() && resolvedCount < clampedCount {
+                        let topUpLabel = resolvedCount > 0 ? "\(curated1.engineDetail) + YouTube" : "YouTube Direct"
+                        DispatchQueue.main.async {
+                            guard !isStale() else { return }
+                            self.lastEngineDetail = topUpLabel
+                        }
+                        self.topUpTracksViaYouTubeDirect(
+                            keyword: keyword,
+                            targetTotal: clampedCount,
+                            ytdlpPath: ytdlpPath,
+                            korean: isKo,
+                            engineLabel: topUpLabel,
+                            genToken: genToken,
+                            usedIDs: &usedIDs,
+                            usedTrackKeys: &usedTrackKeys,
+                            resolvedCount: &resolvedCount,
+                            startedPlayback: &startedPlayback,
+                            isStale: isStale
+                        )
+                    }
                 } else {
                     // Direct keyless YouTube search fallback (strict official-track filtered & cleaned metadata)
                     let detail = "YouTube Direct"
-                    let queries = AIPlaylistSupport.directYouTubeQueries(for: keyword, count: clampedCount, korean: isKo)
                     DispatchQueue.main.async {
                         guard !isStale() else { return }
                         self.playlistTitle = keyword
                         self.lastEngineDetail = detail
                         self.generationState = .resolving(resolved: 0, total: clampedCount, engineLabel: detail)
                     }
-
-                    let perQueryLimit = max(8, (clampedCount + queries.count - 1) / max(1, queries.count) + 5)
-                    for q in queries {
-                        if isStale() || resolvedCount >= clampedCount { break }
-                        let candidates = Self.searchYouTubeInnerTube(query: q, korean: isKo)
-                            ?? Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: perQueryLimit)
-                        let sorted = candidates
-                            .filter { c in
-                                guard !usedIDs.contains(c.videoID) else { return false }
-                                guard let dur = c.durationSeconds, (75...600).contains(dur) else { return false }
-                                guard !AIPlaylistSupport.isDisqualifiedCandidateTitle(c.title, expectedTitle: keyword) else {
-                                    return false
-                                }
-                                guard !AIPlaylistSupport.isLiveOrBroadcastCandidate(
-                                    title: c.title,
-                                    uploader: c.uploader,
-                                    expectedTitle: keyword
-                                ) else {
-                                    return false
-                                }
-                                return true
-                            }
-                            .sorted { AIPlaylistSupport.scoreCandidate($0) > AIPlaylistSupport.scoreCandidate($1) }
-                        for c in sorted {
-                            if isStale() || resolvedCount >= clampedCount { break }
-                            let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: c.title, uploader: c.uploader)
-                            let key = AIPlaylistSupport.normalizedTrackKey(artist: meta.artist, title: meta.title)
-                            if !key.isEmpty && !usedTrackKeys.insert(key).inserted { continue }
-                            guard usedIDs.insert(c.videoID).inserted else { continue }
-                            let track = AIPlaylistTrack(
-                                id: c.videoID,
-                                title: meta.title,
-                                artist: meta.artist,
-                                channel: c.uploader,
-                                durationSeconds: c.durationSeconds,
-                                thumbnailURL: c.thumbnailURL,
-                                reason: nil
-                            )
-                            resolvedCount += 1
-                            let snapshotResolved = resolvedCount
-                            let shouldAutoPlayFirst = !startedPlayback
-                            if shouldAutoPlayFirst { startedPlayback = true }
-                            DispatchQueue.main.async {
-                                guard !isStale() else { return }
-                                self.tracks.append(track)
-                                let newIndex = self.tracks.count - 1
-                                self.generationState = .resolving(
-                                    resolved: snapshotResolved,
-                                    total: clampedCount,
-                                    engineLabel: detail
-                                )
-                                if shouldAutoPlayFirst {
-                                    self.waitingForNextResolvedTrack = false
-                                    self.playFirstTrackWithOptionalOpening(at: newIndex, genToken: genToken)
-                                } else if self.waitingForNextResolvedTrack {
-                                    self.waitingForNextResolvedTrack = false
-                                    self.playTrack(at: newIndex)
-                                }
-                            }
-                        }
-                    }
+                    self.topUpTracksViaYouTubeDirect(
+                        keyword: keyword,
+                        targetTotal: clampedCount,
+                        ytdlpPath: ytdlpPath,
+                        korean: isKo,
+                        engineLabel: detail,
+                        genToken: genToken,
+                        usedIDs: &usedIDs,
+                        usedTrackKeys: &usedTrackKeys,
+                        resolvedCount: &resolvedCount,
+                        startedPlayback: &startedPlayback,
+                        isStale: isStale
+                    )
                 }
 
                 self.persistResolveCache()
@@ -807,6 +782,87 @@ final class AIPlaylistService: ObservableObject {
                 DispatchQueue.main.async {
                     guard !isStale() else { return }
                     self.generationState = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Fills any remaining track slots up to `targetTotal` using keyless YouTube InnerTube/yt-dlp
+    /// search, preserving `usedIDs` and `usedTrackKeys` so no duplicate songs are appended.
+    private func topUpTracksViaYouTubeDirect(
+        keyword: String,
+        targetTotal: Int,
+        ytdlpPath: String,
+        korean: Bool,
+        engineLabel: String,
+        genToken: UInt64,
+        usedIDs: inout Set<String>,
+        usedTrackKeys: inout Set<String>,
+        resolvedCount: inout Int,
+        startedPlayback: inout Bool,
+        isStale: @escaping () -> Bool
+    ) {
+        let needed = max(0, targetTotal - resolvedCount)
+        guard needed > 0 else { return }
+        let queries = AIPlaylistSupport.directYouTubeQueries(for: keyword, count: needed, korean: korean)
+        let perQueryLimit = max(8, (needed + queries.count - 1) / max(1, queries.count) + 5)
+
+        for q in queries {
+            if isStale() || resolvedCount >= targetTotal { break }
+            let candidates = Self.searchYouTubeInnerTube(query: q, korean: korean)
+                ?? Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: perQueryLimit)
+            let sorted = candidates
+                .filter { c in
+                    guard !usedIDs.contains(c.videoID) else { return false }
+                    guard let dur = c.durationSeconds, (75...600).contains(dur) else { return false }
+                    guard !AIPlaylistSupport.isDisqualifiedCandidateTitle(c.title, expectedTitle: keyword) else {
+                        return false
+                    }
+                    guard !AIPlaylistSupport.isLiveOrBroadcastCandidate(
+                        title: c.title,
+                        uploader: c.uploader,
+                        expectedTitle: keyword
+                    ) else {
+                        return false
+                    }
+                    return true
+                }
+                .sorted { AIPlaylistSupport.scoreCandidate($0) > AIPlaylistSupport.scoreCandidate($1) }
+            for c in sorted {
+                if isStale() || resolvedCount >= targetTotal { break }
+                let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: c.title, uploader: c.uploader)
+                let key = AIPlaylistSupport.normalizedTrackKey(artist: meta.artist, title: meta.title)
+                if !key.isEmpty && !usedTrackKeys.insert(key).inserted { continue }
+                guard usedIDs.insert(c.videoID).inserted else { continue }
+                let track = AIPlaylistTrack(
+                    id: c.videoID,
+                    title: meta.title,
+                    artist: meta.artist,
+                    channel: c.uploader,
+                    durationSeconds: c.durationSeconds,
+                    thumbnailURL: c.thumbnailURL,
+                    reason: nil
+                )
+                resolvedCount += 1
+                let snapshotResolved = resolvedCount
+                let shouldAutoPlayFirst = !startedPlayback
+                if shouldAutoPlayFirst { startedPlayback = true }
+                DispatchQueue.main.async {
+                    guard !isStale() else { return }
+                    self.tracks.append(track)
+                    let newIndex = self.tracks.count - 1
+                    self.generationState = .resolving(
+                        resolved: snapshotResolved,
+                        total: targetTotal,
+                        engineLabel: engineLabel
+                    )
+                    if shouldAutoPlayFirst {
+                        self.waitingForNextResolvedTrack = false
+                        self.playFirstTrackWithOptionalOpening(at: newIndex, genToken: genToken)
+                    } else if self.waitingForNextResolvedTrack {
+                        self.waitingForNextResolvedTrack = false
+                        self.playTrack(at: newIndex)
+                    }
                 }
             }
         }
@@ -1303,38 +1359,46 @@ final class AIPlaylistService: ObservableObject {
                             }
                         }
                     }
-                } else {
-                    let q = trimmedNote.isEmpty
-                        ? "\(baseKeyword) \(isKo ? "음원" : "official audio")"
-                        : "\(baseKeyword) \(trimmedNote) \(isKo ? "음원" : "official audio")"
-                    let cands = Self.searchYouTubeInnerTube(query: q, korean: isKo)
-                        ?? Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: clampedMore + 8)
-                    let filtered = cands.filter { c in
-                        guard !usedIDs.contains(c.videoID) else { return false }
-                        guard let dur = c.durationSeconds, (75...600).contains(dur) else { return false }
-                        guard !AIPlaylistSupport.isDisqualifiedCandidateTitle(c.title, expectedTitle: baseKeyword) else { return false }
-                        guard !AIPlaylistSupport.isLiveOrBroadcastCandidate(title: c.title, uploader: c.uploader, expectedTitle: baseKeyword) else { return false }
-                        return true
-                    }
-                    for c in filtered.sorted(by: { AIPlaylistSupport.scoreCandidate($0) > AIPlaylistSupport.scoreCandidate($1) }) {
+                }
+
+                // Top up any shortfall in continuation tracks via keyless YouTube Direct search
+                if !isStale() && added < clampedMore {
+                    let queries = AIPlaylistSupport.directYouTubeQueries(
+                        for: refKeyword,
+                        count: clampedMore - added,
+                        korean: isKo
+                    )
+                    for q in queries {
                         if isStale() || added >= clampedMore { break }
-                        let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: c.title, uploader: c.uploader)
-                        let key = AIPlaylistSupport.normalizedTrackKey(artist: meta.artist, title: meta.title)
-                        if !key.isEmpty && !usedTrackKeys.insert(key).inserted { continue }
-                        guard usedIDs.insert(c.videoID).inserted else { continue }
-                        let track = AIPlaylistTrack(
-                            id: c.videoID,
-                            title: meta.title,
-                            artist: meta.artist,
-                            channel: c.uploader,
-                            durationSeconds: c.durationSeconds,
-                            thumbnailURL: c.thumbnailURL,
-                            reason: nil
-                        )
-                        added += 1
-                        DispatchQueue.main.async {
-                            guard !isStale() else { return }
-                            self.tracks.append(track)
+                        let cands = Self.searchYouTubeInnerTube(query: q, korean: isKo)
+                            ?? Self.searchYouTube(ytdlpPath: ytdlpPath, query: q, limit: (clampedMore - added) + 8)
+                        let filtered = cands.filter { c in
+                            guard !usedIDs.contains(c.videoID) else { return false }
+                            guard let dur = c.durationSeconds, (75...600).contains(dur) else { return false }
+                            guard !AIPlaylistSupport.isDisqualifiedCandidateTitle(c.title, expectedTitle: baseKeyword) else { return false }
+                            guard !AIPlaylistSupport.isLiveOrBroadcastCandidate(title: c.title, uploader: c.uploader, expectedTitle: baseKeyword) else { return false }
+                            return true
+                        }
+                        for c in filtered.sorted(by: { AIPlaylistSupport.scoreCandidate($0) > AIPlaylistSupport.scoreCandidate($1) }) {
+                            if isStale() || added >= clampedMore { break }
+                            let meta = AIPlaylistSupport.cleanTrackDisplayMetadata(videoTitle: c.title, uploader: c.uploader)
+                            let key = AIPlaylistSupport.normalizedTrackKey(artist: meta.artist, title: meta.title)
+                            if !key.isEmpty && !usedTrackKeys.insert(key).inserted { continue }
+                            guard usedIDs.insert(c.videoID).inserted else { continue }
+                            let track = AIPlaylistTrack(
+                                id: c.videoID,
+                                title: meta.title,
+                                artist: meta.artist,
+                                channel: c.uploader,
+                                durationSeconds: c.durationSeconds,
+                                thumbnailURL: c.thumbnailURL,
+                                reason: nil
+                            )
+                            added += 1
+                            DispatchQueue.main.async {
+                                guard !isStale() else { return }
+                                self.tracks.append(track)
+                            }
                         }
                     }
                 }
